@@ -1,0 +1,137 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const DESKTOP_DIR = path.resolve(__dirname, "..");
+
+test("desktop overlay JS files parse cleanly and default background notifications to off with separate Background tab", () => {
+  for (const rel of ["main.js", "preload.js", "renderer.js", "settings.js", "updater.js", "token-store.js"]) {
+    const src = fs.readFileSync(path.join(DESKTOP_DIR, rel), "utf8");
+    assert.doesNotThrow(() => new vm.Script(src, { filename: rel }), `${rel} must be valid JS`);
+  }
+
+  const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
+  assert.match(mainSrc, /showProgressBar:\s*false/, "DEFAULT_PREFERENCES must have showProgressBar: false (opt-in)");
+  assert.match(mainSrc, /notifyBackground:\s*false/, "DEFAULT_PREFERENCES must have notifyBackground: false");
+  assert.match(mainSrc, /notifyPlugins:\s*false/, "DEFAULT_PREFERENCES must have notifyPlugins: false");
+  assert.match(mainSrc, /notifySquads:\s*true/, "DEFAULT_PREFERENCES must have notifySquads: true");
+  assert.match(mainSrc, /notifyTeams:\s*true/, "DEFAULT_PREFERENCES must have notifyTeams: true");
+  assert.match(mainSrc, /questionFlashEnabled:\s*true/, "DEFAULT_PREFERENCES must have questionFlashEnabled: true");
+  assert.match(mainSrc, /startPopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have startPopupsEnabled: true");
+  assert.match(mainSrc, /questionPopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have questionPopupsEnabled: true");
+  assert.match(mainSrc, /donePopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have donePopupsEnabled: true");
+  assert.match(mainSrc, /screenshotPopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have screenshotPopupsEnabled: true");
+  assert.match(mainSrc, /backgroundShotPopupEnabled:\s*true/, "DEFAULT_PREFERENCES must have backgroundShotPopupEnabled: true");
+
+  const indexHtml = fs.readFileSync(path.join(DESKTOP_DIR, "index.html"), "utf8");
+  assert.match(indexHtml, /data-dock-tab="live"/);
+  assert.match(indexHtml, /data-dock-tab="background"/);
+  assert.match(indexHtml, /data-dock-tab="plugins"[^>]*data-plugin-tip=/);
+  assert.match(indexHtml, /data-dock-tab="muted"/);
+  assert.match(indexHtml, /data-tab-bg-count/);
+  assert.match(indexHtml, /data-tab-plugins-count/);
+  assert.match(indexHtml, /data-prompt-tooltip/);
+  assert.match(indexHtml, /data-notif-toggle/);
+  assert.match(indexHtml, /data-notif-drawer/);
+  assert.match(indexHtml, /data-notif-preset="question"/);
+  assert.match(indexHtml, /data-notif-preset="done"/);
+  assert.match(indexHtml, /data-notif-preset="shot"/);
+  assert.match(indexHtml, /data-notif-stage="question"/);
+  assert.doesNotMatch(indexHtml, /data-pop-track/, "static index.html must omit progress bar markup by default");
+  assert.doesNotMatch(indexHtml, /data-pop-prog-meta/, "static index.html must omit progress meta markup by default");
+
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+  assert.match(rendererSrc, /PLUGIN_PURPOSE_BY_ID/);
+  assert.match(rendererSrc, /pluginTooltipForItem\(/);
+  assert.match(rendererSrc, /bindPluginTipElement\(/);
+  assert.match(rendererSrc, /tabLiveCount\.textContent\s*=\s*String\(liveRunning\.length\)/);
+  assert.match(rendererSrc, /tabBgCount\.textContent\s*=\s*String\(bgRunning\.length\)/);
+  assert.match(rendererSrc, /tabPluginsCount\.textContent\s*=\s*String\(pluginsRunning\.length\)/);
+  assert.match(rendererSrc, /tabMutedCount\.textContent\s*=\s*String\(/);
+  assert.match(rendererSrc, /showPromptTooltip\(/);
+  assert.match(rendererSrc, /sessionTooltipText\(/);
+  assert.match(rendererSrc, /"session-title"/);
+  assert.match(rendererSrc, /data-full-prompt/);
+  assert.match(rendererSrc, /scheduleShotFullUpgrade\(/);
+  assert.match(rendererSrc, /cancelShotFullUpgrade\(/);
+  assert.match(rendererSrc, /canShowShotPopupForAgent\(/);
+  assert.match(rendererSrc, /reconcileOpenShotPopWithPrefs\(/);
+  assert.match(rendererSrc, /groupTabRunsIntoSessions\(/);
+  assert.match(rendererSrc, /renderSessionGroup\(/);
+  assert.match(rendererSrc, /data-session-card/);
+  assert.match(rendererSrc, /data-session-toggle/);
+  assert.match(rendererSrc, /isSessionExpanded\(/);
+  assert.match(rendererSrc, /isProgressBarEnabled\(/);
+  assert.match(rendererSrc, /computeLiveProgressPct\(/);
+  assert.match(rendererSrc, /syncProgressTicks\(/);
+  assert.match(rendererSrc, /data-pop-prog-meta/);
+  assert.match(mainSrc, /resolveExternalSessionUrl\(/);
+  assert.match(mainSrc, /isImmutableImg/);
+
+  const settingsHtml = fs.readFileSync(path.join(DESKTOP_DIR, "settings.html"), "utf8");
+  const bgMatch = settingsHtml.match(/<input[^>]*id="pref-notify-background"[^>]*>/);
+  assert.ok(bgMatch, "settings.html must include #pref-notify-background");
+  assert.ok(!/\bchecked\b/i.test(bgMatch[0]), "#pref-notify-background must be unchecked (off) by default");
+
+  const plugMatch = settingsHtml.match(/<input[^>]*id="pref-notify-plugins"[^>]*>/);
+  assert.ok(plugMatch, "settings.html must include #pref-notify-plugins");
+  assert.ok(!/\bchecked\b/i.test(plugMatch[0]), "#pref-notify-plugins must be unchecked (off) by default");
+
+  const progMatch = settingsHtml.match(/<input[^>]*id="pref-show-progress"[^>]*>/);
+  assert.ok(progMatch, "settings.html must include #pref-show-progress");
+  assert.ok(!/\bchecked\b/i.test(progMatch[0]), "#pref-show-progress must be unchecked (opt-in) by default");
+
+  const shotPopsMatch = settingsHtml.match(/<input[^>]*id="pref-screenshot-popups"[^>]*>/);
+  assert.ok(shotPopsMatch, "settings.html must include #pref-screenshot-popups");
+  assert.ok(/\bchecked\b/i.test(shotPopsMatch[0]), "#pref-screenshot-popups must be checked by default");
+
+  const bgShotMatch = settingsHtml.match(/<input[^>]*id="pref-bg-shot-popup"[^>]*>/);
+  assert.ok(bgShotMatch, "settings.html must include #pref-bg-shot-popup");
+  assert.ok(/\bchecked\b/i.test(bgShotMatch[0]), "#pref-bg-shot-popup must be checked by default");
+
+  for (const id of [
+    "pref-show-logo",
+    "pref-show-progress",
+    "pref-stage-pulse",
+    "pref-pulse-dur",
+    "pref-blur-radius",
+    "pref-start-flash",
+    "pref-question-flash",
+    "pref-done-flash",
+    "pref-flash-count",
+    "pref-flash-speed",
+    "pref-shot-blink",
+    "pref-shot-popup",
+    "pref-start-popups",
+    "pref-question-popups",
+    "pref-done-popups",
+    "pref-screenshot-popups",
+    "pref-bg-shot-popup",
+    "pref-shot-sec",
+    "notif-preset-summary",
+    "btn-reset-blink",
+  ]) {
+    assert.ok(settingsHtml.includes(`id="${id}"`), `settings.html must include UI tuning control #${id}`);
+  }
+  for (const preset of ["all", "question", "done", "shot", "question_done", "quiet"]) {
+    assert.ok(settingsHtml.includes(`data-notif-preset="${preset}"`), `settings.html must include preset button ${preset}`);
+  }
+  assert.ok(settingsHtml.includes(`data-test="question"`), "settings.html must include Test Question preview button");
+
+  assert.match(rendererSrc, /flashAmberMs\(/);
+  assert.match(rendererSrc, /canShowStartPopup\(/);
+  assert.match(rendererSrc, /canShowQuestionPopup\(/);
+  assert.match(rendererSrc, /canShowDonePopup\(/);
+  assert.match(rendererSrc, /detectNotificationPreset\(/);
+  assert.match(rendererSrc, /syncNotifDrawerUi\(/);
+  assert.match(rendererSrc, /isAgentWaitingForUser\(/);
+  assert.match(rendererSrc, /waiting_for_user/);
+  assert.match(rendererSrc, /is-waiting/);
+  assert.match(rendererSrc, /is-flash-amber/);
+  assert.match(mainSrc, /waiting_for_user/);
+  assert.match(mainSrc, /waiting for user/);
+});

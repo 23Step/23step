@@ -1,0 +1,296 @@
+// Package client is the daemon's API client.
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/23Step/23step-client/cli/internal/contract"
+)
+
+// ErrUnauthorized is returned when the API rejects the bearer token.
+var ErrUnauthorized = errors.New("unauthorized")
+
+// ErrFinalized is returned when the run is already closed.
+var ErrFinalized = errors.New("run is finalized")
+
+// Client talks to the 23step API. The token is sent only on API calls, never
+// on the subsequent PUT to the upload URL.
+type Client struct {
+	Base  string
+	Token string
+	HTTP  *http.Client
+}
+
+func New(base, token string) *Client {
+	return &Client{
+		Base:  strings.TrimRight(base, "/"),
+		Token: token,
+		HTTP:  &http.Client{Timeout: 45 * time.Second},
+	}
+}
+
+func (c *Client) CreateRun(ctx context.Context, in contract.CreateRunRequest) (contract.CreateRunResponse, error) {
+	var out contract.CreateRunResponse
+	err := c.post(ctx, "/runs", in, &out)
+	return out, err
+}
+
+func (c *Client) Share(ctx context.Context, runID string) (contract.ShareResponse, error) {
+	var out contract.ShareResponse
+	err := c.post(ctx, "/runs/"+runID+"/share", map[string]string{}, &out)
+	return out, err
+}
+
+func (c *Client) PostFrame(ctx context.Context, runID string, frame contract.Frame) (contract.FrameUpload, error) {
+	var out contract.FrameUpload
+	err := c.post(ctx, "/runs/"+runID+"/frames", frame, &out)
+	return out, err
+}
+
+func (c *Client) PostNote(ctx context.Context, runID string, seq int, text, origin string) error {
+	return c.post(ctx, "/runs/"+runID+"/frames/"+strconv.Itoa(seq)+"/note", map[string]string{
+		"text": text, "origin": origin,
+	}, nil)
+}
+
+func (c *Client) Finalize(ctx context.Context, runID string) (contract.FinalizeResponse, error) {
+	return c.FinalizeWith(ctx, runID, contract.FinalizeRequest{})
+}
+
+func (c *Client) FinalizeWith(ctx context.Context, runID string, in contract.FinalizeRequest) (contract.FinalizeResponse, error) {
+	var out contract.FinalizeResponse
+	err := c.post(ctx, "/runs/"+runID+"/finalize", in, &out)
+	return out, err
+}
+
+func (c *Client) GetFeedback(ctx context.Context, runID string, includeSession bool) (contract.FeedbackResponse, error) {
+	out, _, _, err := c.GetFeedbackSince(ctx, runID, includeSession, -1)
+	return out, err
+}
+
+// GetFeedbackSince polls GET /runs/{id}/feedback with an optional since_seq
+// watermark. When the server responds 304 Not Modified, modified is false and
+// err is nil.
+func (c *Client) GetFeedbackSince(ctx context.Context, runID string, includeSession bool, sinceSeq int64) (contract.FeedbackResponse, int64, bool, error) {
+	out, serverSeq, _, modified, err := c.GetFeedbackWithPRSyncState(ctx, runID, includeSession, sinceSeq, "")
+	return out, serverSeq, modified, err
+}
+
+// GetFeedbackWithPRSyncState polls GET /runs/{id}/feedback with optional
+// since_seq and pr_sync_state watermarks, returning the X-Step23-PR-Sync state
+// header alongside the response so mid-session web toggle changes propagate immediately.
+func (c *Client) GetFeedbackWithPRSyncState(ctx context.Context, runID string, includeSession bool, sinceSeq int64, prSyncState string) (contract.FeedbackResponse, int64, string, bool, error) {
+	var out contract.FeedbackResponse
+	path := "/runs/" + runID + "/feedback"
+	params := make([]string, 0, 3)
+	if includeSession {
+		params = append(params, "include_session=1")
+	}
+	if sinceSeq >= 0 {
+		params = append(params, fmt.Sprintf("since_seq=%d", sinceSeq))
+	}
+	if st := strings.TrimSpace(prSyncState); st != "" {
+		params = append(params, "pr_sync_state="+url.QueryEscape(st))
+	}
+	if len(params) > 0 {
+		path += "?" + strings.Join(params, "&")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
+	if err != nil {
+		return out, -1, "", false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("User-Agent", "23step")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return out, -1, "", false, err
+	}
+	defer resp.Body.Close()
+	serverSeq := int64(-1)
+	if rawSeq := strings.TrimSpace(resp.Header.Get("X-Step23-Feedback-Seq")); rawSeq != "" {
+		if parsed, perr := parseSeqInt64(rawSeq); perr == nil && parsed >= 0 {
+			serverSeq = parsed
+		}
+	}
+	serverPRState := strings.TrimSpace(resp.Header.Get("X-Step23-PR-Sync"))
+	if resp.StatusCode == http.StatusNotModified {
+		return out, serverSeq, serverPRState, false, nil
+	}
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if resp.StatusCode == http.StatusUnauthorized {
+		return out, serverSeq, serverPRState, false, fmt.Errorf("%w", ErrUnauthorized)
+	}
+	if resp.StatusCode/100 != 2 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(respBody, &e)
+		if e.Error == "" {
+			e.Error = strings.TrimSpace(string(respBody))
+		}
+		return out, serverSeq, serverPRState, false, fmt.Errorf("http %d: %s", resp.StatusCode, e.Error)
+	}
+	if len(respBody) == 0 {
+		return out, serverSeq, serverPRState, true, nil
+	}
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		return out, serverSeq, serverPRState, false, err
+	}
+	return out, serverSeq, serverPRState, true, nil
+}
+
+func parseSeqInt64(s string) (int64, error) {
+	var n int64
+	if s == "" {
+		return 0, fmt.Errorf("empty")
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("invalid seq")
+		}
+		n = n*10 + int64(s[i]-'0')
+	}
+	return n, nil
+}
+
+func (c *Client) OpenReconcileRuns(ctx context.Context, hostname string) (contract.OpenReconcileRunsResponse, error) {
+	var out contract.OpenReconcileRunsResponse
+	path := "/runs/reconcile/open"
+	if strings.TrimSpace(hostname) != "" {
+		path += "?hostname=" + url.QueryEscape(strings.TrimSpace(hostname))
+	}
+	err := c.get(ctx, path, &out)
+	return out, err
+}
+
+func (c *Client) Reconcile(ctx context.Context, in contract.ReconcileRequest) (contract.ReconcileResponse, error) {
+	var out contract.ReconcileResponse
+	err := c.post(ctx, "/runs/reconcile", in, &out)
+	return out, err
+}
+
+func (c *Client) get(ctx context.Context, path string, dest any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("User-Agent", "23step")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("%w", ErrUnauthorized)
+	}
+	if resp.StatusCode/100 != 2 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(respBody, &e)
+		if e.Error == "" {
+			e.Error = strings.TrimSpace(string(respBody))
+		}
+		return fmt.Errorf("http %d: %s", resp.StatusCode, e.Error)
+	}
+	if dest == nil || len(respBody) == 0 {
+		return nil
+	}
+	return json.Unmarshal(respBody, dest)
+}
+
+func (c *Client) post(ctx context.Context, path string, body any, dest any) error {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+path, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("User-Agent", "23step")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("%w", ErrUnauthorized)
+	}
+	if resp.StatusCode == http.StatusConflict && strings.Contains(strings.ToLower(string(respBody)), "run is finalized") {
+		return fmt.Errorf("%w", ErrFinalized)
+	}
+	if resp.StatusCode/100 != 2 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(respBody, &e)
+		if e.Error == "" {
+			e.Error = strings.TrimSpace(string(respBody))
+		}
+		return fmt.Errorf("http %d: %s", resp.StatusCode, e.Error)
+	}
+	if dest == nil || len(respBody) == 0 {
+		return nil
+	}
+	return json.Unmarshal(respBody, dest)
+}
+
+// Heartbeat tells the API this daemon is still recording runID.
+func (c *Client) Heartbeat(ctx context.Context, runID string) error {
+	return c.post(ctx, "/runs/"+runID+"/heartbeat", map[string]string{}, nil)
+}
+
+// PutImage uploads a PNG to a signed URL or the local-mode upload URL.
+// It does not send the bearer token. 412 means the object already exists.
+func PutImage(ctx context.Context, httpClient *http.Client, uploadURL string, png []byte) error {
+	return PutBlob(ctx, httpClient, uploadURL, contract.ImageContentType, png)
+}
+
+// PutThumb uploads a compressed JPEG thumbnail to a signed URL or the local-mode upload URL.
+// It does not send the bearer token. 412 means the object already exists.
+func PutThumb(ctx context.Context, httpClient *http.Client, uploadURL string, thumbJPEG []byte) error {
+	return PutBlob(ctx, httpClient, uploadURL, contract.ThumbContentType, thumbJPEG)
+}
+
+// PutBlob uploads image bytes with an explicit Content-Type and generation-match header.
+func PutBlob(ctx context.Context, httpClient *http.Client, uploadURL, contentType string, data []byte) error {
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set(contract.GenerationMatchHeader, contract.GenerationMatchValue)
+	req.ContentLength = int64(len(data))
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusPreconditionFailed {
+		return nil
+	}
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("put status %d", resp.StatusCode)
+	}
+	return nil
+}

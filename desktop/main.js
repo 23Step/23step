@@ -1,0 +1,1799 @@
+"use strict";
+
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  ipcMain,
+  protocol,
+  safeStorage,
+  shell,
+  screen,
+  nativeImage,
+} = require("electron");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const http = require("http");
+const https = require("https");
+const zlib = require("zlib");
+const { spawn } = require("child_process");
+const {
+  createOverlayUpdater,
+  detectPackagedBundle,
+  resolveLocalHostname,
+} = require("./updater");
+const {
+  decryptToken,
+  serializeConfig,
+  isAllowedExternalUrl,
+  isLoopbackHost,
+} = require("./token-store");
+
+const IS_MAC = process.platform === "darwin";
+const IS_LINUX = process.platform === "linux";
+
+const MAX_WIN_WIDTH = 392;
+const POPOVER_WIN_WIDTH = 324;
+const RAIL_WIN_WIDTH = 50;
+
+const DEFAULT_PREFERENCES = Object.freeze({
+  hideOverlay: false,
+  showLogo: true,
+  showProgressBar: false,
+  notifyBackground: false,
+  notifyPlugins: false,
+  notifySquads: true,
+  notifyTeams: true,
+  stagePulseEnabled: true,
+  stagePulseDurationSec: 2.3,
+  blurRadiusPx: 6,
+  startFlashEnabled: true,
+  questionFlashEnabled: true,
+  doneFlashEnabled: true,
+  flashCount: 3,
+  flashSpeedMs: 560,
+  shotBlinkEnabled: true,
+  shotPopupEnabled: true,
+  startPopupsEnabled: true,
+  questionPopupsEnabled: true,
+  donePopupsEnabled: true,
+  screenshotPopupsEnabled: true,
+  backgroundShotPopupEnabled: true,
+  shotPopupSec: 4.8,
+  autoUpdate: true,
+});
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "step23-img",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
+function parseArgs(argv) {
+  const out = {};
+  const isPackagedRuntime = detectPackagedBundle({
+    isPackaged: app.isPackaged,
+    appDir: __dirname,
+    execPath: process.execPath,
+    platform: process.platform,
+  });
+  const allowRemoteDebug =
+    !isPackagedRuntime || process.env.STEP23_ALLOW_REMOTE_DEBUGGING === "1";
+
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--api" && argv[i + 1]) {
+      out.apiUrl = argv[++i];
+    } else if (a.startsWith("--api=")) {
+      out.apiUrl = a.slice("--api=".length);
+    } else if (a === "--app-url" && argv[i + 1]) {
+      out.appUrl = argv[++i];
+    } else if (a.startsWith("--app-url=")) {
+      out.appUrl = a.slice("--app-url=".length);
+    } else if (a === "--token-file" && argv[i + 1]) {
+      out.tokenFile = argv[++i];
+    } else if (a.startsWith("--token-file=")) {
+      out.tokenFile = a.slice("--token-file=".length);
+    } else if (a === "--open-settings") {
+      out.openSettings = true;
+    } else if (a === "--relaunching") {
+      out.relaunching = true;
+    } else if (a.startsWith("--remote-debugging-port=")) {
+      if (allowRemoteDebug) {
+        const portVal = a.slice("--remote-debugging-port=".length).trim();
+        if (/^\d+$/.test(portVal)) {
+          app.commandLine.appendSwitch("remote-debugging-port", portVal);
+        }
+      }
+    } else if (a.startsWith("--remote-debugging-address=")) {
+      if (allowRemoteDebug) {
+        const addrVal = a.slice("--remote-debugging-address=".length).trim();
+        if (isLoopbackHost(addrVal)) {
+          app.commandLine.appendSwitch("remote-debugging-address", addrVal);
+        }
+      }
+    } else if (a.startsWith("--user-data-dir=")) {
+      out.hasUserDataDir = true;
+      app.setPath("userData", a.slice("--user-data-dir=".length));
+    }
+  }
+  return out;
+}
+
+delete process.env.ELECTRON_RUN_AS_NODE;
+const cliArgs = parseArgs(process.argv);
+if (!cliArgs.hasUserDataDir) {
+  try {
+    app.setPath(
+      "userData",
+      path.join(app.getPath("appData"), "23step-desktop-overlay")
+    );
+  } catch (_e) {}
+}
+
+function clampNum(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function sanitizePreferences(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    hideOverlay:
+      typeof src.hideOverlay === "boolean"
+        ? src.hideOverlay
+        : DEFAULT_PREFERENCES.hideOverlay,
+    showLogo:
+      typeof src.showLogo === "boolean"
+        ? src.showLogo
+        : DEFAULT_PREFERENCES.showLogo,
+    showProgressBar:
+      typeof src.showProgressBar === "boolean"
+        ? src.showProgressBar
+        : DEFAULT_PREFERENCES.showProgressBar,
+    notifyBackground:
+      typeof src.notifyBackground === "boolean"
+        ? src.notifyBackground
+        : DEFAULT_PREFERENCES.notifyBackground,
+    notifyPlugins:
+      typeof src.notifyPlugins === "boolean"
+        ? src.notifyPlugins
+        : DEFAULT_PREFERENCES.notifyPlugins,
+    notifySquads:
+      typeof src.notifySquads === "boolean"
+        ? src.notifySquads
+        : DEFAULT_PREFERENCES.notifySquads,
+    notifyTeams:
+      typeof src.notifyTeams === "boolean"
+        ? src.notifyTeams
+        : DEFAULT_PREFERENCES.notifyTeams,
+    stagePulseEnabled:
+      typeof src.stagePulseEnabled === "boolean"
+        ? src.stagePulseEnabled
+        : DEFAULT_PREFERENCES.stagePulseEnabled,
+    stagePulseDurationSec:
+      Math.round(
+        clampNum(
+          src.stagePulseDurationSec,
+          0.6,
+          6.0,
+          DEFAULT_PREFERENCES.stagePulseDurationSec
+        ) * 10
+      ) / 10,
+    blurRadiusPx: Math.round(
+      clampNum(src.blurRadiusPx, 0, 16, DEFAULT_PREFERENCES.blurRadiusPx)
+    ),
+    startFlashEnabled:
+      typeof src.startFlashEnabled === "boolean"
+        ? src.startFlashEnabled
+        : DEFAULT_PREFERENCES.startFlashEnabled,
+    questionFlashEnabled:
+      typeof src.questionFlashEnabled === "boolean"
+        ? src.questionFlashEnabled
+        : DEFAULT_PREFERENCES.questionFlashEnabled,
+    doneFlashEnabled:
+      typeof src.doneFlashEnabled === "boolean"
+        ? src.doneFlashEnabled
+        : DEFAULT_PREFERENCES.doneFlashEnabled,
+    flashCount: Math.round(
+      clampNum(src.flashCount, 1, 8, DEFAULT_PREFERENCES.flashCount)
+    ),
+    flashSpeedMs: Math.round(
+      clampNum(src.flashSpeedMs, 200, 1200, DEFAULT_PREFERENCES.flashSpeedMs)
+    ),
+    shotBlinkEnabled:
+      typeof src.shotBlinkEnabled === "boolean"
+        ? src.shotBlinkEnabled
+        : DEFAULT_PREFERENCES.shotBlinkEnabled,
+    shotPopupEnabled:
+      typeof src.shotPopupEnabled === "boolean"
+        ? src.shotPopupEnabled
+        : DEFAULT_PREFERENCES.shotPopupEnabled,
+    startPopupsEnabled:
+      typeof src.startPopupsEnabled === "boolean"
+        ? src.startPopupsEnabled
+        : DEFAULT_PREFERENCES.startPopupsEnabled,
+    questionPopupsEnabled:
+      typeof src.questionPopupsEnabled === "boolean"
+        ? src.questionPopupsEnabled
+        : DEFAULT_PREFERENCES.questionPopupsEnabled,
+    donePopupsEnabled:
+      typeof src.donePopupsEnabled === "boolean"
+        ? src.donePopupsEnabled
+        : DEFAULT_PREFERENCES.donePopupsEnabled,
+    screenshotPopupsEnabled:
+      typeof src.screenshotPopupsEnabled === "boolean"
+        ? src.screenshotPopupsEnabled
+        : DEFAULT_PREFERENCES.screenshotPopupsEnabled,
+    backgroundShotPopupEnabled:
+      typeof src.backgroundShotPopupEnabled === "boolean"
+        ? src.backgroundShotPopupEnabled
+        : DEFAULT_PREFERENCES.backgroundShotPopupEnabled,
+    shotPopupSec:
+      Math.round(
+        clampNum(src.shotPopupSec, 1.5, 12.0, DEFAULT_PREFERENCES.shotPopupSec) * 10
+      ) / 10,
+    autoUpdate:
+      typeof src.autoUpdate === "boolean"
+        ? src.autoUpdate
+        : DEFAULT_PREFERENCES.autoUpdate,
+  };
+}
+
+function normalizeBaseUrl(raw, fallback) {
+  const trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return fallback;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return u.origin + u.pathname.replace(/\/+$/, "");
+    }
+  } catch (_e) {}
+  return fallback;
+}
+
+function defaultAppUrlForApi(apiUrl) {
+  if (apiUrl.includes("api.23step.com")) {
+    return "https://app.23step.com";
+  }
+  return apiUrl;
+}
+
+function configFilePath() {
+  return path.join(app.getPath("userData"), "config.json");
+}
+
+function readTokenFileSafe(filePath) {
+  if (!filePath) return "";
+  try {
+    return fs.readFileSync(filePath, "utf8").trim();
+  } catch (_e) {
+    return "";
+  }
+}
+
+function readSharedPreferencesSafe() {
+  const explicit = String(process.env.STEP23_PREFS_FILE || "").trim();
+  const filePath =
+    explicit ||
+    (!cliArgs.hasUserDataDir
+      ? path.join(os.homedir(), ".config", "23step", "preferences.json")
+      : "");
+  if (!filePath) return {};
+  try {
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed === "object") return parsed;
+    }
+  } catch (_e) {}
+  return {};
+}
+
+function loadConfig() {
+  let stored = {};
+  const candidates = [configFilePath()];
+  try {
+    candidates.push(path.join(app.getPath("appData"), "23step Overlay", "config.json"));
+  } catch (_e) {}
+  for (const cand of candidates) {
+    try {
+      if (fs.existsSync(cand)) {
+        const raw = fs.readFileSync(cand, "utf8");
+        stored = JSON.parse(raw) || {};
+        break;
+      }
+    } catch (_e) {}
+  }
+
+  const sharedPrefs = readSharedPreferencesSafe();
+  const rawPrefs =
+    stored.preferences && typeof stored.preferences === "object"
+      ? { ...stored.preferences }
+      : {};
+  let hasLocalShowProgressBar = typeof rawPrefs.showProgressBar === "boolean";
+  if (!hasLocalShowProgressBar && typeof sharedPrefs.showProgressBar === "boolean") {
+    rawPrefs.showProgressBar = sharedPrefs.showProgressBar;
+    hasLocalShowProgressBar = true;
+  }
+
+  const envApi = process.env.STEP23_API || process.env.STEP23_OTEL_ENDPOINT || "";
+  const envApp = process.env.STEP23_APP_URL || "";
+  const envToken =
+    readTokenFileSafe(cliArgs.tokenFile) ||
+    (process.env.STEP23_TOKEN || "").trim() ||
+    (process.env.STEP23_OTEL_KEY || "").trim() ||
+    readTokenFileSafe(path.join(os.homedir(), ".config", "23step-otel-key")) ||
+    readTokenFileSafe(path.join(os.homedir(), ".config", "23step", "token"));
+
+  const apiUrl = normalizeBaseUrl(
+    cliArgs.apiUrl || stored.apiUrl || envApi,
+    "https://api.23step.com"
+  );
+  const appUrl = normalizeBaseUrl(
+    cliArgs.appUrl || stored.appUrl || envApp,
+    defaultAppUrlForApi(apiUrl)
+  );
+  const dec = decryptToken(stored, safeStorage);
+  const token = String(dec.token || envToken || "").trim();
+  const preferences = sanitizePreferences(rawPrefs);
+
+  const loaded = {
+    apiUrl,
+    appUrl,
+    token,
+    preferences,
+    hasLocalShowProgressBar,
+  };
+  if (dec.shouldMigrate && dec.token) {
+    try {
+      saveConfigToDisk(loaded);
+    } catch (_e) {}
+  }
+  return loaded;
+}
+
+function saveConfigToDisk(next) {
+  const apiUrl = normalizeBaseUrl(next.apiUrl, "https://api.23step.com");
+  const appUrl = normalizeBaseUrl(next.appUrl, defaultAppUrlForApi(apiUrl));
+  const token = String(next.token || "").trim();
+  const preferences = sanitizePreferences(next.preferences);
+  const hasLocalShowProgressBar =
+    typeof next.hasLocalShowProgressBar === "boolean"
+      ? next.hasLocalShowProgressBar
+      : true;
+  const dir = path.dirname(configFilePath());
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const serialized = serializeConfig(
+    { apiUrl, appUrl, token, preferences },
+    safeStorage
+  );
+  const payload = JSON.stringify(serialized, null, 2);
+  fs.writeFileSync(configFilePath(), payload, { mode: 0o600 });
+  return { apiUrl, appUrl, token, preferences, hasLocalShowProgressBar };
+}
+
+// Pure-JS PNG generator for the 23step stepping-stairs silhouette (4 treads, 3 risers, rounded caps/joins).
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * vx + (py - y1) * vy) / lenSq;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  return Math.hypot(px - (x1 + t * vx), py - (y1 + t * vy));
+}
+
+function makeTrayPngBuffer(size, templateDark) {
+  const raw = Buffer.alloc(size * (size * 4 + 1));
+  const pts = [
+    [0.11, 0.74],
+    [0.305, 0.74],
+    [0.305, 0.58],
+    [0.5, 0.58],
+    [0.5, 0.42],
+    [0.695, 0.42],
+    [0.695, 0.26],
+    [0.89, 0.26],
+  ].map(([nx, ny]) => [nx * (size - 1), ny * (size - 1)]);
+
+  const strokeRadius = Math.max(0.95, size * 0.068);
+
+  for (let y = 0; y < size; y++) {
+    const rowStart = y * (size * 4 + 1);
+    raw[rowStart] = 0;
+    for (let x = 0; x < size; x++) {
+      let minDist = Infinity;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const d = distToSegment(
+          x,
+          y,
+          pts[i][0],
+          pts[i][1],
+          pts[i + 1][0],
+          pts[i + 1][1]
+        );
+        if (d < minDist) minDist = d;
+      }
+
+      const alpha = Math.max(0, Math.min(1, strokeRadius + 0.55 - minDist));
+      const px = rowStart + 1 + x * 4;
+      if (templateDark) {
+        raw[px] = 0;
+        raw[px + 1] = 0;
+        raw[px + 2] = 0;
+      } else {
+        raw[px] = 255;
+        raw[px + 1] = 255;
+        raw[px + 2] = 255;
+      }
+      raw[px + 3] = Math.round(alpha * 255);
+    }
+  }
+
+  function crc32(buf) {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c ^= buf[i];
+      for (let k = 0; k < 8; k++) {
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function chunk(type, data) {
+    const tBuf = Buffer.from(type, "ascii");
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE(crc32(Buffer.concat([tBuf, data])), 0);
+    return Buffer.concat([len, tBuf, data, crcBuf]);
+  }
+
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const idat = zlib.deflateSync(raw);
+
+  return Buffer.concat([
+    sig,
+    chunk("IHDR", ihdr),
+    chunk("IDAT", idat),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function createTrayImage() {
+  if (!IS_MAC) {
+    const iconPath = path.join(__dirname, "assets", "icon.png");
+    if (fs.existsSync(iconPath)) {
+      const full = nativeImage.createFromPath(iconPath);
+      if (!full.isEmpty()) {
+        return full.resize({ width: 22, height: 22, quality: "best" });
+      }
+    }
+  }
+  const img = nativeImage.createEmpty();
+  img.addRepresentation({
+    scaleFactor: 1.0,
+    width: 18,
+    height: 18,
+    buffer: makeTrayPngBuffer(18, IS_MAC),
+  });
+  img.addRepresentation({
+    scaleFactor: 2.0,
+    width: 36,
+    height: 36,
+    buffer: makeTrayPngBuffer(36, IS_MAC),
+  });
+  if (IS_MAC) {
+    img.setTemplateImage(true);
+  }
+  return img;
+}
+
+let currentConfig = null;
+let mainWindow = null;
+let settingsWindow = null;
+let tray = null;
+let overlayUpdater = null;
+let currentLayout = { expanded: false, popover: false, flash: false };
+
+let activeStreamReq = null;
+let reconnectTimer = null;
+let fallbackPollTimer = null;
+let backoffMs = 1500;
+let connectionStatus = { state: "idle", detail: "" };
+let runningCount = 0;
+let waitingCount = 0;
+let lastTransformedPayload = null;
+
+function computeWindowBounds() {
+  const primary = screen.getPrimaryDisplay();
+  const wa = primary.workArea;
+  let width = MAX_WIN_WIDTH;
+  if (IS_LINUX) {
+    if (currentLayout.expanded) {
+      width = MAX_WIN_WIDTH;
+    } else if (currentLayout.popover || currentLayout.flash) {
+      width = POPOVER_WIN_WIDTH;
+    } else {
+      width = RAIL_WIN_WIDTH;
+    }
+  }
+  const height = Math.max(420, wa.height);
+  const x = wa.x + wa.width - width;
+  const y = wa.y;
+  return { x, y, width, height };
+}
+
+function updateWindowGeometry() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setBounds(computeWindowBounds(), false);
+}
+
+function applyOverlayVisibility() {
+  if (!mainWindow || mainWindow.isDestroyed() || !currentConfig) return;
+  if (currentConfig.preferences.hideOverlay) {
+    mainWindow.hide();
+  } else {
+    mainWindow.showInactive();
+  }
+}
+
+function buildSettingsSnapshot() {
+  return {
+    apiUrl: currentConfig.apiUrl,
+    appUrl: currentConfig.appUrl,
+    hostname: resolveLocalHostname(),
+    hasToken: !!currentConfig.token,
+    tokenPreview: currentConfig.token
+      ? currentConfig.token.slice(0, 5) + "…" + currentConfig.token.slice(-4)
+      : "",
+    state: connectionStatus.state,
+    detail: connectionStatus.detail,
+    preferences: currentConfig.preferences,
+    hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+    defaults: DEFAULT_PREFERENCES,
+    updateStatus: overlayUpdater ? overlayUpdater.getSnapshot() : null,
+  };
+}
+
+function broadcastUpdateState(snap) {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send("update-state", snap);
+  }
+}
+
+function broadcastSettings() {
+  const snap = buildSettingsSnapshot();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("settings-updated", {
+      ...snap.preferences,
+      hasLocalShowProgressBar: snap.hasLocalShowProgressBar,
+    });
+  }
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send("settings-updated", snap);
+  }
+  applyOverlayVisibility();
+  rebuildTrayMenu();
+}
+
+function broadcastConnectionState() {
+  const info = {
+    ...connectionStatus,
+    hostname: resolveLocalHostname(),
+    hasToken: !!(currentConfig && currentConfig.token),
+    apiUrl: currentConfig ? currentConfig.apiUrl : "",
+    appUrl: currentConfig ? currentConfig.appUrl : "",
+  };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("connection-state", info);
+  }
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send("connection-state", info);
+  }
+  rebuildTrayMenu();
+}
+
+function setConnectionState(state, detail) {
+  connectionStatus = { state, detail: detail || "" };
+  broadcastConnectionState();
+}
+
+function resolveExternalStepUrl(agent) {
+  if (
+    agent &&
+    typeof agent.web_url === "string" &&
+    /^https?:\/\//i.test(agent.web_url)
+  ) {
+    return agent.web_url;
+  }
+  const stepPath =
+    agent && typeof agent.step_url === "string" && agent.step_url.startsWith("/")
+      ? agent.step_url
+      : "/app/steps";
+  const base =
+    (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+  return base.replace(/\/+$/, "") + stepPath;
+}
+
+function resolveExternalSessionUrl(agent) {
+  if (
+    agent &&
+    typeof agent.session_web_url === "string" &&
+    /^https?:\/\//i.test(agent.session_web_url)
+  ) {
+    return agent.session_web_url;
+  }
+  let sessPath = "";
+  if (
+    agent &&
+    typeof agent.session_url === "string" &&
+    agent.session_url.startsWith("/")
+  ) {
+    sessPath = agent.session_url;
+  } else if (agent && agent.run_id) {
+    const sid = String(agent.session_id || "").trim() || "run:" + agent.run_id;
+    sessPath = "/app/sessions/" + encodeURIComponent(sid);
+  } else {
+    sessPath = "/app/sessions";
+  }
+  const base =
+    (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+  return base.replace(/\/+$/, "") + sessPath;
+}
+
+const thumbMemCache = new Map();
+const thumbInFlight = new Map();
+const MAX_THUMB_CACHE = 48;
+
+function isThumbApiPath(apiPath) {
+  return typeof apiPath === "string" && /^\/(runs|s)\/[^/]+\/thumb\//.test(apiPath);
+}
+
+function fetchThumbCached(apiPath) {
+  const hit = thumbMemCache.get(apiPath);
+  if (hit) {
+    thumbMemCache.delete(apiPath);
+    thumbMemCache.set(apiPath, hit);
+    return Promise.resolve(hit);
+  }
+  const inflight = thumbInFlight.get(apiPath);
+  if (inflight) return inflight;
+  const p = requestApiBuffer(apiPath, 10000)
+    .then((res) => {
+      thumbInFlight.delete(apiPath);
+      if (res.status >= 200 && res.status < 300 && res.body && res.body.length > 0) {
+        if (thumbMemCache.size >= MAX_THUMB_CACHE) {
+          const oldest = thumbMemCache.keys().next().value;
+          if (oldest !== undefined) thumbMemCache.delete(oldest);
+        }
+        thumbMemCache.set(apiPath, res);
+      }
+      return res;
+    })
+    .catch((err) => {
+      thumbInFlight.delete(apiPath);
+      throw err;
+    });
+  thumbInFlight.set(apiPath, p);
+  return p;
+}
+
+function toProtocolImgUrl(rawPath) {
+  if (typeof rawPath !== "string" || !rawPath.startsWith("/")) return "";
+  if (!/^\/(runs|s|media)\//.test(rawPath)) return "";
+  return "step23-img://api" + rawPath;
+}
+
+function resolveExternalPluginUrl(item) {
+  if (
+    item &&
+    typeof item.plugin_web_url === "string" &&
+    /^https?:\/\//i.test(item.plugin_web_url)
+  ) {
+    return item.plugin_web_url;
+  }
+  const pid =
+    item && typeof item.plugin_id === "string" && item.plugin_id.trim()
+      ? item.plugin_id.trim().toLowerCase()
+      : "catch";
+  const pluginPath =
+    item && typeof item.plugin_url === "string" && item.plugin_url.startsWith("/")
+      ? item.plugin_url
+      : item && item.session_id
+        ? "/app/marketplace/" + encodeURIComponent(pid) + "/" + encodeURIComponent(String(item.session_id))
+        : "/app/marketplace/" + encodeURIComponent(pid);
+  const base =
+    (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+  return base.replace(/\/+$/, "") + pluginPath;
+}
+
+function resolveExternalCatchUrl(item) {
+  if (
+    item &&
+    typeof item.catch_web_url === "string" &&
+    /^https?:\/\//i.test(item.catch_web_url)
+  ) {
+    return item.catch_web_url;
+  }
+  const catchPath =
+    item && typeof item.catch_url === "string" && item.catch_url.startsWith("/")
+      ? item.catch_url
+      : item && item.session_id
+        ? "/app/marketplace/catch/" + encodeURIComponent(String(item.session_id))
+        : "/app/marketplace/catch";
+  const base =
+    (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+  return base.replace(/\/+$/, "") + catchPath;
+}
+
+function transformPayload(payload) {
+  if (!payload || !Array.isArray(payload.agents)) return payload;
+  const agents = payload.agents.map((a) => {
+    const copy = { ...a };
+    copy.open_url = resolveExternalStepUrl(a);
+    copy.session_open_url = resolveExternalSessionUrl(a);
+    if (a.catch_status) {
+      copy.catch_open_url = resolveExternalCatchUrl(a);
+    }
+    if (a.latest_shot) {
+      const rawThumb = a.latest_shot.thumb_url || a.latest_shot.image_url;
+      if (isThumbApiPath(rawThumb)) {
+        fetchThumbCached(rawThumb).catch(() => {});
+      }
+      const protoThumb = toProtocolImgUrl(rawThumb);
+      copy.latest_shot = {
+        ...a.latest_shot,
+        image_url: protoThumb,
+        thumb_url: protoThumb,
+        full_url: toProtocolImgUrl(a.latest_shot.full_url),
+      };
+    }
+    return copy;
+  });
+  const bgOn = !!(
+    currentConfig && currentConfig.preferences.notifyBackground === true
+  );
+  const squadsOn =
+    (!currentConfig || currentConfig.preferences.notifySquads !== false) &&
+    payload.notify_squads !== false;
+  const teamsOn =
+    (!currentConfig || currentConfig.preferences.notifyTeams !== false) &&
+    payload.notify_teams !== false;
+  const visibleActive = agents.filter((a) => {
+    if (!a || !a.running) return false;
+    if (a.is_background && !bgOn) return false;
+    if (!a.is_mine) {
+      if (a.visibility === "squad" && !squadsOn) return false;
+      if (a.visibility === "team" && !teamsOn) return false;
+    }
+    return true;
+  });
+  runningCount = visibleActive.length;
+  waitingCount = visibleActive.filter(
+    (a) => a.status === "waiting_for_user" || a.stage === "waiting_for_user"
+  ).length;
+  const catches = Array.isArray(payload.catches)
+    ? payload.catches.map((c) => ({
+        ...c,
+        open_url: resolveExternalCatchUrl(c),
+        session_open_url: resolveExternalSessionUrl(c),
+      }))
+    : [];
+  const plugins = Array.isArray(payload.plugins)
+    ? payload.plugins.map((p) => ({
+        ...p,
+        open_url: resolveExternalPluginUrl(p),
+        session_open_url: resolveExternalSessionUrl(p),
+      }))
+    : [];
+  const out = { ...payload, agents, catches, plugins };
+  const rawQuota =
+    (payload.quota && typeof payload.quota === "object" && payload.quota) ||
+    cachedFallbackQuota;
+  if (rawQuota) {
+    const base =
+      (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+    const upPath =
+      typeof rawQuota.upgrade_url === "string" &&
+      rawQuota.upgrade_url.startsWith("/")
+        ? rawQuota.upgrade_url
+        : "/app/billing";
+    out.quota = {
+      ...rawQuota,
+      open_url: base.replace(/\/+$/, "") + upPath,
+    };
+  }
+  if (!payload.quota) {
+    maybeRefreshFallbackQuota(payload.reason === "run_started");
+  } else {
+    cachedFallbackQuota = null;
+  }
+  lastTransformedPayload = out;
+  rebuildTrayMenu();
+  notifyReconcilerActivity(runningCount, payload.reason);
+  if (overlayUpdater && runningCount === 0) {
+    overlayUpdater.notifyIdleStateChanged();
+  }
+  return out;
+}
+
+let cachedFallbackQuota = null;
+let fallbackQuotaFetchedAt = 0;
+let fallbackQuotaInFlight = false;
+
+async function maybeRefreshFallbackQuota(force) {
+  if (!currentConfig || !currentConfig.token || fallbackQuotaInFlight) return;
+  const now = Date.now();
+  if (!force && cachedFallbackQuota && now - fallbackQuotaFetchedAt < 45000) {
+    return;
+  }
+  fallbackQuotaInFlight = true;
+  try {
+    const res = await requestApiBuffer("/app/dashboard?format=json&range=24h", 8000);
+    if (res.status >= 200 && res.status < 300) {
+      const doc = JSON.parse(res.body.toString("utf8"));
+      const pq = doc && doc.plan_quota;
+      if (pq && typeof pq === "object") {
+        const runs = Number(pq.monthly_runs) || 0;
+        const limit = Number(pq.monthly_limit) || 0;
+        const pct =
+          limit > 0
+            ? Math.min(100, Math.round((runs * 100) / limit))
+            : 0;
+        const limitReached = limit > 0 && runs >= limit;
+        const nearLimit = !limitReached && limit > 0 && pct >= 80;
+        cachedFallbackQuota = {
+          plan_id: pq.plan_id || "free",
+          plan_name: pq.plan_name || "Free",
+          monthly_runs: runs,
+          monthly_limit: limit,
+          remaining_runs: limit > 0 ? Math.max(0, limit - runs) : -1,
+          monthly_pct: pct,
+          seat_limit: Number(pq.seat_limit) || 0,
+          near_limit: nearLimit,
+          limit_reached: limitReached,
+          upgrade_url: "/app/billing",
+        };
+        fallbackQuotaFetchedAt = Date.now();
+        if (lastTransformedPayload && !lastTransformedPayload.quota) {
+          const base =
+            (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+          lastTransformedPayload = {
+            ...lastTransformedPayload,
+            quota: {
+              ...cachedFallbackQuota,
+              open_url: base.replace(/\/+$/, "") + "/app/billing",
+            },
+          };
+          rebuildTrayMenu();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send("live-payload", lastTransformedPayload);
+          }
+        }
+      }
+    }
+  } catch (_e) {
+  } finally {
+    fallbackQuotaInFlight = false;
+  }
+}
+
+function requestApiBuffer(urlPath, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    if (!currentConfig || !currentConfig.apiUrl) {
+      reject(new Error("missing api url"));
+      return;
+    }
+    let target;
+    try {
+      target = new URL(
+        urlPath,
+        currentConfig.apiUrl.replace(/\/+$/, "") + "/"
+      );
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const mod = target.protocol === "https:" ? https : http;
+    const headers = { Accept: "*/*" };
+    if (currentConfig.token) {
+      headers.Authorization = "Bearer " + currentConfig.token;
+    }
+    const req = mod.request(
+      target,
+      { method: "GET", headers, timeout: timeoutMs },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode || 500,
+            contentType:
+              res.headers["content-type"] || "application/octet-stream",
+            body: Buffer.concat(chunks),
+          });
+        });
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error("timeout"));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+function stopLiveStream() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (fallbackPollTimer) {
+    clearInterval(fallbackPollTimer);
+    fallbackPollTimer = null;
+  }
+  if (activeStreamReq) {
+    try {
+      activeStreamReq.destroy();
+    } catch (_e) {}
+    activeStreamReq = null;
+  }
+}
+
+async function pollSnapshotOnce() {
+  if (!currentConfig || !currentConfig.token) return;
+  try {
+    const res = await requestApiBuffer("/app/live/snapshot", 8000);
+    if (res.status === 401 || res.status === 403) {
+      setConnectionState("unauthorized", "API key rejected (401/403)");
+      return;
+    }
+    if (res.status >= 200 && res.status < 300) {
+      const parsed = JSON.parse(res.body.toString("utf8"));
+      setConnectionState("live", "");
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("live-payload", transformPayload(parsed));
+      }
+    }
+  } catch (_e) {}
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+  const delay = backoffMs;
+  backoffMs = Math.min(15000, Math.round(backoffMs * 1.7));
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    startLiveStream();
+  }, delay);
+}
+
+function startLiveStream() {
+  stopLiveStream();
+  if (!currentConfig || !currentConfig.token) {
+    setConnectionState(
+      "needs_token",
+      "Configure your 23step API key in Settings"
+    );
+    return;
+  }
+
+  let target;
+  try {
+    target = new URL(
+      "/app/live/events",
+      currentConfig.apiUrl.replace(/\/+$/, "") + "/"
+    );
+  } catch (_e) {
+    setConnectionState("error", "Invalid API URL");
+    return;
+  }
+
+  setConnectionState("connecting", "Connecting to " + currentConfig.apiUrl);
+  const mod = target.protocol === "https:" ? https : http;
+  const req = mod.request(
+    target,
+    {
+      method: "GET",
+      headers: {
+        Accept: "text/event-stream",
+        "Cache-Control": "no-cache",
+        Authorization: "Bearer " + currentConfig.token,
+      },
+    },
+    (res) => {
+      if (res.statusCode === 401 || res.statusCode === 403) {
+        res.resume();
+        setConnectionState(
+          "unauthorized",
+          "API key rejected — check steps:read scope"
+        );
+        return;
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        setConnectionState("reconnecting", "HTTP " + res.statusCode);
+        scheduleReconnect();
+        return;
+      }
+
+      backoffMs = 1500;
+      setConnectionState("live", "");
+      res.setEncoding("utf8");
+
+      let buffer = "";
+      let dataLines = [];
+
+      res.on("data", (chunk) => {
+        buffer += chunk;
+        let nl;
+        while ((nl = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, nl).replace(/\r$/, "");
+          buffer = buffer.slice(nl + 1);
+
+          if (line === "") {
+            if (dataLines.length > 0) {
+              const rawJson = dataLines.join("\n");
+              dataLines = [];
+              try {
+                const parsed = JSON.parse(rawJson);
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                  mainWindow.webContents.send(
+                    "live-payload",
+                    transformPayload(parsed)
+                  );
+                }
+              } catch (_e) {}
+            }
+            continue;
+          }
+          if (line.startsWith(":")) continue;
+          if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+      });
+
+      res.on("end", () => {
+        if (activeStreamReq === req) {
+          activeStreamReq = null;
+          setConnectionState("reconnecting", "Stream closed — reconnecting");
+          scheduleReconnect();
+        }
+      });
+
+      res.on("error", () => {
+        if (activeStreamReq === req) {
+          activeStreamReq = null;
+          setConnectionState("reconnecting", "Connection interrupted");
+          scheduleReconnect();
+        }
+      });
+    }
+  );
+
+  req.on("error", (err) => {
+    if (activeStreamReq === req) {
+      activeStreamReq = null;
+      setConnectionState("reconnecting", err.message || "Network error");
+      scheduleReconnect();
+    }
+  });
+
+  activeStreamReq = req;
+  req.end();
+
+  fallbackPollTimer = setInterval(() => {
+    if (connectionStatus.state !== "live") {
+      pollSnapshotOnce();
+    }
+  }, 12000);
+}
+
+function hardenWebContents(wc) {
+  if (!wc) return;
+  wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  wc.on("will-navigate", (ev, navUrl) => {
+    if (!String(navUrl || "").startsWith("file://")) {
+      ev.preventDefault();
+    }
+  });
+}
+
+function openSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show();
+    settingsWindow.focus();
+    return;
+  }
+
+  settingsWindow = new BrowserWindow({
+    width: 500,
+    height: 690,
+    minWidth: 440,
+    minHeight: 520,
+    title: "23step Overlay Settings",
+    backgroundColor: "#0b0f17",
+    titleBarStyle: IS_MAC ? "hiddenInset" : "default",
+    autoHideMenuBar: true,
+    alwaysOnTop: true,
+    icon: path.join(__dirname, "assets", "icon.png"),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  hardenWebContents(settingsWindow.webContents);
+  settingsWindow.loadFile(path.join(__dirname, "settings.html"));
+  settingsWindow.on("closed", () => {
+    settingsWindow = null;
+    if (overlayUpdater) {
+      overlayUpdater.notifyIdleStateChanged();
+    }
+  });
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return;
+  let statusLabel = "23step Overlay";
+  if (currentConfig && currentConfig.preferences.hideOverlay) {
+    statusLabel = "Overlay Hidden";
+  } else if (connectionStatus.state === "live") {
+    if (runningCount > 0 && waitingCount > 0) {
+      const execCount = runningCount - waitingCount;
+      statusLabel =
+        execCount > 0
+          ? `Live · ${execCount} running · ${waitingCount} waiting`
+          : `Live · ${waitingCount} waiting for user`;
+    } else {
+      statusLabel =
+        runningCount > 0 ? `Live · ${runningCount} running` : "Live · Idle";
+    }
+  } else if (connectionStatus.state === "needs_token") {
+    statusLabel = "API Key Required";
+  } else if (connectionStatus.state === "unauthorized") {
+    statusLabel = "API Key Unauthorized";
+  } else if (
+    connectionStatus.state === "connecting" ||
+    connectionStatus.state === "reconnecting"
+  ) {
+    statusLabel = "Reconnecting…";
+  }
+
+  const updSnap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+  const verSuffix =
+    updSnap && updSnap.currentVersion ? `v${updSnap.currentVersion}` : `v${app.getVersion()}`;
+  const availTag =
+    updSnap && updSnap.availableVersion && updSnap.availableCommit
+      ? `${updSnap.availableVersion} · ${updSnap.availableCommit}`
+      : (updSnap && (updSnap.availableVersion || updSnap.availableCommit)) || "latest";
+  const updateMenuItem =
+    updSnap && updSnap.state === "ready"
+      ? {
+          label: `Restart to Update (${availTag})`,
+          click: () => {
+            try {
+              overlayUpdater.applyStagedUpdate({ relaunch: true });
+            } catch (_e) {}
+          },
+        }
+      : {
+          label:
+            updSnap && updSnap.state === "checking"
+              ? "Checking for Updates…"
+              : updSnap && updSnap.state === "downloading"
+                ? "Downloading Update…"
+                : "Check for Updates…",
+          enabled: !updSnap || (updSnap.state !== "checking" && updSnap.state !== "downloading"),
+          click: () => {
+            if (overlayUpdater) {
+              const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
+              overlayUpdater.checkForUpdates({ download: true, applyNow: autoOn }).catch(() => {});
+            }
+          },
+        };
+
+  const quota =
+    lastTransformedPayload && lastTransformedPayload.quota
+      ? lastTransformedPayload.quota
+      : null;
+  let quotaMenuItem = null;
+  if (quota && typeof quota === "object") {
+    const pName = quota.plan_name || "Free";
+    const used = Number(quota.monthly_runs) || 0;
+    const limit = Number(quota.monthly_limit) || 0;
+    let qLabel = "";
+    if (limit === 0) {
+      qLabel = `Quota: ${used} steps · Unlimited (${pName})`;
+    } else if (quota.limit_reached) {
+      qLabel = `Plan Limit Reached: ${used} / ${limit} steps (${pName}) — Upgrade…`;
+    } else {
+      qLabel = `Quota: ${used} / ${limit} steps (${pName})`;
+    }
+    const qUrl =
+      quota.open_url ||
+      ((currentConfig && currentConfig.appUrl) || "https://app.23step.com").replace(
+        /\/+$/,
+        ""
+      ) + "/app/billing";
+    quotaMenuItem = {
+      label: qLabel,
+      click: () => shell.openExternal(qUrl).catch(() => {}),
+    };
+  }
+
+  const template = [
+    { label: `${statusLabel} (${verSuffix})`, enabled: false },
+  ];
+  if (quotaMenuItem) {
+    template.push(quotaMenuItem);
+  }
+  template.push(
+    { type: "separator" },
+    {
+      label: "Expand / Collapse Panel",
+      enabled: !(currentConfig && currentConfig.preferences.hideOverlay),
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("toggle-expand");
+        }
+      },
+    },
+    {
+      label: "Settings…",
+      accelerator: "CommandOrControl+,",
+      click: () => openSettingsWindow(),
+    },
+    updateMenuItem,
+    {
+      label: "Open 23step in Browser",
+      click: () => {
+        const appUrl =
+          (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+        shell.openExternal(appUrl.replace(/\/+$/, "") + "/app/dashboard");
+      },
+    },
+    { type: "separator" },
+    {
+      label: "Quit 23step Overlay",
+      accelerator: "CommandOrControl+Q",
+      click: () => app.quit(),
+    }
+  );
+  const menu = Menu.buildFromTemplate(template);
+
+  tray.setToolTip(`23step — ${statusLabel}`);
+  tray.setContextMenu(menu);
+}
+
+function setupAppMenu() {
+  const appSubmenu = [
+    { label: "About 23step Overlay", role: "about" },
+    { type: "separator" },
+    {
+      label: "Settings…",
+      accelerator: "CommandOrControl+,",
+      click: () => openSettingsWindow(),
+    },
+    { type: "separator" },
+    { role: "quit" },
+  ];
+  const template = [
+    ...(IS_MAC ? [{ label: "23step Overlay", submenu: appSubmenu }] : []),
+    { role: "editMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function createOverlayWindow() {
+  const bounds = computeWindowBounds();
+  const winOpts = {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    show: !currentConfig.preferences.hideOverlay,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: false,
+    icon: path.join(__dirname, "assets", "icon.png"),
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  };
+  if (IS_MAC) {
+    winOpts.type = "panel";
+  }
+
+  mainWindow = new BrowserWindow(winOpts);
+  hardenWebContents(mainWindow.webContents);
+
+  if (IS_MAC) {
+    mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    mainWindow.setAlwaysOnTop(true, "floating", 1);
+    mainWindow.setIgnoreMouseEvents(true, { forward: true });
+  } else {
+    mainWindow.setAlwaysOnTop(true);
+  }
+
+  mainWindow.loadFile(path.join(__dirname, "index.html"));
+
+  mainWindow.webContents.on("did-finish-load", () => {
+    mainWindow.webContents.send("settings-updated", {
+      ...currentConfig.preferences,
+      hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+    });
+    broadcastConnectionState();
+    if (lastTransformedPayload) {
+      mainWindow.webContents.send("live-payload", lastTransformedPayload);
+    }
+    startLiveStream();
+    if (!currentConfig.token || cliArgs.openSettings) {
+      openSettingsWindow();
+    }
+  });
+}
+
+async function acquireSingleInstance() {
+  if (app.requestSingleInstanceLock()) {
+    return true;
+  }
+  if (!cliArgs.relaunching) {
+    return false;
+  }
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    if (app.requestSingleInstanceLock()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+app.on("second-instance", (_event, commandLine) => {
+  if (Array.isArray(commandLine) && commandLine.includes("--relaunching")) {
+    return;
+  }
+  if (Array.isArray(commandLine) && commandLine.includes("--open-settings")) {
+    openSettingsWindow();
+    return;
+  }
+  if (currentConfig && currentConfig.preferences.hideOverlay) {
+    openSettingsWindow();
+  } else if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.showInactive();
+  }
+});
+
+app.whenReady().then(async () => {
+  const gotLock = await acquireSingleInstance();
+  if (!gotLock) {
+    app.quit();
+    return;
+  }
+
+  const appIconPath = path.join(__dirname, "assets", "icon.png");
+  if (IS_MAC && app.dock) {
+    if (fs.existsSync(appIconPath)) {
+      try {
+        app.dock.setIcon(appIconPath);
+      } catch (_e) {}
+    }
+    app.dock.hide();
+  }
+  if (fs.existsSync(appIconPath)) {
+    try {
+      app.setAboutPanelOptions({
+        applicationName: "23step Overlay",
+        applicationVersion: app.getVersion(),
+        iconPath: appIconPath,
+      });
+    } catch (_e) {}
+  }
+
+  currentConfig = loadConfig();
+  overlayUpdater = createOverlayUpdater({
+    appDir: __dirname,
+    userDataDir: app.getPath("userData"),
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    resourcesPath: process.resourcesPath || "",
+    getApiUrl: () => (currentConfig && currentConfig.apiUrl) || "https://api.23step.com",
+    isAutoUpdateEnabled: () =>
+      !currentConfig || currentConfig.preferences.autoUpdate !== false,
+    canAutoRestartNow: () =>
+      !currentLayout.expanded && !currentLayout.popover,
+    onRelaunch: (plan) => {
+      const hadSettingsOpen = !!(settingsWindow && !settingsWindow.isDestroyed());
+      stopBackgroundReconciler();
+      stopLiveStream();
+      delete process.env.ELECTRON_RUN_AS_NODE;
+      const forwardArgs = process.argv
+        .slice(1)
+        .filter(
+          (a) =>
+            a !== "--relaunching" &&
+            a !== "--open-settings" &&
+            !a.startsWith("-psn_")
+        );
+      if (hadSettingsOpen) {
+        forwardArgs.push("--open-settings");
+      }
+      forwardArgs.push("--relaunching");
+      const relaunchOpts = { args: forwardArgs };
+      if (IS_MAC && plan && plan.kind === "full_bundle" && plan.bundleTargetDir) {
+        const nextExe = path.join(
+          plan.bundleTargetDir,
+          "Contents",
+          "MacOS",
+          "23step Overlay"
+        );
+        if (nextExe !== process.execPath && fs.existsSync(nextExe)) {
+          relaunchOpts.execPath = nextExe;
+        }
+      }
+      app.releaseSingleInstanceLock();
+      app.relaunch(relaunchOpts);
+      app.exit(0);
+    },
+    onStatusChange: (snap) => {
+      broadcastUpdateState(snap);
+      rebuildTrayMenu();
+    },
+  });
+  setupAppMenu();
+
+  protocol.handle("step23-img", async (request) => {
+    try {
+      const parsed = new URL(request.url);
+      const apiPath = parsed.pathname + (parsed.search || "");
+      if (!/^\/(runs|s|media)\//.test(apiPath)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const isThumb = isThumbApiPath(apiPath);
+      const isImmutableImg =
+        isThumb ||
+        (typeof apiPath === "string" && /^\/(runs|s)\/[^/]+\/frames\//.test(apiPath));
+      const upstream = isThumb
+        ? await fetchThumbCached(apiPath)
+        : await requestApiBuffer(apiPath, 10000);
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: {
+          "Content-Type": upstream.contentType,
+          "Cache-Control":
+            isImmutableImg && upstream.status === 200 ? "private, max-age=3600" : "no-store",
+        },
+      });
+    } catch (_e) {
+      return new Response("Not found", { status: 404 });
+    }
+  });
+
+  ipcMain.handle("get-settings", () => buildSettingsSnapshot());
+
+  ipcMain.handle("update-settings", (_ev, patch) => {
+    const nextHasLocalProg =
+      (patch && typeof patch.showProgressBar === "boolean") ||
+      !!currentConfig.hasLocalShowProgressBar;
+    const mergedPrefs = sanitizePreferences({
+      ...currentConfig.preferences,
+      ...(patch || {}),
+    });
+    currentConfig = saveConfigToDisk({
+      ...currentConfig,
+      preferences: mergedPrefs,
+      hasLocalShowProgressBar: nextHasLocalProg,
+    });
+    broadcastSettings();
+    return buildSettingsSnapshot();
+  });
+
+  ipcMain.handle("reset-blink-settings", () => {
+    const mergedPrefs = sanitizePreferences({
+      ...DEFAULT_PREFERENCES,
+      hideOverlay: currentConfig.preferences.hideOverlay,
+      showLogo: currentConfig.preferences.showLogo,
+      showProgressBar: currentConfig.preferences.showProgressBar,
+      notifyBackground: currentConfig.preferences.notifyBackground,
+      notifyPlugins: currentConfig.preferences.notifyPlugins,
+      notifySquads: currentConfig.preferences.notifySquads,
+      notifyTeams: currentConfig.preferences.notifyTeams,
+      autoUpdate: currentConfig.preferences.autoUpdate,
+    });
+    currentConfig = saveConfigToDisk({
+      ...currentConfig,
+      preferences: mergedPrefs,
+      hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+    });
+    broadcastSettings();
+    return buildSettingsSnapshot();
+  });
+
+  ipcMain.handle("check-for-updates", async () => {
+    if (!overlayUpdater) return null;
+    const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
+    return overlayUpdater.checkForUpdates({ download: true, applyNow: autoOn });
+  });
+
+  ipcMain.handle("apply-update", () => {
+    if (!overlayUpdater) return false;
+    return overlayUpdater.applyStagedUpdate({ relaunch: true });
+  });
+
+  ipcMain.handle("save-connection", (_ev, incoming) => {
+    const merged = {
+      apiUrl:
+        incoming && incoming.apiUrl ? incoming.apiUrl : currentConfig.apiUrl,
+      appUrl: incoming && incoming.appUrl ? incoming.appUrl : "",
+      token:
+        incoming &&
+        typeof incoming.token === "string" &&
+        incoming.token.trim() !== ""
+          ? incoming.token.trim()
+          : currentConfig.token,
+      preferences: currentConfig.preferences,
+    };
+    currentConfig = saveConfigToDisk(merged);
+    cachedFallbackQuota = null;
+    fallbackQuotaFetchedAt = 0;
+    backoffMs = 1500;
+    startLiveStream();
+    triggerBackgroundReconcileOnce();
+    broadcastSettings();
+    if (overlayUpdater && (!currentConfig || currentConfig.preferences.autoUpdate !== false)) {
+      overlayUpdater.checkForUpdates({ download: true }).catch(() => {});
+    }
+    return buildSettingsSnapshot();
+  });
+
+  ipcMain.handle("open-settings-window", () => {
+    openSettingsWindow();
+    return true;
+  });
+
+  ipcMain.handle("preview-effect", (_ev, kind) => {
+    if (
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      !currentConfig.preferences.hideOverlay
+    ) {
+      mainWindow.webContents.send("preview-effect", String(kind || "start"));
+    }
+    return true;
+  });
+
+  ipcMain.handle("open-external", async (_ev, rawUrl) => {
+    const base =
+      (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+    const safeUrl = isAllowedExternalUrl(rawUrl, base);
+    if (!safeUrl) return false;
+    await shell.openExternal(safeUrl);
+    return true;
+  });
+
+  ipcMain.on("set-interactive", (_ev, interactive) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (IS_MAC) {
+      if (interactive) {
+        mainWindow.setIgnoreMouseEvents(false);
+      } else {
+        mainWindow.setIgnoreMouseEvents(true, { forward: true });
+      }
+    }
+  });
+
+  ipcMain.on("set-layout-state", (_ev, layout) => {
+    if (!layout || typeof layout !== "object") return;
+    currentLayout = {
+      expanded: !!layout.expanded,
+      popover: !!layout.popover,
+      flash: !!layout.flash,
+    };
+    if (IS_LINUX) {
+      updateWindowGeometry();
+    }
+    if (!currentLayout.expanded && !currentLayout.popover && overlayUpdater) {
+      overlayUpdater.notifyIdleStateChanged();
+    }
+  });
+
+  tray = new Tray(createTrayImage());
+  createOverlayWindow();
+  rebuildTrayMenu();
+  if (overlayUpdater) {
+    overlayUpdater.startBackgroundLoop();
+  }
+  startBackgroundReconciler();
+
+  screen.on("display-metrics-changed", updateWindowGeometry);
+  screen.on("display-added", updateWindowGeometry);
+  screen.on("display-removed", updateWindowGeometry);
+});
+
+const RECONCILE_ACTIVE_MS = 20000;
+const RECONCILE_MAX_IDLE_MS = 120000;
+let reconcileNextTimer = null;
+let reconcileChildProc = null;
+let reconcileRunning = false;
+let reconcileCurrentDelayMs = RECONCILE_ACTIVE_MS;
+let reconcileActiveAgents = false;
+let reconcileScheduledAtMs = 0;
+
+function resolveStep23CliBin() {
+  const home = os.homedir();
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const candidates = [
+    (process.env.STEP23_BIN || "").trim(),
+    home ? path.join(home, ".local", "bin", "23step" + ext) : "",
+    home ? path.join(home, ".cache", "23step", "bin", "23step" + ext) : "",
+    "/usr/local/bin/23step",
+    "/opt/homebrew/bin/23step",
+    path.resolve(__dirname, "..", "web-app", "bin", "23step" + ext),
+  ];
+  for (const cand of candidates) {
+    if (!cand) continue;
+    try {
+      const st = fs.statSync(cand);
+      if (st.isFile()) return cand;
+    } catch (_e) {}
+  }
+  return "";
+}
+
+function triggerBackgroundReconcileOnce() {
+  if (
+    reconcileChildProc ||
+    String(process.env.STEP23_DISABLE_RECONCILER || "").trim() === "1" ||
+    !currentConfig ||
+    !currentConfig.token ||
+    !currentConfig.apiUrl
+  ) {
+    return;
+  }
+  const bin = resolveStep23CliBin();
+  if (!bin) return;
+  try {
+    const childEnv = {
+      ...process.env,
+      STEP23_TOKEN: currentConfig.token,
+    };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    const proc = spawn(bin, ["reconcile", "--api", currentConfig.apiUrl], {
+      env: childEnv,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    reconcileChildProc = proc;
+    const clearProc = () => {
+      if (reconcileChildProc === proc) {
+        reconcileChildProc = null;
+      }
+    };
+    proc.on("error", clearProc);
+    proc.on("close", clearProc);
+  } catch (_e) {
+    reconcileChildProc = null;
+  }
+}
+
+function scheduleNextBackgroundReconcile(delayMs) {
+  if (!reconcileRunning) return;
+  if (reconcileNextTimer) {
+    clearTimeout(reconcileNextTimer);
+    reconcileNextTimer = null;
+  }
+  const waitMs = Math.max(2500, Math.min(delayMs, RECONCILE_MAX_IDLE_MS));
+  reconcileScheduledAtMs = Date.now() + waitMs;
+  reconcileNextTimer = setTimeout(() => {
+    reconcileNextTimer = null;
+    reconcileScheduledAtMs = 0;
+    if (!reconcileRunning) return;
+    triggerBackgroundReconcileOnce();
+    if (runningCount > 0) {
+      reconcileCurrentDelayMs = RECONCILE_ACTIVE_MS;
+    } else {
+      reconcileCurrentDelayMs = Math.min(
+        reconcileCurrentDelayMs * 2,
+        RECONCILE_MAX_IDLE_MS
+      );
+    }
+    scheduleNextBackgroundReconcile(reconcileCurrentDelayMs);
+  }, waitMs);
+  if (reconcileNextTimer.unref) reconcileNextTimer.unref();
+}
+
+function notifyReconcilerActivity(nowRunningCount, reason) {
+  const isNowActive = nowRunningCount > 0;
+  const becameActive = isNowActive && !reconcileActiveAgents;
+  const lifecycleTransition =
+    reason === "run_started" || reason === "run_completed";
+  reconcileActiveAgents = isNowActive;
+  if (!reconcileRunning) return;
+  if (isNowActive || lifecycleTransition) {
+    reconcileCurrentDelayMs = RECONCILE_ACTIVE_MS;
+    if (
+      (becameActive || lifecycleTransition) &&
+      reconcileScheduledAtMs > Date.now() + RECONCILE_ACTIVE_MS
+    ) {
+      scheduleNextBackgroundReconcile(RECONCILE_ACTIVE_MS);
+    }
+  }
+}
+
+function startBackgroundReconciler() {
+  stopBackgroundReconciler();
+  if (String(process.env.STEP23_DISABLE_RECONCILER || "").trim() === "1") {
+    return;
+  }
+  reconcileRunning = true;
+  reconcileCurrentDelayMs = RECONCILE_ACTIVE_MS;
+  scheduleNextBackgroundReconcile(2500);
+}
+
+function stopBackgroundReconciler() {
+  reconcileRunning = false;
+  reconcileScheduledAtMs = 0;
+  if (reconcileNextTimer) {
+    clearTimeout(reconcileNextTimer);
+    reconcileNextTimer = null;
+  }
+  if (reconcileChildProc) {
+    try {
+      reconcileChildProc.kill("SIGTERM");
+    } catch (_e) {}
+    reconcileChildProc = null;
+  }
+}
+
+app.on("window-all-closed", (e) => {
+  e.preventDefault();
+});
+
+app.on("before-quit", () => {
+  stopBackgroundReconciler();
+  if (overlayUpdater) {
+    overlayUpdater.stopBackgroundLoop();
+    if (
+      overlayUpdater.hasStagedUpdate() &&
+      (!currentConfig || currentConfig.preferences.autoUpdate !== false)
+    ) {
+      try {
+        overlayUpdater.applyStagedUpdate({ relaunch: false });
+      } catch (_e) {}
+    }
+  }
+  stopLiveStream();
+});

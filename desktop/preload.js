@@ -1,0 +1,47 @@
+"use strict";
+
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("step23Desktop", {
+  onPayload: (cb) => {
+    const listener = (_ev, payload) => cb(payload);
+    ipcRenderer.on("live-payload", listener);
+    return () => ipcRenderer.removeListener("live-payload", listener);
+  },
+  onConnectionState: (cb) => {
+    const listener = (_ev, info) => cb(info);
+    ipcRenderer.on("connection-state", listener);
+    return () => ipcRenderer.removeListener("connection-state", listener);
+  },
+  onSettingsUpdated: (cb) => {
+    const listener = (_ev, prefs) => cb(prefs);
+    ipcRenderer.on("settings-updated", listener);
+    return () => ipcRenderer.removeListener("settings-updated", listener);
+  },
+  onUpdateState: (cb) => {
+    const listener = (_ev, snap) => cb(snap);
+    ipcRenderer.on("update-state", listener);
+    return () => ipcRenderer.removeListener("update-state", listener);
+  },
+  onPreviewEffect: (cb) => {
+    const listener = (_ev, kind) => cb(kind);
+    ipcRenderer.on("preview-effect", listener);
+    return () => ipcRenderer.removeListener("preview-effect", listener);
+  },
+  onToggleExpand: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on("toggle-expand", listener);
+    return () => ipcRenderer.removeListener("toggle-expand", listener);
+  },
+  getSettings: () => ipcRenderer.invoke("get-settings"),
+  updateSettings: (patch) => ipcRenderer.invoke("update-settings", patch),
+  resetBlinkSettings: () => ipcRenderer.invoke("reset-blink-settings"),
+  saveConnection: (cfg) => ipcRenderer.invoke("save-connection", cfg),
+  checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
+  applyUpdate: () => ipcRenderer.invoke("apply-update"),
+  openSettingsWindow: () => ipcRenderer.invoke("open-settings-window"),
+  previewEffect: (kind) => ipcRenderer.invoke("preview-effect", kind),
+  openExternal: (url) => ipcRenderer.invoke("open-external", url),
+  setInteractive: (interactive) => ipcRenderer.send("set-interactive", !!interactive),
+  setLayoutState: (layout) => ipcRenderer.send("set-layout-state", layout),
+});

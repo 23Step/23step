@@ -1,0 +1,541 @@
+"use strict";
+
+(function () {
+  const bridge = window.step23Desktop;
+  if (!bridge) return;
+
+  const connPill = document.getElementById("conn-pill");
+  const connLabel = document.getElementById("conn-label");
+
+  const hideOverlayEl = document.getElementById("pref-hide-overlay");
+  const showLogoEl = document.getElementById("pref-show-logo");
+  const showProgressEl = document.getElementById("pref-show-progress");
+  const notifyBackgroundEl = document.getElementById("pref-notify-background");
+  const notifyPluginsEl = document.getElementById("pref-notify-plugins");
+  const notifySquadsEl = document.getElementById("pref-notify-squads");
+  const notifyTeamsEl = document.getElementById("pref-notify-teams");
+  const stagePulseEl = document.getElementById("pref-stage-pulse");
+  const pulseDurEl = document.getElementById("pref-pulse-dur");
+  const valPulseDur = document.getElementById("val-pulse-dur");
+  const blurRadiusEl = document.getElementById("pref-blur-radius");
+  const valBlurRadius = document.getElementById("val-blur-radius");
+  const startFlashEl = document.getElementById("pref-start-flash");
+  const questionFlashEl = document.getElementById("pref-question-flash");
+  const doneFlashEl = document.getElementById("pref-done-flash");
+  const flashCountEl = document.getElementById("pref-flash-count");
+  const valFlashCount = document.getElementById("val-flash-count");
+  const flashSpeedEl = document.getElementById("pref-flash-speed");
+  const valFlashSpeed = document.getElementById("val-flash-speed");
+  const shotBlinkEl = document.getElementById("pref-shot-blink");
+  const shotPopupEl = document.getElementById("pref-shot-popup");
+  const startPopupsEl = document.getElementById("pref-start-popups");
+  const questionPopupsEl = document.getElementById("pref-question-popups");
+  const donePopupsEl = document.getElementById("pref-done-popups");
+  const screenshotPopupsEl = document.getElementById("pref-screenshot-popups");
+  const bgShotPopupEl = document.getElementById("pref-bg-shot-popup");
+  const shotSecEl = document.getElementById("pref-shot-sec");
+  const valShotSec = document.getElementById("val-shot-sec");
+  const presetSummaryEl = document.getElementById("notif-preset-summary");
+  const presetButtons = Array.from(document.querySelectorAll("[data-notif-preset]"));
+  const autoUpdateEl = document.getElementById("pref-auto-update");
+  const resetBlinkBtn = document.getElementById("btn-reset-blink");
+  const updVersionBadge = document.getElementById("upd-version-badge");
+  const updStatusText = document.getElementById("upd-status-text");
+  const checkUpdatesBtn = document.getElementById("btn-check-updates");
+
+  const previewDot = document.getElementById("preview-dot");
+  const previewCaption = document.getElementById("preview-caption");
+
+  const connForm = document.getElementById("conn-form");
+  const cfgApi = document.getElementById("cfg-api");
+  const cfgApp = document.getElementById("cfg-app");
+  const cfgToken = document.getElementById("cfg-token");
+  const createKeyBtn = document.getElementById("btn-create-key");
+  const cfgHostnameBadge = document.getElementById("cfg-hostname-badge");
+  const connSavedNote = document.getElementById("conn-saved-note");
+
+  function renderConnBadge(state, detail) {
+    connPill.setAttribute("data-state", state || "idle");
+    if (state === "live") {
+      connLabel.textContent = "Connected · Live";
+    } else if (state === "needs_token") {
+      connLabel.textContent = "API Key Required";
+    } else if (state === "unauthorized") {
+      connLabel.textContent = "Unauthorized";
+    } else if (state === "connecting" || state === "reconnecting") {
+      connLabel.textContent = "Reconnecting…";
+    } else {
+      connLabel.textContent = detail || "Disconnected";
+    }
+  }
+
+  const NOTIFICATION_PRESETS = {
+    all: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: true,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: true,
+      startFlashEnabled: true,
+      questionFlashEnabled: true,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: true,
+    },
+    question: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: true,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: false,
+    },
+    done: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: false,
+    },
+    shot: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: true,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: true,
+    },
+    question_done: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: true,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: false,
+    },
+    quiet: {
+      shotPopupEnabled: false,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: false,
+    },
+  };
+
+  function detectNotificationPreset(p) {
+    const popMaster = p.shotPopupEnabled !== false;
+    const sp = popMaster && p.startPopupsEnabled !== false;
+    const qp = popMaster && p.questionPopupsEnabled !== false;
+    const dp = popMaster && p.donePopupsEnabled !== false;
+    const shp = popMaster && p.screenshotPopupsEnabled !== false;
+    const sf = p.startFlashEnabled !== false;
+    const qf = p.questionFlashEnabled !== false;
+    const df = p.doneFlashEnabled !== false;
+    const shf = p.shotBlinkEnabled !== false;
+    if (!sp && !qp && !dp && !shp && !sf && !qf && !df && !shf) return "quiet";
+    if (sp && qp && dp && shp && sf && qf && df && shf) return "all";
+    if (!sp && qp && !dp && !shp && !sf && qf && !df && !shf) return "question";
+    if (!sp && !qp && dp && !shp && !sf && !qf && df && !shf) return "done";
+    if (!sp && !qp && !dp && shp && !sf && !qf && !df && shf) return "shot";
+    if (!sp && qp && dp && !shp && !sf && qf && df && !shf) return "question_done";
+    return "custom";
+  }
+
+  function formatNotificationSummary(p) {
+    const preset = detectNotificationPreset(p);
+    if (preset === "all") return "All events";
+    if (preset === "question") return "Questions only";
+    if (preset === "done") return "Completed only";
+    if (preset === "shot") return "Screenshots only";
+    if (preset === "question_done") return "Questions & Done";
+    if (preset === "quiet") return "Quiet";
+    const popMaster = p.shotPopupEnabled !== false;
+    const anyPop =
+      popMaster &&
+      (p.startPopupsEnabled !== false ||
+        p.questionPopupsEnabled !== false ||
+        p.donePopupsEnabled !== false ||
+        p.screenshotPopupsEnabled !== false);
+    const anyFlash =
+      p.startFlashEnabled !== false ||
+      p.questionFlashEnabled !== false ||
+      p.doneFlashEnabled !== false ||
+      p.shotBlinkEnabled !== false;
+    if (!anyPop && anyFlash) return "Custom · Blinks only";
+    if (anyPop && !anyFlash) return "Custom · Popups only";
+    const active = [];
+    if ((popMaster && p.startPopupsEnabled !== false) || p.startFlashEnabled !== false) active.push("Start");
+    if ((popMaster && p.questionPopupsEnabled !== false) || p.questionFlashEnabled !== false) active.push("Questions");
+    if ((popMaster && p.donePopupsEnabled !== false) || p.doneFlashEnabled !== false) active.push("Done");
+    if ((popMaster && p.screenshotPopupsEnabled !== false) || p.shotBlinkEnabled !== false) active.push("Shots");
+    return active.length > 0 ? "Custom · " + active.join(", ") : "Quiet";
+  }
+
+  function syncPresetChips(p) {
+    const activePreset = detectNotificationPreset(p);
+    presetButtons.forEach((btn) => {
+      const name = btn.getAttribute("data-notif-preset");
+      const isAct = name === activePreset;
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    });
+    if (presetSummaryEl) {
+      presetSummaryEl.textContent = formatNotificationSummary(p);
+    }
+  }
+
+  function applyPreviewCssVars(p) {
+    const root = document.documentElement;
+    const radius = Number(p.blurRadiusPx) || 0;
+    const scale = (1.15 + (radius / 16) * 0.65).toFixed(2);
+    root.style.setProperty("--dot-blur-radius", radius + "px");
+    root.style.setProperty("--dot-blur-scale", scale);
+    root.style.setProperty("--stage-pulse-duration", (Number(p.stagePulseDurationSec) || 2.3) + "s");
+    root.style.setProperty("--flash-step-duration", (Number(p.flashSpeedMs) || 560) + "ms");
+    root.style.setProperty("--flash-iterations", String(p.flashCount || 3));
+    previewDot.classList.toggle("no-pulse", !p.stagePulseEnabled);
+  }
+
+  function populateForm(snap) {
+    if (!snap) return;
+    renderConnBadge(snap.state, snap.detail);
+
+    if (cfgHostnameBadge) {
+      if (snap.hostname) {
+        cfgHostnameBadge.textContent = snap.hostname;
+        cfgHostnameBadge.title = "Local machine hostname: " + snap.hostname;
+        cfgHostnameBadge.hidden = false;
+      } else {
+        cfgHostnameBadge.hidden = true;
+      }
+    }
+    if (document.activeElement !== cfgApi) {
+      cfgApi.value = snap.apiUrl || "https://api.23step.com";
+    }
+    if (document.activeElement !== cfgApp) {
+      cfgApp.value = snap.appUrl || "https://app.23step.com";
+    }
+    cfgToken.placeholder = snap.hasToken
+      ? `Saved (${snap.tokenPreview}) — paste new key to replace`
+      : "st_...";
+
+    const p = snap.preferences || {};
+    hideOverlayEl.checked = !!p.hideOverlay;
+    showLogoEl.checked = p.showLogo !== false;
+    if (showProgressEl) showProgressEl.checked = !!p.showProgressBar;
+    if (notifyBackgroundEl) notifyBackgroundEl.checked = !!p.notifyBackground;
+    if (notifyPluginsEl) notifyPluginsEl.checked = !!p.notifyPlugins;
+    notifySquadsEl.checked = p.notifySquads !== false;
+    notifyTeamsEl.checked = p.notifyTeams !== false;
+    stagePulseEl.checked = p.stagePulseEnabled !== false;
+    pulseDurEl.value = String(p.stagePulseDurationSec ?? 2.3);
+    valPulseDur.textContent = Number(p.stagePulseDurationSec ?? 2.3).toFixed(1) + "s";
+    blurRadiusEl.value = String(p.blurRadiusPx ?? 6);
+    valBlurRadius.textContent = String(p.blurRadiusPx ?? 6) + "px";
+
+    startFlashEl.checked = p.startFlashEnabled !== false;
+    if (questionFlashEl) questionFlashEl.checked = p.questionFlashEnabled !== false;
+    doneFlashEl.checked = p.doneFlashEnabled !== false;
+    flashCountEl.value = String(p.flashCount ?? 3);
+    valFlashCount.textContent = String(p.flashCount ?? 3) + "×";
+    flashSpeedEl.value = String(p.flashSpeedMs ?? 560);
+    valFlashSpeed.textContent = String(p.flashSpeedMs ?? 560) + "ms";
+
+    shotBlinkEl.checked = p.shotBlinkEnabled !== false;
+    shotPopupEl.checked = p.shotPopupEnabled !== false;
+    if (startPopupsEl) startPopupsEl.checked = p.startPopupsEnabled !== false;
+    if (questionPopupsEl) questionPopupsEl.checked = p.questionPopupsEnabled !== false;
+    if (donePopupsEl) donePopupsEl.checked = p.donePopupsEnabled !== false;
+    if (screenshotPopupsEl) screenshotPopupsEl.checked = p.screenshotPopupsEnabled !== false;
+    if (bgShotPopupEl) bgShotPopupEl.checked = p.backgroundShotPopupEnabled !== false;
+    shotSecEl.value = String(p.shotPopupSec ?? 4.8);
+    valShotSec.textContent = Number(p.shotPopupSec ?? 4.8).toFixed(1) + "s";
+    if (autoUpdateEl) {
+      autoUpdateEl.checked = p.autoUpdate !== false;
+    }
+    if (snap.updateStatus) {
+      renderUpdateStatus(snap.updateStatus);
+    }
+
+    syncPresetChips(p);
+    applyPreviewCssVars(p);
+  }
+
+  function renderUpdateStatus(u) {
+    if (!u) return;
+    if (updVersionBadge) {
+      const commitPart =
+        u.currentCommit && u.currentCommit !== "dev"
+          ? ` (${u.currentCommit})`
+          : "";
+      updVersionBadge.textContent = `v${u.currentVersion || "0.2.0"}${commitPart}`;
+    }
+    if (updStatusText) {
+      updStatusText.textContent = u.detail || "Up to date";
+    }
+    if (checkUpdatesBtn) {
+      if (u.state === "ready") {
+        const availLabel =
+          u.availableVersion && u.availableCommit
+            ? `${u.availableVersion} · ${u.availableCommit}`
+            : u.availableVersion || u.availableCommit || "latest";
+        checkUpdatesBtn.textContent = `Restart to Update (${availLabel})`;
+        checkUpdatesBtn.dataset.mode = "apply";
+        checkUpdatesBtn.disabled = false;
+      } else if (u.state === "checking" || u.state === "downloading") {
+        checkUpdatesBtn.textContent =
+          u.state === "checking" ? "Checking…" : "Downloading…";
+        checkUpdatesBtn.dataset.mode = "check";
+        checkUpdatesBtn.disabled = true;
+      } else {
+        checkUpdatesBtn.textContent = "Check for Updates";
+        checkUpdatesBtn.dataset.mode = "check";
+        checkUpdatesBtn.disabled = false;
+      }
+    }
+  }
+
+  function collectPreferencesFromInputs() {
+    return {
+      hideOverlay: !!hideOverlayEl.checked,
+      showLogo: !!showLogoEl.checked,
+      showProgressBar: showProgressEl ? !!showProgressEl.checked : false,
+      notifyBackground: notifyBackgroundEl ? !!notifyBackgroundEl.checked : false,
+      notifyPlugins: notifyPluginsEl ? !!notifyPluginsEl.checked : false,
+      notifySquads: !!notifySquadsEl.checked,
+      notifyTeams: !!notifyTeamsEl.checked,
+      stagePulseEnabled: !!stagePulseEl.checked,
+      stagePulseDurationSec: Number(pulseDurEl.value),
+      blurRadiusPx: Number(blurRadiusEl.value),
+      startFlashEnabled: !!startFlashEl.checked,
+      questionFlashEnabled: questionFlashEl ? !!questionFlashEl.checked : true,
+      doneFlashEnabled: !!doneFlashEl.checked,
+      flashCount: Number(flashCountEl.value),
+      flashSpeedMs: Number(flashSpeedEl.value),
+      shotBlinkEnabled: !!shotBlinkEl.checked,
+      shotPopupEnabled: !!shotPopupEl.checked,
+      startPopupsEnabled: startPopupsEl ? !!startPopupsEl.checked : true,
+      questionPopupsEnabled: questionPopupsEl ? !!questionPopupsEl.checked : true,
+      donePopupsEnabled: donePopupsEl ? !!donePopupsEl.checked : true,
+      screenshotPopupsEnabled: screenshotPopupsEl ? !!screenshotPopupsEl.checked : true,
+      backgroundShotPopupEnabled: bgShotPopupEl ? !!bgShotPopupEl.checked : true,
+      shotPopupSec: Number(shotSecEl.value),
+      autoUpdate: autoUpdateEl ? !!autoUpdateEl.checked : true,
+    };
+  }
+
+  let saveTimer = null;
+  function pushPreferenceUpdate(immediate) {
+    const prefs = collectPreferencesFromInputs();
+    valPulseDur.textContent = prefs.stagePulseDurationSec.toFixed(1) + "s";
+    valBlurRadius.textContent = prefs.blurRadiusPx + "px";
+    valFlashCount.textContent = prefs.flashCount + "×";
+    valFlashSpeed.textContent = prefs.flashSpeedMs + "ms";
+    valShotSec.textContent = prefs.shotPopupSec.toFixed(1) + "s";
+    syncPresetChips(prefs);
+    applyPreviewCssVars(prefs);
+
+    if (saveTimer) clearTimeout(saveTimer);
+    if (immediate) {
+      bridge.updateSettings(prefs);
+    } else {
+      saveTimer = setTimeout(() => {
+        bridge.updateSettings(prefs);
+      }, 60);
+    }
+  }
+
+  [
+    hideOverlayEl,
+    showLogoEl,
+    showProgressEl,
+    notifyBackgroundEl,
+    notifyPluginsEl,
+    notifySquadsEl,
+    notifyTeamsEl,
+    stagePulseEl,
+    startFlashEl,
+    questionFlashEl,
+    doneFlashEl,
+    shotBlinkEl,
+    shotPopupEl,
+    startPopupsEl,
+    questionPopupsEl,
+    donePopupsEl,
+    screenshotPopupsEl,
+    bgShotPopupEl,
+    autoUpdateEl,
+  ]
+    .filter(Boolean)
+    .forEach((el) => {
+      el.addEventListener("change", () => pushPreferenceUpdate(true));
+    });
+
+  presetButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const name = btn.getAttribute("data-notif-preset");
+      const preset = NOTIFICATION_PRESETS[name];
+      if (!preset) return;
+      shotPopupEl.checked = preset.shotPopupEnabled;
+      if (startPopupsEl) startPopupsEl.checked = preset.startPopupsEnabled;
+      if (questionPopupsEl) questionPopupsEl.checked = preset.questionPopupsEnabled;
+      if (donePopupsEl) donePopupsEl.checked = preset.donePopupsEnabled;
+      if (screenshotPopupsEl) screenshotPopupsEl.checked = preset.screenshotPopupsEnabled;
+      startFlashEl.checked = preset.startFlashEnabled;
+      if (questionFlashEl) questionFlashEl.checked = preset.questionFlashEnabled;
+      doneFlashEl.checked = preset.doneFlashEnabled;
+      shotBlinkEl.checked = preset.shotBlinkEnabled;
+      pushPreferenceUpdate(true);
+    });
+  });
+
+  [pulseDurEl, blurRadiusEl, flashCountEl, flashSpeedEl, shotSecEl].forEach((el) => {
+    el.addEventListener("input", () => pushPreferenceUpdate(false));
+    el.addEventListener("change", () => pushPreferenceUpdate(true));
+  });
+
+  resetBlinkBtn.addEventListener("click", async () => {
+    const snap = await bridge.resetBlinkSettings();
+    populateForm(snap);
+  });
+
+  let localAnimTimer = null;
+  function playLocalDotPreview(kind) {
+    if (localAnimTimer) clearTimeout(localAnimTimer);
+    previewDot.className = "p-dot" + (stagePulseEl.checked ? "" : " no-pulse");
+    // Force reflow so repeated clicks re-trigger keyframe animation
+    void previewDot.offsetWidth;
+
+    const count = Number(flashCountEl.value) || 3;
+    const speed = Number(flashSpeedEl.value) || 560;
+
+    if (kind === "start") {
+      previewCaption.textContent = startFlashEl.checked
+        ? `Start blink (${count}× yellow)`
+        : "Start blink disabled";
+      if (startFlashEl.checked) previewDot.classList.add("is-yellow");
+      localAnimTimer = setTimeout(() => {
+        previewDot.classList.remove("is-yellow");
+        previewCaption.textContent = "Live dot preview";
+      }, count * speed + 200);
+    } else if (kind === "question") {
+      const qFlashOn = questionFlashEl ? questionFlashEl.checked : true;
+      previewCaption.textContent = qFlashOn
+        ? `Question blink (${count}× amber)`
+        : "Question blink disabled";
+      if (qFlashOn) previewDot.classList.add("is-amber");
+      localAnimTimer = setTimeout(() => {
+        previewDot.classList.remove("is-amber");
+        previewCaption.textContent = "Live dot preview";
+      }, count * speed + 200);
+    } else if (kind === "done") {
+      previewCaption.textContent = doneFlashEl.checked
+        ? `Done blink (${count}× green)`
+        : "Done blink disabled";
+      if (doneFlashEl.checked) previewDot.classList.add("is-green");
+      localAnimTimer = setTimeout(() => {
+        previewDot.classList.remove("is-green");
+        previewCaption.textContent = "Live dot preview";
+      }, count * speed + 200);
+    } else if (kind === "shot") {
+      previewCaption.textContent = shotBlinkEl.checked
+        ? "Screenshot shutter blink"
+        : "Screenshot blink disabled";
+      if (shotBlinkEl.checked) previewDot.classList.add("is-shot");
+      localAnimTimer = setTimeout(() => {
+        previewDot.classList.remove("is-shot");
+        previewCaption.textContent = "Live dot preview";
+      }, 1050);
+    } else {
+      previewCaption.textContent = stagePulseEl.checked
+        ? `Stage blur (${Number(pulseDurEl.value).toFixed(1)}s, ${blurRadiusEl.value}px)`
+        : "Stage blur pulse paused";
+    }
+  }
+
+  document.querySelectorAll("[data-test]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const kind = btn.getAttribute("data-test");
+      playLocalDotPreview(kind);
+      bridge.previewEffect(kind);
+    });
+  });
+
+  if (createKeyBtn) {
+    createKeyBtn.addEventListener("click", () => {
+      const appBase = (cfgApp.value || "https://app.23step.com").trim().replace(/\/+$/, "") || "https://app.23step.com";
+      bridge.openExternal(`${appBase}/app/account?create=1&scopes=runs%3Aread+runs%3Awrite&name=23step-overlay`);
+    });
+  }
+
+  connForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const snap = await bridge.saveConnection({
+      apiUrl: cfgApi.value.trim(),
+      appUrl: cfgApp.value.trim(),
+      token: cfgToken.value.trim(),
+    });
+    cfgToken.value = "";
+    populateForm(snap);
+    connSavedNote.textContent = "Saved & reconnecting…";
+    setTimeout(() => {
+      connSavedNote.textContent = "";
+    }, 2500);
+  });
+
+  if (checkUpdatesBtn) {
+    checkUpdatesBtn.addEventListener("click", async () => {
+      if (checkUpdatesBtn.dataset.mode === "apply") {
+        await bridge.applyUpdate();
+        return;
+      }
+      const snap = await bridge.checkForUpdates();
+      if (snap) renderUpdateStatus(snap);
+    });
+  }
+
+  const copySupportBtn = document.getElementById("btn-copy-support");
+  if (copySupportBtn) {
+    copySupportBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText("support@23step.com");
+        copySupportBtn.textContent = "Copied";
+        setTimeout(() => {
+          copySupportBtn.textContent = "Copy email";
+        }, 1600);
+      } catch (_e) {}
+    });
+  }
+
+  bridge.onSettingsUpdated((snap) => {
+    if (snap && snap.preferences) populateForm(snap);
+  });
+
+  if (bridge.onUpdateState) {
+    bridge.onUpdateState((snap) => {
+      if (snap) renderUpdateStatus(snap);
+    });
+  }
+
+  bridge.onConnectionState((info) => {
+    if (info) renderConnBadge(info.state, info.detail);
+  });
+
+  bridge.getSettings().then(populateForm);
+})();

@@ -1,0 +1,107 @@
+# 23step Desktop Overlay (macOS & Linux)
+
+Standalone Electron floating right-edge overlay for monitoring live **cloud and local** 23step agent runs in real time.
+
+## Why Use 23step Overlay?
+
+- **Always-on HUD, no browser tab required:** While the web app includes a live dock inside open `app.23step.com` tabs, the Electron app stays pinned to the right edge of your screen across every macOS Space, Linux workspace, IDE, terminal, and full-screen window—click-through everywhere outside interactive pills/cards so it never steals focus.
+- **Cloud, remote VM, and local runs in one stream:** Connects directly to the 23step HTTP/SSE API (`GET /app/live/events`) with a `runs:read` API key—completely independent of the local `23step` capture daemon—so Cursor Cloud Agents, remote Linux VMs, OTLP-only runs, and squad/team runs appear immediately alongside local coding agents.
+- **Peripheral awareness without context-switching:** Color-coded thinking-stage halos, start/completion flashes, live screenshot shutter popups with token usage, and 1-click `Open step →` links let you supervise multiple parallel agents at a glance and jump in with mid-run feedback only when needed.
+- **Background local session reconciliation:** Periodically runs `23step reconcile` every 20 seconds in the background (when the `23step` CLI is installed and your key also has `runs:write`), syncing local Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Cline, and Grok Bot transcripts so missed hook events, titles, git branches, and idle turns stay consistent automatically.
+- **Built-in noise control, quota tracking & verified auto-updates:** Separates subagents and background commands into a **Background** tab and Session Marketplace plugins into a **Plugins** tab (both with notifications off by default), lets you mute squad or team alerts on demand, displays monthly step quota in the tray/drawer, and stages SHA-256-verified updates when idle.
+
+## Features
+
+- **Right-edge floating dock:** Non-activating transparent overlay pinned to the right edge of your screen (click-through outside interactive pills/cards) with a macOS Menu Bar / Linux System Tray icon.
+- **Live animations:**
+  - **3× yellow flash** when a new agent starts (with live token count)
+  - **Smooth radial-blur pulse** colored by the active thinking stage (`Starting`, `Reading prompt`, `Thinking`, `Running <tool>`, `Running command`, `Capturing screen`, `Analyzing output`, `Subagent active`, `Synthesizing`)
+  - **Screenshot shutter flash + expanding preview card** above the dock showing the live screenshot thumbnail, caption, step link, and **tokens used**
+  - **3× green flash** when an agent finishes; completed runs stay in the expanded view with a direct `Open step →` link
+- **Dot highlight status overlay:** Hovering any dot opens a status card with thinking stage, thinking level, elapsed duration, tokens used, and `Open step →` (plus an opt-in mini progress bar when enabled).
+- **Expanded drawer:** Shows active thinking stages, token usage, and completed runs (with opt-in estimated progress bars when enabled in Settings or during setup).
+- **Settings window (`Cmd+,` / Menu Bar → `Settings…` / `⚙` in panel):**
+  - **Hide overlay:** Toggle the floating right-edge dock off/on while keeping Settings accessible from the menu bar
+  - **Show logo on overlay:** Toggle the stepping-stairs brand mark on the rail and `Live Agents` header
+  - **Show live progress bar (opt-in):** Off by default (left out of the live widget UIs so coding agents do not spend extra tokens or latency calibrating progress); toggle on anytime in Settings or pass `--progress-bar` to `install.sh`
+  - **Notifications, Blinking & Animations:** Quickly filter live notifications directly from the overlay's bell button or Settings with one-click presets (`All events`, `Questions only`, `Completed only`, `Screenshots only`, `Questions & Done`, `Quiet`) or granular per-stage toggles for popups and blinks (start, ask a question, completion, screenshots), plus thinking-stage radial-blur pulse & speed, glow radius, blink count (`1×–8×`), blink speed (`200ms–1200ms`), and popup duration with live preview buttons (`Test Start`, `Test Question`, `Test Blur`, `Test Shot`, `Test Done`)
+  - **23step API Connection:** Configure `API URL`, `Web App URL`, and `runs:read` API key (encrypted with macOS Keychain / Linux Secret Service via Electron `safeStorage`)
+
+## Quick Start
+
+1. **Install the packaged, Apple Developer ID signed & notarized, auto-updating app** (`23step Overlay.app` on macOS 12+, `~/.local/opt/23step-overlay` + `~/.local/bin/23step-overlay` on Linux):
+
+   - **macOS Homebrew (recommended):**
+     ```bash
+     brew install --cask 23step/tap/23step-overlay
+     brew install 23step/tap/23step   # optional: signed 23step CLI for hooks & background reconcile
+     open -a "23step Overlay"
+     ```
+   - **Linux Debian / Ubuntu (GPG-signed APT):**
+     ```bash
+     sudo install -m 0755 -d /usr/share/keyrings
+     curl -fsSL https://api.23step.com/dist/23step.gpg | sudo tee /usr/share/keyrings/23step.gpg >/dev/null
+     echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/23step.gpg] https://api.23step.com/dist/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list >/dev/null
+     sudo apt-get update && sudo apt-get install -y 23step 23step-overlay
+     ```
+   - **Linux Fedora / RHEL / SUSE (GPG-signed RPM/DNF):**
+     ```bash
+     sudo tee /etc/yum.repos.d/23step.repo >/dev/null <<'EOF'
+     [23step]
+     name=23step
+     baseurl=https://api.23step.com/dist/rpm
+     enabled=1
+     gpgcheck=1
+     repo_gpgcheck=1
+     gpgkey=https://api.23step.com/dist/23step.gpg.asc
+     EOF
+     sudo dnf install -y 23step 23step-overlay
+     ```
+   - **macOS direct download (Apple Silicon & Intel):**
+     - Apple Silicon (`arm64`): https://api.23step.com/dist/23step-overlay-darwin-arm64.zip
+     - Intel (`amd64`): https://api.23step.com/dist/23step-overlay-darwin-amd64.zip
+   - **macOS & Linux one-line installer (CLI + Overlay):**
+     ```bash
+     curl -fsSL https://api.23step.com/install.sh | sh -s -- --overlay
+     ```
+     - **macOS (`arm64` & `amd64`):** Unpacks the Apple Developer ID signed & notarized `~/Applications/23step Overlay.app` (verifying its Developer ID signature and preserving it intact) and opens it in the background automatically (`STEP23_NO_LAUNCH_OVERLAY=1` skips auto-launch).
+     - **Linux (`amd64` & `arm64`):** Extracts `~/.local/opt/23step-overlay` and symlinks `~/.local/bin/23step-overlay`. Start it in the background with:
+       ```bash
+       nohup ~/.local/bin/23step-overlay >/dev/null 2>&1 &
+       ```
+
+2. **Create & connect an API key:**
+   - Mint an API key at [app.23step.com/app/account](https://app.23step.com/app/account) with `runs:read` (choose **both** `runs:read` and `runs:write` so the same key powers live SSE streaming and background `23step reconcile`).
+   - **Recommended (OS Keychain):** On first launch **23step Overlay Settings** opens automatically (or open it anytime via `Cmd+,` / `Ctrl+,` or Menu Bar → **Settings…**). Paste your `st_` key under **23step API Connection** and click **Save Connection**—the app encrypts it via **macOS Keychain** (or **Linux Secret Service**) using Electron `safeStorage` so no plaintext token is written to `config.json` (click **Always Allow** if macOS prompts for Keychain access on first use).
+   - **Optional (CLI / headless key file):** If you already share a key with CLI hooks or run headless without an OS keyring, the overlay also reads `~/.config/23step/token`, `~/.config/23step-otel-key`, `STEP23_TOKEN`, and `STEP23_OTEL_KEY` automatically:
+     ```bash
+     mkdir -p ~/.config/23step && chmod 700 ~/.config/23step
+     printf '%s\n' 'st_REPLACE_WITH_YOUR_KEY' > ~/.config/23step/token
+     chmod 600 ~/.config/23step/token
+     ```
+
+Or run from source during development:
+
+```bash
+cd desktop
+npm install
+npm start
+```
+
+### Automatic Updates
+
+Packaged builds automatically check `GET <API_URL>/dist/manifest.json` in the background, verify SHA-256 digests against `.sha256` sidecars (plus Ed25519 manifest signatures when pinned, and Apple Developer ID code signatures on macOS—refusing downgrades to unsigned builds), stage full-bundle or delta updates, and apply them when idle (configurable under **Settings → Software Updates** or the tray menu's **Check for Updates…**).
+
+### Configuration
+
+You can configure preferences, the API URL, and your `runs:read` API key in three ways:
+
+1. **Settings window (recommended):** Click the tray/menu-bar icon → **Settings…** (`Cmd+,`) or the `⚙` icon in the overlay panel. Tokens are encrypted with **macOS Keychain** / **Linux Secret Service** via Electron `safeStorage` and stored as ciphertext inside mode-`0600` `config.json` in your OS user-data directory (falling back to mode-`0600` storage only in headless environments without an active OS keyring; legacy plaintext tokens in `config.json` are migrated to Keychain automatically on startup).
+2. **Environment variables:**
+   ```bash
+   STEP23_API=https://api.23step.com STEP23_TOKEN=st_... npm start
+   ```
+3. **CLI flags:**
+   ```bash
+   npx electron . --api https://api.23step.com --token-file ~/.config/23step/token
+   ```

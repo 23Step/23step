@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    name: Go CLI build & tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+      - name: Build static CLI binary
+        run: CGO_ENABLED=0 go build -trimpath -buildvcs=false -o ../23step ./cmd/23step
+      - name: Run unit tests
+        run: go test ./...
+
+  desktop-and-hooks:
+    name: Desktop Overlay & hook unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Desktop Overlay security & updater tests
+        working-directory: desktop
+        run: node --test test/security.test.js test/updater.test.js test/preferences.test.js
+      - name: Grok Bot hook tests
+        working-directory: integrations/grokbot
+        run: python3 -m unittest test_turn.py -v

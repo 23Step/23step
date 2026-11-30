@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' step23-img: data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>23step Live Overlay</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="agent-dock" role="region" aria-label="Live agents" data-agent-dock data-expanded="false" data-show-logo="true" data-stage-pulse="true">
+    <!-- Expanding Screenshot / Event Flash Box Above Dock -->
+    <div class="agent-shot-pop" data-shot-pop hidden>
+      <div class="agent-shot-head">
+        <span class="agent-dot" data-shot-dot></span>
+        <span class="agent-shot-title" data-shot-title></span>
+        <button type="button" class="agent-shot-open" data-shot-link>Run &rarr;</button>
+        <button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss">&times;</button>
+      </div>
+      <div class="agent-shot-thumb-wrap" data-shot-thumb-wrap hidden>
+        <img class="agent-shot-img" data-shot-img alt="" decoding="async">
+        <span class="agent-shot-seq" data-shot-seq></span>
+      </div>
+      <div class="agent-shot-foot">
+        <span class="agent-shot-caption" data-shot-caption></span>
+        <span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>
+      </div>
+    </div>
+
+    <!-- Dot Highlight Status Overlay Popover -->
+    <div class="agent-dot-popover" data-dot-popover hidden>
+      <div class="agent-pop-top">
+        <span class="agent-dot" data-pop-dot></span>
+        <strong class="agent-pop-title" data-pop-title></strong>
+      </div>
+      <div class="agent-pop-stage-row">
+        <span class="agent-pop-stage" data-pop-stage></span>
+        <span class="agent-thinking-pill" data-pop-thinking></span>
+      </div>
+      <p class="agent-pop-activity" data-pop-activity hidden></p>
+      <div class="agent-pop-meta">
+        <span data-pop-duration>0s</span>
+        <span data-pop-host-sep hidden>&middot;</span>
+        <span class="agent-token-badge" data-pop-hostname hidden></span>
+        <span>&middot;</span>
+        <span class="agent-token-badge" data-pop-tokens>0 tokens</span>
+      </div>
+      <button type="button" class="agent-open-btn" data-pop-open>Open run &rarr;</button>
+    </div>
+
+    <div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>
+
+    <!-- Main Horizontal Row: [Expanded Drawer] + [Right-Edge Rail] -->
+    <div class="agent-dock-main">
+      <section class="agent-dock-panel" id="agent-dock-panel" data-dock-panel hidden>
+        <header class="agent-panel-head">
+          <div class="agent-panel-title-wrap">
+            <img class="agent-brand-mark" src="./assets/icon.png" width="20" height="20" alt="">
+            <span class="agent-live-pip" data-live-pip></span>
+            <h2 class="agent-panel-title">Live Agents</h2>
+            <span class="agent-panel-counts" data-panel-counts></span>
+          </div>
+          <div class="agent-panel-actions">
+            <button type="button" class="agent-icon-btn agent-notif-btn" data-notif-toggle aria-expanded="false" aria-controls="agent-notif-drawer" title="Tune live notifications" aria-label="Tune live notifications">
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2a3.5 3.5 0 0 0-3.5 3.5v2.2c0 .6-.22 1.18-.62 1.63L3 10.3h10l-.88-.97a2.4 2.4 0 0 1-.62-1.63V5.5A3.5 3.5 0 0 0 8 2Zm-1.4 9.6a1.55 1.55 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="agent-notif-badge" data-notif-badge hidden></span>
+            </button>
+            <button type="button" class="agent-icon-btn" data-open-settings title="Settings (Cmd+,)" aria-label="Settings">&#9881;</button>
+            <button type="button" class="agent-panel-collapse" data-dock-collapse aria-label="Collapse">&rsaquo;</button>
+          </div>
+        </header>
+        <div class="agent-panel-tabs" data-dock-tabs role="tablist" aria-label="Live agent tabs">
+          <button type="button" class="agent-tab-btn is-active" role="tab" aria-selected="true" data-dock-tab="live" title="Live — Foreground user-prompted agent runs"><span>Live</span><span class="agent-tab-count" data-tab-live-count>0</span></button>
+          <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="background" title="Background — Subagents, background commands, schedules, and workflows"><span>Background</span><span class="agent-tab-count" data-tab-bg-count>0</span></button>
+          <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="plugins" title="Plugins — View live and completed Session Marketplace plugin runs (Catch, Aegis, Attest, Lore, Stride, DebtRadar, SchemaWatch, GuideCraft, ShipLog, TechRadar, TestForge)" data-plugin-tip="Plugins — View live and completed Session Marketplace plugin runs (Catch, Aegis, Attest, Lore, Stride, DebtRadar, SchemaWatch, GuideCraft, ShipLog, TechRadar, TestForge)"><span>Plugins</span><span class="agent-tab-count" data-tab-plugins-count>0</span></button>
+          <button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="muted" title="Muted — Shared squad, team, or plugin runs with live notifications muted" hidden><span>Muted</span><span class="agent-tab-count" data-tab-muted-count>0</span></button>
+        </div>
+        <div class="agent-notif-drawer" id="agent-notif-drawer" data-notif-drawer hidden>
+          <div class="agent-notif-head">
+            <span class="agent-notif-heading">Notify on</span>
+            <span class="agent-notif-summary" data-notif-summary>All events</span>
+          </div>
+          <div class="agent-notif-presets" role="group" aria-label="Notification presets">
+            <button type="button" class="agent-notif-preset" data-notif-preset="all">All</button>
+            <button type="button" class="agent-notif-preset" data-notif-preset="question">Questions</button>
+            <button type="button" class="agent-notif-preset" data-notif-preset="done">Completed</button>
+            <button type="button" class="agent-notif-preset" data-notif-preset="shot">Screenshots</button>
+            <button type="button" class="agent-notif-preset" data-notif-preset="question_done">Questions &amp; Done</button>
+            <button type="button" class="agent-notif-preset" data-notif-preset="quiet">Quiet</button>
+          </div>
+          <div class="agent-notif-stages">
+            <label class="agent-notif-stage">
+              <span class="agent-notif-stage-label"><span class="agent-notif-dot is-start"></span>Run started</span>
+              <input type="checkbox" data-notif-stage="start" checked>
+            </label>
+            <label class="agent-notif-stage">
+              <span class="agent-notif-stage-label"><span class="agent-notif-dot is-question"></span>Ask a question</span>
+              <input type="checkbox" data-notif-stage="question" checked>
+            </label>
+            <label class="agent-notif-stage">
+              <span class="agent-notif-stage-label"><span class="agent-notif-dot is-done"></span>Completed</span>
+              <input type="checkbox" data-notif-stage="done" checked>
+            </label>
+            <label class="agent-notif-stage">
+              <span class="agent-notif-stage-label"><span class="agent-notif-dot is-shot"></span>Screenshots</span>
+              <input type="checkbox" data-notif-stage="shot" checked>
+            </label>
+          </div>
+          <div class="agent-notif-foot">
+            <button type="button" class="agent-notif-more" data-notif-open-settings>Fine-tune popups &amp; blinks in Settings &rarr;</button>
+          </div>
+        </div>
+        <div class="agent-panel-body" data-panel-body>
+          <div class="agent-status-banner" data-status-banner hidden>
+            <span data-status-text></span>
+            <button type="button" class="agent-clear-btn" data-banner-cfg>Settings</button>
+          </div>
+          <div class="agent-quota-banner" data-quota-banner hidden>
+            <div class="agent-quota-banner-copy">
+              <strong data-quota-banner-title>Plan limit reached</strong>
+              <span data-quota-banner-detail></span>
+            </div>
+            <button type="button" class="agent-quota-upgrade" data-quota-banner-cta>Upgrade &rarr;</button>
+          </div>
+          <div class="agent-section" data-running-section hidden>
+            <div class="agent-section-label">Running</div>
+            <ul class="agent-list" data-running-list></ul>
+          </div>
+          <div class="agent-section" data-done-section hidden>
+            <div class="agent-section-head">
+              <span class="agent-section-label">Completed</span>
+              <button type="button" class="agent-clear-btn" data-clear-done hidden>Clear</button>
+            </div>
+            <ul class="agent-list" data-done-list></ul>
+          </div>
+          <p class="agent-empty" data-dock-empty>No active agents right now. Cloud &amp; local runs flash here live.</p>
+        </div>
+        <footer class="agent-quota-bar" data-dock-quota hidden>
+          <div class="agent-quota-row">
+            <span class="agent-quota-plan" data-quota-plan></span>
+            <span class="agent-quota-nums" data-quota-nums></span>
+            <button type="button" class="agent-quota-link" data-quota-link>Upgrade &rarr;</button>
+          </div>
+          <div class="agent-quota-track" data-quota-track><div class="agent-quota-fill" data-quota-fill></div></div>
+        </footer>
+      </section>
+
+      <div class="agent-dock-rail" data-dock-rail>
+        <img class="agent-rail-logo" src="./assets/icon.png" width="20" height="20" alt="23step">
+        <button type="button" class="agent-dock-arrow" data-dock-toggle aria-expanded="false" aria-controls="agent-dock-panel" title="Live agents">
+          <svg class="agent-arrow-svg" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M10.25 3.5L5.75 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="agent-done-count" data-rail-done-count hidden></span>
+        </button>
+        <span class="agent-rail-warn" data-rail-warn title="Open Settings" hidden></span>
+        <button type="button" class="agent-rail-quota" data-rail-quota hidden aria-label="Plan quota warning">!</button>
+        <div class="agent-rail-dots" data-rail-dots role="list" aria-label="Running agents"></div>
+      </div>
+    </div>
+  </div>
+  <script src="./renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+/23step
+desktop/node_modules/
+desktop/dist/
+desktop/out/
+__pycache__/
+*.pyc
+.DS_Store

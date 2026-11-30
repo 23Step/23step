@@ -1,0 +1,792 @@
+#!/usr/bin/env python3
+"""23step-grokbot-turn: record or replay a Grok Bot turn into a 23step step.
+
+Grok Bot has no live hook system, so this adapter sends the same hook events
+Cursor's 23step hooks send (beforeSubmitPrompt, afterAgentThought, preToolUse,
+postToolUse / postToolUseFailure, afterAgentResponse, stop). Spans are built by
+the official 23step helper (.agents/hooks/step23_otel.py, copied to
+~/.local/share/23step/hooks/) and POSTed as OTLP/JSON to <endpoint>/v1/traces,
+then the run is finalized via /runs/<id>/finalize.
+
+Session management & current.json:
+  When session_id / $STEP23_SESSION is omitted, --begin reuses the session in
+  ~/.local/share/23step/current.json if the previous turn ended under 30 minutes
+  ago (STEP23_IDLE_WINDOW_SEC, default 1800), otherwise it starts a fresh
+  session named grokbot-<bot>-<YYYY-MM-DD>-<n>.
+  --begin writes the active session_id and open run_id (plus api and step_url)
+  to ~/.local/share/23step/current.json so `23step start --join-session` and
+  subsequent --event / --end calls attach directly to the same open run.
+  Pass --record (or --cdp URL) on --begin to also launch `23step start
+  --join-session` in the background; --end stops any running recorder attached
+  to the run before finalizing.
+
+Usage:
+  23step-grokbot-turn --begin -          # start turn from JSON on stdin
+  23step-grokbot-turn --event -          # append tool_call / tool_result / thought
+  23step-grokbot-turn --end -            # append response, stop recorder, finalize
+  23step-grokbot-turn TURN.json          # replay a finished turn in one shot
+  23step-grokbot-turn --dry-run TURN.json
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone, timedelta
+
+DEFAULT_ENDPOINT = "https://api.23step.com"
+DEFAULT_KEY_FILE = "~/.config/23step/otel-key"
+DEFAULT_HELPER = "~/.local/share/23step/hooks/step23_otel.py"
+DEFAULT_IDLE_WINDOW_SEC = 1800
+CLIENT = "grok-bot"
+
+_REDACTIONS = [
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.S), "[REDACTED PRIVATE KEY]"),
+    (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 [REDACTED]"),
+    (re.compile(r"\b(?:st|sk|rk|pk|whsec)_(?:live_|test_)?[A-Za-z0-9]{12,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"), "[REDACTED_KEY]"),
+    (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[REDACTED_KEY]"),
+    (re.compile(r'(?i)("?(?:password|passwd|secret|api[_-]?key|access[_-]?token|private_key)"?\s*[:=]\s*"?)[^\s",}]{6,}'), r"\1[REDACTED]"),
+]
+_EXTRA_SECRETS = []
+
+
+def log(msg):
+    sys.stderr.write("23step-grokbot-turn: " + msg + "\n")
+
+
+def redact(text):
+    if not isinstance(text, str) or not text:
+        return text
+    for s in _EXTRA_SECRETS:
+        if s and s in text:
+            text = text.replace(s, "[REDACTED_KEY]")
+    for rx, rep in _REDACTIONS:
+        text = rx.sub(rep, text)
+    return text
+
+
+def truncate(text, limit):
+    if not isinstance(text, str) or len(text) <= limit:
+        return text
+    head = int(limit * 0.7)
+    tail = limit - head
+    cut = len(text) - head - tail
+    return text[:head] + f"\n…[truncated {cut} chars of {len(text)}]…\n" + text[-tail:]
+
+
+def clean(value, limit):
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        try:
+            value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        except Exception:
+            value = str(value)
+    return truncate(redact(value), limit)
+
+
+def parse_ns(iso):
+    """Exact ISO-8601 -> unix ns (no float rounding). None if unparseable."""
+    if not isinstance(iso, str) or not iso.strip():
+        return None
+    s = iso.strip()
+    if s.endswith("Z") or s.endswith("z"):
+        s = s[:-1] + "+00:00"
+    frac_ns = 0
+    m = re.match(r"^(.*T\d{2}:\d{2}:\d{2})\.(\d+)(.*)$", s)
+    if m:
+        s = m.group(1) + m.group(3)
+        digits = (m.group(2) + "000000000")[:9]
+        frac_ns = int(digits)
+    try:
+        dt = datetime.fromisoformat(s)
+    except Exception:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.astimezone()  # naive = box local time
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    secs = (dt - epoch) // timedelta(seconds=1)
+    return secs * 1_000_000_000 + frac_ns
+
+
+def ns_to_iso(ns):
+    return datetime.fromtimestamp(ns // 1_000_000_000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + ".%09dZ" % (ns % 1_000_000_000)
+
+
+def now_utc_ns():
+    return int(datetime.now(timezone.utc).timestamp() * 1_000_000_000)
+
+
+def load_helper(path):
+    spec = importlib.util.spec_from_file_location("step23_agent_hook", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def resolve_key_and_file():
+    if os.environ.get("STEP23_OTEL_KEY", "").strip():
+        kf = os.path.expanduser(os.environ.get("STEP23_OTEL_KEY_FILE", "").strip() or DEFAULT_KEY_FILE)
+        return os.environ["STEP23_OTEL_KEY"].strip(), (kf if os.path.isfile(kf) else "")
+    path = os.path.expanduser(os.environ.get("STEP23_OTEL_KEY_FILE", "").strip() or DEFAULT_KEY_FILE)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            val = f.read().strip()
+            return val, (path if val else "")
+    except Exception:
+        return "", ""
+
+
+def resolve_key():
+    key, _ = resolve_key_and_file()
+    return key
+
+
+def default_share_dir():
+    override = os.environ.get("STEP23_STATE_DIR", "").strip()
+    if override:
+        return os.path.expanduser(override)
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    if xdg:
+        return os.path.join(os.path.expanduser(xdg), "23step")
+    return os.path.expanduser("~/.local/share/23step")
+
+
+def current_file_path(share_dir=None):
+    explicit = os.environ.get("STEP23_CURRENT_FILE", "").strip()
+    if explicit:
+        return os.path.expanduser(explicit)
+    return os.path.join(share_dir or default_share_dir(), "current.json")
+
+
+def read_json_file(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def write_json_atomic(path, payload):
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+    tmp_path = f"{path}.tmp.{os.getpid()}"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp_path, path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def sanitize_bot_slug(raw):
+    s = re.sub(r"[^a-z0-9]+", "-", str(raw or "").strip().lower()).strip("-")
+    return (s[:32].rstrip("-") or "bot")
+
+
+def resolve_bot_name(turn):
+    for cand in (
+        (turn or {}).get("bot"),
+        (turn or {}).get("agent_name"),
+        os.environ.get("STEP23_BOT"),
+        os.environ.get("GROKBOT_NAME"),
+        os.environ.get("BOT_NAME"),
+        socket.gethostname().split(".")[0] if socket.gethostname() else "",
+    ):
+        if isinstance(cand, str) and cand.strip():
+            return sanitize_bot_slug(cand)
+    return "bot"
+
+
+def local_date_for_turn(turn):
+    ns = parse_ns((turn or {}).get("started_at"))
+    if ns is not None:
+        dt = datetime.fromtimestamp(ns / 1_000_000_000, tz=timezone.utc).astimezone()
+        return dt.strftime("%Y-%m-%d")
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def resolve_session(helper, turn, current, args, ref_ns=None):
+    """Resolve (session_id, prev_run_id) from explicit input or the 30-min idle window."""
+    explicit = os.environ.get("STEP23_SESSION", "").strip() or str((turn or {}).get("session_id") or "").strip()
+    if explicit:
+        sid = helper.sanitize_id(explicit, 128)
+        prev_rid = ""
+        if isinstance(current, dict) and current.get("session_id") == sid:
+            prev_rid = str(current.get("last_run_id") or "")
+        return sid, prev_rid
+
+    cur = current if isinstance(current, dict) else {}
+    cur_sid = helper.sanitize_id(str(cur.get("session_id") or ""), 128) if cur.get("session_id") else ""
+    if (args.event or args.end) and cur_sid and cur.get("open") and cur.get("run_id"):
+        return cur_sid, str(cur.get("last_run_id") or "")
+
+    idle_sec = int(os.environ.get("STEP23_IDLE_WINDOW_SEC", str(DEFAULT_IDLE_WINDOW_SEC)) or DEFAULT_IDLE_WINDOW_SEC)
+    idle_ns = max(1, idle_sec) * 1_000_000_000
+    now_ns = ref_ns if ref_ns is not None else (parse_ns((turn or {}).get("started_at")) or now_utc_ns())
+
+    if cur_sid:
+        anchor_ns = parse_ns(cur.get("ended_at")) or parse_ns(cur.get("updated_at")) or parse_ns(cur.get("started_at"))
+        if cur.get("open") and cur.get("run_id") and anchor_ns is not None and (now_ns - anchor_ns) < idle_ns:
+            return cur_sid, str(cur.get("last_run_id") or cur.get("run_id") or "")
+        if anchor_ns is not None and 0 <= (now_ns - anchor_ns) < idle_ns:
+            return cur_sid, str(cur.get("last_run_id") or "")
+        if anchor_ns is not None and anchor_ns > now_ns and (anchor_ns - now_ns) < idle_ns:
+            return cur_sid, str(cur.get("last_run_id") or "")
+
+    bot = resolve_bot_name(turn)
+    date_str = local_date_for_turn(turn)
+    prefix = f"grokbot-{bot}-{date_str}-"
+    seq = 1
+    if cur_sid.startswith(prefix):
+        tail = cur_sid[len(prefix):]
+        if tail.isdigit():
+            seq = int(tail) + 1
+    elif isinstance(cur.get("session_seq"), int) and cur.get("session_date") == date_str and cur.get("bot") == bot:
+        seq = int(cur["session_seq"]) + 1
+    return helper.sanitize_id(f"{prefix}{seq}", 128), ""
+
+
+def normalize_turn_input(raw, args):
+    """Parse JSON turn input or construct one from CLI flags / shorthand fields."""
+    raw_stripped = (raw or "").strip()
+    if raw_stripped:
+        loaded = json.loads(raw_stripped)
+        turn = dict(loaded) if isinstance(loaded, dict) else {}
+    else:
+        turn = {}
+
+    if getattr(args, "prompt", None):
+        turn["prompt"] = args.prompt
+    if getattr(args, "model", None):
+        turn["model"] = args.model
+
+    events = list(turn.get("events") or []) if isinstance(turn.get("events"), list) else []
+    if not events:
+        if args.event and (turn.get("kind") or turn.get("tool")):
+            if turn.get("kind"):
+                events.append(dict(turn))
+            else:
+                cid = turn.get("id")
+                ev_call = {"kind": "tool_call", "tool": turn.get("tool"), "input": turn.get("input")}
+                if cid:
+                    ev_call["id"] = cid
+                events.append(ev_call)
+                if "output" in turn or "ok" in turn:
+                    ev_res = {
+                        "kind": "tool_result",
+                        "tool": turn.get("tool"),
+                        "output": turn.get("output"),
+                        "ok": turn.get("ok", True),
+                    }
+                    if cid:
+                        ev_res["id"] = cid
+                    events.append(ev_res)
+        reply_text = getattr(args, "reply", None)
+        if reply_text is None and args.end:
+            for k in ("reply", "response", "text"):
+                if isinstance(turn.get(k), str) and turn.get(k).strip():
+                    reply_text = turn[k]
+                    break
+        if reply_text is not None:
+            events.append({"kind": "response", "text": reply_text})
+    elif getattr(args, "reply", None):
+        events.append({"kind": "response", "text": args.reply})
+
+    if events:
+        turn["events"] = events
+    return turn
+
+
+def build_payloads(turn, limit, include_prompt=True, include_stop=True, prev_ns=0, call_state=None):
+    """Turn JSON -> ordered list of (event_name, payload_dict, ts_ns)."""
+    prompt = clean(turn.get("prompt") or "", limit)
+    now_ns = now_utc_ns()
+    start_ns = parse_ns(turn.get("started_at")) or now_ns
+    base = {"source": CLIENT, "hook_source": "grok-bot-turn-live" if not (include_prompt and include_stop) else "grok-bot-turn-replay"}
+    if turn.get("model"):
+        base["model"] = str(turn["model"])
+    out = []
+    if include_prompt:
+        out.append(("beforeSubmitPrompt", dict(base, prompt=prompt), start_ns))
+        prev = start_ns
+    else:
+        # live mode: events without ts are stamped with the wall clock now
+        prev = max(prev_ns, now_ns - 1_000_000 * (len(turn.get("events") or []) + 1))
+    open_calls = list(call_state.get("open_calls") or []) if isinstance(call_state, dict) else []
+    n_calls = int(call_state.get("n_calls") or 0) if isinstance(call_state, dict) else 0
+    for i, ev in enumerate(turn.get("events") or []):
+        if not isinstance(ev, dict):
+            continue
+        kind = str(ev.get("kind") or "").strip().lower()
+        ts = parse_ns(ev.get("ts"))
+        if ts is None or ts <= prev:
+            ts = prev + 1_000_000
+        prev = ts
+        if kind == "thought":
+            out.append(("afterAgentThought", dict(base, thought=clean(ev.get("text"), limit)), ts))
+        elif kind == "tool_call":
+            n_calls += 1
+            cid = str(ev.get("id") or f"gb-{n_calls}")
+            tool = str(ev.get("tool") or "tool")
+            inp = ev.get("input")
+            inp = redact_obj(inp, limit)
+            open_calls.append({"id": cid, "tool": tool, "input": inp, "ts": ts})
+            out.append(("preToolUse", dict(base, tool_name=tool, tool_use_id=cid, tool_input=inp), ts))
+        elif kind == "tool_result":
+            tool = str(ev.get("tool") or "")
+            call = None
+            if ev.get("id"):
+                call = next((c for c in open_calls if c["id"] == str(ev["id"])), None)
+            if call is None and tool:
+                call = next((c for c in reversed(open_calls) if c["tool"] == tool), None)
+            if call is None and open_calls:
+                call = open_calls[-1]
+            if call is not None:
+                open_calls.remove(call)
+            cid = (call or {}).get("id") or str(ev.get("id") or f"gb-r{n_calls + i}")
+            tool = tool or (call or {}).get("tool") or "tool"
+            ok = ev.get("ok", True) is not False
+            output = clean(ev.get("output"), limit)
+            p = dict(base, tool_name=tool, tool_use_id=cid, tool_input=(call or {}).get("input"), tool_output=output)
+            if call is not None:
+                p["duration_ms"] = max(0, (ts - call["ts"]) // 1_000_000)
+            if not ok:
+                p["error"] = output or "tool failed"
+            out.append(("postToolUse" if ok else "postToolUseFailure", p, ts))
+        elif kind == "response":
+            out.append(("afterAgentResponse", dict(base, text=clean(ev.get("text"), limit)), ts))
+        else:
+            log(f"skipping event {i}: unknown kind {kind!r}")
+    if include_stop:
+        stop_ts = prev + 1_000_000
+        status = str(turn.get("status") or "completed")
+        out.append(("stop", dict(base, status=status), stop_ts))
+    if isinstance(call_state, dict):
+        call_state["open_calls"] = open_calls
+        call_state["n_calls"] = n_calls
+    return out
+
+
+def redact_obj(obj, limit):
+    if obj is None:
+        return None
+    if isinstance(obj, str):
+        return clean(obj, limit)
+    try:
+        return json.loads(redact(json.dumps(obj, ensure_ascii=False)))
+    except Exception:
+        return clean(obj, limit)
+
+
+def patch_spans(helper, spans, session_id, turn_key, idx, ts_ns, dur_ms):
+    for j, sp in enumerate(spans):
+        start = ts_ns + j  # keep sub-span order stable within one event
+        sp["startTimeUnixNano"] = str(start)
+        sp["endTimeUnixNano"] = str(start + max(0, dur_ms) * 1_000_000)
+        sp["spanId"] = helper.b64_bytes(f"span:{session_id}:grokbot:{turn_key}:{idx}:{j}", 8)
+        for a in sp.get("attributes") or []:
+            if a.get("key") in ("gen_ai.system", "gen_ai.provider.name", "gen_ai.client.name"):
+                a["value"] = {"stringValue": CLIENT}
+    return spans
+
+
+def find_step23_bin():
+    explicit = os.environ.get("STEP23_BIN", "").strip()
+    if explicit and os.path.isfile(os.path.expanduser(explicit)):
+        return os.path.expanduser(explicit)
+    local_bin = os.path.expanduser("~/.local/bin/23step")
+    if os.path.isfile(local_bin) and os.access(local_bin, os.X_OK):
+        return local_bin
+    return shutil.which("23step") or ""
+
+
+def pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    if sys.platform.startswith("linux"):
+        try:
+            stat = open(f"/proc/{pid}/stat", "r", encoding="utf-8").read()
+            idx = stat.rfind(")")
+            if idx >= 0:
+                fields = stat[idx + 2:].split()
+                if fields and fields[0] == "Z":
+                    return False
+        except Exception:
+            return False
+    return True
+
+
+def start_recorder(share_dir, api_base, key, run_id, session_id, cdp_url="", display="", headless=False):
+    """Start `23step start --join-session` in the background (or update cdp_url if already running)."""
+    status = read_json_file(os.path.join(share_dir, "status.json"))
+    if status.get("state") == "running" and status.get("run_id") == run_id and pid_alive(int(status.get("pid") or 0)):
+        if cdp_url:
+            os.makedirs(share_dir, mode=0o700, exist_ok=True)
+            with open(os.path.join(share_dir, "cdp_url"), "w", encoding="utf-8") as f:
+                f.write(cdp_url.strip() + "\n")
+        return True
+
+    bin_path = find_step23_bin()
+    if not bin_path:
+        log("23step binary not found; skipping background recorder")
+        return False
+
+    os.makedirs(share_dir, mode=0o700, exist_ok=True)
+    cmd = [
+        bin_path,
+        "start",
+        "--join-session",
+        "--api",
+        api_base,
+        "--session",
+        session_id,
+        "--state-dir",
+        share_dir,
+    ]
+    if headless:
+        cmd.append("--headless")
+    if cdp_url:
+        cmd.extend(["--cdp", cdp_url])
+    env = os.environ.copy()
+    env["STEP23_TOKEN"] = key
+    if display:
+        env["DISPLAY"] = display
+    elif not env.get("DISPLAY") and not headless and sys.platform.startswith("linux"):
+        if os.path.exists("/tmp/.X11-unix/X1"):
+            env["DISPLAY"] = ":1"
+
+    log_path = os.path.join(share_dir, "recorder.log")
+    try:
+        log_fh = open(log_path, "ab")
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=log_fh,
+                start_new_session=True,
+            )
+        finally:
+            log_fh.close()
+        deadline = time.time() + 1.5
+        while time.time() < deadline:
+            st = read_json_file(os.path.join(share_dir, "status.json"))
+            if st.get("state") == "running" and st.get("run_id") == run_id and pid_alive(int(st.get("pid") or 0)):
+                return True
+            if proc.poll() is not None:
+                break
+            time.sleep(0.03)
+    except Exception as e:
+        log(f"recorder start failed: {type(e).__name__}: {redact(str(e))[:160]}")
+    return False
+
+
+def stop_recorder_for_run(share_dir, run_id):
+    """If a local 23step recorder is attached to run_id, stop it so frames drain before finalize."""
+    if not share_dir or not run_id:
+        return False
+    status_path = os.path.join(share_dir, "status.json")
+    status = read_json_file(status_path)
+    pid = int(status.get("pid") or 0)
+    if status.get("run_id") != run_id or not pid_alive(pid):
+        return False
+
+    bin_path = find_step23_bin()
+    if bin_path:
+        try:
+            subprocess.run(
+                [bin_path, "stop", "--state-dir", share_dir],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15.0,
+                check=False,
+            )
+        except Exception:
+            pass
+
+    if pid_alive(pid):
+        try:
+            os.kill(pid, signal.SIGINT)
+        except OSError:
+            pass
+        deadline = time.time() + 10.0
+        while time.time() < deadline and pid_alive(pid):
+            time.sleep(0.05)
+
+    try:
+        os.remove(os.path.join(share_dir, "cdp_url"))
+    except OSError:
+        pass
+    return True
+
+
+def env_truthy(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Record or replay one Grok Bot turn into a 23step step.")
+    ap.add_argument("turn", nargs="?", default="-")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--prompt", default=None, help="prompt text (alternative to JSON field on --begin)")
+    ap.add_argument("--reply", default=None, help="assistant reply text (alternative to JSON events on --end)")
+    ap.add_argument("--model", default=None, help="optional model name")
+    ap.add_argument("--record", action="store_true", help="with --begin/--event: start `23step start --join-session` in background")
+    ap.add_argument("--cdp", default="", help="loopback Chrome DevTools URL for background recorder")
+    ap.add_argument("--display", default="", help="X11 DISPLAY for background recorder (e.g. :1)")
+    ap.add_argument("--headless", action="store_true", help="run background recorder in headless CDP mode")
+    mg = ap.add_mutually_exclusive_group()
+    mg.add_argument("--begin", action="store_true", help="live mode: send prompt, start a run, write current.json")
+    mg.add_argument("--event", action="store_true", help="live mode: send events to the open run")
+    mg.add_argument("--end", action="store_true", help="live mode: send final events, stop recorder, finalize")
+    args = ap.parse_args()
+    live = args.begin or args.event or args.end
+
+    if args.turn == "-":
+        has_cli_body = (
+            (args.begin and args.prompt is not None)
+            or (args.end and args.reply is not None)
+        )
+        if has_cli_body and sys.stdin.isatty():
+            raw = ""
+        else:
+            raw = sys.stdin.read()
+    else:
+        with open(os.path.expanduser(args.turn), encoding="utf-8") as fh:
+            raw = fh.read()
+
+    turn = normalize_turn_input(raw, args)
+    limit = int(os.environ.get("STEP23_GROKBOT_MAX_CHARS", "16000") or 16000)
+    endpoint = (os.environ.get("STEP23_OTEL_ENDPOINT", "").strip() or DEFAULT_ENDPOINT).rstrip("/")
+    timeout = float(os.environ.get("STEP23_OTEL_TIMEOUT", "10") or 10)
+    os.environ.setdefault("STEP23_HOSTNAME", socket.gethostname())
+
+    key, key_file = resolve_key_and_file()
+    if key:
+        _EXTRA_SECRETS.append(key)
+    helper = load_helper(os.path.expanduser(os.environ.get("STEP23_HELPER", "").strip() or DEFAULT_HELPER))
+    api_base = helper.api_base_url(endpoint)
+
+    share_dir = default_share_dir()
+    cur_path = current_file_path(share_dir)
+    current = read_json_file(cur_path)
+
+    session_id, prev_run_id = resolve_session(helper, turn, current, args)
+    run_id = os.environ.get("STEP23_RUN_ID", "").strip()
+    state_path = os.path.join(os.path.expanduser("~/.cache/23step"), f"grokbot-live-{session_id}.json")
+    state = {}
+    idx0 = 0
+    if args.event or args.end:
+        state = read_json_file(state_path)
+        active_rid = str(state.get("run_id") or "")
+        if not active_rid and current.get("open") and current.get("session_id") == session_id and current.get("run_id"):
+            active_rid = str(current["run_id"])
+        if not active_rid:
+            log("no live turn in progress for this session (run --begin first); sending as a full turn")
+            live = False
+        else:
+            run_id = run_id or active_rid
+            if not turn.get("prompt") and state.get("prompt"):
+                turn["prompt"] = state["prompt"]
+            if not turn.get("started_at") and state.get("started_at"):
+                turn["started_at"] = state["started_at"]
+            if not turn.get("model") and state.get("model"):
+                turn["model"] = state["model"]
+            idx0 = int(state.get("idx") or 0)
+
+    if not turn.get("started_at"):
+        turn["started_at"] = ns_to_iso(now_utc_ns())
+    turn_key = str(state.get("turn_key") or "") or hashlib.sha256(
+        (str(turn.get("started_at")) + "\0" + str(turn.get("prompt"))).encode()
+    ).hexdigest()[:16]
+
+    call_state = {
+        "open_calls": list(state.get("open_calls") or []),
+        "n_calls": int(state.get("n_calls") or 0),
+    }
+    if live:
+        events = build_payloads(turn, limit, include_prompt=args.begin, include_stop=args.end,
+                                prev_ns=int(state.get("last_ns") or 0), call_state=call_state)
+    else:
+        events = build_payloads(turn, limit)
+
+    if not key and not args.dry_run:
+        log("no key (STEP23_OTEL_KEY / key file); nothing sent")
+        return 1 if args.strict else 0
+
+    sent = 0
+    failures = 0
+    for idx, (name, payload, ts) in enumerate(events, start=idx0):
+        payload["timestamp"] = ns_to_iso(ts)
+        if name == "stop" and sent:
+            # Cursor wrapper: Stop span only when outcome != completed; always finalize.
+            outcome, _, _ = helper.extract_stop_outcome(payload, [])
+            if outcome == "completed":
+                continue
+        spans = helper.build_spans(payload, name, session_id, session_id, run_id, CLIENT)
+        patch_spans(helper, spans, session_id, turn_key, idx, ts, int(payload.get("duration_ms") or 0))
+        if args.dry_run:
+            print(json.dumps({"event": name, "ts": payload["timestamp"], "spans": spans}, ensure_ascii=False, indent=1))
+            continue
+        if not spans:
+            continue
+        try:
+            export_kwargs = {}
+            if prev_run_id and not run_id:
+                export_kwargs["previous_run_id"] = prev_run_id
+            rid = helper.export_spans(endpoint, key, session_id, run_id, spans, timeout, CLIENT, **export_kwargs)
+            sent += len(spans)
+            if rid and not run_id:
+                run_id = rid
+        except Exception as e:
+            failures += 1
+            log(f"export {name} failed: {type(e).__name__}: {redact(str(e))[:200]}")
+
+    if args.dry_run:
+        return 0
+
+    exported_urls = getattr(helper, "_EXPORTED_STEP_URLS", {}) or {}
+    step_url = str(exported_urls.get(run_id) or state.get("step_url") or (current.get("step_url") if current.get("run_id") == run_id else "") or "")
+    viewer_url = f"{api_base}/runs/{run_id}/view" if run_id else ""
+    now_iso = ns_to_iso(now_utc_ns())
+    bot = resolve_bot_name(turn)
+    date_str = local_date_for_turn(turn)
+    seq_num = 1
+    m_seq = re.match(r"^grokbot-[a-z0-9-]+-\d{4}-\d{2}-\d{2}-(\d+)$", session_id)
+    if m_seq:
+        seq_num = int(m_seq.group(1))
+
+    if live and not args.end:
+        if run_id:
+            write_json_atomic(state_path, {
+                "run_id": run_id,
+                "turn_key": turn_key,
+                "idx": idx0 + len(events),
+                "last_ns": max([e[2] for e in events] + [int(state.get("last_ns") or 0)]),
+                "open_calls": call_state["open_calls"],
+                "n_calls": call_state["n_calls"],
+                "prompt": clean(turn.get("prompt") or "", limit),
+                "started_at": str(turn.get("started_at") or now_iso),
+                "model": str(turn.get("model") or ""),
+                "step_url": step_url,
+            })
+            write_json_atomic(cur_path, {
+                "session_id": session_id,
+                "run_id": run_id,
+                "last_run_id": prev_run_id or str(current.get("last_run_id") or ""),
+                "open": True,
+                "api": api_base,
+                "endpoint": endpoint,
+                "key_file": key_file,
+                "prompt": clean(turn.get("prompt") or "", limit),
+                "started_at": str(turn.get("started_at") or now_iso),
+                "updated_at": now_iso,
+                "ended_at": "",
+                "step_url": step_url,
+                "viewer_url": viewer_url,
+                "bot": bot,
+                "session_date": date_str,
+                "session_seq": seq_num,
+            })
+            want_recorder = args.record or bool(args.cdp.strip()) or (args.begin and env_truthy("STEP23_GROKBOT_RECORD"))
+            if want_recorder:
+                start_recorder(
+                    share_dir=share_dir,
+                    api_base=api_base,
+                    key=key,
+                    run_id=run_id,
+                    session_id=session_id,
+                    cdp_url=args.cdp.strip(),
+                    display=args.display.strip(),
+                    headless=args.headless,
+                )
+        out = {
+            "session_id": session_id,
+            "run_id": run_id,
+            "spans_sent": sent,
+            "failures": failures,
+            "mode": "live",
+        }
+        if step_url:
+            out["step_url"] = step_url
+        if viewer_url:
+            out["viewer_url"] = viewer_url
+        print(json.dumps(out))
+        return 1 if (args.strict and (failures or not run_id)) else 0
+
+    if args.end:
+        try:
+            os.remove(state_path)
+        except Exception:
+            pass
+    if run_id:
+        stop_recorder_for_run(share_dir, run_id)
+    if run_id and events:
+        helper.finalize_from_hook(api_base, key, run_id, events[-1][1], [], timeout)
+    if run_id:
+        write_json_atomic(cur_path, {
+            "session_id": session_id,
+            "run_id": "",
+            "last_run_id": run_id,
+            "open": False,
+            "api": api_base,
+            "endpoint": endpoint,
+            "key_file": key_file,
+            "prompt": clean(turn.get("prompt") or "", limit),
+            "started_at": str(turn.get("started_at") or now_iso),
+            "updated_at": now_iso,
+            "ended_at": now_iso,
+            "step_url": step_url,
+            "viewer_url": viewer_url,
+            "bot": bot,
+            "session_date": date_str,
+            "session_seq": seq_num,
+        })
+    out = {
+        "session_id": session_id,
+        "run_id": run_id,
+        "spans_sent": sent,
+        "failures": failures,
+        "endpoint": api_base,
+        "viewer_url": viewer_url,
+    }
+    if step_url:
+        out["step_url"] = step_url
+    print(json.dumps(out))
+    return 1 if (args.strict and (failures or not run_id)) else 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as e:
+        log(f"failed open: {type(e).__name__}: {redact(str(e))[:300]}")
+        raise SystemExit(1 if "--strict" in sys.argv else 0)

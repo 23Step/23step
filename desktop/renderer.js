@@ -1,0 +1,4276 @@
+"use strict";
+
+(function () {
+  const bridge = window.step23Desktop;
+  if (!bridge) return;
+
+  let prefs = {
+    hideOverlay: false,
+    showLogo: true,
+    showProgressBar: false,
+    notifyBackground: false,
+    notifyPlugins: false,
+    notifySquads: true,
+    notifyTeams: true,
+    stagePulseEnabled: true,
+    stagePulseDurationSec: 2.3,
+    blurRadiusPx: 6,
+    startFlashEnabled: true,
+    questionFlashEnabled: true,
+    doneFlashEnabled: true,
+    flashCount: 3,
+    flashSpeedMs: 560,
+    shotBlinkEnabled: true,
+    shotPopupEnabled: true,
+    startPopupsEnabled: true,
+    questionPopupsEnabled: true,
+    donePopupsEnabled: true,
+    screenshotPopupsEnabled: true,
+    backgroundShotPopupEnabled: true,
+    shotPopupSec: 4.8,
+  };
+
+  const NOTIFICATION_PRESETS = {
+    all: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: true,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: true,
+      startFlashEnabled: true,
+      questionFlashEnabled: true,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: true,
+    },
+    question: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: true,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: false,
+    },
+    done: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: false,
+    },
+    shot: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: true,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: true,
+    },
+    question_done: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: true,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: false,
+    },
+    quiet: {
+      shotPopupEnabled: false,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: false,
+    },
+  };
+
+  let hasLocalShowProgressBar = false;
+  let serverShowProgressBar = null;
+
+  function isProgressBarEnabled() {
+    if (hasLocalShowProgressBar) {
+      return prefs.showProgressBar === true;
+    }
+    if (typeof serverShowProgressBar === "boolean") {
+      return serverShowProgressBar;
+    }
+    return prefs.showProgressBar === true;
+  }
+
+  function flashYellowMs() {
+    return prefs.startFlashEnabled
+      ? prefs.flashCount * prefs.flashSpeedMs + 160
+      : 0;
+  }
+  function flashAmberMs() {
+    return prefs.questionFlashEnabled !== false
+      ? Math.max(1800, prefs.flashCount * prefs.flashSpeedMs + 160)
+      : 0;
+  }
+  function flashGreenMs() {
+    return prefs.doneFlashEnabled
+      ? prefs.flashCount * prefs.flashSpeedMs + 200
+      : 0;
+  }
+  function shotBlinkMs() {
+    return prefs.shotBlinkEnabled ? 980 : 0;
+  }
+  function shotPopMs() {
+    return Math.max(1500, Math.round((prefs.shotPopupSec || 4.8) * 1000));
+  }
+  function canShowStartPopup() {
+    return !!prefs.shotPopupEnabled && prefs.startPopupsEnabled !== false;
+  }
+  function canShowQuestionPopup() {
+    return !!prefs.shotPopupEnabled && prefs.questionPopupsEnabled !== false;
+  }
+  function canShowDonePopup() {
+    return !!prefs.shotPopupEnabled && prefs.donePopupsEnabled !== false;
+  }
+
+  function detectNotificationPreset(p) {
+    const src = p || prefs;
+    const popMaster = src.shotPopupEnabled !== false;
+    const sp = popMaster && src.startPopupsEnabled !== false;
+    const qp = popMaster && src.questionPopupsEnabled !== false;
+    const dp = popMaster && src.donePopupsEnabled !== false;
+    const shp = popMaster && src.screenshotPopupsEnabled !== false;
+    const sf = src.startFlashEnabled !== false;
+    const qf = src.questionFlashEnabled !== false;
+    const df = src.doneFlashEnabled !== false;
+    const shf = src.shotBlinkEnabled !== false;
+    if (!sp && !qp && !dp && !shp && !sf && !qf && !df && !shf) return "quiet";
+    if (sp && qp && dp && shp && sf && qf && df && shf) return "all";
+    if (!sp && qp && !dp && !shp && !sf && qf && !df && !shf) return "question";
+    if (!sp && !qp && dp && !shp && !sf && !qf && df && !shf) return "done";
+    if (!sp && !qp && !dp && shp && !sf && !qf && !df && shf) return "shot";
+    if (!sp && qp && dp && !shp && !sf && qf && df && !shf) return "question_done";
+    return "custom";
+  }
+
+  function formatNotificationSummary(p) {
+    const src = p || prefs;
+    const preset = detectNotificationPreset(src);
+    if (preset === "all") return "All events";
+    if (preset === "question") return "Questions only";
+    if (preset === "done") return "Completed only";
+    if (preset === "shot") return "Screenshots only";
+    if (preset === "question_done") return "Questions & Done";
+    if (preset === "quiet") return "Quiet";
+    const popMaster = src.shotPopupEnabled !== false;
+    const anyPop =
+      popMaster &&
+      (src.startPopupsEnabled !== false ||
+        src.questionPopupsEnabled !== false ||
+        src.donePopupsEnabled !== false ||
+        src.screenshotPopupsEnabled !== false);
+    const anyFlash =
+      src.startFlashEnabled !== false ||
+      src.questionFlashEnabled !== false ||
+      src.doneFlashEnabled !== false ||
+      src.shotBlinkEnabled !== false;
+    if (!anyPop && anyFlash) return "Blinks only";
+    if (anyPop && !anyFlash) return "Popups only";
+    const active = [];
+    if ((popMaster && src.startPopupsEnabled !== false) || src.startFlashEnabled !== false) active.push("Start");
+    if ((popMaster && src.questionPopupsEnabled !== false) || src.questionFlashEnabled !== false) active.push("Questions");
+    if ((popMaster && src.donePopupsEnabled !== false) || src.doneFlashEnabled !== false) active.push("Done");
+    if ((popMaster && src.screenshotPopupsEnabled !== false) || src.shotBlinkEnabled !== false) active.push("Shots");
+    return active.length > 0 ? active.join(", ") : "Quiet";
+  }
+
+  function applyPreferencesToDom(next) {
+    if (next && typeof next === "object") {
+      prefs = { ...prefs, ...next };
+    }
+    const root = document.documentElement;
+    const radius = Number(prefs.blurRadiusPx) || 0;
+    const scale = (1.15 + (radius / 16) * 0.65).toFixed(2);
+    root.style.setProperty("--dot-blur-radius", radius + "px");
+    root.style.setProperty("--dot-blur-scale", scale);
+    root.style.setProperty(
+      "--stage-pulse-duration",
+      (Number(prefs.stagePulseDurationSec) || 2.3) + "s"
+    );
+    root.style.setProperty(
+      "--flash-step-duration",
+      (Number(prefs.flashSpeedMs) || 560) + "ms"
+    );
+    root.style.setProperty(
+      "--flash-iterations",
+      String(Math.max(1, Math.round(Number(prefs.flashCount) || 3)))
+    );
+    dock.setAttribute("data-show-logo", prefs.showLogo ? "true" : "false");
+    dock.setAttribute(
+      "data-stage-pulse",
+      prefs.stagePulseEnabled ? "true" : "false"
+    );
+    syncNotifDrawerUi();
+    reconcileOpenShotPopWithPrefs();
+  }
+
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  function formatLiveDuration(ms, running) {
+    if (!(ms > 0)) ms = 0;
+    if (!running && ms > 0 && ms < 1000) return "<1s";
+    const sec = Math.floor(ms / 1000);
+    if (sec < 60) return sec + "s";
+    if (sec < 3600) return Math.floor(sec / 60) + "m " + pad2(sec % 60) + "s";
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return running
+      ? h + "h " + pad2(m) + "m " + pad2(sec % 60) + "s"
+      : h + "h " + pad2(m) + "m";
+  }
+
+  const dock = document.querySelector("[data-agent-dock]");
+  const shotPop = document.querySelector("[data-shot-pop]");
+  const shotDot = document.querySelector("[data-shot-dot]");
+  const shotTitle = document.querySelector("[data-shot-title]");
+  const shotLinkBtn = document.querySelector("[data-shot-link]");
+  const shotClose = document.querySelector("[data-shot-close]");
+  const shotThumbWrap = document.querySelector("[data-shot-thumb-wrap]");
+  const shotImg = document.querySelector("[data-shot-img]");
+  const shotSeq = document.querySelector("[data-shot-seq]");
+  const shotCaption = document.querySelector("[data-shot-caption]");
+  const shotTokens = document.querySelector("[data-shot-tokens]");
+
+  const dotPopover = document.querySelector("[data-dot-popover]");
+  const popDot = document.querySelector("[data-pop-dot]");
+  const popTitle = document.querySelector("[data-pop-title]");
+  const popStageRow = dotPopover ? dotPopover.querySelector(".agent-pop-stage-row") : null;
+  const popStage = document.querySelector("[data-pop-stage]");
+  const popThinking = document.querySelector("[data-pop-thinking]");
+  const popTrack = document.createElement("div");
+  popTrack.className = "agent-progress-track agent-progress-sm";
+  popTrack.setAttribute("data-pop-track", "");
+  const popBar = document.createElement("div");
+  popBar.className = "agent-progress-fill is-running";
+  popBar.setAttribute("data-pop-bar", "");
+  popTrack.appendChild(popBar);
+  const popProgMeta = document.createElement("div");
+  popProgMeta.className = "agent-progress-meta agent-pop-progress-meta";
+  popProgMeta.setAttribute("data-pop-prog-meta", "");
+  const popProgSource = document.createElement("span");
+  popProgSource.className = "agent-progress-source";
+  popProgSource.setAttribute("data-pop-prog-source", "");
+  const popProgLabel = document.createElement("span");
+  popProgLabel.className = "agent-progress-label";
+  popProgLabel.setAttribute("data-pop-prog-label", "");
+  popProgMeta.appendChild(popProgSource);
+  popProgMeta.appendChild(popProgLabel);
+  const popActivity = document.querySelector("[data-pop-activity]");
+  const popDuration = document.querySelector("[data-pop-duration]");
+  const popHostSep = document.querySelector("[data-pop-host-sep]");
+  const popHostname = document.querySelector("[data-pop-hostname]");
+  const popTokens = document.querySelector("[data-pop-tokens]");
+  const popOpenBtn = document.querySelector("[data-pop-open]");
+  const promptTooltip = document.querySelector("[data-prompt-tooltip]");
+
+  const panel = document.querySelector("[data-dock-panel]");
+  const panelBody = document.querySelector("[data-panel-body]");
+  const dockTabs = document.querySelector("[data-dock-tabs]");
+  const tabLiveBtn = document.querySelector('[data-dock-tab="live"]');
+  const tabBgBtn = document.querySelector('[data-dock-tab="background"]');
+  const tabPluginsBtn = document.querySelector('[data-dock-tab="plugins"]');
+  const tabMutedBtn = document.querySelector('[data-dock-tab="muted"]');
+  const tabLiveCount = document.querySelector("[data-tab-live-count]");
+  const tabBgCount = document.querySelector("[data-tab-bg-count]");
+  const tabPluginsCount = document.querySelector("[data-tab-plugins-count]");
+  const tabMutedCount = document.querySelector("[data-tab-muted-count]");
+  const livePip = document.querySelector("[data-live-pip]");
+  const panelCounts = document.querySelector("[data-panel-counts]");
+  const notifToggleBtn = document.querySelector("[data-notif-toggle]");
+  const notifBadge = document.querySelector("[data-notif-badge]");
+  const notifDrawer = document.querySelector("[data-notif-drawer]");
+  const notifSummaryEl = document.querySelector("[data-notif-summary]");
+  const notifPresetBtns = Array.from(document.querySelectorAll("[data-notif-preset]"));
+  const notifStageInputs = Array.from(document.querySelectorAll("[data-notif-stage]"));
+  const notifOpenSettingsBtn = document.querySelector("[data-notif-open-settings]");
+  const openSettingsBtn = document.querySelector("[data-open-settings]");
+  const collapseBtn = document.querySelector("[data-dock-collapse]");
+  const statusBanner = document.querySelector("[data-status-banner]");
+  const statusText = document.querySelector("[data-status-text]");
+  const bannerCfgBtn = document.querySelector("[data-banner-cfg]");
+  const runningSection = document.querySelector("[data-running-section]");
+  const runningList = document.querySelector("[data-running-list]");
+  const doneSection = document.querySelector("[data-done-section]");
+  const doneList = document.querySelector("[data-done-list]");
+  const clearDoneBtn = document.querySelector("[data-clear-done]");
+  const emptyEl = document.querySelector("[data-dock-empty]");
+  const toggleBtn = document.querySelector("[data-dock-toggle]");
+  const railDoneCount = document.querySelector("[data-rail-done-count]");
+  const railWarn = document.querySelector("[data-rail-warn]");
+  const railQuota = document.querySelector("[data-rail-quota]");
+  const railDots = document.querySelector("[data-rail-dots]");
+  const quotaBanner = document.querySelector("[data-quota-banner]");
+  const quotaBannerTitle = document.querySelector("[data-quota-banner-title]");
+  const quotaBannerDetail = document.querySelector("[data-quota-banner-detail]");
+  const quotaBannerCTA = document.querySelector("[data-quota-banner-cta]");
+  const dockQuota = document.querySelector("[data-dock-quota]");
+  const quotaPlan = document.querySelector("[data-quota-plan]");
+  const quotaNums = document.querySelector("[data-quota-nums]");
+  const quotaLink = document.querySelector("[data-quota-link]");
+  const quotaTrack = document.querySelector("[data-quota-track]");
+  const quotaFill = document.querySelector("[data-quota-fill]");
+
+  let expanded = false;
+  let notifDrawerOpen = false;
+  let initialized = false;
+  const bootTimeMs = Date.now();
+  let serverNotifySquads = true;
+  let serverNotifyTeams = true;
+  let activeTab = "live";
+  let currentQuota = null;
+  let quotaPulseUntil = 0;
+  let agentsByID = {};
+  let runningOrder = [];
+  let doneOrder = [];
+  let doneByID = {};
+  let pluginsRunningByID = {};
+  let pluginsRunningOrder = [];
+  let pluginsDoneByID = {};
+  let pluginsDoneOrder = [];
+  const animByID = {};
+  const clearedDoneIDs = {};
+  const clearedDonePluginIDs = {};
+  const expandedSessions = {};
+  let previewAgent = null;
+  let previewExpireTimer = null;
+
+  function sessionStateKey(sessionKey, tab) {
+    return (tab || activeTab) + ":" + String(sessionKey || "");
+  }
+
+  function isSessionExpanded(sessionKey, tab) {
+    return !!expandedSessions[sessionStateKey(sessionKey, tab)];
+  }
+
+  function setSessionExpandedState(sessionKey, on, tab) {
+    if (!sessionKey) return;
+    const k = sessionStateKey(sessionKey, tab);
+    if (on) expandedSessions[k] = true;
+    else delete expandedSessions[k];
+    renderAll();
+  }
+
+  function toggleSessionExpandedState(sessionKey, tab) {
+    if (!sessionKey) return;
+    setSessionExpandedState(sessionKey, !isSessionExpanded(sessionKey, tab), tab);
+  }
+
+  let activeHoverRunID = "";
+  let activeAnchorEl = null;
+  let hoverCloseTimer = null;
+
+  let flashRunID = "";
+  let flashOpenUrl = "";
+  let flashHideTimer = null;
+  let flashHovered = false;
+
+  let tipRunID = "";
+  let tipSlot = "";
+  let tipAnchorEl = null;
+  let tipCloseTimer = null;
+
+  function reportLayoutState() {
+    bridge.setLayoutState({
+      expanded: expanded,
+      popover: !dotPopover.hidden,
+      flash: !shotPop.hidden,
+    });
+  }
+
+  function openAgentStep(agent) {
+    if (!agent || agent.is_preview) return;
+    const url = agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
+    bridge.openExternal(url);
+  }
+
+  function openAgentSession(group) {
+    if (!group || group.isPreview) return;
+    bridge.openExternal(group.openUrl || "/app/sessions");
+  }
+
+  function setExpanded(next) {
+    expanded = !!next;
+    dock.setAttribute("data-expanded", expanded ? "true" : "false");
+    toggleBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    panel.hidden = !expanded;
+    if (expanded) {
+      hideDotPopover(true);
+    } else if (
+      tipSlot === "item-title" ||
+      tipSlot === "item-activity" ||
+      tipSlot === "session-title"
+    ) {
+      hidePromptTooltip(true);
+    }
+    reportLayoutState();
+  }
+
+  function setNotifDrawerOpen(next) {
+    notifDrawerOpen = !!next;
+    if (notifDrawer) notifDrawer.hidden = !notifDrawerOpen;
+    if (notifToggleBtn) {
+      notifToggleBtn.classList.toggle("is-open", notifDrawerOpen);
+      notifToggleBtn.setAttribute("aria-expanded", notifDrawerOpen ? "true" : "false");
+    }
+  }
+
+  function syncNotifDrawerUi() {
+    const preset = detectNotificationPreset(prefs);
+    const summary = formatNotificationSummary(prefs);
+    const filtered = preset !== "all";
+    if (notifSummaryEl) notifSummaryEl.textContent = summary;
+    if (notifBadge) notifBadge.hidden = !filtered;
+    if (notifToggleBtn) {
+      notifToggleBtn.classList.toggle("is-filtered", filtered);
+      notifToggleBtn.title = filtered
+        ? "Tune live notifications (" + summary + ")"
+        : "Tune live notifications";
+    }
+    for (const btn of notifPresetBtns) {
+      const name = btn.getAttribute("data-notif-preset");
+      const isAct = name === preset;
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    }
+    const popMaster = prefs.shotPopupEnabled !== false;
+    const stageState = {
+      start: (popMaster && prefs.startPopupsEnabled !== false) || prefs.startFlashEnabled !== false,
+      question: (popMaster && prefs.questionPopupsEnabled !== false) || prefs.questionFlashEnabled !== false,
+      done: (popMaster && prefs.donePopupsEnabled !== false) || prefs.doneFlashEnabled !== false,
+      shot: (popMaster && prefs.screenshotPopupsEnabled !== false) || prefs.shotBlinkEnabled !== false,
+    };
+    for (const inp of notifStageInputs) {
+      const stage = inp.getAttribute("data-notif-stage");
+      if (stage && Object.prototype.hasOwnProperty.call(stageState, stage)) {
+        inp.checked = !!stageState[stage];
+      }
+    }
+  }
+
+  function pushQuickNotifPatch(patch) {
+    if (!patch || typeof patch !== "object") return;
+    applyPreferencesToDom(patch);
+    renderAll();
+    if (bridge && typeof bridge.updateSettings === "function") {
+      bridge.updateSettings(patch);
+    }
+  }
+
+  if (notifToggleBtn) {
+    notifToggleBtn.addEventListener("click", () => {
+      setNotifDrawerOpen(!notifDrawerOpen);
+    });
+  }
+  if (notifOpenSettingsBtn) {
+    notifOpenSettingsBtn.addEventListener("click", () => bridge.openSettingsWindow());
+  }
+  for (const btn of notifPresetBtns) {
+    btn.addEventListener("click", () => {
+      const name = btn.getAttribute("data-notif-preset");
+      const preset = NOTIFICATION_PRESETS[name];
+      if (!preset) return;
+      pushQuickNotifPatch({ ...preset });
+    });
+  }
+  for (const inp of notifStageInputs) {
+    inp.addEventListener("change", () => {
+      const stage = inp.getAttribute("data-notif-stage");
+      const on = !!inp.checked;
+      const patch = {};
+      if (stage === "start") {
+        patch.startPopupsEnabled = on;
+        patch.startFlashEnabled = on;
+      } else if (stage === "question") {
+        patch.questionPopupsEnabled = on;
+        patch.questionFlashEnabled = on;
+      } else if (stage === "done") {
+        patch.donePopupsEnabled = on;
+        patch.doneFlashEnabled = on;
+      } else if (stage === "shot") {
+        patch.screenshotPopupsEnabled = on;
+        patch.shotBlinkEnabled = on;
+      } else {
+        return;
+      }
+      if (on && !prefs.shotPopupEnabled) {
+        patch.shotPopupEnabled = true;
+      }
+      pushQuickNotifPatch(patch);
+    });
+  }
+
+  toggleBtn.addEventListener("click", () => setExpanded(!expanded));
+  collapseBtn.addEventListener("click", () => setExpanded(false));
+  openSettingsBtn.addEventListener("click", () => bridge.openSettingsWindow());
+  bannerCfgBtn.addEventListener("click", () => bridge.openSettingsWindow());
+  railWarn.addEventListener("click", () => bridge.openSettingsWindow());
+  if (railQuota) {
+    railQuota.addEventListener("click", () => setExpanded(true));
+  }
+  function openQuotaUpgrade() {
+    const url =
+      (currentQuota && (currentQuota.open_url || currentQuota.upgrade_url)) ||
+      "/app/billing";
+    bridge.openExternal(url);
+  }
+  if (quotaBannerCTA) {
+    quotaBannerCTA.addEventListener("click", openQuotaUpgrade);
+  }
+  if (quotaLink) {
+    quotaLink.addEventListener("click", openQuotaUpgrade);
+  }
+
+  function isSquadsNotifEnabled() {
+    return prefs.notifySquads !== false && serverNotifySquads !== false;
+  }
+  function isTeamsNotifEnabled() {
+    return prefs.notifyTeams !== false && serverNotifyTeams !== false;
+  }
+  function isBackgroundNotifEnabled() {
+    return prefs.notifyBackground === true;
+  }
+  function isPluginsNotifEnabled() {
+    return prefs.notifyPlugins === true;
+  }
+  function isScopeMuted(agent) {
+    if (!agent || agent.is_preview || agent.is_mine) return false;
+    const vis = agent.visibility || "private";
+    if (vis === "squad" && !isSquadsNotifEnabled()) return true;
+    if (vis === "team" && !isTeamsNotifEnabled()) return true;
+    return false;
+  }
+  function agentTabFor(agent) {
+    if (!agent || agent.is_preview) return "live";
+    if (isScopeMuted(agent)) return "muted";
+    if (agent.is_background) return "background";
+    return "live";
+  }
+  function isAgentQuiet(agent) {
+    if (!agent || agent.is_preview) return false;
+    if (isScopeMuted(agent)) return true;
+    if (agent.is_background && !isBackgroundNotifEnabled()) return true;
+    return false;
+  }
+  function canShowShotPopupForAgent(agent) {
+    if (!agent) return false;
+    if (!prefs.shotPopupEnabled) return false;
+    if (prefs.screenshotPopupsEnabled === false) return false;
+    if (agent.is_preview) return true;
+    if (isScopeMuted(agent)) return false;
+    if (agent.is_background && prefs.backgroundShotPopupEnabled === false) return false;
+    return true;
+  }
+  function reconcileOpenShotPopWithPrefs() {
+    if (!canShowStartPopup()) {
+      for (const id of Object.keys(animByID)) {
+        if (animByID[id]) animByID[id].pendingStartPopUntil = 0;
+      }
+    }
+    if (!shotPop || shotPop.hidden) return;
+    if (!prefs.shotPopupEnabled) {
+      hideShotPop();
+      return;
+    }
+    const curKind = shotPop.getAttribute("data-flash-kind");
+    const curAgent = flashRunID ? lookupAgent(flashRunID) : null;
+    if (curKind === "start" && !canShowStartPopup()) {
+      hideShotPop();
+      return;
+    }
+    if (curKind === "question" && !canShowQuestionPopup()) {
+      hideShotPop();
+      return;
+    }
+    if (curKind === "done" && !canShowDonePopup()) {
+      hideShotPop();
+      return;
+    }
+    if (curKind === "shot") {
+      if (
+        prefs.screenshotPopupsEnabled === false ||
+        (curAgent && !canShowShotPopupForAgent(curAgent))
+      ) {
+        hideShotPop();
+      }
+      return;
+    }
+    if (
+      curAgent &&
+      shotThumbWrap &&
+      !shotThumbWrap.hidden &&
+      !canShowShotPopupForAgent(curAgent)
+    ) {
+      cancelShotFullUpgrade();
+      shotThumbWrap.hidden = true;
+    }
+  }
+  function formatBackgroundBadge(agent) {
+    if (!agent || !agent.is_background) return "";
+    const k = String(agent.background_kind || "").toLowerCase();
+    if (k === "subagent") return "Subagent";
+    if (k === "command") return "Bg cmd";
+    if (k === "schedule") return "Scheduled";
+    if (k === "workflow") return "Workflow";
+    if (k === "swarm") return "Swarm";
+    if (k === "wakeup") return "Wakeup";
+    return "Background";
+  }
+  function setActiveTab(tab) {
+    const nextTab =
+      tab === "background" || tab === "plugins" || tab === "muted"
+        ? tab
+        : "live";
+    if (
+      nextTab !== activeTab &&
+      !promptTooltip.hidden &&
+      (tipSlot === "item-title" ||
+        tipSlot === "item-activity" ||
+        tipSlot === "session-title")
+    ) {
+      hidePromptTooltip(true);
+    }
+    activeTab = nextTab;
+    renderAll();
+  }
+  if (tabLiveBtn) {
+    tabLiveBtn.addEventListener("click", () => setActiveTab("live"));
+  }
+  if (tabBgBtn) {
+    tabBgBtn.addEventListener("click", () => setActiveTab("background"));
+  }
+  if (tabPluginsBtn) {
+    tabPluginsBtn.addEventListener("click", () => setActiveTab("plugins"));
+  }
+  if (tabMutedBtn) {
+    tabMutedBtn.addEventListener("click", () => setActiveTab("muted"));
+  }
+
+  clearDoneBtn.addEventListener("click", () => {
+    if (activeTab === "plugins" || activeTab === "muted") {
+      const runningPluginSessions = {};
+      for (const pID of pluginsRunningOrder) {
+        const rp = pluginsRunningByID[pID];
+        if (rp && pluginTabFor(rp) === activeTab) {
+          runningPluginSessions[rp.session_id] = true;
+        }
+      }
+      const nextPluginDoneOrder = [];
+      for (const dID of pluginsDoneOrder) {
+        const dp = pluginsDoneByID[dID];
+        if (!dp) continue;
+        if (pluginTabFor(dp) === activeTab && !runningPluginSessions[dp.session_id]) {
+          clearedDonePluginIDs[dID] = Number(dp.updated_unix_ms) || Date.now();
+          delete pluginsDoneByID[dID];
+          delete expandedSessions[sessionStateKey(dp.session_id)];
+        } else {
+          nextPluginDoneOrder.push(dID);
+        }
+      }
+      pluginsDoneOrder = nextPluginDoneOrder;
+      if (activeTab === "plugins") {
+        renderAll();
+        return;
+      }
+    }
+    const allByID = buildAllKnownAgentsMap();
+    const runningSessionKeys = {};
+    for (let r = 0; r < runningOrder.length; r++) {
+      const rAgent = agentsByID[runningOrder[r]];
+      if (rAgent && agentTabFor(rAgent) === activeTab) {
+        runningSessionKeys[effectiveSessionKey(rAgent, allByID)] = true;
+      }
+    }
+    const nextOrder = [];
+    for (let i = 0; i < doneOrder.length; i++) {
+      const id = doneOrder[i];
+      const dAgent = doneByID[id];
+      if (!dAgent) continue;
+      const sk = effectiveSessionKey(dAgent, allByID);
+      if (agentTabFor(dAgent) === activeTab && !runningSessionKeys[sk]) {
+        clearedDoneIDs[id] = true;
+        delete doneByID[id];
+        delete expandedSessions[sessionStateKey(sk)];
+      } else {
+        nextOrder.push(id);
+      }
+    }
+    doneOrder = nextOrder;
+    renderAll();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!promptTooltip.hidden) {
+      hidePromptTooltip(true);
+      return;
+    }
+    if (!dotPopover.hidden) {
+      hideDotPopover(true);
+      return;
+    }
+    if (!shotPop.hidden) {
+      hideShotPop();
+      return;
+    }
+    if (expanded) {
+      setExpanded(false);
+    }
+  });
+
+  // Transparent click-through hit-testing on macOS
+  let lastInteractive = false;
+  function checkInteractiveAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el) return false;
+    return !!(
+      el.closest("[data-dock-rail]") ||
+      el.closest("[data-dock-panel]:not([hidden])") ||
+      el.closest("[data-dot-popover]:not([hidden])") ||
+      el.closest("[data-shot-pop]:not([hidden])") ||
+      el.closest("[data-prompt-tooltip]:not([hidden])")
+    );
+  }
+
+  window.addEventListener("mousemove", (e) => {
+    const hit = checkInteractiveAt(e.clientX, e.clientY);
+    if (hit !== lastInteractive) {
+      lastInteractive = hit;
+      bridge.setInteractive(hit);
+    }
+  });
+
+  window.addEventListener("mouseleave", () => {
+    if (lastInteractive) {
+      lastInteractive = false;
+      bridge.setInteractive(false);
+    }
+  });
+
+  const START_POP_WAIT_MS = 3500;
+
+  function ensureAnim(id) {
+    if (!animByID[id]) {
+      animByID[id] = {
+        flashYellowUntil: 0,
+        flashAmberUntil: 0,
+        flashGreenUntil: 0,
+        shotBlinkUntil: 0,
+        pendingStartPopUntil: 0,
+        startUpgraded: false,
+        maxProgress: 0,
+        anchorProgress: 0,
+        anchorCeiling: 0,
+        anchorAtMs: 0,
+        lastShotSeq: 0,
+      };
+    }
+    return animByID[id];
+  }
+
+  function isAgentWaitingForUser(agent) {
+    return !!(
+      agent &&
+      (agent.status === "waiting_for_user" || agent.stage === "waiting_for_user")
+    );
+  }
+
+  function computeLiveProgressPct(agent, anim, now) {
+    if (!agent) return 0;
+    if (!agent.running || agent.finalized) return 100;
+    const base =
+      anim && anim.anchorProgress > 0
+        ? anim.anchorProgress
+        : Number(agent.progress) || 8;
+    if (isAgentWaitingForUser(agent)) {
+      const paused = anim ? Math.max(base, anim.maxProgress || 0) : base;
+      if (anim) anim.maxProgress = paused;
+      return Math.min(96, paused);
+    }
+    let ceil =
+      anim && anim.anchorCeiling > 0
+        ? anim.anchorCeiling
+        : Number(agent.progress_ceiling) || Math.min(95, base + 6);
+    if (ceil < base) ceil = base;
+    const extraMs =
+      anim && anim.anchorAtMs > 0 ? Math.max(0, now - anim.anchorAtMs) : 0;
+    const expMs = Math.max(20000, Number(agent.expected_ms) || 65000);
+    const tau = Math.max(9000, expMs * 0.24);
+    const glide = (ceil - base) * (1 - Math.exp(-extraMs / tau)) * 0.88;
+    let val = Math.min(96, base + glide);
+    if (anim) {
+      if (val < anim.maxProgress) val = anim.maxProgress;
+      else anim.maxProgress = val;
+    }
+    return val;
+  }
+
+  function progressSourceBadgeText(src) {
+    if (src === "ai_plan") return "AI plan";
+    if (src === "ai_estimate") return "AI est";
+    if (src === "dashboard") return "Dashboard";
+    return "Live est";
+  }
+
+  function formatLiveETACompact(secs) {
+    if (!(secs >= 8)) return "";
+    if (secs < 60) {
+      let r5 = Math.round(secs / 5) * 5;
+      if (r5 < 10) r5 = 10;
+      return "~" + r5 + "s left";
+    }
+    const mins = Math.floor(secs / 60);
+    const rem = Math.floor((secs % 60) / 15) * 15;
+    if (mins >= 5 || rem === 0) return "~" + mins + "m left";
+    return "~" + mins + "m " + rem + "s left";
+  }
+
+  function formatLiveProgressLabel(agent, now) {
+    if (!agent) return "";
+    const raw = String(agent.progress_label || "").trim();
+    if (!agent.running || agent.finalized) return raw;
+    if (isAgentWaitingForUser(agent)) return raw || "Waiting for your answer";
+    if (
+      !(agent.expected_ms > 0) ||
+      !(agent.live_start_ms > 0) ||
+      agent.stage === "responding"
+    ) {
+      return raw;
+    }
+    const basePart = raw.replace(/\s*\u00b7\s*~[0-9msh\s]+left$/i, "");
+    const elapsedMs = Math.max(
+      Number(agent.duration_ms) || 0,
+      now - agent.live_start_ms
+    );
+    const remSec = Math.round((Number(agent.expected_ms) - elapsedMs) / 1000);
+    const etaStr = formatLiveETACompact(remSec);
+    if (etaStr) {
+      return basePart ? basePart + " \u00b7 " + etaStr : etaStr;
+    }
+    return basePart;
+  }
+
+  function syncProgressTicks(trackEl, planTotal) {
+    if (!trackEl) return;
+    const count = Number(planTotal) || 0;
+    const existing = trackEl.querySelector(".agent-progress-ticks");
+    if (count < 2 || count > 12) {
+      trackEl.removeAttribute("data-plan-steps");
+      if (existing) existing.remove();
+      return;
+    }
+    if (trackEl.getAttribute("data-plan-steps") === String(count) && existing) {
+      return;
+    }
+    trackEl.setAttribute("data-plan-steps", String(count));
+    if (existing) existing.remove();
+    const wrap = document.createElement("span");
+    wrap.className = "agent-progress-ticks";
+    wrap.setAttribute("aria-hidden", "true");
+    for (let k = 1; k < count; k++) {
+      const tick = document.createElement("span");
+      tick.className = "agent-progress-tick";
+      tick.style.left = ((k * 100) / count).toFixed(2) + "%";
+      wrap.appendChild(tick);
+    }
+    trackEl.appendChild(wrap);
+  }
+
+  function hasStartContext(agent) {
+    if (!agent) return false;
+    if (agent.is_preview) return true;
+    if (agent.latest_shot && (agent.latest_shot.thumb_url || agent.latest_shot.image_url)) {
+      return true;
+    }
+    const label = String(agent.label || "").trim();
+    if (label && label !== "Agent run" && label !== "Agent step") return true;
+    const activity = String(agent.activity || "").trim();
+    if (activity) return true;
+    const stage = String(agent.stage || "").trim();
+    if (stage && stage !== "starting") return true;
+    if ((Number(agent.total_tokens) || 0) > 0) return true;
+    if ((Number(agent.command_count) || 0) > 0) return true;
+    if ((Number(agent.frame_count) || 0) > 0) return true;
+    return false;
+  }
+
+  function normalizeCompareText(s) {
+    return String(s || "")
+      .replace(/\u2026|\.\.\.$/g, "")
+      .trim()
+      .toLowerCase();
+  }
+
+  function formatStartCaption(agent) {
+    const stageLabel = (agent && agent.stage_label) || "Starting";
+    const activity = String((agent && agent.activity) || "").trim();
+    const label = String((agent && agent.label) || "").trim();
+    const normAct = normalizeCompareText(activity);
+    const normLbl = normalizeCompareText(label);
+    const distinctActivity =
+      activity &&
+      (!normLbl ||
+        (normAct !== normLbl &&
+          !normAct.startsWith(normLbl) &&
+          !normLbl.startsWith(normAct)));
+
+    if (distinctActivity) {
+      if (stageLabel && stageLabel !== "Starting" && !activity.startsWith(stageLabel)) {
+        return stageLabel + " · " + activity;
+      }
+      return activity;
+    }
+    if (agent && agent.model) {
+      return stageLabel + " · " + agent.model;
+    }
+    if (activity && normAct.length > normLbl.length + 6) {
+      return activity;
+    }
+    if (stageLabel && stageLabel !== "Starting") {
+      return "Agent started · " + stageLabel;
+    }
+    return "Agent started · Waiting for first action…";
+  }
+
+  function scheduleShotPopHide() {
+    if (flashHideTimer) clearTimeout(flashHideTimer);
+    if (flashHovered) return;
+    flashHideTimer = setTimeout(() => {
+      if (!flashHovered) hideShotPop();
+    }, shotPopMs());
+  }
+
+  let shotUpgradeTimer = null;
+  let shotFullProbe = null;
+  let shotWatchSeq = 0;
+  const SHOT_FULL_DWELL_MS = 500;
+
+  function cancelShotFullUpgrade() {
+    shotWatchSeq++;
+    if (shotUpgradeTimer) {
+      clearTimeout(shotUpgradeTimer);
+      shotUpgradeTimer = null;
+    }
+    if (shotFullProbe) {
+      shotFullProbe.onload = null;
+      shotFullProbe.onerror = null;
+      shotFullProbe.src = "";
+      shotFullProbe = null;
+    }
+  }
+
+  function scheduleShotFullUpgrade(runID, fullSrc) {
+    cancelShotFullUpgrade();
+    if (!fullSrc) return;
+    const token = shotWatchSeq;
+    const beginDwell = () => {
+      if (token !== shotWatchSeq) return;
+      if (
+        shotPop.hidden ||
+        shotThumbWrap.hidden ||
+        flashRunID !== runID ||
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      if (shotImg.getAttribute("src") === fullSrc) return;
+      shotUpgradeTimer = setTimeout(() => {
+        shotUpgradeTimer = null;
+        if (token !== shotWatchSeq) return;
+        if (
+          shotPop.hidden ||
+          shotThumbWrap.hidden ||
+          flashRunID !== runID ||
+          document.visibilityState === "hidden"
+        ) {
+          return;
+        }
+        const probe = new Image();
+        probe.decoding = "async";
+        shotFullProbe = probe;
+        const applyFull = () => {
+          if (token !== shotWatchSeq || shotFullProbe !== probe) return;
+          shotFullProbe = null;
+          if (
+            shotPop.hidden ||
+            shotThumbWrap.hidden ||
+            flashRunID !== runID ||
+            document.visibilityState === "hidden"
+          ) {
+            return;
+          }
+          shotImg.setAttribute("data-upgraded", "1");
+          shotImg.src = fullSrc;
+        };
+        probe.onload = () => {
+          if (probe.decode) probe.decode().then(applyFull, applyFull);
+          else applyFull();
+        };
+        probe.onerror = () => {
+          if (shotFullProbe === probe) shotFullProbe = null;
+        };
+        probe.src = fullSrc;
+      }, SHOT_FULL_DWELL_MS);
+    };
+    if (shotImg.complete && shotImg.naturalWidth > 0) {
+      beginDwell();
+    } else {
+      const onThumbReady = () => {
+        shotImg.removeEventListener("load", onThumbReady);
+        beginDwell();
+      };
+      shotImg.addEventListener("load", onThumbReady);
+    }
+  }
+
+  function hideShotPop() {
+    cancelShotFullUpgrade();
+    if (flashHideTimer) {
+      clearTimeout(flashHideTimer);
+      flashHideTimer = null;
+    }
+    if (tipSlot === "shot-title") {
+      hidePromptTooltip(true);
+    }
+    flashRunID = "";
+    flashOpenUrl = "";
+    shotPop.hidden = true;
+    reportLayoutState();
+  }
+
+  shotClose.addEventListener("click", hideShotPop);
+  shotLinkBtn.addEventListener("click", () => {
+    if (flashOpenUrl) bridge.openExternal(flashOpenUrl);
+  });
+  shotThumbWrap.addEventListener("click", () => {
+    if (flashOpenUrl) bridge.openExternal(flashOpenUrl);
+  });
+  shotPop.addEventListener("mouseenter", () => {
+    flashHovered = true;
+    if (flashHideTimer) {
+      clearTimeout(flashHideTimer);
+      flashHideTimer = null;
+    }
+  });
+  shotPop.addEventListener("mouseleave", () => {
+    flashHovered = false;
+    if (!shotPop.hidden) scheduleShotPopHide();
+  });
+
+  shotImg.addEventListener("error", () => {
+    const fallback = shotImg.getAttribute("data-fallback-src");
+    if (fallback && shotImg.src !== fallback) {
+      shotImg.src = fallback;
+    }
+  });
+
+  function showFlashPop(agent, kind, shot) {
+    if (!agent || !prefs.shotPopupEnabled) return;
+    if (kind === "shot" && !canShowShotPopupForAgent(agent)) return;
+    if (kind === "start" && !canShowStartPopup()) return;
+    if (kind === "question" && !canShowQuestionPopup()) return;
+    if (kind === "done" && !canShowDonePopup()) return;
+    flashRunID = agent.run_id;
+    flashOpenUrl = agent.is_preview
+      ? ""
+      : agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
+    shotPop.setAttribute("data-flash-kind", kind || "shot");
+    shotTitle.textContent = agent.label || "Agent run";
+    const shotPromptTxt = agentPromptTooltipText(agent);
+    if (shotPromptTxt) shotTitle.setAttribute("data-full-prompt", shotPromptTxt);
+    else shotTitle.removeAttribute("data-full-prompt");
+    shotLinkBtn.textContent = kind === "question" ? "Answer \u2192" : "Run \u2192";
+    shotLinkBtn.hidden = !!agent.is_preview;
+
+    let dotColor = agent.stage_color || "#a78bfa";
+    shotDot.className = "agent-dot";
+    if (kind === "question") {
+      shotDot.classList.add("is-waiting");
+      if (prefs.questionFlashEnabled !== false) shotDot.classList.add("is-flash-amber");
+      dotColor = "#f59e0b";
+    } else if (kind === "start" && prefs.startFlashEnabled) {
+      shotDot.classList.add("is-flash-yellow");
+    } else if (kind === "done" && prefs.doneFlashEnabled) {
+      shotDot.classList.add("is-flash-green");
+    }
+    shotDot.style.setProperty("--dot-color", dotColor);
+
+    const effectiveShot = canShowShotPopupForAgent(agent) ? shot : null;
+    const shotPrimary = effectiveShot ? effectiveShot.thumb_url || effectiveShot.image_url : "";
+    if (effectiveShot && shotPrimary) {
+      shotThumbWrap.hidden = false;
+      const sep = shotPrimary.includes("?") ? "&" : "?";
+      const primarySrc =
+        shotPrimary.startsWith("data:") || shotPrimary.includes("/thumb/")
+          ? shotPrimary
+          : shotPrimary + sep + "v=" + encodeURIComponent(String(effectiveShot.seq || 1));
+      const fullSrc = effectiveShot.full_url || "";
+      shotImg.removeAttribute("data-upgraded");
+      shotImg.setAttribute("data-thumb-src", primarySrc);
+      shotImg.setAttribute("data-fallback-src", fullSrc);
+      shotImg.src = primarySrc;
+      if (fullSrc && fullSrc !== primarySrc) {
+        scheduleShotFullUpgrade(agent.run_id, fullSrc);
+      } else {
+        cancelShotFullUpgrade();
+      }
+      shotSeq.textContent = "#" + String(effectiveShot.seq || 1);
+      if (kind === "question") {
+        shotCaption.textContent = agent.activity
+          ? "Waiting for user · " + agent.activity
+          : "Waiting for user · " + (effectiveShot.caption || "Question asked");
+      } else {
+        shotCaption.textContent =
+          effectiveShot.caption || agent.activity || agent.stage_label || "Captured screenshot";
+      }
+    } else {
+      cancelShotFullUpgrade();
+      shotThumbWrap.hidden = true;
+      if (kind === "question") {
+        shotCaption.textContent = agent.activity
+          ? "Waiting for user · " + agent.activity
+          : "Agent asked a question — waiting for your answer";
+      } else if (kind === "start") {
+        shotCaption.textContent = formatStartCaption(agent);
+      } else if (kind === "done") {
+        shotCaption.textContent =
+          (agent.status_label || "Completed") + " in " + (agent.duration_label || "0s");
+      } else {
+        shotCaption.textContent = agent.activity || agent.stage_label || "Working";
+      }
+    }
+    shotCaption.title = shotCaption.textContent || "";
+
+    shotTokens.textContent = agent.token_summary || "0 tokens";
+    shotTokens.title = agent.token_detail || "";
+
+    shotPop.hidden = false;
+    reportLayoutState();
+    scheduleShotPopHide();
+  }
+
+  let catchesBySession = {};
+  let catchesOrder = [];
+  const seenPluginStatus = {};
+
+  const PLUGIN_META_FALLBACK = {
+    catch: { name: "Catch", icon: "✦", unit: "brief", verb: "Synthesizing" },
+    aegis: { name: "Aegis", icon: "🛡", unit: "scan", verb: "Scanning" },
+    attest: { name: "Attest", icon: "✓", unit: "attestation", verb: "Auditing" },
+    lore: { name: "Lore", icon: "📚", unit: "sync", verb: "Syncing" },
+    stride: { name: "Stride", icon: "⚡", unit: "audit", verb: "Auditing" },
+    schemawatch: { name: "SchemaWatch", icon: "◇", unit: "check", verb: "Checking" },
+    debtradar: { name: "DebtRadar", icon: "📡", unit: "scan", verb: "Scanning" },
+    guidecraft: { name: "GuideCraft", icon: "📖", unit: "guide", verb: "Crafting" },
+    shiplog: { name: "ShipLog", icon: "🚀", unit: "release", verb: "Drafting" },
+    skilled: { name: "Skilled", icon: "🛠", unit: "skill", verb: "Distilling" },
+  };
+
+  function pluginItemKey(p) {
+    if (!p) return "";
+    if (p.id) return String(p.id);
+    return String(p.plugin_id || "catch").toLowerCase() + ":" + String(p.session_id || "");
+  }
+
+  function isPluginRunning(p) {
+    return !!(p && (p.status === "queued" || p.status === "processing"));
+  }
+
+  function isPluginHiddenByScope(p) {
+    if (!p || !p.session_id) return true;
+    if (p.is_mine) return false;
+    const vis = String(p.visibility || "private").toLowerCase();
+    return vis === "org" || vis === "public";
+  }
+
+  function isPluginScopeMuted(p) {
+    if (!p || p.is_mine) return false;
+    const vis = String(p.visibility || "private").toLowerCase();
+    if (vis === "squad" && !isSquadsNotifEnabled()) return true;
+    if (vis === "team" && !isTeamsNotifEnabled()) return true;
+    return false;
+  }
+
+  function pluginTabFor(p) {
+    if (!p) return "plugins";
+    if (isPluginScopeMuted(p)) return "muted";
+    return "plugins";
+  }
+
+  function isPluginQuiet(p) {
+    if (!p || isPluginHiddenByScope(p)) return true;
+    if (isPluginScopeMuted(p)) return true;
+    if (!isPluginsNotifEnabled()) return true;
+    return false;
+  }
+
+  function normalizePluginItem(raw) {
+    if (!raw || !raw.session_id) return null;
+    const pid = String(raw.plugin_id || "catch").toLowerCase();
+    const fb = PLUGIN_META_FALLBACK[pid] || {
+      name: raw.plugin_name || pid,
+      icon: raw.plugin_icon || "✦",
+      unit: raw.unit_label || "report",
+      verb: "Processing",
+    };
+    const st = String(raw.status || "ready").toLowerCase();
+    const isPend = st === "queued" || st === "processing";
+    const stageLbl =
+      raw.stage_label ||
+      (st === "queued"
+        ? "Queued"
+        : isPend
+          ? fb.verb
+          : st === "failed"
+            ? "Failed"
+            : fb.name + " ready");
+    const statusLbl =
+      raw.status_label ||
+      (isPend ? fb.verb : st === "failed" ? "Failed" : fb.name + " ready");
+    const pUrl =
+      raw.plugin_url ||
+      raw.catch_url ||
+      "/app/marketplace/" + encodeURIComponent(pid) + "/" + encodeURIComponent(raw.session_id);
+    const sUrl =
+      raw.session_url || "/app/sessions/" + encodeURIComponent(raw.session_id);
+    return {
+      id: raw.id || pid + ":" + raw.session_id,
+      plugin_id: pid,
+      plugin_name: raw.plugin_name || fb.name,
+      plugin_icon: raw.plugin_icon || fb.icon,
+      unit_label: raw.unit_label || fb.unit,
+      session_id: raw.session_id,
+      title: raw.title || raw.session_id,
+      status: st,
+      status_label: statusLbl,
+      stage_label: stageLbl,
+      score: Number(raw.score) || 0,
+      has_score: !!raw.has_score,
+      verdict: raw.verdict || "",
+      summary: raw.summary || raw.tldr || "",
+      plugin_url: pUrl,
+      plugin_web_url: raw.plugin_web_url || raw.catch_web_url || "",
+      open_url: raw.open_url || raw.plugin_web_url || raw.catch_web_url || pUrl,
+      session_url: sUrl,
+      session_web_url: raw.session_web_url || "",
+      session_open_url: raw.session_open_url || raw.session_web_url || sUrl,
+      visibility: String(raw.visibility || "private").toLowerCase(),
+      is_mine: !!raw.is_mine,
+      owner_email: raw.owner_email || "",
+      updated_at: raw.updated_at || "",
+      updated_unix_ms: Number(raw.updated_unix_ms) || 0,
+    };
+  }
+
+  function normalizeIncomingPlugins(payload) {
+    if (Array.isArray(payload.plugins) && (payload.plugins.length > 0 || !Array.isArray(payload.catches) || payload.catches.length === 0)) {
+      const out = [];
+      for (const raw of payload.plugins) {
+        const norm = normalizePluginItem(raw);
+        if (norm && !isPluginHiddenByScope(norm)) out.push(norm);
+      }
+      return out;
+    }
+    if (Array.isArray(payload.catches)) {
+      const out = [];
+      for (const c of payload.catches) {
+        const norm = normalizePluginItem({ ...c, plugin_id: "catch" });
+        if (norm && !isPluginHiddenByScope(norm)) out.push(norm);
+      }
+      return out;
+    }
+    return [];
+  }
+
+  function formatPluginVerdictSummary(p) {
+    if (!p) return "";
+    const parts = [];
+    if (p.has_score && p.status === "ready") parts.push(p.score + "/100");
+    if (p.verdict) parts.push(p.verdict);
+    return parts.join(" · ");
+  }
+
+  const PLUGIN_PURPOSE_BY_ID = {
+    catch: "Synthesizes AI engineering briefs with merge verdict, triaged diffs, risk findings, and visual proof",
+    lore: "Syncs completed sessions into a living, step-cited engineering wiki with architecture guides and runbooks",
+    stride: "Scores session execution efficiency (0–100), spots retry loops & file churn, and generates AGENTS.md rules",
+    debtradar: "Scans reasoning traces and diffs for silent workarounds, weakened tests, and hidden pre-merge shortcuts",
+    aegis: "Audits application security, secret leaks, and attack surface across OWASP ASVS & ISO 27001:2022",
+    attest: "Evaluates SOC 2 Type II, GDPR, ISO 27001:2022 & OWASP ASVS compliance controls and PII boundaries",
+    schemawatch: "Flags breaking API routes, wire schema changes, unsafe SQL migrations, and env/CLI config drift",
+    guidecraft: "Converts verified browser and app sessions into annotated step-by-step product guides",
+    shiplog: "Drafts customer changelogs, sales & support demo guides, and technical upgrade notes",
+    techradar: "Sweeps session languages, frameworks, tools, and migrations onto your living company technology sonar",
+    testforge: "Synthesizes runnable Playwright & Cypress E2E specs plus unit and failure-grounded regression tests",
+    skilled: "Distills one or more completed sessions on demand into a reusable SKILL.md skill with harness install guides",
+  };
+
+  function pluginTooltipForItem(p) {
+    if (!p) return "";
+    const name = p.plugin_name || p.plugin_id || "Plugin";
+    const purpose =
+      PLUGIN_PURPOSE_BY_ID[String(p.plugin_id || "").toLowerCase()] ||
+      "Post-session Marketplace plugin";
+    if (isPluginRunning(p)) {
+      return name + " (Running) — " + purpose;
+    }
+    const vs = formatPluginVerdictSummary(p);
+    const head = vs ? name + " (" + vs + ")" : name;
+    return head + " — Open result · " + purpose;
+  }
+
+  function pluginPillBadgeTooltip(p) {
+    if (!p) return "";
+    const name = p.plugin_name || p.plugin_id || "Plugin";
+    const purpose =
+      PLUGIN_PURPOSE_BY_ID[String(p.plugin_id || "").toLowerCase()] ||
+      "Post-session Marketplace plugin";
+    return name + " — " + purpose;
+  }
+
+  function formatPluginActionPillText(p, includeName) {
+    if (!p) return "Open \u2192";
+    if (isPluginRunning(p)) return "⟳ Ready soon\u2026";
+    if (p.status === "failed") return "Failed \u2192";
+    const icon = p.plugin_icon || "✦";
+    const scorePart = p.has_score ? " · " + p.score : "";
+    if (includeName) {
+      return icon + " " + p.plugin_name + scorePart + " \u2192";
+    }
+    return icon + (p.has_score ? " " + p.score + "/100" : " Open") + " \u2192";
+  }
+
+  function pluginToRailAgent(p) {
+    if (!p) return null;
+    const isPend = isPluginRunning(p);
+    const isErr = p.status === "failed";
+    const vs = formatPluginVerdictSummary(p);
+    return {
+      run_id: "plugin:" + pluginItemKey(p),
+      is_plugin_item: true,
+      session_id: p.session_id,
+      label: (p.plugin_icon || "✦") + " " + p.plugin_name + " · " + (p.title || p.session_id),
+      prompt: p.summary || p.title || p.session_id,
+      open_url: p.open_url || p.plugin_web_url || p.plugin_url,
+      web_url: p.plugin_web_url || "",
+      run_url: p.plugin_url,
+      step_url: p.plugin_url,
+      visibility: p.visibility || "private",
+      is_mine: !!p.is_mine,
+      running: isPend,
+      finalized: !isPend,
+      status: isPend ? "running" : isErr ? "error" : "completed",
+      status_label: p.status_label || (isPend ? "Processing" : "Ready"),
+      stage: isPend ? "responding" : isErr ? "error" : "completed",
+      stage_label: p.stage_label || p.plugin_name,
+      stage_color: isPend ? "#a78bfa" : isErr ? "#f87171" : "#34d399",
+      thinking_level: "medium",
+      thinking_label: p.plugin_name,
+      progress: isPend ? 60 : 100,
+      progress_ceiling: isPend ? 85 : 100,
+      activity: p.summary || vs || "",
+      duration_label: isPend ? "Active" : "Ready",
+      token_summary: vs || p.plugin_name,
+      token_detail: "",
+    };
+  }
+
+  function showPluginFlashPop(p) {
+    if (!p || !prefs.shotPopupEnabled || isPluginQuiet(p)) return;
+    const isReady = p.status === "ready";
+    const isErr = p.status === "failed";
+    if (isReady || isErr) {
+      if (!canShowDonePopup()) return;
+    } else if (!canShowStartPopup()) {
+      return;
+    }
+    cancelShotFullUpgrade();
+    flashRunID = "plugin:" + pluginItemKey(p);
+    flashOpenUrl =
+      p.open_url || p.plugin_web_url || p.plugin_url || "/app/marketplace";
+    shotPop.setAttribute("data-flash-kind", isReady ? "done" : "start");
+    shotTitle.textContent =
+      (isReady
+        ? (p.plugin_icon || "✦") + " " + p.plugin_name + " ready: "
+        : isErr
+          ? (p.plugin_icon || "✦") + " " + p.plugin_name + " failed: "
+          : "⟳ " + p.plugin_name + " requested: ") + (p.title || p.session_id);
+    shotTitle.removeAttribute("data-full-prompt");
+    if (tipSlot === "shot-title") hidePromptTooltip(true);
+    shotLinkBtn.textContent = isReady
+      ? p.plugin_name + " \u2192"
+      : isErr
+        ? "Inspect \u2192"
+        : "Ready soon\u2026";
+    shotLinkBtn.hidden = false;
+    shotDot.className =
+      "agent-dot" +
+      (isErr
+        ? " is-error"
+        : isReady
+          ? prefs.doneFlashEnabled
+            ? " is-flash-green"
+            : ""
+          : prefs.startFlashEnabled
+            ? " is-flash-yellow"
+            : "");
+    shotDot.style.setProperty(
+      "--dot-color",
+      isErr ? "#f87171" : isReady ? "#34d399" : "#a78bfa"
+    );
+    shotThumbWrap.hidden = true;
+    const vs = formatPluginVerdictSummary(p);
+    shotCaption.textContent = isReady
+      ? (vs ? vs + (p.summary ? " · " : "") : "") +
+        (p.summary || p.plugin_name + " " + (p.unit_label || "report") + " is ready to review")
+      : isErr
+        ? p.summary || p.plugin_name + " failed"
+        : p.stage_label + " — it will be ready soon";
+    shotCaption.title = shotCaption.textContent;
+    shotTokens.textContent = isReady ? vs || p.plugin_name : p.stage_label;
+    shotTokens.title = "";
+    shotPop.hidden = false;
+    reportLayoutState();
+    scheduleShotPopHide();
+  }
+
+  function showQuotaFlashPop(quota) {
+    if (!quota) return;
+    cancelShotFullUpgrade();
+    flashRunID = "__quota__";
+    flashOpenUrl = quota.open_url || quota.upgrade_url || "/app/billing";
+    shotPop.setAttribute("data-flash-kind", "quota");
+    shotTitle.textContent = quota.blocked_label
+      ? "Run paused · " + quota.blocked_label
+      : "Monthly run limit reached";
+    shotTitle.removeAttribute("data-full-prompt");
+    if (tipSlot === "shot-title") hidePromptTooltip(true);
+    shotLinkBtn.textContent = "Upgrade \u2192";
+    shotLinkBtn.hidden = false;
+    shotDot.className = "agent-dot is-error";
+    shotDot.style.setProperty("--dot-color", "#f87171");
+    shotThumbWrap.hidden = true;
+    shotCaption.textContent =
+      String(quota.monthly_runs || 0) +
+      " / " +
+      String(quota.monthly_limit || 0) +
+      " monthly runs used on " +
+      (quota.plan_name || "Free");
+    shotCaption.title = shotCaption.textContent;
+    shotTokens.textContent = "0 runs left";
+    shotTokens.title = "";
+    shotPop.hidden = false;
+    reportLayoutState();
+    scheduleShotPopHide();
+  }
+
+  function syncOpenFlashPop(agent) {
+    if (shotPop.hidden || !agent || flashRunID !== agent.run_id) return;
+    shotTokens.textContent = agent.token_summary || "0 tokens";
+    shotTokens.title = agent.token_detail || "";
+    if (!agent.is_preview) {
+      shotTitle.textContent = agent.label || "Agent run";
+      const nextShotPrompt = agentPromptTooltipText(agent);
+      if (nextShotPrompt) shotTitle.setAttribute("data-full-prompt", nextShotPrompt);
+      else shotTitle.removeAttribute("data-full-prompt");
+      flashOpenUrl =
+        agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
+    }
+    shotDot.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
+    const curFlashKind = shotPop.getAttribute("data-flash-kind");
+    if (curFlashKind === "question") {
+      if (isAgentWaitingForUser(agent)) {
+        const qCap = agent.activity
+          ? "Waiting for user · " + agent.activity
+          : "Agent asked a question — waiting for your answer";
+        shotCaption.textContent = qCap;
+        shotCaption.title = qCap;
+      } else {
+        if (!canShowStartPopup()) {
+          hideShotPop();
+          return;
+        }
+        shotPop.setAttribute("data-flash-kind", "start");
+        shotLinkBtn.textContent = "Run \u2192";
+        shotDot.className = "agent-dot";
+        shotCaption.textContent = formatStartCaption(agent);
+        shotCaption.title = shotCaption.textContent;
+        scheduleShotPopHide();
+      }
+    } else if (curFlashKind === "start" && shotThumbWrap.hidden) {
+      if (isAgentWaitingForUser(agent)) {
+        if (canShowQuestionPopup()) {
+          shotPop.setAttribute("data-flash-kind", "question");
+          shotLinkBtn.textContent = "Answer \u2192";
+          shotDot.className =
+            "agent-dot is-waiting" +
+            (prefs.questionFlashEnabled !== false ? " is-flash-amber" : "");
+          shotDot.style.setProperty("--dot-color", "#f59e0b");
+          const upCap = agent.activity
+            ? "Waiting for user · " + agent.activity
+            : "Agent asked a question — waiting for your answer";
+          shotCaption.textContent = upCap;
+          shotCaption.title = upCap;
+          scheduleShotPopHide();
+        }
+      } else {
+        const prevCap = shotCaption.textContent || "";
+        const nextCap = formatStartCaption(agent);
+        if (nextCap && nextCap !== prevCap) {
+          shotCaption.textContent = nextCap;
+          shotCaption.title = nextCap;
+          const anim = ensureAnim(agent.run_id);
+          if (
+            !anim.startUpgraded &&
+            agent.stage &&
+            agent.stage !== "starting" &&
+            agent.stage !== "planning"
+          ) {
+            anim.startUpgraded = true;
+            scheduleShotPopHide();
+          }
+        }
+      }
+    }
+  }
+
+  function lookupAgent(runID) {
+    if (previewAgent && previewAgent.run_id === runID) return previewAgent;
+    if (typeof runID === "string" && runID.startsWith("plugin:")) {
+      const pKey = runID.slice("plugin:".length);
+      const pItem = pluginsRunningByID[pKey] || pluginsDoneByID[pKey];
+      return pItem ? pluginToRailAgent(pItem) : null;
+    }
+    return agentsByID[runID] || doneByID[runID] || null;
+  }
+
+  function positionDotPopover(anchor) {
+    if (!anchor || dotPopover.hidden) return;
+    const rect = anchor.getBoundingClientRect();
+    const popH = dotPopover.offsetHeight || 156;
+    const centerY = rect.top + rect.height / 2;
+    let top = Math.round(centerY - popH / 2);
+    const minTop = 16;
+    const maxTop = Math.max(minTop, window.innerHeight - popH - 16);
+    if (top < minTop) top = minTop;
+    if (top > maxTop) top = maxTop;
+    dotPopover.style.top = top + "px";
+  }
+
+  function renderDotPopoverContent(agent) {
+    if (!agent) return;
+    const anim = ensureAnim(agent.run_id);
+    const now = Date.now();
+    const waitingPop = isAgentWaitingForUser(agent);
+    popDot.className = "agent-dot";
+    if (anim.flashAmberUntil > now && prefs.questionFlashEnabled !== false) popDot.classList.add("is-waiting", "is-flash-amber");
+    else if (waitingPop) popDot.classList.add("is-waiting");
+    else if (anim.flashYellowUntil > now) popDot.classList.add("is-flash-yellow");
+    else if (anim.flashGreenUntil > now) popDot.classList.add("is-flash-green");
+    else if (agent.finalized) {
+      popDot.classList.add(
+        agent.stage === "error"
+          ? "is-error"
+          : agent.stage === "quota"
+            ? "is-quota"
+            : "is-done"
+      );
+    }
+    popDot.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
+
+    popTitle.textContent = agent.label || "Agent run";
+    const popPromptTxt = agentPromptTooltipText(agent);
+    if (popPromptTxt) popTitle.setAttribute("data-full-prompt", popPromptTxt);
+    else popTitle.removeAttribute("data-full-prompt");
+    popThinking.textContent = "Thinking: " + (agent.thinking_label || "Medium");
+    popThinking.setAttribute("data-level", agent.thinking_level || "medium");
+
+    if (isProgressBarEnabled()) {
+      const livePct = computeLiveProgressPct(agent, anim, now);
+      const roundedPct = Math.round(livePct);
+      popStage.textContent =
+        (agent.stage_label || "Running") + " · " + String(roundedPct) + "%";
+      if (!popTrack.parentNode && popStageRow && popStageRow.parentNode) {
+        popStageRow.parentNode.insertBefore(popTrack, popStageRow.nextSibling);
+      }
+      popBar.style.width = livePct.toFixed(1) + "%";
+      popBar.style.setProperty("--bar-color", agent.stage_color || "#a78bfa");
+      popBar.classList.toggle(
+        "is-running",
+        !!agent.running && !agent.finalized && !waitingPop
+      );
+      popBar.classList.toggle("is-waiting", waitingPop);
+      syncProgressTicks(popTrack, agent.plan_total);
+      popTrack.title = agent.progress_detail || "";
+
+      const popLbl = formatLiveProgressLabel(agent, now);
+      if (
+        agent.running &&
+        !agent.finalized &&
+        (popLbl || agent.progress_source)
+      ) {
+        const srcKey = agent.progress_source || "telemetry";
+        popProgSource.textContent = progressSourceBadgeText(srcKey);
+        popProgSource.setAttribute("data-source", srcKey);
+        popProgLabel.textContent = popLbl;
+        popProgMeta.title = agent.progress_detail || "";
+        popProgMeta.hidden = false;
+        if (!popProgMeta.parentNode && popTrack.parentNode) {
+          popTrack.parentNode.insertBefore(popProgMeta, popTrack.nextSibling);
+        }
+      } else if (popProgMeta.parentNode) {
+        popProgMeta.parentNode.removeChild(popProgMeta);
+      }
+    } else {
+      popStage.textContent = agent.stage_label || "Running";
+      if (popTrack.parentNode) popTrack.parentNode.removeChild(popTrack);
+      if (popProgMeta.parentNode) popProgMeta.parentNode.removeChild(popProgMeta);
+    }
+
+    if (agent.activity) {
+      popActivity.textContent = agent.activity;
+      popActivity.hidden = false;
+    } else {
+      popActivity.hidden = true;
+    }
+
+    let durText = agent.duration_label || "0s";
+    if (agent.running && agent.live_start_ms > 0) {
+      durText = formatLiveDuration(
+        Math.max(agent.duration_ms || 0, now - agent.live_start_ms),
+        true
+      );
+    }
+    popDuration.textContent = durText;
+    if (popHostname) {
+      if (agent.hostname) {
+        popHostname.textContent = agent.hostname;
+        popHostname.title = "Machine hostname: " + agent.hostname;
+        popHostname.hidden = false;
+        if (popHostSep) popHostSep.hidden = false;
+      } else {
+        popHostname.hidden = true;
+        if (popHostSep) popHostSep.hidden = true;
+      }
+    }
+    popTokens.textContent = agent.token_summary || "0 tokens";
+    popTokens.title = agent.token_detail || "";
+    popOpenBtn.hidden = !!agent.is_preview;
+  }
+
+  popOpenBtn.addEventListener("click", () => {
+    if (!activeHoverRunID) return;
+    const agent = lookupAgent(activeHoverRunID);
+    if (agent) openAgentStep(agent);
+  });
+
+  function showDotPopover(runID, anchor) {
+    const agent = lookupAgent(runID);
+    if (!agent) return;
+    if (hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
+    activeHoverRunID = runID;
+    activeAnchorEl = anchor || activeAnchorEl;
+    renderDotPopoverContent(agent);
+    dotPopover.hidden = false;
+    positionDotPopover(activeAnchorEl);
+    reportLayoutState();
+  }
+
+  function hideDotPopover(immediate) {
+    if (hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
+    if (immediate) {
+      if (tipSlot === "pop-title" || tipSlot === "pop-activity") {
+        hidePromptTooltip(true);
+      }
+      activeHoverRunID = "";
+      activeAnchorEl = null;
+      dotPopover.hidden = true;
+      reportLayoutState();
+      return;
+    }
+    hoverCloseTimer = setTimeout(() => {
+      if (tipSlot === "pop-title" || tipSlot === "pop-activity") {
+        hidePromptTooltip(true);
+      }
+      activeHoverRunID = "";
+      activeAnchorEl = null;
+      dotPopover.hidden = true;
+      reportLayoutState();
+    }, 200);
+  }
+
+  dotPopover.addEventListener("mouseenter", () => {
+    if (hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
+  });
+  dotPopover.addEventListener("mouseleave", () => hideDotPopover(false));
+
+  function agentPromptTooltipText(agent) {
+    if (!agent) return "";
+    const p = String(agent.prompt || "").trim();
+    if (p) return p;
+    const l = String(agent.label || "").trim();
+    if (l && l !== "Agent run" && l !== "Agent step") return l;
+    return "";
+  }
+
+  function isPromptActivity(agent) {
+    if (!agent) return false;
+    const st = String(agent.stage || "");
+    if (
+      st === "starting" ||
+      st === "planning" ||
+      st === "error" ||
+      st === "stopped" ||
+      st === "quota"
+    ) {
+      return !!String(agent.prompt || "").trim();
+    }
+    const actNorm = normalizeCompareText(agent.activity);
+    const prNorm = normalizeCompareText(agent.prompt);
+    return !!(actNorm && prNorm && prNorm.startsWith(actNorm));
+  }
+
+  function tooltipTextForSlot(agent, slot) {
+    if (!agent) return "";
+    if (slot === "item-activity" || slot === "pop-activity") {
+      if (isPromptActivity(agent)) return agentPromptTooltipText(agent);
+      return String(agent.activity || "").trim();
+    }
+    return agentPromptTooltipText(agent);
+  }
+
+  function positionPromptTooltip(anchor) {
+    if (!anchor || promptTooltip.hidden) return;
+    const rect = anchor.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      hidePromptTooltip(true);
+      return;
+    }
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 600;
+    const margin = 8;
+    promptTooltip.style.left = margin + "px";
+    promptTooltip.style.top = margin + "px";
+    const tipW = promptTooltip.offsetWidth || 220;
+    const tipH = promptTooltip.offsetHeight || 44;
+
+    let left = Math.round(rect.left);
+    if (left + tipW > vw - margin) {
+      left = Math.max(margin, vw - tipW - margin);
+    }
+    if (left < margin) left = margin;
+
+    const gap = 6;
+    const belowTop = Math.round(rect.bottom + gap);
+    const aboveTop = Math.round(rect.top - tipH - gap);
+    let top = belowTop;
+    if (tipSlot === "session-title" && aboveTop >= margin) {
+      top = aboveTop;
+    } else if (belowTop + tipH > vh - margin && aboveTop >= margin) {
+      top = aboveTop;
+    } else if (belowTop + tipH > vh - margin && vh - rect.bottom < rect.top) {
+      top = Math.max(margin, aboveTop);
+    }
+    if (top + tipH > vh - margin) {
+      top = Math.max(margin, vh - tipH - margin);
+    }
+    promptTooltip.style.left = left + "px";
+    promptTooltip.style.top = top + "px";
+  }
+
+  function sessionTooltipText(sessionKey) {
+    if (!sessionKey) return "";
+    const allByID = buildAllKnownAgentsMap();
+    if (sessionKey === "__preview_session__") {
+      if (!previewAgent) return "";
+    } else {
+      let hasMember = false;
+      for (const id of Object.keys(allByID)) {
+        if (allByID[id] && effectiveSessionKey(allByID[id], allByID) === sessionKey) {
+          hasMember = true;
+          break;
+        }
+      }
+      if (!hasMember) {
+        for (const pID of pluginsRunningOrder) {
+          const rp = pluginsRunningByID[pID];
+          if (rp && rp.session_id === sessionKey) return String(rp.title || "").trim();
+        }
+        for (const dID of pluginsDoneOrder) {
+          const dp = pluginsDoneByID[dID];
+          if (dp && dp.session_id === sessionKey) return String(dp.title || "").trim();
+        }
+        return "";
+      }
+    }
+    const meta = resolveSessionMeta(sessionKey, allByID);
+    return String((meta && (meta.tooltip || meta.title)) || "").trim();
+  }
+
+  function findSessionTitleAnchor(sessionKey) {
+    if (!sessionKey || panel.hidden) return null;
+    const cards = panel.querySelectorAll("[data-session-card]");
+    for (const card of cards) {
+      if (card.getAttribute("data-session-card") === sessionKey) {
+        return card.querySelector(".agent-session-title");
+      }
+    }
+    return null;
+  }
+
+  function restoreAnchorSavedTitle(anchor) {
+    if (!anchor) return;
+    const saved = anchor.getAttribute("data-saved-title");
+    if (saved !== null) {
+      if (!anchor.hasAttribute("title")) {
+        anchor.setAttribute("title", saved);
+      }
+      anchor.removeAttribute("data-saved-title");
+    }
+  }
+
+  function showPromptTooltip(runID, slot, anchor) {
+    if (!runID || runID === "__quota__" || !anchor) return;
+    let text = "";
+    if (slot === "plugin-tip") {
+      text = String(anchor.getAttribute("data-plugin-tip") || "").trim();
+    } else if (slot === "session-title") {
+      text = sessionTooltipText(runID);
+    } else {
+      const agent = lookupAgent(runID);
+      text = tooltipTextForSlot(agent, slot);
+    }
+    if (!text) return;
+    if (tipCloseTimer) {
+      clearTimeout(tipCloseTimer);
+      tipCloseTimer = null;
+    }
+    if (tipAnchorEl && tipAnchorEl !== anchor) {
+      tipAnchorEl.removeAttribute("aria-describedby");
+      restoreAnchorSavedTitle(tipAnchorEl);
+    }
+    if (anchor.hasAttribute("title")) {
+      anchor.setAttribute("data-saved-title", anchor.getAttribute("title") || "");
+      anchor.removeAttribute("title");
+    }
+    tipRunID = runID;
+    tipSlot = slot;
+    tipAnchorEl = anchor;
+    anchor.setAttribute("aria-describedby", "agent-prompt-tooltip");
+    promptTooltip.textContent = text;
+    promptTooltip.hidden = false;
+    positionPromptTooltip(anchor);
+  }
+
+  function hidePromptTooltip(immediate) {
+    if (tipCloseTimer) {
+      clearTimeout(tipCloseTimer);
+      tipCloseTimer = null;
+    }
+    if (immediate) {
+      if (tipAnchorEl) {
+        tipAnchorEl.removeAttribute("aria-describedby");
+        restoreAnchorSavedTitle(tipAnchorEl);
+      }
+      tipRunID = "";
+      tipSlot = "";
+      tipAnchorEl = null;
+      promptTooltip.hidden = true;
+      return;
+    }
+    tipCloseTimer = setTimeout(() => {
+      if (tipAnchorEl) {
+        tipAnchorEl.removeAttribute("aria-describedby");
+        restoreAnchorSavedTitle(tipAnchorEl);
+      }
+      tipRunID = "";
+      tipSlot = "";
+      tipAnchorEl = null;
+      promptTooltip.hidden = true;
+    }, 120);
+  }
+
+  function syncOpenPromptTooltip() {
+    if (promptTooltip.hidden || !tipRunID) return;
+    let nextAnchor = null;
+    let text = "";
+    if (tipSlot === "plugin-tip") {
+      if (tipAnchorEl && tipAnchorEl.isConnected) {
+        nextAnchor = tipAnchorEl;
+      } else if (!panel.hidden && tipRunID.startsWith("pill:")) {
+        const safeP = tipRunID.slice(5).replace(/"/g, "");
+        nextAnchor = panel.querySelector(`[data-dock-plugin="${safeP}"]`);
+      } else if (!panel.hidden && tipRunID.startsWith("row-title:")) {
+        const safeR = tipRunID.slice(10).replace(/"/g, "");
+        nextAnchor = panel.querySelector(`[data-plugin-row="${safeR}"] .agent-item-title`);
+      } else if (!panel.hidden && tipRunID.startsWith("tab:")) {
+        const safeT = tipRunID.slice(4).replace(/"/g, "");
+        nextAnchor = dockTabs ? dockTabs.querySelector(`[data-dock-tab="${safeT}"]`) : null;
+      }
+      if (!nextAnchor) {
+        hidePromptTooltip(true);
+        return;
+      }
+      text = String(nextAnchor.getAttribute("data-plugin-tip") || "").trim();
+    } else if (tipSlot === "session-title") {
+      nextAnchor = findSessionTitleAnchor(tipRunID);
+      if (!nextAnchor) {
+        hidePromptTooltip(true);
+        return;
+      }
+      text = sessionTooltipText(tipRunID);
+    } else {
+      const agent = lookupAgent(tipRunID);
+      if (!agent) {
+        hidePromptTooltip(true);
+        return;
+      }
+      const safeID = String(tipRunID).replace(/"/g, "");
+      if (tipSlot === "item-title") {
+        if (!panel.hidden) {
+          nextAnchor = panel.querySelector(
+            `[data-agent-row="${safeID}"] .agent-item-title`
+          );
+        }
+      } else if (tipSlot === "item-activity") {
+        if (!panel.hidden) {
+          nextAnchor = panel.querySelector(
+            `[data-agent-row="${safeID}"] .agent-item-activity`
+          );
+        }
+      } else if (tipSlot === "pop-title") {
+        if (!dotPopover.hidden && activeHoverRunID === tipRunID) nextAnchor = popTitle;
+      } else if (tipSlot === "pop-activity") {
+        if (!dotPopover.hidden && activeHoverRunID === tipRunID && !popActivity.hidden) {
+          nextAnchor = popActivity;
+        }
+      } else if (tipSlot === "shot-title") {
+        if (!shotPop.hidden && flashRunID === tipRunID) nextAnchor = shotTitle;
+      }
+      if (!nextAnchor) {
+        hidePromptTooltip(true);
+        return;
+      }
+      text = tooltipTextForSlot(agent, tipSlot);
+    }
+    if (
+      (tipSlot === "item-title" ||
+        tipSlot === "item-activity" ||
+        tipSlot === "session-title") &&
+      panelBody
+    ) {
+      const pbRect = panelBody.getBoundingClientRect();
+      const aRect = nextAnchor.getBoundingClientRect();
+      if (aRect.bottom <= pbRect.top || aRect.top >= pbRect.bottom) {
+        hidePromptTooltip(true);
+        return;
+      }
+    }
+    if (!text) {
+      hidePromptTooltip(true);
+      return;
+    }
+    if (tipAnchorEl && tipAnchorEl !== nextAnchor) {
+      tipAnchorEl.removeAttribute("aria-describedby");
+    }
+    tipAnchorEl = nextAnchor;
+    tipAnchorEl.setAttribute("aria-describedby", "agent-prompt-tooltip");
+    if (promptTooltip.textContent !== text) {
+      promptTooltip.textContent = text;
+    }
+    positionPromptTooltip(tipAnchorEl);
+  }
+
+  function bindPromptTooltipTarget(el, getRunID, slot) {
+    if (!el) return;
+    el.addEventListener("mouseenter", () => {
+      const id = typeof getRunID === "function" ? getRunID() : getRunID;
+      showPromptTooltip(id, slot, el);
+    });
+    el.addEventListener("mouseleave", () => hidePromptTooltip(false));
+    el.addEventListener("focus", () => {
+      const id = typeof getRunID === "function" ? getRunID() : getRunID;
+      showPromptTooltip(id, slot, el);
+    });
+    el.addEventListener("blur", (ev) => {
+      if (ev && ev.relatedTarget && promptTooltip.contains(ev.relatedTarget)) return;
+      hidePromptTooltip(false);
+    });
+  }
+
+  function bindPluginTipElement(el, tipID, tipText) {
+    if (!el || !tipText) return;
+    el.title = tipText;
+    el.setAttribute("data-plugin-tip", tipText);
+    bindPromptTooltipTarget(el, tipID, "plugin-tip");
+  }
+
+  if (tabPluginsBtn) {
+    const plugTabTip =
+      tabPluginsBtn.getAttribute("data-plugin-tip") ||
+      "Plugins — View live and completed Session Marketplace plugin runs";
+    bindPromptTooltipTarget(tabPluginsBtn, "tab:plugins", "plugin-tip");
+    tabPluginsBtn.setAttribute("data-plugin-tip", plugTabTip);
+  }
+
+  promptTooltip.addEventListener("mouseenter", () => {
+    if (tipCloseTimer) {
+      clearTimeout(tipCloseTimer);
+      tipCloseTimer = null;
+    }
+    if ((tipSlot === "pop-title" || tipSlot === "pop-activity") && hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
+    if (tipSlot === "shot-title") {
+      flashHovered = true;
+      if (flashHideTimer) {
+        clearTimeout(flashHideTimer);
+        flashHideTimer = null;
+      }
+    }
+  });
+  promptTooltip.addEventListener("mouseleave", () => {
+    const prevSlot = tipSlot;
+    hidePromptTooltip(false);
+    if (prevSlot === "pop-title" || prevSlot === "pop-activity") {
+      hideDotPopover(false);
+    } else if (prevSlot === "shot-title") {
+      flashHovered = false;
+      if (!shotPop.hidden) scheduleShotPopHide();
+    }
+  });
+
+  bindPromptTooltipTarget(shotTitle, () => flashRunID, "shot-title");
+  bindPromptTooltipTarget(popTitle, () => activeHoverRunID, "pop-title");
+  bindPromptTooltipTarget(popActivity, () => activeHoverRunID, "pop-activity");
+  function bindSessionControlFocusTooltip(ctrl, sessionKey, titleEl) {
+    if (!ctrl || !titleEl) return;
+    ctrl.addEventListener("focus", () => {
+      showPromptTooltip(sessionKey, "session-title", titleEl);
+    });
+    ctrl.addEventListener("blur", (ev) => {
+      if (ev && ev.relatedTarget && promptTooltip.contains(ev.relatedTarget)) return;
+      hidePromptTooltip(false);
+    });
+  }
+
+  if (panelBody) {
+    panelBody.addEventListener(
+      "scroll",
+      () => {
+        if (
+          !promptTooltip.hidden &&
+          (tipSlot === "item-title" ||
+            tipSlot === "item-activity" ||
+            tipSlot === "session-title")
+        ) {
+          syncOpenPromptTooltip();
+        }
+      },
+      { passive: true }
+    );
+  }
+
+  function addOrUpdateDone(agent, appendToEnd) {
+    if (!agent || !agent.run_id || clearedDoneIDs[agent.run_id]) return;
+    const existed = !!doneByID[agent.run_id];
+    doneByID[agent.run_id] = agent;
+    if (!existed) {
+      if (appendToEnd) doneOrder.push(agent.run_id);
+      else doneOrder.unshift(agent.run_id);
+      if (doneOrder.length > 48) {
+        const tab = agentTabFor(agent);
+        let evictIdx = -1;
+        let sameTabCount = 0;
+        for (let i = 0; i < doneOrder.length; i++) {
+          const cand = doneByID[doneOrder[i]];
+          if (cand && agentTabFor(cand) === tab) {
+            sameTabCount++;
+            evictIdx = i;
+          }
+        }
+        if (sameTabCount > 32 && evictIdx >= 0) {
+          const removed = doneOrder.splice(evictIdx, 1)[0];
+          delete doneByID[removed];
+        } else if (doneOrder.length > 64) {
+          const dropped = doneOrder.pop();
+          delete doneByID[dropped];
+        }
+      }
+    }
+  }
+
+  function applyPayload(payload) {
+    if (!payload || !Array.isArray(payload.agents)) return;
+    if (typeof payload.notify_squads === "boolean") {
+      serverNotifySquads = payload.notify_squads;
+    }
+    if (typeof payload.notify_teams === "boolean") {
+      serverNotifyTeams = payload.notify_teams;
+    }
+    if (typeof payload.show_progress_bar === "boolean") {
+      serverShowProgressBar = payload.show_progress_bar;
+    }
+    if (payload.quota && typeof payload.quota === "object") {
+      currentQuota = payload.quota;
+    }
+    const incoming = payload.agents;
+    const reason = payload.reason || "";
+    const targetRunID = payload.run_id || "";
+    const now = Date.now();
+    const yMs = flashYellowMs();
+    const aMs = flashAmberMs();
+    if (reason === "quota_exceeded" && currentQuota) {
+      quotaPulseUntil = now + Math.max(1200, yMs);
+      showQuotaFlashPop(currentQuota);
+    } else if (
+      currentQuota &&
+      !currentQuota.limit_reached &&
+      flashRunID === "__quota__"
+    ) {
+      hideShotPop();
+    }
+    const gMs = flashGreenMs();
+    const sMs = shotBlinkMs();
+
+    const prevAgents = agentsByID;
+    const nextByID = {};
+    const nextRunning = [];
+
+    for (let i = 0; i < incoming.length; i++) {
+      const a = incoming[i];
+      if (!a || !a.run_id) continue;
+      const prev = prevAgents[a.run_id];
+      const anim = ensureAnim(a.run_id);
+      const quiet = isAgentQuiet(a);
+
+      if (a.running) {
+        let prog = Number(a.progress) || 8;
+        const ceil = Math.max(
+          prog,
+          Math.min(96, Number(a.progress_ceiling) || prog + 6)
+        );
+        const prevSnapshotProg = anim.anchorProgress || 0;
+        anim.anchorProgress = prog;
+        anim.anchorCeiling = ceil;
+        if (!anim.anchorAtMs || prog !== prevSnapshotProg) {
+          anim.anchorAtMs = now;
+        }
+        if (prog < anim.maxProgress) prog = Math.round(anim.maxProgress);
+        else anim.maxProgress = prog;
+        a.progress = prog;
+        delete clearedDoneIDs[a.run_id];
+        if (doneByID[a.run_id]) {
+          delete doneByID[a.run_id];
+          const dIdx = doneOrder.indexOf(a.run_id);
+          if (dIdx >= 0) doneOrder.splice(dIdx, 1);
+        }
+        nextRunning.push(a.run_id);
+      } else {
+        a.progress = 100;
+        anim.maxProgress = 100;
+        anim.anchorProgress = 100;
+        anim.anchorCeiling = 100;
+      }
+
+      const shotSeqVal =
+        a.latest_shot && a.latest_shot.seq ? Number(a.latest_shot.seq) : 0;
+      const bgShotAllowed = !!(
+        a.is_background &&
+        !isScopeMuted(a) &&
+        canShowShotPopupForAgent(a)
+      );
+
+      if (quiet) {
+        anim.flashYellowUntil = 0;
+        anim.flashAmberUntil = 0;
+        anim.flashGreenUntil = 0;
+        anim.pendingStartPopUntil = 0;
+        if (!initialized) {
+          anim.shotBlinkUntil = 0;
+          anim.lastShotSeq = shotSeqVal;
+          if (a.finalized) addOrUpdateDone(a, true);
+        } else if (bgShotAllowed) {
+          const stalePreBoot =
+            !prev &&
+            !a.running &&
+            a.finalized &&
+            a.created_unix_ms > 0 &&
+            a.created_unix_ms < bootTimeMs - 1000;
+          const newBgShot =
+            !stalePreBoot &&
+            shotSeqVal > 0 &&
+            (shotSeqVal > anim.lastShotSeq ||
+              (reason === "screenshot" &&
+                targetRunID === a.run_id &&
+                shotSeqVal >= anim.lastShotSeq &&
+                anim.shotBlinkUntil < now));
+          if (newBgShot) {
+            anim.lastShotSeq = shotSeqVal;
+            if (sMs > 0) anim.shotBlinkUntil = now + sMs;
+            showFlashPop(a, "shot", a.latest_shot);
+          } else {
+            if (shotSeqVal > anim.lastShotSeq) anim.lastShotSeq = shotSeqVal;
+            if (flashRunID === a.run_id) {
+              if (shotPop.getAttribute("data-flash-kind") === "shot") {
+                syncOpenFlashPop(a);
+              } else {
+                hideShotPop();
+              }
+            }
+          }
+          if (a.finalized) addOrUpdateDone(a, !(prev && prev.running));
+        } else {
+          anim.shotBlinkUntil = 0;
+          if (shotSeqVal > anim.lastShotSeq) anim.lastShotSeq = shotSeqVal;
+          if (a.finalized) addOrUpdateDone(a, !(prev && prev.running));
+          if (flashRunID === a.run_id) hideShotPop();
+        }
+      } else if (!initialized) {
+        anim.lastShotSeq = shotSeqVal;
+        if (
+          a.running &&
+          a.created_unix_ms > 0 &&
+          now - a.created_unix_ms < 7000
+        ) {
+          if (isAgentWaitingForUser(a)) {
+            if (aMs > 0) anim.flashAmberUntil = now + aMs;
+          } else if (yMs > 0) {
+            anim.flashYellowUntil = now + yMs;
+          }
+        }
+        if (a.finalized) {
+          addOrUpdateDone(a, true);
+        }
+      } else {
+        const wasQuiet = prev ? isAgentQuiet(prev) : false;
+        const justStarted =
+          ((!prev || wasQuiet) && a.running) ||
+          (reason === "run_started" && targetRunID === a.run_id && a.running);
+        const justAskedQuestion =
+          a.running &&
+          isAgentWaitingForUser(a) &&
+          (!prev || wasQuiet || !isAgentWaitingForUser(prev));
+        const justFinished =
+          (prev && prev.running && a.finalized) ||
+          (reason === "run_completed" &&
+            targetRunID === a.run_id &&
+            a.finalized &&
+            anim.flashGreenUntil === 0);
+        const newShot =
+          shotSeqVal > 0 &&
+          (shotSeqVal > anim.lastShotSeq ||
+            (reason === "screenshot" &&
+              targetRunID === a.run_id &&
+              shotSeqVal >= anim.lastShotSeq &&
+              anim.shotBlinkUntil < now));
+        const willPopShot = newShot && canShowShotPopupForAgent(a);
+        const willPopQuestion = justAskedQuestion && canShowQuestionPopup();
+
+        if (justAskedQuestion) {
+          anim.pendingStartPopUntil = 0;
+          anim.flashYellowUntil = 0;
+          if (aMs > 0) anim.flashAmberUntil = now + aMs;
+          if (willPopQuestion) {
+            showFlashPop(a, "question", a.latest_shot || null);
+          }
+        } else if (justStarted) {
+          anim.startUpgraded = false;
+          if (yMs > 0) anim.flashYellowUntil = now + yMs;
+          if (!willPopShot && canShowStartPopup()) {
+            if (hasStartContext(a)) {
+              anim.pendingStartPopUntil = 0;
+              showFlashPop(a, "start", a.latest_shot || null);
+            } else {
+              anim.pendingStartPopUntil = now + START_POP_WAIT_MS;
+            }
+          }
+        } else if (anim.pendingStartPopUntil > 0) {
+          if (!a.running || justFinished || willPopShot || !canShowStartPopup()) {
+            anim.pendingStartPopUntil = 0;
+          } else if (hasStartContext(a) || now >= anim.pendingStartPopUntil) {
+            anim.pendingStartPopUntil = 0;
+            showFlashPop(a, "start", a.latest_shot || null);
+          }
+        }
+
+        if (newShot) {
+          if (willPopShot) anim.pendingStartPopUntil = 0;
+          anim.lastShotSeq = shotSeqVal;
+          if (sMs > 0) anim.shotBlinkUntil = now + sMs;
+          if (willPopShot && !willPopQuestion) {
+            showFlashPop(a, "shot", a.latest_shot);
+          }
+        } else if (shotSeqVal > anim.lastShotSeq) {
+          anim.lastShotSeq = shotSeqVal;
+        }
+
+        if (!isAgentWaitingForUser(a)) {
+          anim.flashAmberUntil = 0;
+        }
+        if (justFinished) {
+          anim.pendingStartPopUntil = 0;
+          anim.flashYellowUntil = 0;
+          anim.flashAmberUntil = 0;
+          if (gMs > 0) anim.flashGreenUntil = now + gMs;
+          addOrUpdateDone(a, false);
+          if (!willPopShot && canShowDonePopup()) {
+            showFlashPop(a, "done", a.latest_shot || null);
+          }
+        } else if (a.finalized) {
+          anim.pendingStartPopUntil = 0;
+          anim.flashYellowUntil = 0;
+          anim.flashAmberUntil = 0;
+          addOrUpdateDone(a, true);
+        }
+
+        syncOpenFlashPop(a);
+      }
+
+      nextByID[a.run_id] = a;
+    }
+
+    if (initialized && reason !== "visibility_changed") {
+      for (const oldID of Object.keys(prevAgents)) {
+        const oldAgent = prevAgents[oldID];
+        if (oldAgent && oldAgent.running && !nextByID[oldID] && !doneByID[oldID]) {
+          oldAgent.running = false;
+          oldAgent.finalized = true;
+          oldAgent.progress = 100;
+          oldAgent.status = "completed";
+          oldAgent.status_label = "Completed";
+          oldAgent.stage = "completed";
+          oldAgent.stage_label = "Completed";
+          oldAgent.stage_color = "#34d399";
+          const oldAnim = ensureAnim(oldID);
+          if (gMs > 0 && !isAgentQuiet(oldAgent)) {
+            oldAnim.flashGreenUntil = now + gMs;
+          }
+          addOrUpdateDone(oldAgent);
+        }
+      }
+    }
+
+    const incomingCatches = Array.isArray(payload.catches) ? payload.catches : [];
+    const nextCatchesBySess = {};
+    const nextCatchesOrd = [];
+    for (const cObj of incomingCatches) {
+      if (!cObj || !cObj.session_id) continue;
+      nextCatchesBySess[cObj.session_id] = cObj;
+      nextCatchesOrd.push(cObj.session_id);
+    }
+    catchesBySession = nextCatchesBySess;
+    catchesOrder = nextCatchesOrd;
+
+    const incomingPlugins = normalizeIncomingPlugins(payload);
+    const nextPlugRunByID = {};
+    const nextPlugRunOrd = [];
+    for (const pObj of incomingPlugins) {
+      const pKey = pluginItemKey(pObj);
+      if (!pKey) continue;
+      const railID = "plugin:" + pKey;
+      const pAnim = ensureAnim(railID);
+      const prevSt = seenPluginStatus[pKey] || "";
+      const pQuiet = isPluginQuiet(pObj);
+
+      if (isPluginRunning(pObj)) {
+        delete clearedDonePluginIDs[pKey];
+        if (pluginsDoneByID[pKey]) {
+          delete pluginsDoneByID[pKey];
+          const pdIdx = pluginsDoneOrder.indexOf(pKey);
+          if (pdIdx >= 0) pluginsDoneOrder.splice(pdIdx, 1);
+        }
+        nextPlugRunByID[pKey] = pObj;
+        nextPlugRunOrd.push(pKey);
+      } else {
+        const clearedTs = clearedDonePluginIDs[pKey] || 0;
+        if (!clearedTs || (pObj.updated_unix_ms > 0 && pObj.updated_unix_ms > clearedTs)) {
+          delete clearedDonePluginIDs[pKey];
+          const existedDone = !!pluginsDoneByID[pKey];
+          pluginsDoneByID[pKey] = pObj;
+          if (!existedDone) {
+            if (!initialized || prevSt === "") pluginsDoneOrder.push(pKey);
+            else pluginsDoneOrder.unshift(pKey);
+          }
+        }
+      }
+
+      if (!initialized) {
+        seenPluginStatus[pKey] = pObj.status;
+      } else if (pObj.status !== prevSt) {
+        seenPluginStatus[pKey] = pObj.status;
+        if (pQuiet) {
+          pAnim.flashYellowUntil = 0;
+          pAnim.flashGreenUntil = 0;
+          if (flashRunID === railID) hideShotPop();
+        } else if (isPluginRunning(pObj) && prevSt !== "queued" && prevSt !== "processing") {
+          if (yMs > 0) pAnim.flashYellowUntil = now + yMs;
+          if (canShowStartPopup()) showPluginFlashPop(pObj);
+        } else if (pObj.status === "ready" || pObj.status === "failed") {
+          if (pObj.status === "ready" && gMs > 0) pAnim.flashGreenUntil = now + gMs;
+          if (canShowDonePopup()) showPluginFlashPop(pObj);
+        }
+      } else if (pQuiet && flashRunID === railID) {
+        hideShotPop();
+      }
+    }
+    pluginsRunningByID = nextPlugRunByID;
+    pluginsRunningOrder = nextPlugRunOrd;
+
+    agentsByID = nextByID;
+    runningOrder = nextRunning;
+    initialized = true;
+    renderAll();
+  }
+
+  function triggerPreviewEffect(kind) {
+    const now = Date.now();
+    const id = "__preview__";
+    if (previewExpireTimer) clearTimeout(previewExpireTimer);
+
+    const anim = ensureAnim(id);
+    anim.flashYellowUntil = 0;
+    anim.flashAmberUntil = 0;
+    anim.flashGreenUntil = 0;
+    anim.shotBlinkUntil = 0;
+
+    previewAgent = {
+      run_id: id,
+      is_preview: true,
+      session_id: "__preview_session__",
+      session_title: "Preview Session",
+      label: "Preview Agent",
+      prompt: "Previewing live widget blink settings and full prompt tooltip on hover",
+      running: kind !== "done",
+      finalized: kind === "done",
+      status: kind === "question" ? "waiting_for_user" : kind === "done" ? "completed" : "running",
+      status_label: kind === "question" ? "Waiting for user" : kind === "done" ? "Completed" : "Running",
+      duration_label: "4s",
+      live_start_ms: now - 4000,
+      duration_ms: 4000,
+      stage: kind === "question" ? "waiting_for_user" : kind === "done" ? "completed" : "thinking",
+      stage_label:
+        kind === "start"
+          ? "Starting"
+          : kind === "question"
+            ? "Waiting for user"
+            : kind === "shot"
+              ? "Capturing screen"
+              : kind === "done"
+                ? "Completed"
+                : "Thinking",
+      stage_color:
+        kind === "start"
+          ? "#facc15"
+          : kind === "question"
+            ? "#f59e0b"
+            : kind === "shot"
+              ? "#60a5fa"
+              : kind === "done"
+                ? "#34d399"
+                : "#a78bfa",
+      thinking_level: "high",
+      thinking_label: "High",
+      progress: kind === "done" ? 100 : 58,
+      progress_ceiling: kind === "done" ? 100 : 68,
+      progress_source: "ai_plan",
+      progress_label:
+        kind === "question"
+          ? "Waiting for your answer"
+          : kind === "done"
+            ? "Completed"
+            : "Step 3/5 · ~20s left",
+      progress_detail: "AI checklist: 2 of 5 steps completed (preview)",
+      plan_done: kind === "done" ? 5 : 2,
+      plan_total: 5,
+      expected_ms: 24000,
+      activity:
+        kind === "question"
+          ? "Which deployment environment should we target?"
+          : "Previewing blink settings live",
+      token_summary: "12.4k tokens",
+      token_detail: "12,400 tokens (preview)",
+    };
+
+    let holdMs = 3200;
+    if (kind === "start") {
+      const dur = Math.max(1200, flashYellowMs());
+      if (prefs.startFlashEnabled) anim.flashYellowUntil = now + dur;
+      holdMs = dur + 600;
+      showFlashPop(previewAgent, "start", null);
+    } else if (kind === "question") {
+      const dur = Math.max(1800, flashAmberMs());
+      if (prefs.questionFlashEnabled !== false) anim.flashAmberUntil = now + dur;
+      holdMs = dur + 600;
+      showFlashPop(previewAgent, "question", null);
+    } else if (kind === "done") {
+      const dur = Math.max(1200, flashGreenMs());
+      if (prefs.doneFlashEnabled) anim.flashGreenUntil = now + dur;
+      holdMs = dur + 600;
+      showFlashPop(previewAgent, "done", null);
+    } else if (kind === "shot") {
+      if (prefs.shotBlinkEnabled) anim.shotBlinkUntil = now + 980;
+      holdMs = Math.max(2500, shotPopMs());
+      const svgShot =
+        "data:image/svg+xml;utf8," +
+        encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1d2468"/><stop offset="100%" stop-color="#0d6878"/></linearGradient></defs><rect width="320" height="200" fill="url(#g)"/><polyline points="92,138 128,138 128,112 164,112 164,86 200,86 200,60 236,60" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        );
+      showFlashPop(previewAgent, "shot", {
+        seq: 1,
+        image_url: svgShot,
+        caption: "Preview · Captured screenshot",
+      });
+    } else {
+      holdMs = Math.max(3000, Math.round((prefs.stagePulseDurationSec || 2.3) * 2000));
+    }
+
+    // Remove existing button so CSS keyframe restarts cleanly on repeated clicks.
+    const oldBtn = railDots.querySelector('[data-run-id="__preview__"]');
+    if (oldBtn) railDots.removeChild(oldBtn);
+
+    renderAll();
+    previewExpireTimer = setTimeout(() => {
+      previewAgent = null;
+      renderAll();
+    }, holdMs);
+  }
+
+  function buildRailItemIDs(now) {
+    const out = [];
+    const seen = {};
+    if (previewAgent) {
+      seen[previewAgent.run_id] = true;
+      out.push(previewAgent.run_id);
+    }
+    for (let i = 0; i < runningOrder.length; i++) {
+      const id = runningOrder[i];
+      if (isAgentQuiet(agentsByID[id])) continue;
+      if (!seen[id]) {
+        seen[id] = true;
+        out.push(id);
+      }
+    }
+    for (let j = 0; j < doneOrder.length; j++) {
+      const dID = doneOrder[j];
+      if (isAgentQuiet(doneByID[dID])) continue;
+      const anim = animByID[dID];
+      if (!seen[dID] && anim && anim.flashGreenUntil > now) {
+        seen[dID] = true;
+        out.push(dID);
+      }
+    }
+    for (const pKey of pluginsRunningOrder) {
+      const rp = pluginsRunningByID[pKey];
+      if (!rp || isPluginQuiet(rp)) continue;
+      const rKey = "plugin:" + pKey;
+      if (!seen[rKey]) {
+        seen[rKey] = true;
+        out.push(rKey);
+      }
+    }
+    for (const dpKey of pluginsDoneOrder) {
+      const dp = pluginsDoneByID[dpKey];
+      if (!dp || isPluginQuiet(dp)) continue;
+      const rKey = "plugin:" + dpKey;
+      const pAnim = animByID[rKey];
+      if (!seen[rKey] && pAnim && pAnim.flashGreenUntil > now) {
+        seen[rKey] = true;
+        out.push(rKey);
+      }
+    }
+    return out;
+  }
+
+  function applyDotClasses(dotEl, agent, anim, now) {
+    let cls = "agent-dot";
+    if (anim && anim.flashAmberUntil > now && prefs.questionFlashEnabled !== false) {
+      cls += " is-waiting is-flash-amber";
+    } else if (isAgentWaitingForUser(agent)) {
+      cls += " is-waiting";
+    } else if (anim && anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+      cls += " is-flash-yellow";
+    } else if (anim && anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+      cls += " is-flash-green";
+    } else if (agent.finalized) {
+      cls +=
+        agent.stage === "error"
+          ? " is-error"
+          : agent.stage === "quota"
+            ? " is-quota"
+            : " is-done";
+    }
+    if (anim && anim.shotBlinkUntil > now && prefs.shotBlinkEnabled) {
+      cls += " is-shot-blink";
+    }
+    if (dotEl.className !== cls) {
+      dotEl.className = cls;
+    }
+    dotEl.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
+  }
+
+  function renderRail(now) {
+    const ids = buildRailItemIDs(now);
+    const existingBtns = {};
+    const children = Array.from(railDots.children);
+    for (const ch of children) {
+      const cid = ch.getAttribute("data-run-id");
+      if (cid) existingBtns[cid] = ch;
+    }
+
+    for (const ch of children) {
+      const kid = ch.getAttribute("data-run-id");
+      if (!ids.includes(kid)) {
+        if (activeHoverRunID === kid) hideDotPopover(true);
+        railDots.removeChild(ch);
+      }
+    }
+
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const agent = lookupAgent(id);
+      if (!agent) continue;
+      const anim = ensureAnim(id);
+      let btn = existingBtns[id];
+      let dotSpan;
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "agent-dot-btn";
+        btn.setAttribute("role", "listitem");
+        btn.setAttribute("data-run-id", id);
+        dotSpan = document.createElement("span");
+        dotSpan.className = "agent-dot";
+        btn.appendChild(dotSpan);
+
+        btn.addEventListener("mouseenter", () => {
+          if (!expanded) showDotPopover(id, btn);
+        });
+        btn.addEventListener("mouseleave", () => hideDotPopover(false));
+        btn.addEventListener("focus", () => {
+          if (!expanded) showDotPopover(id, btn);
+        });
+        btn.addEventListener("click", () => {
+          if (!dotPopover.hidden && activeHoverRunID === id) {
+            const cur = lookupAgent(id);
+            if (cur) openAgentStep(cur);
+          } else {
+            showDotPopover(id, btn);
+          }
+        });
+      } else {
+        dotSpan = btn.firstChild;
+      }
+
+      btn.setAttribute(
+        "aria-label",
+        `${agent.label || "Agent"} — ${agent.stage_label || "Running"} (${agent.token_summary || "0 tokens"})`
+      );
+      applyDotClasses(dotSpan, agent, anim, now);
+
+      if (railDots.children[i] !== btn) {
+        railDots.insertBefore(btn, railDots.children[i] || null);
+      }
+    }
+
+    let unmutedDoneCount = 0;
+    for (let dc = 0; dc < doneOrder.length; dc++) {
+      if (!isAgentQuiet(doneByID[doneOrder[dc]])) unmutedDoneCount++;
+    }
+    if (ids.length === 0 && unmutedDoneCount > 0) {
+      railDoneCount.textContent = String(unmutedDoneCount);
+      railDoneCount.hidden = false;
+    } else {
+      railDoneCount.hidden = true;
+    }
+  }
+
+  function cleanHumanPromptText(raw) {
+    let s = String(raw || "").trim();
+    if (!s) return "";
+    const urStart = s.indexOf("<USER_REQUEST>");
+    if (urStart >= 0) {
+      const rest = s.slice(urStart + 14);
+      const urEnd = rest.indexOf("</USER_REQUEST>");
+      if (urEnd >= 0) s = rest.slice(0, urEnd).trim();
+    }
+    if (!s) return "";
+    if (
+      s.startsWith("<SYSTEM_MESSAGE>") ||
+      s.startsWith("The following is a <SYSTEM_MESSAGE> not actually sent by the user.") ||
+      s.startsWith("<task-notification>") ||
+      s.startsWith("<task_notification>") ||
+      s.startsWith("<local-command-") ||
+      s.startsWith("<command-name>/clear") ||
+      s.startsWith("Caveat: The messages below were generated by the user while running local commands")
+    ) {
+      return "";
+    }
+    if (s.startsWith("[Request interrupted by user") && s.endsWith("]") && !s.includes("\n")) {
+      return "";
+    }
+    return s;
+  }
+
+  function firstLinePrompt(raw) {
+    let s = cleanHumanPromptText(raw);
+    if (!s) return "";
+    const nl = s.search(/[\r\n]/);
+    if (nl >= 0) s = s.slice(0, nl).trim();
+    if (!s) return "";
+    const chars = Array.from(s);
+    if (chars.length > 80) {
+      return chars.slice(0, 80).join("") + "\u2026";
+    }
+    return s;
+  }
+
+  function agentRunPromptLabel(agent) {
+    if (!agent) return "Agent run";
+    if (agent.is_background) {
+      return String(agent.label || "").trim() || firstLinePrompt(agent.prompt) || "Background task";
+    }
+    const pTitle = firstLinePrompt(agent.prompt);
+    if (pTitle) return pTitle;
+    const lbl = String(agent.label || "").trim();
+    return lbl || "Agent run";
+  }
+
+  function formatCompactTokenTotal(total) {
+    if (!(total > 0)) return "0 tokens";
+    if (total === 1) return "1 token";
+    if (total < 1000) return Math.round(total) + " tokens";
+    if (total < 1000000) return (total / 1000).toFixed(1).replace(/\.0$/, "") + "k tokens";
+    return (total / 1000000).toFixed(1).replace(/\.0$/, "") + "M tokens";
+  }
+
+  function buildAllKnownAgentsMap() {
+    const map = {};
+    for (const dKey of Object.keys(doneByID)) {
+      if (doneByID[dKey]) map[dKey] = doneByID[dKey];
+    }
+    for (const aKey of Object.keys(agentsByID)) {
+      if (agentsByID[aKey]) map[aKey] = agentsByID[aKey];
+    }
+    if (previewAgent && previewAgent.run_id) {
+      map[previewAgent.run_id] = previewAgent;
+    }
+    return map;
+  }
+
+  function effectiveSessionKey(agent, allByID) {
+    if (!agent) return "";
+    if (agent.is_preview) return "__preview_session__";
+    const directSid = String(agent.session_id || "").trim();
+    if (directSid && !agent.is_background) return directSid;
+    if (agent.previous_run_id && allByID) {
+      let cur = agent;
+      const seen = { [cur.run_id]: true };
+      for (let d = 0; d < 16 && cur.previous_run_id; d++) {
+        const pid = cur.previous_run_id;
+        if (seen[pid]) break;
+        seen[pid] = true;
+        const par = allByID[pid];
+        if (!par) break;
+        cur = par;
+        const cSid = String(cur.session_id || "").trim();
+        if (!cur.is_background && cSid) return cSid;
+      }
+      const endSid = String(cur.session_id || "").trim();
+      if (endSid) return endSid;
+      if (cur && cur.run_id) return "run:" + cur.run_id;
+    }
+    if (directSid) return directSid;
+    return "run:" + agent.run_id;
+  }
+
+  function resolveSessionMeta(sessionKey, allByID) {
+    if (sessionKey === "__preview_session__") {
+      const prevTitle = (previewAgent && previewAgent.session_title) || "Preview Session";
+      return {
+        title: prevTitle,
+        tooltip: prevTitle,
+        openUrl: "",
+        isPreview: true,
+      };
+    }
+    const members = [];
+    for (const id of Object.keys(allByID)) {
+      const cand = allByID[id];
+      if (cand && effectiveSessionKey(cand, allByID) === sessionKey) {
+        members.push(cand);
+      }
+    }
+    members.sort((a, b) => {
+      const ta = Number(a.created_unix_ms) || 0;
+      const tb = Number(b.created_unix_ms) || 0;
+      if (ta !== tb) return ta - tb;
+      return String(a.run_id || "").localeCompare(String(b.run_id || ""));
+    });
+
+    let title = "";
+    let tooltip = "";
+    let openUrl = "";
+    for (const m of members) {
+      if (!m.is_background && m.session_title && String(m.session_title).trim()) {
+        title = String(m.session_title).trim();
+        tooltip = title;
+      }
+      if (!openUrl && (m.session_open_url || m.session_web_url || m.session_url)) {
+        openUrl = m.session_open_url || m.session_web_url || m.session_url;
+      }
+    }
+    if (!title) {
+      for (const m of members) {
+        if (m.session_title && String(m.session_title).trim()) {
+          title = String(m.session_title).trim();
+          tooltip = title;
+        }
+      }
+    }
+    if (!title) {
+      for (const fg of members) {
+        if (!fg.is_background) {
+          const fgLbl = String(fg.label || "").trim();
+          if (fgLbl && fgLbl !== "Agent run" && fgLbl !== "Agent step") {
+            title = fgLbl;
+            tooltip = agentPromptTooltipText(fg) || fgLbl;
+            break;
+          }
+          const fgPr = firstLinePrompt(fg.prompt);
+          if (fgPr) {
+            title = fgPr;
+            tooltip = agentPromptTooltipText(fg) || fgPr;
+            break;
+          }
+        }
+      }
+    }
+    if (!title && members.length > 0) {
+      const r0 = members[0];
+      const r0Lbl = String(r0.label || "").trim();
+      title =
+        r0Lbl && r0Lbl !== "Agent run" && r0Lbl !== "Agent step"
+          ? r0Lbl
+          : firstLinePrompt(r0.prompt);
+      tooltip = agentPromptTooltipText(r0) || title;
+    }
+    if (!title) {
+      title = sessionKey.startsWith("run:") ? "Agent session" : sessionKey;
+    }
+    if (!tooltip) {
+      tooltip = title;
+    }
+    if (!openUrl) {
+      openUrl = "/app/sessions/" + encodeURIComponent(sessionKey);
+    }
+    return {
+      title,
+      tooltip,
+      openUrl,
+      isPreview: false,
+    };
+  }
+
+  function groupTabRunsIntoSessions(runningItems, doneItems, allByID) {
+    const byKey = {};
+    const runningGroups = [];
+    const doneGroups = [];
+
+    function ensureGroup(agent) {
+      const key = effectiveSessionKey(agent, allByID);
+      let g = byKey[key];
+      if (!g) {
+        const meta = resolveSessionMeta(key, allByID);
+        g = {
+          key,
+          title: meta.title,
+          tooltip: meta.tooltip || meta.title,
+          openUrl: meta.openUrl,
+          isPreview: meta.isPreview,
+          runningRuns: [],
+          doneRuns: [],
+        };
+        byKey[key] = g;
+      }
+      return g;
+    }
+
+    for (const ra of runningItems) {
+      if (!ra) continue;
+      const rg = ensureGroup(ra);
+      if (rg.runningRuns.length === 0) runningGroups.push(rg);
+      rg.runningRuns.push(ra);
+    }
+
+    for (const da of doneItems) {
+      if (!da) continue;
+      const dg = ensureGroup(da);
+      if (dg.runningRuns.length === 0 && dg.doneRuns.length === 0) {
+        doneGroups.push(dg);
+      }
+      dg.doneRuns.push(da);
+    }
+
+    function isAncestorRun(ancID, desc, map) {
+      let cur = desc;
+      const seen = {};
+      for (let step = 0; step < 16 && cur && cur.previous_run_id; step++) {
+        const pid = cur.previous_run_id;
+        if (pid === ancID) return true;
+        if (seen[pid]) break;
+        seen[pid] = true;
+        cur = map[pid];
+      }
+      return false;
+    }
+
+    function sortDoneNewestFirst(arr) {
+      if (arr.length <= 1) return;
+      arr.sort((a, b) => {
+        if (isAncestorRun(a.run_id, b, allByID)) return 1;
+        if (isAncestorRun(b.run_id, a, allByID)) return -1;
+        const ta = Number(a.created_unix_ms) || 0;
+        const tb = Number(b.created_unix_ms) || 0;
+        if (ta > 0 && tb > 0 && ta !== tb) return tb - ta;
+        return 0;
+      });
+    }
+
+    for (const rg of runningGroups) sortDoneNewestFirst(rg.doneRuns);
+    for (const dg of doneGroups) sortDoneNewestFirst(dg.doneRuns);
+
+    return { runningGroups, doneGroups };
+  }
+
+  function makeSessionChevronSVG() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "agent-session-chevron");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M6 3.75L10.25 8 6 12.25");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.8");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function makeSessionIconSVG() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "agent-session-icon");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("x", "2.25");
+    rect.setAttribute("y", "3");
+    rect.setAttribute("width", "11.5");
+    rect.setAttribute("height", "8.5");
+    rect.setAttribute("rx", "2");
+    rect.setAttribute("fill", "none");
+    rect.setAttribute("stroke", "currentColor");
+    rect.setAttribute("stroke-width", "1.5");
+    const tail = document.createElementNS(ns, "path");
+    tail.setAttribute("d", "M5.5 13.5h5");
+    tail.setAttribute("fill", "none");
+    tail.setAttribute("stroke", "currentColor");
+    tail.setAttribute("stroke-width", "1.5");
+    tail.setAttribute("stroke-linecap", "round");
+    svg.appendChild(rect);
+    svg.appendChild(tail);
+    return svg;
+  }
+
+  function renderAgentRow(agent, isRunning, now) {
+    const anim = ensureAnim(agent.run_id);
+    const quiet = isAgentQuiet(agent);
+    const waitingForUser = isAgentWaitingForUser(agent);
+    const li = document.createElement("li");
+    let rowCls = "agent-item";
+    if (waitingForUser) rowCls += " is-waiting";
+    if (!quiet) {
+      if (anim.flashAmberUntil > now && prefs.questionFlashEnabled !== false) {
+        rowCls += " is-flash-amber";
+      } else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        rowCls += " is-flash-yellow";
+      } else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+        rowCls += " is-flash-green";
+      }
+    }
+    li.className = rowCls;
+    li.setAttribute("data-agent-row", agent.run_id);
+    if (waitingForUser) {
+      li.setAttribute("data-waiting-for-user", "true");
+    }
+    if (agent.is_background) {
+      li.setAttribute("data-background", "true");
+    }
+
+    const top = document.createElement("div");
+    top.className = "agent-item-top";
+
+    const dot = document.createElement("span");
+    applyDotClasses(dot, agent, anim, now);
+    top.appendChild(dot);
+
+    const rowLabel = agentRunPromptLabel(agent);
+    const titleBtn = document.createElement("button");
+    titleBtn.type = "button";
+    titleBtn.className = "agent-item-title";
+    titleBtn.textContent = rowLabel;
+    const fullPrompt = agentPromptTooltipText(agent);
+    if (fullPrompt) titleBtn.setAttribute("data-full-prompt", fullPrompt);
+    bindPromptTooltipTarget(titleBtn, agent.run_id, "item-title");
+    titleBtn.addEventListener("click", () => openAgentStep(agent));
+    top.appendChild(titleBtn);
+
+    if (!agent.is_preview) {
+      const stepBtn = document.createElement("button");
+      stepBtn.type = "button";
+      stepBtn.className = "agent-step-link";
+      stepBtn.textContent = waitingForUser
+        ? "Answer \u2192"
+        : isRunning
+          ? "Live \u2192"
+          : "Open run \u2192";
+      stepBtn.addEventListener("click", () => openAgentStep(agent));
+      top.appendChild(stepBtn);
+    }
+
+    li.appendChild(top);
+
+    if (isRunning) {
+      const stageRow = document.createElement("div");
+      stageRow.className = "agent-item-stage";
+
+      const stageTxt = document.createElement("span");
+      stageTxt.className = "agent-stage-text";
+      stageTxt.textContent = agent.stage_label || "Running";
+      stageRow.appendChild(stageTxt);
+
+      const thinkPill = document.createElement("span");
+      thinkPill.className = "agent-thinking-pill";
+      thinkPill.setAttribute("data-level", agent.thinking_level || "medium");
+      thinkPill.textContent = "Thinking · " + (agent.thinking_label || "Medium");
+      stageRow.appendChild(thinkPill);
+      li.appendChild(stageRow);
+
+      if (isProgressBarEnabled()) {
+        const livePct = computeLiveProgressPct(agent, anim, now);
+        const roundedPct = Math.round(livePct);
+
+        const progRow = document.createElement("div");
+        progRow.className = "agent-progress-row";
+        if (agent.progress_detail) progRow.title = agent.progress_detail;
+
+        const track = document.createElement("div");
+        track.className = "agent-progress-track";
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "100");
+        track.setAttribute("aria-valuenow", String(roundedPct));
+        track.setAttribute("data-agent-bar-track", agent.run_id);
+
+        const fill = document.createElement("div");
+        fill.className =
+          "agent-progress-fill " + (waitingForUser ? "is-waiting" : "is-running");
+        fill.setAttribute("data-agent-bar-fill", agent.run_id);
+        fill.style.width = livePct.toFixed(1) + "%";
+        fill.style.setProperty("--bar-color", agent.stage_color || "#a78bfa");
+        track.appendChild(fill);
+        syncProgressTicks(track, agent.plan_total);
+        progRow.appendChild(track);
+
+        const pct = document.createElement("span");
+        pct.className = "agent-pct";
+        pct.setAttribute("data-agent-pct", agent.run_id);
+        pct.textContent = String(roundedPct) + "%";
+        progRow.appendChild(pct);
+        li.appendChild(progRow);
+
+        const progLblText = formatLiveProgressLabel(agent, now);
+        if (progLblText || agent.progress_source) {
+          const progMeta = document.createElement("div");
+          progMeta.className = "agent-progress-meta";
+          if (agent.progress_detail) progMeta.title = agent.progress_detail;
+
+          const srcPill = document.createElement("span");
+          const srcVal = agent.progress_source || "telemetry";
+          srcPill.className = "agent-progress-source";
+          srcPill.setAttribute("data-source", srcVal);
+          srcPill.textContent = progressSourceBadgeText(srcVal);
+          progMeta.appendChild(srcPill);
+
+          const progLblEl = document.createElement("span");
+          progLblEl.className = "agent-progress-label";
+          progLblEl.setAttribute("data-agent-prog-label", agent.run_id);
+          progLblEl.textContent = progLblText;
+          progMeta.appendChild(progLblEl);
+          li.appendChild(progMeta);
+        }
+      }
+
+      if (agent.activity) {
+        const act = document.createElement("p");
+        act.className = "agent-item-activity";
+        act.textContent = agent.activity;
+        bindPromptTooltipTarget(act, agent.run_id, "item-activity");
+        li.appendChild(act);
+      }
+    }
+
+    const foot = document.createElement("div");
+    foot.className = "agent-item-foot";
+
+    const durSpan = document.createElement("span");
+    durSpan.setAttribute("data-agent-dur", agent.run_id);
+    if (isRunning && agent.live_start_ms > 0) {
+      durSpan.textContent = formatLiveDuration(
+        Math.max(agent.duration_ms || 0, now - agent.live_start_ms),
+        true
+      );
+    } else {
+      durSpan.textContent =
+        (agent.status_label || "Completed") + " · " + (agent.duration_label || "0s");
+    }
+    foot.appendChild(durSpan);
+
+    const rightMeta = document.createElement("span");
+    rightMeta.className = "agent-item-meta";
+
+    if (agent.hostname) {
+      const hostSpan = document.createElement("span");
+      hostSpan.className = "agent-item-tokens";
+      hostSpan.textContent = agent.hostname;
+      hostSpan.title = "Machine hostname: " + agent.hostname;
+      rightMeta.appendChild(hostSpan);
+    }
+
+    const bgBadge = formatBackgroundBadge(agent);
+    if (bgBadge) {
+      const bgSpan = document.createElement("span");
+      bgSpan.className = "agent-bg-pill";
+      bgSpan.textContent = bgBadge;
+      rightMeta.appendChild(bgSpan);
+    }
+
+    const scope = agent.is_preview ? "preview" : agent.visibility || "private";
+    const scopeSpan = document.createElement("span");
+    scopeSpan.className = "agent-scope-pill";
+    scopeSpan.setAttribute("data-scope", scope);
+    scopeSpan.textContent = scope;
+    rightMeta.appendChild(scopeSpan);
+
+    const tokSpan = document.createElement("span");
+    tokSpan.className = "agent-item-tokens";
+    tokSpan.textContent = agent.token_summary || "0 tokens";
+    tokSpan.title = agent.token_detail || "";
+    rightMeta.appendChild(tokSpan);
+
+    foot.appendChild(rightMeta);
+
+    li.appendChild(foot);
+    return li;
+  }
+
+  function renderSessionGroup(group, now) {
+    const isRunningSess = group.runningRuns.length > 0;
+    const hasDone = group.doneRuns.length > 0;
+    const sessExpanded = hasDone && isSessionExpanded(group.key);
+
+    let flashYellow = false;
+    let flashAmber = false;
+    let flashGreen = false;
+    let hasWaitingSess = false;
+    for (const rAg of group.runningRuns) {
+      const rAnim = ensureAnim(rAg.run_id);
+      if (isAgentWaitingForUser(rAg)) hasWaitingSess = true;
+      if (!isAgentQuiet(rAg)) {
+        if (rAnim.flashAmberUntil > now && prefs.questionFlashEnabled !== false) flashAmber = true;
+        else if (rAnim.flashYellowUntil > now && prefs.startFlashEnabled) {
+          flashYellow = true;
+        }
+      }
+    }
+    for (let di = 0; di < group.doneRuns.length; di++) {
+      const dAg = group.doneRuns[di];
+      const dAnim = ensureAnim(dAg.run_id);
+      if (!isRunningSess && di === 0 && isAgentWaitingForUser(dAg)) {
+        hasWaitingSess = true;
+      }
+      if (!isAgentQuiet(dAg) && dAnim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+        flashGreen = true;
+      }
+    }
+
+    const sessLi = document.createElement("li");
+    let sessCls = "agent-session " + (isRunningSess ? "is-running" : "is-done");
+    if (hasWaitingSess) sessCls += " is-waiting";
+    if (sessExpanded) sessCls += " is-expanded";
+    if (isRunningSess && flashAmber) sessCls += " is-flash-amber";
+    else if (!isRunningSess && flashGreen) sessCls += " is-flash-green";
+    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
+    sessLi.className = sessCls;
+    sessLi.setAttribute("data-session-card", group.key);
+    sessLi.setAttribute("data-session-expanded", sessExpanded ? "true" : "false");
+
+    const head = document.createElement("div");
+    head.className = "agent-session-head";
+
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "agent-session-title";
+    titleSpan.textContent = group.title;
+    const sessTooltip = String(group.tooltip || group.title || "").trim();
+    if (sessTooltip) titleSpan.setAttribute("data-full-prompt", sessTooltip);
+    bindPromptTooltipTarget(titleSpan, group.key, "session-title");
+
+    if (hasDone) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "agent-session-toggle";
+      toggle.setAttribute("data-session-toggle", group.key);
+      toggle.setAttribute("aria-expanded", sessExpanded ? "true" : "false");
+      toggle.appendChild(makeSessionChevronSVG());
+
+      if (!isRunningSess && group.doneRuns.length > 0) {
+        const repDone = group.doneRuns[0];
+        const repAnim = ensureAnim(repDone.run_id);
+        const headDot = document.createElement("span");
+        applyDotClasses(
+          headDot,
+          repDone,
+          flashGreen ? { flashGreenUntil: now + 1000 } : repAnim,
+          now
+        );
+        toggle.appendChild(headDot);
+      }
+
+      toggle.appendChild(titleSpan);
+
+      const countBadge = document.createElement("span");
+      countBadge.className = "agent-session-count";
+      countBadge.setAttribute("data-session-done-count", String(group.doneRuns.length));
+      countBadge.textContent = isRunningSess
+        ? group.doneRuns.length + " done"
+        : group.doneRuns.length === 1
+          ? "1 run"
+          : group.doneRuns.length + " runs";
+      toggle.appendChild(countBadge);
+      bindSessionControlFocusTooltip(toggle, group.key, titleSpan);
+
+      toggle.addEventListener("click", () => {
+        toggleSessionExpandedState(group.key);
+      });
+      head.appendChild(toggle);
+    } else if (group.isPreview) {
+      const lblSpan = document.createElement("span");
+      lblSpan.className = "agent-session-label-link";
+      lblSpan.appendChild(makeSessionIconSVG());
+      lblSpan.appendChild(titleSpan);
+      head.appendChild(lblSpan);
+    } else {
+      const lblBtn = document.createElement("button");
+      lblBtn.type = "button";
+      lblBtn.className = "agent-session-label-link";
+      lblBtn.appendChild(makeSessionIconSVG());
+      lblBtn.appendChild(titleSpan);
+      bindSessionControlFocusTooltip(lblBtn, group.key, titleSpan);
+      lblBtn.addEventListener("click", () => openAgentSession(group));
+      head.appendChild(lblBtn);
+    }
+
+    if (!group.isPreview) {
+      const sessBtn = document.createElement("button");
+      sessBtn.type = "button";
+      sessBtn.className = "agent-session-link";
+      sessBtn.textContent = "Session \u2192";
+      sessBtn.addEventListener("click", () => openAgentSession(group));
+      head.appendChild(sessBtn);
+    }
+
+    sessLi.appendChild(head);
+
+    if (!isRunningSess && group.doneRuns.length > 0) {
+      const latestDone = group.doneRuns[0];
+      let sumDurMs = 0;
+      let sumTok = 0;
+      let hostVal = "";
+      let statusLabel = latestDone.status_label || "Completed";
+      for (const dr of group.doneRuns) {
+        if (dr.duration_ms > 0) sumDurMs += Number(dr.duration_ms) || 0;
+        if (dr.total_tokens > 0) sumTok += Number(dr.total_tokens) || 0;
+        if (!hostVal && dr.hostname) hostVal = dr.hostname;
+        if (dr.stage === "error") statusLabel = dr.status_label || "Error";
+      }
+      const durText =
+        sumDurMs > 0
+          ? formatLiveDuration(sumDurMs, false)
+          : latestDone.duration_label || "0s";
+      const tokText =
+        group.doneRuns.length === 1 && !(sumTok > 0) && latestDone.token_summary
+          ? latestDone.token_summary
+          : formatCompactTokenTotal(sumTok);
+
+      const sFoot = document.createElement("div");
+      sFoot.className = "agent-session-foot";
+      const sDur = document.createElement("span");
+      sDur.textContent = statusLabel + " · " + durText;
+      sFoot.appendChild(sDur);
+
+      const sMeta = document.createElement("span");
+      sMeta.className = "agent-item-meta";
+      if (hostVal) {
+        const sHost = document.createElement("span");
+        sHost.className = "agent-item-tokens";
+        sHost.textContent = hostVal;
+        sHost.title = "Machine hostname: " + hostVal;
+        sMeta.appendChild(sHost);
+      }
+      const sBg = formatBackgroundBadge(latestDone);
+      if (sBg) {
+        const sBgSpan = document.createElement("span");
+        sBgSpan.className = "agent-bg-pill";
+        sBgSpan.textContent = sBg;
+        sMeta.appendChild(sBgSpan);
+      }
+      const sScope = latestDone.is_preview ? "preview" : latestDone.visibility || "private";
+      const sScopeSpan = document.createElement("span");
+      sScopeSpan.className = "agent-scope-pill";
+      sScopeSpan.setAttribute("data-scope", sScope);
+      sScopeSpan.textContent = sScope;
+      sMeta.appendChild(sScopeSpan);
+
+      const sTokSpan = document.createElement("span");
+      sTokSpan.className = "agent-item-tokens";
+      sTokSpan.textContent = tokText;
+      sMeta.appendChild(sTokSpan);
+
+      sFoot.appendChild(sMeta);
+      sessLi.appendChild(sFoot);
+    }
+
+    if (isRunningSess) {
+      const runUl = document.createElement("ul");
+      runUl.className = "agent-session-runs";
+      runUl.setAttribute("data-session-running-list", group.key);
+      for (const ra of group.runningRuns) {
+        runUl.appendChild(renderAgentRow(ra, true, now));
+      }
+      sessLi.appendChild(runUl);
+    }
+
+    if (hasDone && sessExpanded) {
+      const doneWrap = document.createElement("div");
+      doneWrap.className = "agent-session-done-wrap";
+      doneWrap.setAttribute("data-session-done-wrap", group.key);
+      if (isRunningSess) {
+        const subhead = document.createElement("div");
+        subhead.className = "agent-session-subhead";
+        subhead.textContent = "Completed in session (" + group.doneRuns.length + ")";
+        doneWrap.appendChild(subhead);
+      }
+      const doneUl = document.createElement("ul");
+      doneUl.className = "agent-session-runs agent-session-done-list";
+      doneUl.setAttribute("data-session-done-list", group.key);
+      for (const da of group.doneRuns) {
+        doneUl.appendChild(renderAgentRow(da, false, now));
+      }
+      doneWrap.appendChild(doneUl);
+      sessLi.appendChild(doneWrap);
+    }
+
+    return sessLi;
+  }
+
+  function openPluginItem(p) {
+    if (!p) return;
+    bridge.openExternal(
+      p.open_url || p.plugin_web_url || p.plugin_url || "/app/marketplace"
+    );
+  }
+
+  function groupPluginsIntoSessions(runningPlugins, donePlugins, allByID) {
+    const byKey = {};
+    const runningGroups = [];
+    const doneGroups = [];
+
+    function ensureGroup(p) {
+      const key = p.session_id;
+      let g = byKey[key];
+      if (!g) {
+        let hasAgentMember = false;
+        for (const id of Object.keys(allByID)) {
+          if (allByID[id] && effectiveSessionKey(allByID[id], allByID) === key) {
+            hasAgentMember = true;
+            break;
+          }
+        }
+        const meta = hasAgentMember ? resolveSessionMeta(key, allByID) : null;
+        const fallbackTitle = String(p.title || key).trim() || "Agent session";
+        g = {
+          key,
+          title: (meta && meta.title) || fallbackTitle,
+          tooltip: (meta && meta.tooltip) || fallbackTitle,
+          openUrl:
+            (meta && meta.openUrl) ||
+            p.session_open_url ||
+            p.session_web_url ||
+            p.session_url ||
+            "/app/sessions/" + encodeURIComponent(key),
+          isPreview: false,
+          runningPlugins: [],
+          donePlugins: [],
+        };
+        byKey[key] = g;
+      }
+      return g;
+    }
+
+    for (const rp of runningPlugins) {
+      if (!rp) continue;
+      const rg = ensureGroup(rp);
+      if (rg.runningPlugins.length === 0) runningGroups.push(rg);
+      rg.runningPlugins.push(rp);
+    }
+
+    for (const dp of donePlugins) {
+      if (!dp) continue;
+      const dg = ensureGroup(dp);
+      if (dg.runningPlugins.length === 0 && dg.donePlugins.length === 0) {
+        doneGroups.push(dg);
+      }
+      dg.donePlugins.push(dp);
+    }
+
+    return { runningGroups, doneGroups };
+  }
+
+  function renderPluginRow(p, isRunning, now) {
+    const pKey = pluginItemKey(p);
+    const railID = "plugin:" + pKey;
+    const anim = ensureAnim(railID);
+    const quiet = isPluginQuiet(p);
+    const isErr = p.status === "failed";
+    const li = document.createElement("li");
+    let rowCls = "agent-item";
+    if (!quiet) {
+      if (anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        rowCls += " is-flash-yellow";
+      } else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+        rowCls += " is-flash-green";
+      }
+    }
+    li.className = rowCls;
+    li.setAttribute("data-plugin-row", pKey);
+    li.setAttribute("data-plugin-id", p.plugin_id);
+
+    const top = document.createElement("div");
+    top.className = "agent-item-top";
+
+    const dot = document.createElement("span");
+    let dotCls = "agent-dot";
+    if (!quiet && anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+      dotCls += " is-flash-yellow";
+    } else if (!quiet && anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+      dotCls += " is-flash-green";
+    } else if (!isRunning) {
+      dotCls += isErr ? " is-error" : " is-done";
+    }
+    dot.className = dotCls;
+    dot.style.setProperty(
+      "--dot-color",
+      isRunning ? "#a78bfa" : isErr ? "#f87171" : "#34d399"
+    );
+    top.appendChild(dot);
+
+    const rowTip = pluginTooltipForItem(p);
+    const titleBtn = document.createElement("button");
+    titleBtn.type = "button";
+    titleBtn.className = "agent-item-title";
+    titleBtn.textContent =
+      (p.plugin_icon || "✦") +
+      " " +
+      p.plugin_name +
+      (p.unit_label ? " " + p.unit_label : "");
+    bindPluginTipElement(titleBtn, "row-title:" + pKey, rowTip);
+    titleBtn.addEventListener("click", () => openPluginItem(p));
+    top.appendChild(titleBtn);
+
+    const pillBtn = document.createElement("button");
+    pillBtn.type = "button";
+    pillBtn.className =
+      "agent-catch-pill " + (isRunning ? "is-pending" : "is-ready");
+    pillBtn.setAttribute("data-dock-plugin", pKey);
+    pillBtn.setAttribute("data-plugin-status", p.status);
+    if (p.plugin_id === "catch") {
+      pillBtn.setAttribute("data-dock-catch", p.session_id);
+      pillBtn.setAttribute("data-catch-status", p.status);
+    }
+    pillBtn.textContent = formatPluginActionPillText(p, false);
+    bindPluginTipElement(pillBtn, "pill:" + pKey, rowTip);
+    pillBtn.addEventListener("click", () => openPluginItem(p));
+    top.appendChild(pillBtn);
+
+    li.appendChild(top);
+
+    if (isRunning) {
+      const stageRow = document.createElement("div");
+      stageRow.className = "agent-item-stage";
+      const stageTxt = document.createElement("span");
+      stageTxt.className = "agent-stage-text";
+      stageTxt.textContent = p.stage_label || "Synthesizing";
+      stageRow.appendChild(stageTxt);
+      li.appendChild(stageRow);
+    } else if (p.summary) {
+      const act = document.createElement("p");
+      act.className = "agent-item-activity";
+      act.textContent = p.summary;
+      li.appendChild(act);
+    }
+
+    const foot = document.createElement("div");
+    foot.className = "agent-item-foot";
+
+    const stSpan = document.createElement("span");
+    const vs = formatPluginVerdictSummary(p);
+    stSpan.textContent = isRunning
+      ? (p.status_label || "Synthesizing") + " · Ready soon"
+      : (p.status_label || p.plugin_name) + (vs ? " · " + vs : "");
+    foot.appendChild(stSpan);
+
+    const rightMeta = document.createElement("span");
+    rightMeta.className = "agent-item-meta";
+
+    const plugPill = document.createElement("span");
+    plugPill.className = "agent-plugin-pill";
+    plugPill.textContent = p.plugin_name;
+    bindPluginTipElement(plugPill, "badge:" + pKey, pluginPillBadgeTooltip(p));
+    rightMeta.appendChild(plugPill);
+
+    const scope = p.visibility || "private";
+    const scopeSpan = document.createElement("span");
+    scopeSpan.className = "agent-scope-pill";
+    scopeSpan.setAttribute("data-scope", scope);
+    scopeSpan.textContent = scope;
+    rightMeta.appendChild(scopeSpan);
+
+    foot.appendChild(rightMeta);
+    li.appendChild(foot);
+    return li;
+  }
+
+  function renderPluginSessionGroup(group, now) {
+    const isRunningSess = group.runningPlugins.length > 0;
+    const hasDone = group.donePlugins.length > 0;
+    const sessExpanded = hasDone && isSessionExpanded(group.key);
+
+    let flashYellow = false;
+    let flashGreen = false;
+    for (const rp of group.runningPlugins) {
+      const rAnim = ensureAnim("plugin:" + pluginItemKey(rp));
+      if (!isPluginQuiet(rp) && rAnim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        flashYellow = true;
+      }
+    }
+    for (const dp of group.donePlugins) {
+      const dAnim = ensureAnim("plugin:" + pluginItemKey(dp));
+      if (!isPluginQuiet(dp) && dAnim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+        flashGreen = true;
+      }
+    }
+
+    const sessLi = document.createElement("li");
+    let sessCls = "agent-session " + (isRunningSess ? "is-running" : "is-done");
+    if (sessExpanded) sessCls += " is-expanded";
+    if (!isRunningSess && flashGreen) sessCls += " is-flash-green";
+    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
+    sessLi.className = sessCls;
+    sessLi.setAttribute("data-session-card", group.key);
+    sessLi.setAttribute("data-plugin-session-card", group.key);
+    sessLi.setAttribute("data-session-expanded", sessExpanded ? "true" : "false");
+
+    const head = document.createElement("div");
+    head.className = "agent-session-head";
+
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "agent-session-title";
+    titleSpan.textContent = group.title;
+    const sessTooltip = String(group.tooltip || group.title || "").trim();
+    if (sessTooltip) titleSpan.setAttribute("data-full-prompt", sessTooltip);
+    bindPromptTooltipTarget(titleSpan, group.key, "session-title");
+
+    if (hasDone) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "agent-session-toggle";
+      toggle.setAttribute("data-session-toggle", group.key);
+      toggle.setAttribute("aria-expanded", sessExpanded ? "true" : "false");
+      toggle.appendChild(makeSessionChevronSVG());
+
+      if (!isRunningSess && group.donePlugins.length > 0) {
+        const repDone = group.donePlugins[0];
+        const headDot = document.createElement("span");
+        headDot.className =
+          "agent-dot " +
+          (flashGreen
+            ? "is-flash-green"
+            : repDone.status === "failed"
+              ? "is-error"
+              : "is-done");
+        headDot.style.setProperty(
+          "--dot-color",
+          repDone.status === "failed" ? "#f87171" : "#34d399"
+        );
+        toggle.appendChild(headDot);
+      }
+
+      toggle.appendChild(titleSpan);
+
+      const countBadge = document.createElement("span");
+      countBadge.className = "agent-session-count";
+      countBadge.setAttribute("data-session-done-count", String(group.donePlugins.length));
+      countBadge.textContent = isRunningSess
+        ? group.donePlugins.length + " done"
+        : group.donePlugins.length === 1
+          ? "1 plugin"
+          : group.donePlugins.length + " plugins";
+      toggle.appendChild(countBadge);
+      bindSessionControlFocusTooltip(toggle, group.key, titleSpan);
+
+      toggle.addEventListener("click", () => {
+        toggleSessionExpandedState(group.key);
+      });
+      head.appendChild(toggle);
+    } else {
+      const lblBtn = document.createElement("button");
+      lblBtn.type = "button";
+      lblBtn.className = "agent-session-label-link";
+      lblBtn.appendChild(makeSessionIconSVG());
+      lblBtn.appendChild(titleSpan);
+      bindSessionControlFocusTooltip(lblBtn, group.key, titleSpan);
+      lblBtn.addEventListener("click", () => openAgentSession(group));
+      head.appendChild(lblBtn);
+    }
+
+    if (!isRunningSess && group.donePlugins.length > 0) {
+      const rep = group.donePlugins[0];
+      const repKey = pluginItemKey(rep);
+      const quickBtn = document.createElement("button");
+      quickBtn.type = "button";
+      quickBtn.className = "agent-catch-pill is-ready";
+      quickBtn.setAttribute("data-dock-plugin", repKey);
+      quickBtn.setAttribute("data-plugin-status", rep.status);
+      if (rep.plugin_id === "catch") {
+        quickBtn.setAttribute("data-dock-catch", rep.session_id);
+        quickBtn.setAttribute("data-catch-status", rep.status);
+      }
+      quickBtn.textContent = formatPluginActionPillText(rep, true);
+      bindPluginTipElement(quickBtn, "pill:" + repKey, pluginTooltipForItem(rep));
+      quickBtn.addEventListener("click", () => openPluginItem(rep));
+      head.appendChild(quickBtn);
+    }
+
+    const sessBtn = document.createElement("button");
+    sessBtn.type = "button";
+    sessBtn.className = "agent-session-link";
+    sessBtn.textContent = "Session \u2192";
+    sessBtn.addEventListener("click", () => openAgentSession(group));
+    head.appendChild(sessBtn);
+
+    sessLi.appendChild(head);
+
+    if (!isRunningSess && group.donePlugins.length > 0) {
+      const latestDone = group.donePlugins[0];
+      const vs = formatPluginVerdictSummary(latestDone);
+      const sFoot = document.createElement("div");
+      sFoot.className = "agent-session-foot";
+      const sStatus = document.createElement("span");
+      sStatus.textContent =
+        (latestDone.status_label || latestDone.plugin_name) +
+        (vs ? " · " + vs : "");
+      sFoot.appendChild(sStatus);
+
+      const sMeta = document.createElement("span");
+      sMeta.className = "agent-item-meta";
+
+      const seenPlugNames = {};
+      for (const dp of group.donePlugins) {
+        if (!dp || seenPlugNames[dp.plugin_name]) continue;
+        seenPlugNames[dp.plugin_name] = true;
+        const pPill = document.createElement("span");
+        pPill.className = "agent-plugin-pill";
+        pPill.textContent = dp.plugin_name;
+        bindPluginTipElement(
+          pPill,
+          "badge:" + pluginItemKey(dp),
+          pluginPillBadgeTooltip(dp)
+        );
+        sMeta.appendChild(pPill);
+      }
+
+      const sScope = latestDone.visibility || "private";
+      const sScopeSpan = document.createElement("span");
+      sScopeSpan.className = "agent-scope-pill";
+      sScopeSpan.setAttribute("data-scope", sScope);
+      sScopeSpan.textContent = sScope;
+      sMeta.appendChild(sScopeSpan);
+
+      sFoot.appendChild(sMeta);
+      sessLi.appendChild(sFoot);
+    }
+
+    if (isRunningSess) {
+      const runUl = document.createElement("ul");
+      runUl.className = "agent-session-runs";
+      runUl.setAttribute("data-session-running-list", group.key);
+      for (const rp of group.runningPlugins) {
+        runUl.appendChild(renderPluginRow(rp, true, now));
+      }
+      sessLi.appendChild(runUl);
+    }
+
+    if (hasDone && sessExpanded) {
+      const doneWrap = document.createElement("div");
+      doneWrap.className = "agent-session-done-wrap";
+      doneWrap.setAttribute("data-session-done-wrap", group.key);
+      if (isRunningSess) {
+        const subhead = document.createElement("div");
+        subhead.className = "agent-session-subhead";
+        subhead.textContent = "Completed plugins (" + group.donePlugins.length + ")";
+        doneWrap.appendChild(subhead);
+      }
+      const doneUl = document.createElement("ul");
+      doneUl.className = "agent-session-runs agent-session-done-list";
+      doneUl.setAttribute("data-session-done-list", group.key);
+      for (const dp of group.donePlugins) {
+        doneUl.appendChild(renderPluginRow(dp, false, now));
+      }
+      doneWrap.appendChild(doneUl);
+      sessLi.appendChild(doneWrap);
+    }
+
+    return sessLi;
+  }
+
+  function renderPanel(now) {
+    const liveRunning = [];
+    const bgRunning = [];
+    const mutedRunning = [];
+    if (previewAgent && previewAgent.running) liveRunning.push(previewAgent);
+    for (const rID of runningOrder) {
+      const ra = agentsByID[rID];
+      if (!ra) continue;
+      const rTab = agentTabFor(ra);
+      if (rTab === "muted") mutedRunning.push(ra);
+      else if (rTab === "background") bgRunning.push(ra);
+      else liveRunning.push(ra);
+    }
+
+    const liveDone = [];
+    const bgDone = [];
+    const mutedDone = [];
+    if (previewAgent && previewAgent.finalized) liveDone.push(previewAgent);
+    for (const dID of doneOrder) {
+      const da = doneByID[dID];
+      if (!da) continue;
+      const dTab = agentTabFor(da);
+      if (dTab === "muted") mutedDone.push(da);
+      else if (dTab === "background") bgDone.push(da);
+      else liveDone.push(da);
+    }
+
+    const pluginsRunning = [];
+    const mutedPluginsRunning = [];
+    for (const pID of pluginsRunningOrder) {
+      const rp = pluginsRunningByID[pID];
+      if (!rp) continue;
+      if (pluginTabFor(rp) === "muted") mutedPluginsRunning.push(rp);
+      else pluginsRunning.push(rp);
+    }
+
+    const pluginsDone = [];
+    const mutedPluginsDone = [];
+    for (const dpID of pluginsDoneOrder) {
+      const dp = pluginsDoneByID[dpID];
+      if (!dp) continue;
+      if (pluginTabFor(dp) === "muted") mutedPluginsDone.push(dp);
+      else pluginsDone.push(dp);
+    }
+
+    const mutedTotal =
+      mutedRunning.length +
+      mutedDone.length +
+      mutedPluginsRunning.length +
+      mutedPluginsDone.length;
+    const showMutedTab =
+      !isSquadsNotifEnabled() || !isTeamsNotifEnabled() || mutedTotal > 0;
+    if (dockTabs) {
+      dockTabs.hidden = false;
+      if (!showMutedTab && activeTab === "muted") activeTab = "live";
+      if (tabLiveCount) tabLiveCount.textContent = String(liveRunning.length);
+      if (tabBgCount) tabBgCount.textContent = String(bgRunning.length);
+      if (tabPluginsCount) tabPluginsCount.textContent = String(pluginsRunning.length);
+      if (tabMutedCount) {
+        tabMutedCount.textContent = String(
+          mutedRunning.length + mutedPluginsRunning.length
+        );
+      }
+      if (tabLiveBtn) {
+        tabLiveBtn.classList.toggle("is-active", activeTab === "live");
+        tabLiveBtn.setAttribute("aria-selected", activeTab === "live" ? "true" : "false");
+      }
+      if (tabBgBtn) {
+        tabBgBtn.classList.toggle("is-active", activeTab === "background");
+        tabBgBtn.setAttribute("aria-selected", activeTab === "background" ? "true" : "false");
+      }
+      if (tabPluginsBtn) {
+        tabPluginsBtn.classList.toggle("is-active", activeTab === "plugins");
+        tabPluginsBtn.setAttribute("aria-selected", activeTab === "plugins" ? "true" : "false");
+      }
+      if (tabMutedBtn) {
+        tabMutedBtn.hidden = !showMutedTab;
+        tabMutedBtn.classList.toggle("is-active", activeTab === "muted");
+        tabMutedBtn.setAttribute("aria-selected", activeTab === "muted" ? "true" : "false");
+      }
+    }
+
+    const allByID = buildAllKnownAgentsMap();
+    let runningGroups = [];
+    let doneGroups = [];
+    let runningPluginGroups = [];
+    let donePluginGroups = [];
+
+    if (activeTab === "plugins") {
+      const pGrouped = groupPluginsIntoSessions(pluginsRunning, pluginsDone, allByID);
+      runningPluginGroups = pGrouped.runningGroups;
+      donePluginGroups = pGrouped.doneGroups;
+    } else if (activeTab === "muted") {
+      const aGrouped = groupTabRunsIntoSessions(mutedRunning, mutedDone, allByID);
+      runningGroups = aGrouped.runningGroups;
+      doneGroups = aGrouped.doneGroups;
+      const mpGrouped = groupPluginsIntoSessions(mutedPluginsRunning, mutedPluginsDone, allByID);
+      runningPluginGroups = mpGrouped.runningGroups;
+      donePluginGroups = mpGrouped.doneGroups;
+    } else {
+      const runningItems = activeTab === "background" ? bgRunning : liveRunning;
+      const doneItems = activeTab === "background" ? bgDone : liveDone;
+      const aGrouped = groupTabRunsIntoSessions(runningItems, doneItems, allByID);
+      runningGroups = aGrouped.runningGroups;
+      doneGroups = aGrouped.doneGroups;
+    }
+
+    let waitingLiveCount = 0;
+    for (const lr of liveRunning) {
+      if (isAgentWaitingForUser(lr)) waitingLiveCount++;
+    }
+    const countParts = [];
+    if (liveRunning.length > 0) {
+      const activeExecCount = liveRunning.length - waitingLiveCount;
+      if (activeExecCount > 0) countParts.push(activeExecCount + " running");
+      if (waitingLiveCount > 0) countParts.push(waitingLiveCount + " waiting");
+    }
+    if (bgRunning.length > 0) countParts.push(bgRunning.length + " bg");
+    if (pluginsRunning.length > 0) {
+      countParts.push(
+        pluginsRunning.length +
+          (pluginsRunning.length === 1 ? " plugin" : " plugins")
+      );
+    }
+    if (liveDone.length > 0) {
+      countParts.push(liveDone.length + " done");
+    }
+    if (mutedTotal > 0) countParts.push(mutedTotal + " muted");
+    panelCounts.textContent = countParts.join(" · ");
+
+    const prevPanelTop = panelBody ? panelBody.scrollTop : 0;
+    const runningFrag = document.createDocumentFragment();
+    if (runningGroups.length + runningPluginGroups.length > 0) {
+      for (const rg of runningGroups) {
+        runningFrag.appendChild(renderSessionGroup(rg, now));
+      }
+      for (const rpg of runningPluginGroups) {
+        runningFrag.appendChild(renderPluginSessionGroup(rpg, now));
+      }
+      runningSection.hidden = false;
+    } else {
+      runningSection.hidden = true;
+    }
+    runningList.replaceChildren(runningFrag);
+
+    const doneFrag = document.createDocumentFragment();
+    if (doneGroups.length + donePluginGroups.length > 0) {
+      for (const dg of doneGroups) {
+        doneFrag.appendChild(renderSessionGroup(dg, now));
+      }
+      for (const dpg of donePluginGroups) {
+        doneFrag.appendChild(renderPluginSessionGroup(dpg, now));
+      }
+      doneSection.hidden = false;
+      clearDoneBtn.hidden = false;
+    } else {
+      doneSection.hidden = true;
+      clearDoneBtn.hidden = true;
+    }
+    doneList.replaceChildren(doneFrag);
+    if (panelBody && prevPanelTop > 0) panelBody.scrollTop = prevPanelTop;
+
+    emptyEl.textContent =
+      activeTab === "muted"
+        ? "No muted squad or team runs right now."
+        : activeTab === "background"
+          ? "No background agents right now. Subagents and background tasks appear here."
+          : activeTab === "plugins"
+            ? "No plugin activity right now. Catch, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog runs appear here."
+            : "No active agents right now. Cloud & local runs flash here live.";
+    emptyEl.hidden =
+      runningGroups.length +
+        doneGroups.length +
+        runningPluginGroups.length +
+        donePluginGroups.length >
+      0;
+  }
+
+  function renderQuota(now) {
+    const q = currentQuota;
+    if (!q || typeof q !== "object") {
+      if (dockQuota) dockQuota.hidden = true;
+      if (quotaBanner) quotaBanner.hidden = true;
+      if (railQuota) railQuota.hidden = true;
+      return;
+    }
+    const planName = q.plan_name || "Free";
+    const used = Number(q.monthly_runs) || 0;
+    const limit = Number(q.monthly_limit) || 0;
+    let pct = Number(q.monthly_pct) || 0;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    const isFree = (q.plan_id || "free") === "free";
+    const limitReached = !!q.limit_reached;
+    const nearLimit = !limitReached && !!q.near_limit;
+    const state =
+      limit === 0
+        ? "unlimited"
+        : limitReached
+          ? "limit"
+          : nearLimit
+            ? "warn"
+            : "ok";
+
+    if (dockQuota) {
+      dockQuota.hidden = false;
+      dockQuota.setAttribute("data-quota-state", state);
+      if (quotaPlan) quotaPlan.textContent = planName;
+      if (quotaNums) {
+        if (limit === 0) {
+          quotaNums.textContent =
+            used + (used === 1 ? " run" : " runs") + " · unlimited";
+        } else if (limitReached) {
+          quotaNums.textContent = used + " / " + limit + " runs · Full";
+        } else if (nearLimit) {
+          const rem = Math.max(0, limit - used);
+          quotaNums.textContent = used + " / " + limit + " · " + rem + " left";
+        } else {
+          quotaNums.textContent = used + " / " + limit + " runs";
+        }
+      }
+      if (quotaLink) {
+        quotaLink.textContent =
+          isFree || limitReached || nearLimit ? "Upgrade \u2192" : "Manage";
+      }
+      if (quotaTrack) {
+        quotaTrack.hidden = limit === 0;
+      }
+      if (quotaFill && limit > 0) {
+        quotaFill.style.width = String(pct) + "%";
+      }
+    }
+
+    if (quotaBanner) {
+      if (limitReached && limit > 0) {
+        quotaBanner.hidden = false;
+        if (quotaBannerTitle) {
+          quotaBannerTitle.textContent = q.blocked_label
+            ? "Paused: " + q.blocked_label
+            : "Monthly run limit reached";
+        }
+        if (quotaBannerDetail) {
+          quotaBannerDetail.textContent =
+            used +
+            " / " +
+            limit +
+            " monthly runs used on " +
+            planName +
+            ". New runs are paused.";
+        }
+      } else {
+        quotaBanner.hidden = true;
+      }
+    }
+
+    if (railQuota) {
+      if (limit > 0 && (limitReached || nearLimit)) {
+        railQuota.hidden = false;
+        railQuota.setAttribute("data-quota-state", state);
+        if (quotaPulseUntil > now) railQuota.classList.add("is-pulse");
+        else railQuota.classList.remove("is-pulse");
+        const remCount = Math.max(0, limit - used);
+        railQuota.textContent = limitReached
+          ? "!"
+          : remCount <= 9
+            ? String(remCount)
+            : "!";
+        railQuota.title = limitReached
+          ? planName +
+            " limit reached (" +
+            used +
+            " / " +
+            limit +
+            " steps) — click to view or upgrade"
+          : planName +
+            " quota: " +
+            used +
+            " / " +
+            limit +
+            " steps (" +
+            remCount +
+            " left)";
+      } else {
+        railQuota.hidden = true;
+        railQuota.classList.remove("is-pulse");
+      }
+    }
+  }
+
+  function renderAll() {
+    const now = Date.now();
+    renderRail(now);
+    renderPanel(now);
+    renderQuota(now);
+    if (!dotPopover.hidden && activeHoverRunID) {
+      const hovered = lookupAgent(activeHoverRunID);
+      if (hovered) {
+        renderDotPopoverContent(hovered);
+        positionDotPopover(activeAnchorEl);
+      } else {
+        hideDotPopover(true);
+      }
+    }
+    syncOpenPromptTooltip();
+  }
+
+  setInterval(() => {
+    const now = Date.now();
+    let needsRefresh = false;
+    if (quotaPulseUntil > 0 && quotaPulseUntil <= now) {
+      quotaPulseUntil = 0;
+      needsRefresh = true;
+    }
+    for (const id of Object.keys(animByID)) {
+      const an = animByID[id];
+      if (an.pendingStartPopUntil > 0 && an.pendingStartPopUntil <= now) {
+        an.pendingStartPopUntil = 0;
+        const pendingAgent = agentsByID[id];
+        if (
+          pendingAgent &&
+          pendingAgent.running &&
+          !isAgentQuiet(pendingAgent) &&
+          canShowStartPopup()
+        ) {
+          showFlashPop(pendingAgent, "start", pendingAgent.latest_shot || null);
+        }
+      }
+      if (
+        (an.flashYellowUntil > 0 && an.flashYellowUntil <= now) ||
+        (an.flashAmberUntil > 0 && an.flashAmberUntil <= now) ||
+        (an.flashGreenUntil > 0 && an.flashGreenUntil <= now) ||
+        (an.shotBlinkUntil > 0 && an.shotBlinkUntil <= now)
+      ) {
+        if (an.flashYellowUntil <= now) an.flashYellowUntil = 0;
+        if (an.flashAmberUntil <= now) an.flashAmberUntil = 0;
+        if (an.flashGreenUntil <= now) an.flashGreenUntil = 0;
+        if (an.shotBlinkUntil <= now) an.shotBlinkUntil = 0;
+        needsRefresh = true;
+      }
+    }
+    if (needsRefresh) {
+      renderAll();
+      return;
+    }
+    if (expanded && runningOrder.length > 0) {
+      for (const rID of runningOrder) {
+        const ra = agentsByID[rID];
+        if (!ra) continue;
+        const safeSel = rID.replace(/"/g, "");
+        if (ra.live_start_ms > 0) {
+          const el = panel.querySelector(`[data-agent-dur="${safeSel}"]`);
+          if (el) {
+            el.textContent = formatLiveDuration(
+              Math.max(ra.duration_ms || 0, now - ra.live_start_ms),
+              true
+            );
+          }
+        }
+        if (isProgressBarEnabled()) {
+          const rAnim = ensureAnim(rID);
+          const tickPct = computeLiveProgressPct(ra, rAnim, now);
+          const tickRound = Math.round(tickPct);
+          const fillEl = panel.querySelector(`[data-agent-bar-fill="${safeSel}"]`);
+          if (fillEl) fillEl.style.width = tickPct.toFixed(1) + "%";
+          const trackEl = panel.querySelector(`[data-agent-bar-track="${safeSel}"]`);
+          if (trackEl) trackEl.setAttribute("aria-valuenow", String(tickRound));
+          const pctEl = panel.querySelector(`[data-agent-pct="${safeSel}"]`);
+          if (pctEl) pctEl.textContent = String(tickRound) + "%";
+          const lblEl = panel.querySelector(`[data-agent-prog-label="${safeSel}"]`);
+          if (lblEl) lblEl.textContent = formatLiveProgressLabel(ra, now);
+        }
+      }
+    }
+    if (!dotPopover.hidden && activeHoverRunID) {
+      const ha = lookupAgent(activeHoverRunID);
+      if (ha && ha.running) {
+        if (ha.live_start_ms > 0) {
+          popDuration.textContent = formatLiveDuration(
+            Math.max(ha.duration_ms || 0, now - ha.live_start_ms),
+            true
+          );
+        }
+        if (isProgressBarEnabled()) {
+          const hAnim = ensureAnim(ha.run_id);
+          const hPct = computeLiveProgressPct(ha, hAnim, now);
+          popStage.textContent =
+            (ha.stage_label || "Running") + " · " + String(Math.round(hPct)) + "%";
+          popBar.style.width = hPct.toFixed(1) + "%";
+          if (popProgLabel && popProgMeta.parentNode) {
+            popProgLabel.textContent = formatLiveProgressLabel(ha, now);
+          }
+        } else {
+          popStage.textContent = ha.stage_label || "Running";
+        }
+      }
+    }
+  }, 450);
+
+  bridge.onPayload((payload) => {
+    applyPayload(payload);
+  });
+
+  bridge.onSettingsUpdated((incomingPrefs) => {
+    if (incomingPrefs && typeof incomingPrefs === "object") {
+      if (typeof incomingPrefs.hasLocalShowProgressBar === "boolean") {
+        hasLocalShowProgressBar = incomingPrefs.hasLocalShowProgressBar;
+      } else if (typeof incomingPrefs.showProgressBar === "boolean") {
+        hasLocalShowProgressBar = true;
+      }
+    }
+    applyPreferencesToDom(incomingPrefs);
+    renderAll();
+  });
+
+  bridge.onPreviewEffect((kind) => {
+    triggerPreviewEffect(kind);
+  });
+
+  bridge.onConnectionState((info) => {
+    if (!info) return;
+    if (info.state === "live") {
+      livePip.removeAttribute("data-state");
+      statusBanner.hidden = true;
+      railWarn.hidden = true;
+    } else {
+      livePip.setAttribute("data-state", info.state || "reconnecting");
+      if (
+        info.state === "needs_token" ||
+        info.state === "unauthorized" ||
+        info.state === "error"
+      ) {
+        statusText.textContent = info.detail || "API configuration needed";
+        statusBanner.hidden = false;
+        railWarn.hidden = false;
+      } else {
+        statusBanner.hidden = true;
+        railWarn.hidden = true;
+      }
+    }
+  });
+
+  bridge.onToggleExpand(() => setExpanded(!expanded));
+
+  bridge.getSettings().then((snap) => {
+    if (snap && typeof snap.hasLocalShowProgressBar === "boolean") {
+      hasLocalShowProgressBar = snap.hasLocalShowProgressBar;
+    }
+    if (snap && snap.preferences) {
+      applyPreferencesToDom(snap.preferences);
+    }
+    renderAll();
+  });
+
+  window.__desktopOverlay = {
+    expand: () => setExpanded(true),
+    collapse: () => setExpanded(false),
+    getTab: () => activeTab,
+    setTab: (tab) => setActiveTab(tab),
+    isSessionExpanded: (sessionKey, tab) => isSessionExpanded(sessionKey, tab),
+    setSessionExpanded: (sessionKey, on, tab) =>
+      setSessionExpandedState(sessionKey, on, tab),
+    toggleSession: (sessionKey, tab) =>
+      toggleSessionExpandedState(sessionKey, tab),
+    getQuota: () => (currentQuota ? { ...currentQuota } : null),
+    getPlugins: () => {
+      const out = [];
+      for (const id of pluginsRunningOrder) {
+        if (pluginsRunningByID[id]) out.push({ ...pluginsRunningByID[id] });
+      }
+      for (const id of pluginsDoneOrder) {
+        if (pluginsDoneByID[id]) out.push({ ...pluginsDoneByID[id] });
+      }
+      return out;
+    },
+    getPrefs: () => ({ ...prefs }),
+    getNotifPreset: () => detectNotificationPreset(prefs),
+    isNotifDrawerOpen: () => notifDrawerOpen,
+    setNotifDrawerOpen: (open) => setNotifDrawerOpen(open),
+    hoverDot: (runID) => {
+      const btn = railDots.querySelector(
+        `[data-run-id="${String(runID).replace(/"/g, "")}"]`
+      );
+      showDotPopover(runID, btn);
+    },
+  };
+})();

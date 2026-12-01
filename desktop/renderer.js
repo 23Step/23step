@@ -1204,6 +1204,7 @@
     if (tipSlot === "shot-title") {
       hidePromptTooltip(true);
     }
+    flashHovered = false;
     flashRunID = "";
     flashOpenUrl = "";
     flashHarnessAction = null;
@@ -1343,7 +1344,6 @@
     schemawatch: { name: "SchemaWatch", icon: "◇", unit: "check", verb: "Checking" },
     debtradar: { name: "DebtRadar", icon: "📡", unit: "scan", verb: "Scanning" },
     polygraph: { name: "Polygraph", icon: "📈", unit: "audit", verb: "Auditing" },
-    robocop: { name: "RoboCop", icon: "🤖", unit: "audit", verb: "Monitoring" },
     guidecraft: { name: "GuideCraft", icon: "📖", unit: "guide", verb: "Crafting" },
     shiplog: { name: "ShipLog", icon: "🚀", unit: "release", verb: "Drafting" },
     skilled: { name: "Skilled", icon: "🛠", unit: "skill", verb: "Distilling" },
@@ -1486,7 +1486,6 @@
     techradar: "Sweeps session languages, frameworks, tools, and migrations onto your living company technology sonar",
     testforge: "Synthesizes runnable Playwright & Cypress E2E specs plus unit and failure-grounded regression tests",
     skilled: "Distills one or more completed sessions on demand into a reusable SKILL.md skill with harness install guides",
-    robocop: "Monitors employee AI sessions for personal off-work usage, side projects, frontier-model overkill, and runaway compute waste",
   };
 
   function pluginTooltipForItem(p) {
@@ -2246,6 +2245,19 @@
       if (!shotPop.hidden) scheduleShotPopHide();
     }
   });
+
+  // Fallback dismissal when a live DOM re-render replaces tipAnchorEl underneath a stationary cursor.
+  document.addEventListener(
+    "mousemove",
+    (e) => {
+      if (promptTooltip.hidden || !tipAnchorEl || tipCloseTimer) return;
+      const target = e && e.target;
+      if (!target || !target.nodeType) return;
+      if (tipAnchorEl.contains(target) || promptTooltip.contains(target)) return;
+      hidePromptTooltip(false);
+    },
+    { passive: true }
+  );
 
   bindPromptTooltipTarget(shotTitle, () => flashRunID, "shot-title");
   bindPromptTooltipTarget(popTitle, () => activeHoverRunID, "pop-title");

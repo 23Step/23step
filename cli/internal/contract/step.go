@@ -307,7 +307,8 @@ type StepDocument struct {
 	Frames          []StepFrame    `json:"frames"`
 	Commands        []CommandEntry `json:"commands,omitempty"`
 	Events          []TraceEvent   `json:"events,omitempty"`
-	PreviewURL        string         `json:"preview_url,omitempty"`
+	EventsDeferred  bool           `json:"events_deferred,omitempty"`
+	PreviewURL      string         `json:"preview_url,omitempty"`
 	Sheets            []StepSheet    `json:"sheets,omitempty"`
 	CorrelationID     string         `json:"correlation_id,omitempty"`
 	Prompt            string         `json:"prompt,omitempty"`
@@ -478,7 +479,15 @@ func StepPrefixDigest(doc StepDocument, fc, cc, ec int) (string, bool) {
 		h = fnv1aASCII(h, ev.Status, 32)
 		h = fnv1aByte(h, '|')
 		h = fnv1aASCII(h, ev.Model, 64)
-		h = fnv1aASCII(h, "|"+strconv.FormatInt(ev.DurationMS, 10)+"|"+strconv.FormatInt(ev.TotalTokens, 10)+"|"+strconv.Itoa(annVer)+"|"+strconv.Itoa(len(ev.Text))+"|"+strconv.Itoa(len(ev.Args))+"|"+strconv.Itoa(len(ev.Result))+"|", 0)
+		argsLen := len(ev.Args)
+		if ev.ArgsDeferred && ev.ArgsBytes > 0 {
+			argsLen = ev.ArgsBytes
+		}
+		resLen := len(ev.Result)
+		if ev.ResultDeferred && ev.ResultBytes > 0 {
+			resLen = ev.ResultBytes
+		}
+		h = fnv1aASCII(h, "|"+strconv.FormatInt(ev.DurationMS, 10)+"|"+strconv.FormatInt(ev.TotalTokens, 10)+"|"+strconv.Itoa(annVer)+"|"+strconv.Itoa(len(ev.Text))+"|"+strconv.Itoa(argsLen)+"|"+strconv.Itoa(resLen)+"|", 0)
 		h = fnv1aASCII(h, ev.Text, 64)
 		h = fnv1aByte(h, '\n')
 	}
@@ -518,7 +527,11 @@ type TraceEvent struct {
 	Status          string      `json:"status,omitempty"`
 	Text            string      `json:"text,omitempty"`
 	Args            string      `json:"args,omitempty"`
+	ArgsDeferred    bool        `json:"args_deferred,omitempty"`
+	ArgsBytes       int         `json:"args_bytes,omitempty"`
 	Result          string      `json:"result,omitempty"`
+	ResultDeferred  bool        `json:"result_deferred,omitempty"`
+	ResultBytes     int         `json:"result_bytes,omitempty"`
 	InputTokens     int64       `json:"input_tokens,omitempty"`
 	OutputTokens    int64       `json:"output_tokens,omitempty"`
 	CacheReadTokens int64       `json:"cache_read_tokens,omitempty"`

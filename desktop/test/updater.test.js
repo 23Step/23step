@@ -15,7 +15,9 @@ const {
   APP_PAYLOAD_ASSET,
   cleanHostname,
   resolveLocalHostname,
+  withNoAsar,
 } = require("../updater");
+const { createAsarFromDir, readAsarFile } = require("../scripts/asar-pack");
 
 function sha256Hex(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
@@ -299,4 +301,367 @@ test("dev_mode detects local source changes on disk and stages restart", async (
   assert.match(snap.detail, /Local source updated/i);
   assert.equal(updater.applyStagedUpdate({ relaunch: true }), true);
   assert.equal(relaunched, true);
+});
+
+function findAsarInTree(targetPath) {
+  if (!fs.existsSync(targetPath)) return "";
+  if (targetPath.endsWith(".asar")) return targetPath;
+  const st = fs.lstatSync(targetPath);
+  if (!st.isDirectory()) return "";
+  for (const entry of fs.readdirSync(targetPath)) {
+    const found = findAsarInTree(path.join(targetPath, entry));
+    if (found) return found;
+  }
+  return "";
+}
+
+function makeElectronAsarGuardedFs() {
+  const stats = {
+    rmSyncWithNoAsar: 0,
+    renameSyncWithNoAsar: 0,
+    asarTouchesWithNoAsar: 0,
+  };
+  const assertNoAsarFor = (op, targetPath) => {
+    const asarHit =
+      op === "rmSync"
+        ? findAsarInTree(targetPath)
+        : String(targetPath || "").endsWith(".asar")
+          ? String(targetPath)
+          : "";
+    if (!asarHit) return;
+    if (process.noAsar !== true) {
+      const err = new Error(`ENOTDIR: not a directory, rmdir '${asarHit}'`);
+      err.code = "ENOTDIR";
+      throw err;
+    }
+    stats.asarTouchesWithNoAsar += 1;
+  };
+  return {
+    stats,
+    diskFs: {
+      constants: fs.constants,
+      rmSync(targetPath, opts) {
+        assertNoAsarFor("rmSync", targetPath);
+        if (process.noAsar === true) stats.rmSyncWithNoAsar += 1;
+        return fs.rmSync(targetPath, opts);
+      },
+      renameSync(oldPath, newPath) {
+        assertNoAsarFor("renameSync", oldPath);
+        assertNoAsarFor("renameSync", newPath);
+        if (process.noAsar === true) stats.renameSyncWithNoAsar += 1;
+        return fs.renameSync(oldPath, newPath);
+      },
+      existsSync(targetPath) {
+        assertNoAsarFor("existsSync", targetPath);
+        return fs.existsSync(targetPath);
+      },
+      unlinkSync(targetPath) {
+        assertNoAsarFor("unlinkSync", targetPath);
+        return fs.unlinkSync(targetPath);
+      },
+      mkdirSync(targetPath, opts) {
+        return fs.mkdirSync(targetPath, opts);
+      },
+      accessSync(targetPath, mode) {
+        return fs.accessSync(targetPath, mode);
+      },
+      readFileSync(targetPath, enc) {
+        return fs.readFileSync(targetPath, enc);
+      },
+      writeFileSync(targetPath, data, enc) {
+        return fs.writeFileSync(targetPath, data, enc);
+      },
+      createWriteStream(targetPath, opts) {
+        return fs.createWriteStream(targetPath, opts);
+      },
+    },
+  };
+}
+
+test("macOS full-bundle update removes stale workRoot and old bundle containing app.asar without ENOTDIR", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-mac-asar-rm-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const macApp = path.join(tmp, "23step Overlay.app");
+  const resDir = path.join(macApp, "Contents", "Resources");
+  const macExe = path.join(macApp, "Contents", "MacOS", "23step Overlay");
+  fs.mkdirSync(path.dirname(macExe), { recursive: true });
+  fs.mkdirSync(path.join(resDir, "app"), { recursive: true });
+  fs.writeFileSync(macExe, "");
+  fs.writeFileSync(
+    path.join(macApp, "Contents", "Info.plist"),
+    "<plist><dict><key>CFBundleIdentifier</key><string>com.23step.overlay</string></dict></plist>"
+  );
+  fs.writeFileSync(path.join(resDir, "app", "package.json"), JSON.stringify({ version: "0.1.0" }));
+  fs.writeFileSync(
+    path.join(resDir, "app", "build-info.json"),
+    JSON.stringify({ version: "0.1.0", commit: "1111111", electron_version: "45.5.0" })
+  );
+  fs.writeFileSync(path.join(resDir, "app", "main.js"), "// v1\n");
+  createAsarFromDir(path.join(resDir, "app"), path.join(resDir, "app.asar"));
+
+  // Build incoming macOS .zip bundle containing Contents/Resources/app.asar.
+  const zipStage = path.join(tmp, "zip-stage");
+  const incomingApp = path.join(zipStage, "23step Overlay.app");
+  const incomingSrc = path.join(tmp, "incoming-app-src");
+  fs.mkdirSync(path.join(incomingApp, "Contents", "MacOS"), { recursive: true });
+  fs.mkdirSync(path.join(incomingApp, "Contents", "Resources"), { recursive: true });
+  fs.mkdirSync(incomingSrc, { recursive: true });
+  fs.writeFileSync(path.join(incomingApp, "Contents", "MacOS", "23step Overlay"), "");
+  fs.writeFileSync(
+    path.join(incomingApp, "Contents", "Info.plist"),
+    "<plist><dict><key>CFBundleIdentifier</key><string>com.23step.overlay</string></dict></plist>"
+  );
+  fs.writeFileSync(path.join(incomingSrc, "package.json"), JSON.stringify({ version: "0.2.0" }));
+  fs.writeFileSync(
+    path.join(incomingSrc, "build-info.json"),
+    JSON.stringify({ version: "0.2.0", commit: "2222222", electron_version: "45.5.0" })
+  );
+  fs.writeFileSync(path.join(incomingSrc, "main.js"), "// v2-asar\n");
+  createAsarFromDir(incomingSrc, path.join(incomingApp, "Contents", "Resources", "app.asar"));
+
+  const zipPath = path.join(tmp, "23step-overlay-darwin-arm64.zip");
+  if (process.platform === "darwin" && fs.existsSync("/usr/bin/ditto")) {
+    execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", incomingApp, zipPath]);
+  } else {
+    execFileSync("zip", ["-rq", zipPath, "23step Overlay.app"], { cwd: zipStage });
+  }
+  const zipBytes = fs.readFileSync(zipPath);
+  const zipSha = sha256Hex(zipBytes);
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/dist/manifest.json") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          version: "0.2.0",
+          commit: "2222222",
+          electron_version: "45.5.0",
+          assets: {
+            "23step-overlay-darwin-arm64.zip": {
+              sha256: zipSha,
+              size: zipBytes.length,
+              version: "0.2.0",
+              commit: "2222222",
+              electron_version: "45.5.0",
+              signed: true,
+              url: "/dist/23step-overlay-darwin-arm64.zip",
+            },
+          },
+        })
+      );
+      return;
+    }
+    if (req.url === "/dist/23step-overlay-darwin-arm64.zip.sha256") {
+      res.end(`${zipSha}  23step-overlay-darwin-arm64.zip\n`);
+      return;
+    }
+    if (req.url === "/dist/23step-overlay-darwin-arm64.zip") {
+      res.end(zipBytes);
+      return;
+    }
+    res.statusCode = 404;
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const apiUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const { diskFs, stats } = makeElectronAsarGuardedFs();
+  let incomingSig = "adhoc";
+  let relaunched = false;
+
+  const updater = createOverlayUpdater({
+    appDir: path.join(resDir, "app"),
+    resourcesPath: resDir,
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "darwin",
+    arch: "arm64",
+    execPath: macExe,
+    diskFs,
+    getApiUrl: () => apiUrl,
+    isAutoUpdateEnabled: () => true,
+    inspectMacBundleSignature: (bundlePath) =>
+      bundlePath === macApp ? "developer_id" : incomingSig,
+    verifyMacBundleSignature: () => {},
+    onRelaunch: () => {
+      relaunched = true;
+    },
+  });
+
+  const staleWorkRoot = path.join(tmp, `.step23-update-${process.pid}`);
+  const staleAsar = path.join(
+    staleWorkRoot,
+    "extracted",
+    "23step Overlay.app",
+    "Contents",
+    "Resources",
+    "app.asar"
+  );
+
+  // 1. Failed update check cleans up extracted workRoot containing app.asar.
+  incomingSig = "adhoc";
+  const failedSnap = await updater.checkForUpdates({ download: true });
+  assert.equal(failedSnap.state, "error");
+  assert.equal(fs.existsSync(staleWorkRoot), false, "failed check must remove staging workRoot");
+  assert.equal(process.noAsar, undefined);
+
+  // 2. Pre-existing stale staging dir containing extracted app.asar is removed cleanly
+  //    and full-bundle atomic swap replaces installed app.asar + removes .prev backup.
+  fs.mkdirSync(path.dirname(staleAsar), { recursive: true });
+  fs.copyFileSync(path.join(resDir, "app.asar"), staleAsar);
+  assert.equal(fs.existsSync(staleAsar), true);
+
+  incomingSig = "developer_id";
+  const okSnap = await updater.checkForUpdates({ download: true, applyNow: true });
+  assert.equal(okSnap.state, "up_to_date");
+  assert.equal(relaunched, true);
+  assert.equal(fs.existsSync(staleWorkRoot), false);
+  assert.equal(fs.existsSync(`${macApp}.prev-${process.pid}`), false);
+  assert.equal(
+    readAsarFile(path.join(macApp, "Contents", "Resources", "app.asar"), "main.js").toString("utf8"),
+    "// v2-asar\n"
+  );
+  assert.ok(stats.asarTouchesWithNoAsar >= 3, "expected ASAR-safe disk ops during cleanup and swap");
+  assert.ok(stats.rmSyncWithNoAsar >= 3);
+  assert.equal(process.noAsar, undefined);
+});
+
+test("Linux ASAR app_payload update swaps app.asar and removes extracted workRoot with process.noAsar enabled", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-linux-asar-swap-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const bundleDir = path.join(tmp, "23step-overlay");
+  const resDir = path.join(bundleDir, "resources");
+  const appMetaDir = path.join(tmp, "running-meta");
+  fs.mkdirSync(resDir, { recursive: true });
+  fs.mkdirSync(appMetaDir, { recursive: true });
+  fs.writeFileSync(path.join(bundleDir, "23step-overlay"), "");
+  fs.writeFileSync(path.join(appMetaDir, "package.json"), JSON.stringify({ version: "0.1.0" }));
+  fs.writeFileSync(
+    path.join(appMetaDir, "build-info.json"),
+    JSON.stringify({ version: "0.1.0", commit: "1111111", electron_version: "45.5.0" })
+  );
+  fs.writeFileSync(path.join(appMetaDir, "main.js"), "// linux v1\n");
+  const installedAsar = path.join(resDir, "app.asar");
+  createAsarFromDir(appMetaDir, installedAsar);
+
+  // Build delta tarball containing both app/ and app.asar (matching scripts/package-dist.js).
+  const payloadStage = path.join(tmp, "payload-stage");
+  const nextAppDir = path.join(payloadStage, "app");
+  fs.mkdirSync(nextAppDir, { recursive: true });
+  fs.writeFileSync(path.join(nextAppDir, "package.json"), JSON.stringify({ version: "0.2.0" }));
+  fs.writeFileSync(
+    path.join(nextAppDir, "build-info.json"),
+    JSON.stringify({ version: "0.2.0", commit: "2222222", electron_version: "45.5.0" })
+  );
+  fs.writeFileSync(path.join(nextAppDir, "main.js"), "// linux v2-asar\n");
+  createAsarFromDir(nextAppDir, path.join(payloadStage, "app.asar"));
+  const tgzPath = path.join(tmp, APP_PAYLOAD_ASSET);
+  execFileSync("tar", ["-czf", tgzPath, "-C", payloadStage, "app", "app.asar"]);
+  const tgzBytes = fs.readFileSync(tgzPath);
+  const tgzSha = sha256Hex(tgzBytes);
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/dist/manifest.json") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          version: "0.2.0",
+          commit: "2222222",
+          electron_version: "45.5.0",
+          assets: {
+            [APP_PAYLOAD_ASSET]: {
+              sha256: tgzSha,
+              size: tgzBytes.length,
+              version: "0.2.0",
+              commit: "2222222",
+              electron_version: "45.5.0",
+              url: `/dist/${APP_PAYLOAD_ASSET}`,
+            },
+          },
+        })
+      );
+      return;
+    }
+    if (req.url === `/dist/${APP_PAYLOAD_ASSET}.sha256`) {
+      res.end(`${tgzSha}  ${APP_PAYLOAD_ASSET}\n`);
+      return;
+    }
+    if (req.url === `/dist/${APP_PAYLOAD_ASSET}`) {
+      res.end(tgzBytes);
+      return;
+    }
+    res.statusCode = 404;
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const apiUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const { diskFs, stats } = makeElectronAsarGuardedFs();
+  let relaunched = false;
+  const updater = createOverlayUpdater({
+    appDir: appMetaDir,
+    resourcesPath: resDir,
+    execPath: path.join(bundleDir, "23step-overlay"),
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "linux",
+    arch: "x64",
+    diskFs,
+    getApiUrl: () => apiUrl,
+    isAutoUpdateEnabled: () => true,
+    onRelaunch: () => {
+      relaunched = true;
+    },
+  });
+
+  const snap = await updater.checkForUpdates({ download: true, applyNow: true });
+  assert.equal(snap.state, "up_to_date");
+  assert.equal(relaunched, true);
+  assert.equal(fs.existsSync(`${installedAsar}.prev-${process.pid}`), false);
+  assert.equal(fs.existsSync(path.join(resDir, `.step23-update-${process.pid}`)), false);
+  assert.equal(readAsarFile(installedAsar, "main.js").toString("utf8"), "// linux v2-asar\n");
+  assert.ok(stats.asarTouchesWithNoAsar >= 4);
+  assert.ok(stats.renameSyncWithNoAsar >= 2);
+  assert.equal(process.noAsar, undefined);
+});
+
+test("withNoAsar restores prior process.noAsar value on return and throw", () => {
+  const prev = process.noAsar;
+  try {
+    delete process.noAsar;
+    assert.equal(
+      withNoAsar(() => {
+        assert.equal(process.noAsar, true);
+        return "ok";
+      }),
+      "ok"
+    );
+    assert.equal("noAsar" in process, false);
+
+    process.noAsar = false;
+    assert.throws(
+      () =>
+        withNoAsar(() => {
+          assert.equal(process.noAsar, true);
+          throw new Error("boom");
+        }),
+      /boom/
+    );
+    assert.equal(process.noAsar, false);
+
+    process.noAsar = true;
+    withNoAsar(() => {
+      assert.equal(process.noAsar, true);
+    });
+    assert.equal(process.noAsar, true);
+  } finally {
+    if (prev === undefined) delete process.noAsar;
+    else process.noAsar = prev;
+  }
 });

@@ -19,6 +19,7 @@ const APP_FILES = [
   "settings.js",
   "updater.js",
   "token-store.js",
+  "oauth-store.js",
   "index.html",
   "settings.html",
   "styles.css",

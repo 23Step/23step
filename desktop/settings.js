@@ -51,6 +51,8 @@
   const cfgApp = document.getElementById("cfg-app");
   const cfgToken = document.getElementById("cfg-token");
   const createKeyBtn = document.getElementById("btn-create-key");
+  const oauthLoginBtn = document.getElementById("btn-oauth-login");
+  const oauthStatusDesc = document.getElementById("oauth-status-desc");
   const cfgHostnameBadge = document.getElementById("cfg-hostname-badge");
   const connSavedNote = document.getElementById("conn-saved-note");
 
@@ -231,9 +233,19 @@
     if (document.activeElement !== cfgApp) {
       cfgApp.value = snap.appUrl || "https://app.23step.com";
     }
+    if (oauthStatusDesc) {
+      if (snap.authKind === "oauth") {
+        const who = snap.authEmail ? `Signed in as ${snap.authEmail} via OAuth 2.1.` : "Signed in via OAuth 2.1 (auto-refreshing).";
+        oauthStatusDesc.textContent = who + " Click to re-authenticate or switch accounts.";
+      } else {
+        oauthStatusDesc.textContent = "Recommended — uses short-lived, auto-refreshing OAuth tokens shared with 23step login (no static API key needed).";
+      }
+    }
     cfgToken.placeholder = snap.hasToken
-      ? `Saved (${snap.tokenPreview}) — paste new key to replace`
-      : "st_...";
+      ? snap.authKind === "oauth"
+        ? "Using OAuth 2.1 session — paste static st_ key only to override"
+        : `Saved (${snap.tokenPreview}) — paste new key to replace`
+      : "st_... (optional fallback)";
 
     const p = snap.preferences || {};
     hideOverlayEl.checked = !!p.hideOverlay;
@@ -476,6 +488,32 @@
       bridge.previewEffect(kind);
     });
   });
+
+  if (oauthLoginBtn && bridge.oauthLogin) {
+    oauthLoginBtn.addEventListener("click", async () => {
+      oauthLoginBtn.disabled = true;
+      connSavedNote.textContent = "Opening browser to sign in…";
+      try {
+        const snap = await bridge.oauthLogin({
+          apiUrl: cfgApi.value.trim(),
+          appUrl: cfgApp.value.trim(),
+        });
+        if (snap && snap.error) {
+          connSavedNote.textContent = "Sign-in failed: " + snap.error;
+        } else {
+          populateForm(snap);
+          connSavedNote.textContent = "Signed in via OAuth 2.1!";
+          setTimeout(() => {
+            connSavedNote.textContent = "";
+          }, 3000);
+        }
+      } catch (err) {
+        connSavedNote.textContent = "Sign-in failed: " + (err && err.message ? err.message : String(err));
+      } finally {
+        oauthLoginBtn.disabled = false;
+      }
+    });
+  }
 
   if (createKeyBtn) {
     createKeyBtn.addEventListener("click", () => {

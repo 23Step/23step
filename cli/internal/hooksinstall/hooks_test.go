@@ -138,6 +138,31 @@ func TestInstallGlobalPreferencesAndGrokbot(t *testing.T) {
 	}
 }
 
+func TestInstallOpenRouterSDKWritesOnlyEmbeddedHook(t *testing.T) {
+	repo := t.TempDir()
+	home := t.TempDir()
+
+	res, err := Install(InstallOptions{
+		Agents:  []string{"openrouter-sdk"},
+		RootDir: repo,
+		HomeDir: home,
+	})
+	if err != nil {
+		t.Fatalf("Install openrouter-sdk: %v", err)
+	}
+	if len(res.Agents) != 1 || res.Agents[0] != "openrouter-sdk" {
+		t.Fatalf("unexpected agents: %v", res.Agents)
+	}
+	hookPath := filepath.Join(repo, ".agents", "hooks", "step23_otel.py")
+	got, err := os.ReadFile(hookPath)
+	if err != nil || !bytes.Equal(got, Step23OtelPy) {
+		t.Fatalf("expected embedded step23_otel.py at %s (err=%v)", hookPath, err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".clinerules")); !os.IsNotExist(err) {
+		t.Fatalf("openrouter-sdk should not create .clinerules")
+	}
+}
+
 func TestPauseResumeAnd23stepignoreSuppressHooks(t *testing.T) {
 	home := t.TempDir()
 	repo := t.TempDir()

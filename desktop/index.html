@@ -13,6 +13,7 @@
       <div class="agent-shot-head">
         <span class="agent-dot" data-shot-dot></span>
         <span class="agent-shot-title" data-shot-title></span>
+        <button type="button" class="agent-harness-link agent-shot-harness" data-shot-harness hidden></button>
         <button type="button" class="agent-shot-open" data-shot-link>Run &rarr;</button>
         <button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss">&times;</button>
       </div>
@@ -44,7 +45,10 @@
         <span>&middot;</span>
         <span class="agent-token-badge" data-pop-tokens>0 tokens</span>
       </div>
-      <button type="button" class="agent-open-btn" data-pop-open>Open run &rarr;</button>
+      <div class="agent-pop-actions">
+        <button type="button" class="agent-open-btn" data-pop-open>Open run &rarr;</button>
+        <button type="button" class="agent-harness-btn" data-pop-harness hidden></button>
+      </div>
     </div>
 
     <div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>

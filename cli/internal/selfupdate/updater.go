@@ -47,6 +47,8 @@ type AssetMeta struct {
 	Version         string `json:"version,omitempty"`
 	Commit          string `json:"commit,omitempty"`
 	ElectronVersion string `json:"electron_version,omitempty"`
+	Signed          bool   `json:"signed,omitempty"`
+	Notarized       bool   `json:"notarized,omitempty"`
 	URL             string `json:"url"`
 }
 
@@ -61,6 +63,7 @@ type CheckResult struct {
 	RemoteVersion   string `json:"remote_version,omitempty"`
 	RemoteCommit    string `json:"remote_commit,omitempty"`
 	RemoteSHA256    string `json:"remote_sha256"`
+	RemoteSigned    bool   `json:"remote_signed,omitempty"`
 	UpdateAvailable bool   `json:"update_available"`
 	Updated         bool   `json:"updated"`
 	TargetPath      string `json:"target_path,omitempty"`
@@ -79,6 +82,9 @@ type Options struct {
 	ManifestPublicKey string
 	// ManagedBy overrides package-manager detection when non-empty (tests or explicit config).
 	ManagedBy string
+	// Optional macOS code-signature inspection/verification hooks (used by tests).
+	InspectMacSignature func(path string) string
+	VerifyMacSignature  func(path string) error
 }
 
 // ResolveAPIBase returns the normalized HTTP(S) base URL for /dist/ lookups.
@@ -370,6 +376,9 @@ func Check(ctx context.Context, opt Options) (CheckResult, error) {
 			if meta.Commit != "" {
 				out.RemoteCommit = meta.Commit
 			}
+			if meta.Signed {
+				out.RemoteSigned = true
+			}
 			if isHexSHA256(meta.SHA256) {
 				out.RemoteSHA256 = strings.ToLower(meta.SHA256)
 			}
@@ -492,6 +501,29 @@ func Update(ctx context.Context, opt Options) (CheckResult, error) {
 	if err := verifyExecutableHeader(goos, head[:headN]); err != nil {
 		return res, err
 	}
+	if goos == "darwin" && (runtime.GOOS == "darwin" || opt.InspectMacSignature != nil || opt.VerifyMacSignature != nil) {
+		inspectFn := opt.InspectMacSignature
+		if inspectFn == nil {
+			inspectFn = DetectMacCodeSignStatus
+		}
+		verifyFn := opt.VerifyMacSignature
+		if verifyFn == nil {
+			verifyFn = VerifyMacCodeSign
+		}
+		runningSig := inspectFn(res.TargetPath)
+		incomingSig := inspectFn(tmpPath)
+		if runningSig == "developer_id" && incomingSig != "developer_id" {
+			return res, errors.New("refusing to downgrade signed macOS binary to an unsigned or ad-hoc build")
+		}
+		if (res.RemoteSigned || resolveManifestPublicKey(opt.ManifestPublicKey) != "") && incomingSig != "developer_id" {
+			return res, errors.New("refusing unsigned or ad-hoc macOS binary update")
+		}
+		if incomingSig == "developer_id" {
+			if verr := verifyFn(tmpPath); verr != nil {
+				return res, fmt.Errorf("macOS codesign verification failed: %w", verr)
+			}
+		}
+	}
 	mode := os.FileMode(0o755)
 	if st, serr := os.Stat(res.TargetPath); serr == nil {
 		mode = st.Mode().Perm() | 0o111
@@ -505,6 +537,63 @@ func Update(ctx context.Context, opt Options) (CheckResult, error) {
 	cleanup = false
 	res.Updated = true
 	return res, nil
+}
+
+// ExpectedAppleTeamID returns the pinned Apple Developer ID TeamIdentifier
+// (overridable via STEP23_APPLE_TEAM_ID for testing or certificate migration).
+func ExpectedAppleTeamID() string {
+	if s := strings.TrimSpace(os.Getenv("STEP23_APPLE_TEAM_ID")); s != "" {
+		return s
+	}
+	return AppleTeamID
+}
+
+// DetectMacCodeSignStatus inspects a macOS binary or .app bundle using codesign
+// and returns "developer_id", "adhoc", or "unsigned".
+func DetectMacCodeSignStatus(targetPath string) string {
+	if strings.TrimSpace(targetPath) == "" {
+		return "unsigned"
+	}
+	out, err := exec.Command("/usr/bin/codesign", "-dvv", targetPath).CombinedOutput()
+	if err != nil {
+		return "unsigned"
+	}
+	text := string(out)
+	if strings.Contains(strings.ToLower(text), "signature=adhoc") {
+		return "adhoc"
+	}
+	hasDevID := false
+	hasTeam := false
+	wantTeam := ExpectedAppleTeamID()
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Authority=Developer ID Application:") {
+			hasDevID = true
+		}
+		if wantTeam != "" && line == "TeamIdentifier="+wantTeam {
+			hasTeam = true
+		}
+	}
+	if !hasDevID {
+		return "unsigned"
+	}
+	if wantTeam != "" && !hasTeam {
+		return "unsigned"
+	}
+	return "developer_id"
+}
+
+// VerifyMacCodeSign strictly verifies a macOS binary with codesign --verify --strict.
+func VerifyMacCodeSign(targetPath string) error {
+	out, err := exec.Command("/usr/bin/codesign", "--verify", "--strict", targetPath).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			return err
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
 func verifyExecutableHeader(goos string, header []byte) error {

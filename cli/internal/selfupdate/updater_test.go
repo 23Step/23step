@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -405,5 +406,122 @@ func TestPackageManagerDetectionAndNoOverwrite(t *testing.T) {
 	gotDisk, _ := os.ReadFile(target)
 	if !bytes.Equal(gotDisk, v1) {
 		t.Fatal("package-managed binary was modified on disk")
+	}
+}
+
+func TestMacOSCodeSignVerificationAndNoDowngrade(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "23step")
+	v1 := fakeBinaryPayload("darwin", "v1-signed")
+	v2 := fakeBinaryPayload("darwin", "v2-candidate")
+	if err := os.WriteFile(target, v1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	asset := "23step-darwin-arm64"
+	v2Sum := shaHex(v2)
+	man := Manifest{
+		Version: "0.2.0+macsig",
+		Commit:  "macsig1",
+		Assets: map[string]AssetMeta{
+			asset: {
+				SHA256:    v2Sum,
+				Size:      int64(len(v2)),
+				Version:   "0.2.0+macsig",
+				Commit:    "macsig1",
+				Signed:    true,
+				Notarized: true,
+				URL:       "/dist/" + asset,
+			},
+		},
+	}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dist/manifest.json":
+			_ = json.NewEncoder(w).Encode(man)
+		case "/dist/" + asset + ".sha256":
+			_, _ = w.Write([]byte(v2Sum + "  " + asset + "\n"))
+		case "/dist/" + asset:
+			_, _ = w.Write(v2)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	// 1. Signed macOS binary refuses downgrade to ad-hoc/unsigned incoming binary.
+	_, err := Update(context.Background(), Options{
+		BinaryName: "23step",
+		APIBase:    ts.URL,
+		TargetPath: target,
+		GOOS:       "darwin",
+		GOARCH:     "arm64",
+		InspectMacSignature: func(p string) string {
+			if p == target {
+				return "developer_id"
+			}
+			return "adhoc"
+		},
+		VerifyMacSignature: func(string) error { return nil },
+	})
+	if err == nil || !strings.Contains(err.Error(), "refusing to downgrade signed macOS binary") {
+		t.Fatalf("expected downgrade rejection, got %v", err)
+	}
+
+	// 2. Even from an unsigned local build, a signed manifest rejects unsigned incoming binary.
+	_, err = Update(context.Background(), Options{
+		BinaryName: "23step",
+		APIBase:    ts.URL,
+		TargetPath: target,
+		GOOS:       "darwin",
+		GOARCH:     "arm64",
+		InspectMacSignature: func(string) string {
+			return "unsigned"
+		},
+		VerifyMacSignature: func(string) error { return nil },
+	})
+	if err == nil || !strings.Contains(err.Error(), "refusing unsigned or ad-hoc macOS binary update") {
+		t.Fatalf("expected unsigned update rejection when manifest signed=true, got %v", err)
+	}
+
+	// 3. Developer ID incoming binary failing strict codesign verify is rejected.
+	_, err = Update(context.Background(), Options{
+		BinaryName: "23step",
+		APIBase:    ts.URL,
+		TargetPath: target,
+		GOOS:       "darwin",
+		GOARCH:     "arm64",
+		InspectMacSignature: func(string) string {
+			return "developer_id"
+		},
+		VerifyMacSignature: func(string) error { return errors.New("invalid seal") },
+	})
+	if err == nil || !strings.Contains(err.Error(), "macOS codesign verification failed") {
+		t.Fatalf("expected strict codesign failure, got %v", err)
+	}
+	gotDisk, _ := os.ReadFile(target)
+	if !bytes.Equal(gotDisk, v1) {
+		t.Fatal("target binary was modified despite codesign failure")
+	}
+
+	// 4. Valid Developer ID + strict codesign verify succeeds and swaps atomically.
+	upd, err := Update(context.Background(), Options{
+		BinaryName: "23step",
+		APIBase:    ts.URL,
+		TargetPath: target,
+		GOOS:       "darwin",
+		GOARCH:     "arm64",
+		InspectMacSignature: func(string) string {
+			return "developer_id"
+		},
+		VerifyMacSignature: func(string) error { return nil },
+	})
+	if err != nil || !upd.Updated {
+		t.Fatalf("expected signed macOS update to succeed, upd=%+v err=%v", upd, err)
+	}
+	gotDisk, _ = os.ReadFile(target)
+	if !bytes.Equal(gotDisk, v2) {
+		t.Fatal("target binary did not update to v2")
 	}
 }

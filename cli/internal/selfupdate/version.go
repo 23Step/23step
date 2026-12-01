@@ -18,6 +18,7 @@ var (
 	BuiltAt           = ""
 	DefaultAPI        = "https://api.23step.com"
 	ManifestPublicKey = ""
+	AppleTeamID       = "2879R39WBH"
 	ManagedBy         = ""
 )
 

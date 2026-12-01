@@ -23,12 +23,19 @@ var ErrUnauthorized = errors.New("unauthorized")
 // ErrFinalized is returned when the run is already closed.
 var ErrFinalized = errors.New("run is finalized")
 
+// TokenSource yields bearer tokens and refreshes on expiry or HTTP 401.
+type TokenSource interface {
+	Token(ctx context.Context) (string, error)
+	ForceRefresh(ctx context.Context, failedToken string) (string, error)
+}
+
 // Client talks to the 23step API. The token is sent only on API calls, never
 // on the subsequent PUT to the upload URL.
 type Client struct {
-	Base  string
-	Token string
-	HTTP  *http.Client
+	Base        string
+	Token       string
+	TokenSource TokenSource
+	HTTP        *http.Client
 }
 
 func New(base, token string) *Client {
@@ -37,6 +44,53 @@ func New(base, token string) *Client {
 		Token: token,
 		HTTP:  &http.Client{Timeout: 45 * time.Second},
 	}
+}
+
+// NewWithSource constructs a Client backed by a dynamic/auto-refreshing TokenSource.
+func NewWithSource(base string, src TokenSource) *Client {
+	return &Client{
+		Base:        strings.TrimRight(base, "/"),
+		TokenSource: src,
+		HTTP:        &http.Client{Timeout: 45 * time.Second},
+	}
+}
+
+func (c *Client) bearerToken(ctx context.Context) (string, error) {
+	if c.TokenSource != nil {
+		return c.TokenSource.Token(ctx)
+	}
+	return c.Token, nil
+}
+
+// doAuth executes an authenticated HTTP request and retries once with a refreshed
+// OAuth token when the server responds 401 Unauthorized.
+func (c *Client) doAuth(ctx context.Context, build func(token string) (*http.Request, error)) (*http.Response, error) {
+	tok, err := c.bearerToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := build(tok)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusUnauthorized || c.TokenSource == nil {
+		return resp, nil
+	}
+	refreshed, rerr := c.TokenSource.ForceRefresh(ctx, tok)
+	if rerr != nil || strings.TrimSpace(refreshed) == "" || refreshed == tok {
+		return resp, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	retryReq, err := build(refreshed)
+	if err != nil {
+		return nil, err
+	}
+	return c.HTTP.Do(retryReq)
 }
 
 func (c *Client) CreateRun(ctx context.Context, in contract.CreateRunRequest) (contract.CreateRunResponse, error) {
@@ -105,13 +159,15 @@ func (c *Client) GetFeedbackWithPRSyncState(ctx context.Context, runID string, i
 	if len(params) > 0 {
 		path += "?" + strings.Join(params, "&")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
-	if err != nil {
-		return out, -1, "", false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("User-Agent", "23step")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.doAuth(ctx, func(tok string) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("User-Agent", "23step")
+		return req, nil
+	})
 	if err != nil {
 		return out, -1, "", false, err
 	}
@@ -180,13 +236,15 @@ func (c *Client) Reconcile(ctx context.Context, in contract.ReconcileRequest) (c
 }
 
 func (c *Client) get(ctx context.Context, path string, dest any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("User-Agent", "23step")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.doAuth(ctx, func(tok string) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("User-Agent", "23step")
+		return req, nil
+	})
 	if err != nil {
 		return err
 	}
@@ -216,14 +274,16 @@ func (c *Client) post(ctx context.Context, path string, body any, dest any) erro
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+path, bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("User-Agent", "23step")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.doAuth(ctx, func(tok string) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+path, bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("User-Agent", "23step")
+		return req, nil
+	})
 	if err != nil {
 		return err
 	}

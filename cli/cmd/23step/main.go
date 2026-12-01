@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -16,10 +15,10 @@ import (
 	"github.com/jezek/xgb"
 
 	"github.com/23Step/23step-client/cli/internal/agent"
+	"github.com/23Step/23step-client/cli/internal/authstore"
 	"github.com/23Step/23step-client/cli/internal/hooksinstall"
 	"github.com/23Step/23step-client/cli/internal/reconcile"
 	"github.com/23Step/23step-client/cli/internal/selfupdate"
-	"github.com/23Step/23step-client/cli/internal/tokenfile"
 )
 
 func main() {
@@ -53,8 +52,14 @@ func main() {
 		os.Exit(reconcileCmd(os.Args[2:]))
 	case "login":
 		os.Exit(loginCmd(os.Args[2:]))
+	case "logout":
+		os.Exit(logoutCmd(os.Args[2:]))
+	case "auth":
+		os.Exit(authCmd(os.Args[2:]))
 	case "hooks":
 		os.Exit(hooksCmd(os.Args[2:]))
+	case "mcp-proxy":
+		os.Exit(mcpProxyCmd(os.Args[2:]))
 	case "doctor":
 		os.Exit(doctorCmd(os.Args[2:]))
 	case "pause":
@@ -89,8 +94,11 @@ Usage:
   23step note [--state-dir PATH] TEXT
   23step feedback [--state-dir PATH] [--peek] [--json]
   23step reconcile [--api URL] [--token-file PATH] [--watch] [--interval 15s] [--idle-exit 15m] [--lookback 20m] [--json]
-  23step login [--dev] [--api URL] [--scopes "runs:write"] [--name NAME] [--key-file PATH] [--no-browser] [--status] [--json]
+  23step login [--dev] [--api URL] [--scopes "runs:write runs:read"] [--name NAME] [--api-key] [--key-file PATH] [--no-browser] [--status] [--json]
+  23step logout [--dev] [--api URL] [--json]
+  23step auth <token|status|logout> [--dev] [--api URL]
   23step hooks install|uninstall|status [--global|--repo] [--step-link] [--progress-bar] [--api URL|--dev] <agent...>
+  23step mcp-proxy [--url URL] [--dev] [--token-file PATH] [--timeout 60s]
   23step doctor [--api URL] [--offline] [--json]
   23step pause [--repo|--global] [--reason TEXT]
   23step resume [--repo|--global]
@@ -98,8 +106,9 @@ Usage:
   23step update [--api URL] [--check] [--json]
   23step version [--json]
 
-The bearer token is read from STEP23_TOKEN or from --token-file.
-Do not pass the token as an argument.
+Authentication uses OAuth 2.1 tokens from '23step login' (~/.config/23step/credentials.json) by default,
+with fallback to STEP23_TOKEN, --token-file, or ~/.config/23step-otel-key.
+Do not pass tokens as arguments.
 
 STEP23_API is used when --api is omitted.
 
@@ -185,19 +194,14 @@ func start(args []string) int {
 			}
 		}
 	}
-	var token string
-	if *tokenFile == "" && strings.TrimSpace(os.Getenv("STEP23_TOKEN")) == "" && (*joinSession || attachRunID != "") {
-		token, err = resolveStartJoinToken(*apiURL)
-	} else {
-		token, err = tokenfile.Load(*tokenFile)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "23step: %s\n", err)
-		return 1
-	}
 	if *apiURL == "" {
 		fmt.Fprintln(os.Stderr, "23step: --api or STEP23_API is required")
 		return 2
+	}
+	resolvedAuth, err := authstore.Resolve(*tokenFile, *apiURL)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "23step: %s\n", err)
+		return 1
 	}
 	updCtx, updCancel := context.WithCancel(context.Background())
 	defer updCancel()
@@ -205,7 +209,7 @@ func start(args []string) int {
 
 	err = agent.Start(agent.Options{
 		API:            *apiURL,
-		Token:          token,
+		TokenSource:    resolvedAuth.Source,
 		RunName:        *runName,
 		Hostname:       *hostname,
 		Prompt:         *prompt,
@@ -368,75 +372,6 @@ func feedback(args []string) int {
 	return 0
 }
 
-func resolveStartJoinToken(apiURL string) (string, error) {
-	if k := strings.TrimSpace(os.Getenv("STEP23_OTEL_KEY")); len(k) >= 16 {
-		return k, nil
-	}
-	home, _ := os.UserHomeDir()
-	var cands []string
-	if kf := strings.TrimSpace(os.Getenv("STEP23_OTEL_KEY_FILE")); kf != "" {
-		cands = append(cands, kf)
-	}
-	if home != "" {
-		if strings.Contains(strings.ToLower(apiURL), "dev.23step.com") {
-			cands = append(cands,
-				filepath.Join(home, ".config", "23step", "otel-key-dev"),
-				filepath.Join(home, ".config", "23step-dev-key"),
-			)
-		}
-		cands = append(cands,
-			filepath.Join(home, ".config", "23step", "otel-key"),
-			filepath.Join(home, ".config", "23step-otel-key"),
-			filepath.Join(home, ".config", "23step", "token"),
-		)
-	}
-	for _, p := range cands {
-		if _, err := os.Stat(p); err == nil {
-			if tok, err := tokenfile.Load(p); err == nil {
-				return tok, nil
-			}
-		}
-	}
-	return tokenfile.Load("")
-}
-
-func resolveReconcileToken(tokenFileFlag, apiURL string) (string, error) {
-	if tokenFileFlag != "" || strings.TrimSpace(os.Getenv("STEP23_TOKEN")) != "" {
-		return tokenfile.Load(tokenFileFlag)
-	}
-	if k := strings.TrimSpace(os.Getenv("STEP23_OTEL_KEY")); len(k) >= 16 {
-		return k, nil
-	}
-	home, _ := os.UserHomeDir()
-	var cands []string
-	if kf := strings.TrimSpace(os.Getenv("STEP23_OTEL_KEY_FILE")); kf != "" {
-		cands = append(cands, kf)
-	}
-	if home != "" {
-		if strings.Contains(strings.ToLower(apiURL), "dev.23step.com") {
-			cands = append(cands,
-				filepath.Join(home, ".config", "23step-dev-key"),
-				filepath.Join(home, ".config", "23step", "otel-key-dev"),
-			)
-		}
-		cands = append(cands,
-			filepath.Join(home, ".config", "23step-otel-key"),
-			filepath.Join(home, ".config", "23step", "token"),
-		)
-	}
-	for _, p := range cands {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		val := strings.TrimSpace(string(raw))
-		if len(val) >= 16 {
-			return val, nil
-		}
-	}
-	return tokenfile.Load("")
-}
-
 func reconcileCmd(args []string) int {
 	fs := flag.NewFlagSet("reconcile", flag.ContinueOnError)
 	defaultAPI := strings.TrimSpace(os.Getenv("STEP23_API"))
@@ -459,7 +394,7 @@ func reconcileCmd(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	token, err := resolveReconcileToken(*tokenFile, *apiURL)
+	resolvedAuth, err := authstore.Resolve(*tokenFile, *apiURL)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "23step: %s\n", err)
 		return 1
@@ -468,8 +403,8 @@ func reconcileCmd(args []string) int {
 	defer cancel()
 
 	opt := reconcile.Options{
-		API:      *apiURL,
-		Token:    token,
+		API:         *apiURL,
+		TokenSource: resolvedAuth.Source,
 		Hostname: *hostname,
 		StateDir: *stateDir,
 		Interval: *interval,

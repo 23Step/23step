@@ -134,17 +134,41 @@ def load_helper(path):
     return mod
 
 
-def resolve_key_and_file():
+def resolve_key_and_file(helper=None, endpoint=""):
     if os.environ.get("STEP23_OTEL_KEY", "").strip():
         kf = os.path.expanduser(os.environ.get("STEP23_OTEL_KEY_FILE", "").strip() or DEFAULT_KEY_FILE)
         return os.environ["STEP23_OTEL_KEY"].strip(), (kf if os.path.isfile(kf) else "")
+    if os.environ.get("STEP23_TOKEN", "").strip():
+        kf = os.path.expanduser(os.environ.get("STEP23_OTEL_KEY_FILE", "").strip() or DEFAULT_KEY_FILE)
+        return os.environ["STEP23_TOKEN"].strip(), (kf if os.path.isfile(kf) else "")
     path = os.path.expanduser(os.environ.get("STEP23_OTEL_KEY_FILE", "").strip() or DEFAULT_KEY_FILE)
     try:
         with open(path, "r", encoding="utf-8") as f:
             val = f.read().strip()
-            return val, (path if val else "")
+            if val:
+                return val, path
     except Exception:
-        return "", ""
+        pass
+    # OAuth 2.1 credentials saved by `23step login` (~/.config/23step/credentials.json).
+    oauth_fn = getattr(helper, "_resolve_oauth_token", None) if helper is not None else None
+    if callable(oauth_fn):
+        try:
+            tok = oauth_fn(endpoint or DEFAULT_ENDPOINT)
+            if tok:
+                return tok, ""
+        except Exception:
+            pass
+    # Shared fallback key file (~/.config/23step-otel-key).
+    shared = os.path.expanduser("~/.config/23step-otel-key")
+    if shared != path:
+        try:
+            with open(shared, "r", encoding="utf-8") as f:
+                val = f.read().strip()
+                if val:
+                    return val, shared
+        except Exception:
+            pass
+    return "", ""
 
 
 def resolve_key():
@@ -587,11 +611,11 @@ def main():
     timeout = float(os.environ.get("STEP23_OTEL_TIMEOUT", "10") or 10)
     os.environ.setdefault("STEP23_HOSTNAME", socket.gethostname())
 
-    key, key_file = resolve_key_and_file()
-    if key:
-        _EXTRA_SECRETS.append(key)
     helper = load_helper(os.path.expanduser(os.environ.get("STEP23_HELPER", "").strip() or DEFAULT_HELPER))
     api_base = helper.api_base_url(endpoint)
+    key, key_file = resolve_key_and_file(helper=helper, endpoint=endpoint)
+    if key:
+        _EXTRA_SECRETS.append(key)
 
     share_dir = default_share_dir()
     cur_path = current_file_path(share_dir)

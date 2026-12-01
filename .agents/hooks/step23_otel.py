@@ -34,7 +34,10 @@ except Exception:
 
 
 DEFAULT_KEY_FILE = os.path.expanduser("~/.config/23step-otel-key")
+DEFAULT_CREDENTIALS_FILE = os.path.expanduser("~/.config/23step/credentials.json")
 DEFAULT_PREFS_FILE = os.path.expanduser("~/.config/23step/preferences.json")
+DEFAULT_MANIFEST_PUBKEY = "a3ff676d73313294947e54ed817646c167c30f47af9cfa1be88dcd8391a09444"
+DEFAULT_APPLE_TEAM_ID = "2879R39WBH"
 
 
 def _parse_api_arg(argv: list = None) -> tuple:
@@ -82,6 +85,193 @@ def resolve_otel_endpoint(argv: list = None) -> str:
     return "https://api.23step.com"
 
 
+def _normalize_oauth_api_base(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return "https://api.23step.com"
+    try:
+        u = urllib.parse.urlparse(s)
+        if u.scheme and u.netloc:
+            path = (u.path or "").rstrip("/")
+            if path in ("/v1/traces", "/v1/logs"):
+                path = ""
+            return f"{u.scheme.lower()}://{u.netloc.lower()}{path}".rstrip("/")
+    except Exception:
+        pass
+    return s.rstrip("/").lower()
+
+
+def _parse_rfc3339_unix(raw: str) -> float:
+    s = (raw or "").strip()
+    if not s:
+        return 0.0
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        return datetime.fromisoformat(s).timestamp()
+    except Exception:
+        return 0.0
+
+
+def _default_oauth_auth_base(api_base: str) -> str:
+    norm = _normalize_oauth_api_base(api_base)
+    if norm in ("https://api.23step.com", "https://app.23step.com"):
+        return "https://app.23step.com"
+    return norm
+
+
+def _resolve_oauth_token(api_base: str, force_refresh: bool = False, failed_token: str = "", timeout: float = 1.6) -> str:
+    cred_path = os.path.expanduser(os.environ.get("STEP23_CREDENTIALS_FILE", "").strip()) or DEFAULT_CREDENTIALS_FILE
+    if not cred_path or not os.path.isfile(cred_path):
+        return ""
+    norm_api = _normalize_oauth_api_base(api_base)
+    now = time.time()
+
+    def _read_doc():
+        try:
+            with open(cred_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+        return {}
+
+    if not force_refresh:
+        doc = _read_doc()
+        profiles = doc.get("profiles") if isinstance(doc.get("profiles"), dict) else {}
+        prof = profiles.get(norm_api)
+        if not isinstance(prof, dict):
+            return ""
+        tok = str(prof.get("access_token") or "").strip()
+        exp_ts = _parse_rfc3339_unix(str(prof.get("expires_at") or ""))
+        if tok and exp_ts > now + 120:
+            return tok
+        if not str(prof.get("refresh_token") or "").strip():
+            return tok if (tok and exp_ts > now) else ""
+
+    # Slow path: acquire cross-process lock shared with Go authstore (`credentials.lock`).
+    lock_path = os.path.join(os.path.dirname(cred_path), "credentials.lock")
+    lock_fh = None
+    locked = False
+    try:
+        os.makedirs(os.path.dirname(cred_path), mode=0o700, exist_ok=True)
+        lock_fh = open(lock_path, "a+", encoding="utf-8")
+        if fcntl is not None:
+            deadline = time.time() + min(max(timeout, 0.4), 1.2)
+            while time.time() < deadline:
+                try:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except Exception:
+                    time.sleep(0.02)
+        else:
+            locked = True
+    except Exception:
+        locked = False
+
+    try:
+        doc = _read_doc()
+        profiles = doc.get("profiles") if isinstance(doc.get("profiles"), dict) else {}
+        prof = profiles.get(norm_api)
+        if not isinstance(prof, dict):
+            return ""
+        now = time.time()
+        cur_tok = str(prof.get("access_token") or "").strip()
+        exp_ts = _parse_rfc3339_unix(str(prof.get("expires_at") or ""))
+        if failed_token:
+            if cur_tok and cur_tok != failed_token and exp_ts > now + 30:
+                return cur_tok
+        elif cur_tok and exp_ts > now + 120:
+            return cur_tok
+
+        refresh_tok = str(prof.get("refresh_token") or "").strip()
+        if not refresh_tok or not locked:
+            return cur_tok if (cur_tok and exp_ts > now) else ""
+
+        auth_base = str(prof.get("auth_base") or "").strip().rstrip("/") or _default_oauth_auth_base(norm_api)
+        client_id = str(prof.get("client_id") or "").strip() or "23step-cli"
+        payload = json.dumps({
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_tok,
+            "client_id": client_id,
+            "resource": norm_api,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            auth_base + "/oauth/token",
+            data=payload,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=min(max(timeout, 0.5), 1.8)) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return cur_tok if (cur_tok and exp_ts > now) else ""
+                raw_resp = resp.read(65536)
+            parsed = json.loads(raw_resp.decode("utf-8"))
+        except Exception:
+            return cur_tok if (cur_tok and exp_ts > now) else ""
+
+        new_access = str(parsed.get("access_token") or "").strip()
+        if not new_access:
+            return cur_tok if (cur_tok and exp_ts > now) else ""
+        new_refresh = str(parsed.get("refresh_token") or "").strip() or refresh_tok
+        try:
+            ttl = int(parsed.get("expires_in") or 3600)
+        except Exception:
+            ttl = 3600
+        if ttl <= 0:
+            ttl = 3600
+        now_dt = datetime.now(timezone.utc)
+        exp_dt = datetime.fromtimestamp(now_dt.timestamp() + ttl, tz=timezone.utc)
+        updated = dict(prof)
+        updated["api_base"] = norm_api
+        updated["auth_base"] = auth_base
+        updated["client_id"] = client_id
+        updated["access_token"] = new_access
+        updated["refresh_token"] = new_refresh
+        updated["expires_at"] = exp_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if parsed.get("scope"):
+            updated["scopes"] = str(parsed["scope"]).split()
+        for k in ("email", "org_id", "org_name", "session_id"):
+            if parsed.get(k):
+                updated[k] = str(parsed[k]).strip()
+        updated["updated_at"] = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        out_doc = dict(doc) if isinstance(doc, dict) else {}
+        out_doc["version"] = out_doc.get("version") or 1
+        out_profiles = dict(profiles)
+        out_profiles[norm_api] = updated
+        out_doc["profiles"] = out_profiles
+
+        tmp_path = f"{cred_path}.tmp.{os.getpid()}"
+        try:
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as wf:
+                json.dump(out_doc, wf, indent=2)
+                wf.write("\n")
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, cred_path)
+            os.chmod(cred_path, 0o600)
+        except Exception:
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+        return new_access
+    finally:
+        if locked and fcntl is not None and lock_fh is not None:
+            try:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
+        if lock_fh is not None:
+            try:
+                lock_fh.close()
+            except Exception:
+                pass
+
+
 def resolve_otel_key(argv: list = None) -> str:
     if "STEP23_OTEL_KEY" in os.environ:
         return os.environ["STEP23_OTEL_KEY"].strip()
@@ -89,13 +279,27 @@ def resolve_otel_key(argv: list = None) -> str:
     if token:
         return token
     explicit_file = os.path.expanduser(os.environ.get("STEP23_OTEL_KEY_FILE", "").strip())
+    if explicit_file:
+        try:
+            if os.path.isfile(explicit_file):
+                with open(explicit_file, "r", encoding="utf-8") as f:
+                    val = f.read().strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+    # Primary path (Option 2): OAuth 2.1 credentials (~/.config/23step/credentials.json).
+    oauth_tok = _resolve_oauth_token(resolve_otel_endpoint(argv))
+    if oauth_tok:
+        return oauth_tok
+    # Optional fallback: static API key files.
     _, cli_dev = _parse_api_arg(argv)
     dev_files = (
         [os.path.expanduser("~/.config/23step-dev-key"), os.path.expanduser("~/.config/23step/otel-key-dev")]
         if cli_dev
         else []
     )
-    candidates = ([explicit_file] if explicit_file else []) + dev_files + [DEFAULT_KEY_FILE]
+    candidates = dev_files + [DEFAULT_KEY_FILE]
     for key_file in candidates:
         try:
             if key_file and os.path.isfile(key_file):
@@ -3597,14 +3801,201 @@ def supports_headless_flag(bin_path: str) -> bool:
     return False
 
 
-def download_step23_bin(api_base: str, name: str, dest: str, timeout: float) -> str:
-    if not api_base or not name:
-        return ""
+_ED25519_P = (1 << 255) - 19
+_ED25519_L = (1 << 252) + 27742317777372353535851937790883648493
+_ED25519_D = (-121665 * pow(121666, _ED25519_P - 2, _ED25519_P)) % _ED25519_P
+_ED25519_I = pow(2, (_ED25519_P - 1) // 4, _ED25519_P)
+_ED25519_BY = (4 * pow(5, _ED25519_P - 2, _ED25519_P)) % _ED25519_P
+_ED25519_BX = 15112221349535400772501151409588531511454012693041857206046113283949847762202
+_ED25519_G = (
+    _ED25519_BX % _ED25519_P,
+    _ED25519_BY % _ED25519_P,
+    1,
+    (_ED25519_BX * _ED25519_BY) % _ED25519_P,
+)
+
+
+def _ed25519_point_add(p1: tuple, p2: tuple) -> tuple:
+    x1, y1, z1, t1 = p1
+    x2, y2, z2, t2 = p2
+    a = ((y1 - x1) * (y2 - x2)) % _ED25519_P
+    b = ((y1 + x1) * (y2 + x2)) % _ED25519_P
+    c = (2 * t1 * t2 * _ED25519_D) % _ED25519_P
+    d = (2 * z1 * z2) % _ED25519_P
+    e, f, g, h = (b - a) % _ED25519_P, (d - c) % _ED25519_P, (d + c) % _ED25519_P, (b + a) % _ED25519_P
+    return ((e * f) % _ED25519_P, (g * h) % _ED25519_P, (f * g) % _ED25519_P, (e * h) % _ED25519_P)
+
+
+def _ed25519_point_mul(scalar: int, pt: tuple) -> tuple:
+    q = (0, 1, 1, 0)
+    while scalar > 0:
+        if scalar & 1:
+            q = _ed25519_point_add(q, pt)
+        pt = _ed25519_point_add(pt, pt)
+        scalar >>= 1
+    return q
+
+
+def _ed25519_point_decode(raw: bytes):
+    if len(raw) != 32:
+        return None
+    y = int.from_bytes(raw, "little")
+    sign = (y >> 255) & 1
+    y &= (1 << 255) - 1
+    if y >= _ED25519_P:
+        return None
+    y2 = (y * y) % _ED25519_P
+    u = (y2 - 1) % _ED25519_P
+    v = (_ED25519_D * y2 + 1) % _ED25519_P
+    v3 = (v * v * v) % _ED25519_P
+    v7 = (v3 * v3 * v) % _ED25519_P
+    x = (u * v3 * pow((u * v7) % _ED25519_P, (_ED25519_P - 5) // 8, _ED25519_P)) % _ED25519_P
+    if (v * x * x) % _ED25519_P != u:
+        x = (x * _ED25519_I) % _ED25519_P
+        if (v * x * x) % _ED25519_P != u:
+            return None
+    if x == 0 and sign:
+        return None
+    if (x & 1) != sign:
+        x = _ED25519_P - x
+    return (x, y, 1, (x * y) % _ED25519_P)
+
+
+def _ed25519_verify(pub_bytes: bytes, msg: bytes, sig_bytes: bytes) -> bool:
+    if len(pub_bytes) != 32 or len(sig_bytes) != 64:
+        return False
+    a_pt = _ed25519_point_decode(pub_bytes)
+    r_pt = _ed25519_point_decode(sig_bytes[:32])
+    s = int.from_bytes(sig_bytes[32:], "little")
+    if a_pt is None or r_pt is None or s >= _ED25519_L:
+        return False
+    h = int.from_bytes(hashlib.sha512(sig_bytes[:32] + pub_bytes + msg).digest(), "little") % _ED25519_L
+    lhs = _ed25519_point_mul(s, _ED25519_G)
+    rhs = _ed25519_point_add(r_pt, _ed25519_point_mul(h, a_pt))
+    return (lhs[0] * rhs[2] - rhs[0] * lhs[2]) % _ED25519_P == 0 and (
+        lhs[1] * rhs[2] - rhs[1] * lhs[2]
+    ) % _ED25519_P == 0
+
+
+def _decode_fixed_tokens(raw_text: str, want_len: int) -> list:
+    out = []
+    for tok in re.split(r"[\s,;]+", str(raw_text or "").strip()):
+        if not tok:
+            continue
+        if len(tok) == want_len * 2 and re.fullmatch(r"[0-9a-fA-F]+", tok):
+            out.append(bytes.fromhex(tok))
+            continue
+        try:
+            b = base64.b64decode(tok, validate=True)
+            if len(b) == want_len:
+                out.append(b)
+        except Exception:
+            continue
+    return out
+
+
+def verify_manifest_signature(manifest_bytes: bytes, sig_text: str, pubkey_raw: str = "") -> bool:
+    raw_keys = str(pubkey_raw or os.environ.get("STEP23_MANIFEST_PUBKEY") or DEFAULT_MANIFEST_PUBKEY).strip()
+    pub_keys = _decode_fixed_tokens(raw_keys, 32)
+    sigs = _decode_fixed_tokens(sig_text, 64)
+    if not pub_keys or not sigs:
+        return False
+    for pk in pub_keys:
+        for sig in sigs:
+            if _ed25519_verify(pk, manifest_bytes, sig):
+                return True
+    return False
+
+
+def _is_allowed_update_url(raw_url: str) -> bool:
     try:
+        parsed = urllib.parse.urlparse(str(raw_url or "").strip())
+    except Exception:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if scheme == "https":
+        return True
+    if scheme == "http":
+        return host in ("localhost", "127.0.0.1", "::1")
+    return False
+
+
+def verify_macos_binary_codesign(bin_path: str) -> bool:
+    if platform.system().lower() != "darwin":
+        return True
+    if os.environ.get("STEP23_ALLOW_UNSIGNED_CLI", "").strip() == "1":
+        return True
+    if not bin_path or not os.path.isfile(bin_path):
+        return False
+    expected_team = (os.environ.get("STEP23_APPLE_TEAM_ID") or DEFAULT_APPLE_TEAM_ID).strip()
+    try:
+        info = subprocess.run(
+            ["/usr/bin/codesign", "-dvv", bin_path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=10.0,
+            check=False,
+        )
+        if info.returncode != 0:
+            return False
+        text = (info.stdout or b"").decode("utf-8", errors="replace")
+        if re.search(r"Signature=adhoc", text, re.IGNORECASE):
+            return False
+        if not re.search(r"^Authority=Developer ID Application:", text, re.MULTILINE):
+            return False
+        if expected_team and not re.search(rf"^TeamIdentifier={re.escape(expected_team)}\s*$", text, re.MULTILINE):
+            return False
+        ver = subprocess.run(
+            ["/usr/bin/codesign", "--verify", "--strict", bin_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10.0,
+            check=False,
+        )
+        return ver.returncode == 0
+    except Exception:
+        return False
+
+
+def download_step23_bin(api_base: str, name: str, dest: str, timeout: float) -> str:
+    if not api_base or not name or not _is_allowed_update_url(api_base):
+        return ""
+    allow_unsigned = os.environ.get("STEP23_ALLOW_UNSIGNED_CLI", "").strip() == "1"
+    tmp = ""
+    try:
+        manifest_sha = ""
+        if not allow_unsigned:
+            req_man = urllib.request.Request(
+                f"{api_base}/dist/manifest.json",
+                headers={"Cache-Control": "no-cache", "User-Agent": "23step-hook-updater"},
+            )
+            with urllib.request.urlopen(req_man, timeout=timeout) as r:
+                raw_manifest = r.read(2 * 1024 * 1024)
+            req_sig = urllib.request.Request(
+                f"{api_base}/dist/manifest.json.sig",
+                headers={"Cache-Control": "no-cache", "User-Agent": "23step-hook-updater"},
+            )
+            with urllib.request.urlopen(req_sig, timeout=timeout) as r:
+                sig_text = r.read(4096).decode("utf-8", errors="replace")
+            if not verify_manifest_signature(raw_manifest, sig_text):
+                return ""
+            man_doc = json.loads(raw_manifest.decode("utf-8", errors="replace"))
+            asset_meta = (man_doc.get("assets") or {}).get(name) if isinstance(man_doc, dict) else None
+            if not isinstance(asset_meta, dict):
+                return ""
+            manifest_sha = str(asset_meta.get("sha256") or "").strip().lower()
+            if len(manifest_sha) != 64 or not re.fullmatch(r"[0-9a-f]{64}", manifest_sha):
+                return ""
+
         with urllib.request.urlopen(f"{api_base}/dist/{name}.sha256", timeout=timeout) as r:
             sum_line = r.read(4096).decode("utf-8", errors="replace").strip().split()
         expected = sum_line[0].lower() if sum_line else ""
-        if len(expected) != 64:
+        if len(expected) != 64 or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            return ""
+        if manifest_sha and expected != manifest_sha:
             return ""
         with urllib.request.urlopen(f"{api_base}/dist/{name}", timeout=max(timeout, 4.0)) as r:
             data = r.read(64 * 1024 * 1024)
@@ -3615,9 +4006,21 @@ def download_step23_bin(api_base: str, name: str, dest: str, timeout: float) -> 
         with open(tmp, "wb") as f:
             f.write(data)
         os.chmod(tmp, 0o755)
+        if not verify_macos_binary_codesign(tmp):
+            os.remove(tmp)
+            return ""
+        if not supports_headless_flag(tmp):
+            os.remove(tmp)
+            return ""
         os.replace(tmp, dest)
-        return dest if supports_headless_flag(dest) else ""
+        tmp = ""
+        return dest
     except Exception:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
         return ""
 
 
@@ -3667,7 +4070,7 @@ def file_sha256_hex(path: str) -> str:
 
 
 def maybe_auto_update_step23_bin(cand: str, api_base: str, name: str, cache_bin: str, timeout: float) -> str:
-    if not cand or not api_base or not name:
+    if not cand or not api_base or not name or not _is_allowed_update_url(api_base):
         return cand
     if os.environ.get("STEP23_NO_AUTO_UPDATE", "").strip().lower() in ("1", "true", "yes", "on"):
         return cand
@@ -3679,7 +4082,7 @@ def maybe_auto_update_step23_bin(cand: str, api_base: str, name: str, cache_bin:
             "/Cellar/" in real_cand
             or "/homebrew/opt/" in real_cand
             or "/linuxbrew/opt/" in real_cand
-            or real_cand.startswith(("/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"))
+            or real_cand.startswith(("/nix/store/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"))
         ):
             return cand
     except Exception:
@@ -4527,7 +4930,10 @@ def ensure_daemon(
         if effective_cdp:
             cmd.extend(["--cdp", effective_cdp])
         env = os.environ.copy()
-        env["STEP23_TOKEN"] = key
+        if key and not key.startswith("sto_"):
+            env["STEP23_TOKEN"] = key
+        elif key and key.startswith("sto_"):
+            env.pop("STEP23_TOKEN", None)
         host = resolve_hostname()
         if host and not env.get("STEP23_HOSTNAME"):
             env["STEP23_HOSTNAME"] = host
@@ -7736,7 +8142,10 @@ def maybe_spawn_reconciler_daemon(api_base: str, key: str) -> None:
             return
         _release_spec_lock(probe)
         child_env = os.environ.copy()
-        child_env["STEP23_TOKEN"] = key
+        if key and not key.startswith("sto_"):
+            child_env["STEP23_TOKEN"] = key
+        elif key and key.startswith("sto_"):
+            child_env.pop("STEP23_TOKEN", None)
         subprocess.Popen(
             [bin_path, "reconcile", "--api", api_base, "--watch", "--idle-exit", "15m"],
             env=child_env,

@@ -11,6 +11,7 @@ const {
   shell,
   screen,
   nativeImage,
+  clipboard,
 } = require("electron");
 const fs = require("fs");
 const os = require("os");
@@ -28,8 +29,16 @@ const {
   decryptToken,
   serializeConfig,
   isAllowedExternalUrl,
+  isAllowedHarnessUrl,
+  sanitizeHarnessCli,
+  buildDesktopHarnessCandidates,
   isLoopbackHost,
 } = require("./token-store");
+const {
+  readOAuthProfile,
+  getFreshOAuthToken,
+  startBrowserOAuthLogin,
+} = require("./oauth-store");
 
 const IS_MAC = process.platform === "darwin";
 const IS_LINUX = process.platform === "linux";
@@ -327,13 +336,6 @@ function loadConfig() {
 
   const envApi = process.env.STEP23_API || process.env.STEP23_OTEL_ENDPOINT || "";
   const envApp = process.env.STEP23_APP_URL || "";
-  const envToken =
-    readTokenFileSafe(cliArgs.tokenFile) ||
-    (process.env.STEP23_TOKEN || "").trim() ||
-    (process.env.STEP23_OTEL_KEY || "").trim() ||
-    readTokenFileSafe(path.join(os.homedir(), ".config", "23step-otel-key")) ||
-    readTokenFileSafe(path.join(os.homedir(), ".config", "23step", "token"));
-
   const apiUrl = normalizeBaseUrl(
     cliArgs.apiUrl || stored.apiUrl || envApi,
     "https://api.23step.com"
@@ -343,13 +345,31 @@ function loadConfig() {
     defaultAppUrlForApi(apiUrl)
   );
   const dec = decryptToken(stored, safeStorage);
-  const token = String(dec.token || envToken || "").trim();
+  const explicitToken =
+    readTokenFileSafe(cliArgs.tokenFile) ||
+    (process.env.STEP23_TOKEN || "").trim() ||
+    (process.env.STEP23_OTEL_KEY || "").trim() ||
+    String(dec.token || "").trim();
+  const oauthProf = explicitToken ? null : readOAuthProfile(apiUrl);
+  const fallbackFileToken =
+    explicitToken || oauthProf
+      ? ""
+      : readTokenFileSafe(path.join(os.homedir(), ".config", "23step-otel-key")) ||
+        readTokenFileSafe(path.join(os.homedir(), ".config", "23step", "token"));
+
+  const authKind = oauthProf ? "oauth" : (explicitToken || fallbackFileToken ? "api_key" : "none");
+  const authEmail = oauthProf ? String(oauthProf.email || "").trim() : "";
+  const token = String(
+    explicitToken || (oauthProf && oauthProf.access_token) || fallbackFileToken || ""
+  ).trim();
   const preferences = sanitizePreferences(rawPrefs);
 
   const loaded = {
     apiUrl,
     appUrl,
     token,
+    authKind,
+    authEmail,
     preferences,
     hasLocalShowProgressBar,
   };
@@ -364,7 +384,11 @@ function loadConfig() {
 function saveConfigToDisk(next) {
   const apiUrl = normalizeBaseUrl(next.apiUrl, "https://api.23step.com");
   const appUrl = normalizeBaseUrl(next.appUrl, defaultAppUrlForApi(apiUrl));
-  const token = String(next.token || "").trim();
+  const authKind = next.authKind || (next.token && !String(next.token).startsWith("sto_") ? "api_key" : "none");
+  const authEmail = String(next.authEmail || "").trim();
+  // Never persist short-lived OAuth access tokens into config.json (they live in ~/.config/23step/credentials.json).
+  const staticTokenToPersist =
+    authKind === "oauth" ? "" : String(next.token || "").trim();
   const preferences = sanitizePreferences(next.preferences);
   const hasLocalShowProgressBar =
     typeof next.hasLocalShowProgressBar === "boolean"
@@ -373,12 +397,20 @@ function saveConfigToDisk(next) {
   const dir = path.dirname(configFilePath());
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const serialized = serializeConfig(
-    { apiUrl, appUrl, token, preferences },
+    { apiUrl, appUrl, token: staticTokenToPersist, preferences },
     safeStorage
   );
   const payload = JSON.stringify(serialized, null, 2);
   fs.writeFileSync(configFilePath(), payload, { mode: 0o600 });
-  return { apiUrl, appUrl, token, preferences, hasLocalShowProgressBar };
+  return {
+    apiUrl,
+    appUrl,
+    token: String(next.token || "").trim(),
+    authKind,
+    authEmail,
+    preferences,
+    hasLocalShowProgressBar,
+  };
 }
 
 // Pure-JS PNG generator for the 23step stepping-stairs silhouette (4 treads, 3 risers, rounded caps/joins).
@@ -560,6 +592,8 @@ function buildSettingsSnapshot() {
     appUrl: currentConfig.appUrl,
     hostname: resolveLocalHostname(),
     hasToken: !!currentConfig.token,
+    authKind: currentConfig.authKind || "none",
+    authEmail: currentConfig.authEmail || "",
     tokenPreview: currentConfig.token
       ? currentConfig.token.slice(0, 5) + "…" + currentConfig.token.slice(-4)
       : "",
@@ -895,49 +929,80 @@ async function maybeRefreshFallbackQuota(force) {
   }
 }
 
-function requestApiBuffer(urlPath, timeoutMs = 10000) {
-  return new Promise((resolve, reject) => {
-    if (!currentConfig || !currentConfig.apiUrl) {
-      reject(new Error("missing api url"));
-      return;
-    }
-    let target;
-    try {
-      target = new URL(
-        urlPath,
-        currentConfig.apiUrl.replace(/\/+$/, "") + "/"
-      );
-    } catch (err) {
-      reject(err);
-      return;
-    }
-    const mod = target.protocol === "https:" ? https : http;
-    const headers = { Accept: "*/*" };
-    if (currentConfig.token) {
-      headers.Authorization = "Bearer " + currentConfig.token;
-    }
-    const req = mod.request(
-      target,
-      { method: "GET", headers, timeout: timeoutMs },
-      (res) => {
-        const chunks = [];
-        res.on("data", (chunk) => chunks.push(chunk));
-        res.on("end", () => {
-          resolve({
-            status: res.statusCode || 500,
-            contentType:
-              res.headers["content-type"] || "application/octet-stream",
-            body: Buffer.concat(chunks),
-          });
-        });
-      }
-    );
-    req.on("timeout", () => {
-      req.destroy(new Error("timeout"));
+async function ensureFreshOverlayToken(forceRefresh = false) {
+  if (!currentConfig || !currentConfig.apiUrl) return "";
+  if (currentConfig.authKind !== "oauth") {
+    return currentConfig.token || "";
+  }
+  try {
+    const fresh = await getFreshOAuthToken(currentConfig.apiUrl, {
+      cliBin: resolveStep23CliBin(),
+      forceRefresh,
     });
-    req.on("error", reject);
-    req.end();
-  });
+    if (fresh && fresh.token) {
+      currentConfig.token = fresh.token;
+      if (fresh.profile && fresh.profile.email) {
+        currentConfig.authEmail = fresh.profile.email;
+      }
+      return fresh.token;
+    }
+  } catch (_e) {}
+  return currentConfig.token || "";
+}
+
+async function requestApiBuffer(urlPath, timeoutMs = 10000, allowRefreshRetry = true) {
+  if (!currentConfig || !currentConfig.apiUrl) {
+    throw new Error("missing api url");
+  }
+  const token = await ensureFreshOverlayToken(false);
+  const doOnce = (bearer) =>
+    new Promise((resolve, reject) => {
+      let target;
+      try {
+        target = new URL(
+          urlPath,
+          currentConfig.apiUrl.replace(/\/+$/, "") + "/"
+        );
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      const mod = target.protocol === "https:" ? https : http;
+      const headers = { Accept: "*/*" };
+      if (bearer) {
+        headers.Authorization = "Bearer " + bearer;
+      }
+      const req = mod.request(
+        target,
+        { method: "GET", headers, timeout: timeoutMs },
+        (res) => {
+          const chunks = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("end", () => {
+            resolve({
+              status: res.statusCode || 500,
+              contentType:
+                res.headers["content-type"] || "application/octet-stream",
+              body: Buffer.concat(chunks),
+            });
+          });
+        }
+      );
+      req.on("timeout", () => {
+        req.destroy(new Error("timeout"));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+  const first = await doOnce(token);
+  if (first.status === 401 && allowRefreshRetry && currentConfig.authKind === "oauth") {
+    const refreshed = await ensureFreshOverlayToken(true);
+    if (refreshed && refreshed !== token) {
+      return doOnce(refreshed);
+    }
+  }
+  return first;
 }
 
 function stopLiveStream() {
@@ -985,12 +1050,21 @@ function scheduleReconnect() {
   }, delay);
 }
 
-function startLiveStream() {
+async function startLiveStream(retriedRefresh = false) {
   stopLiveStream();
   if (!currentConfig || !currentConfig.token) {
     setConnectionState(
       "needs_token",
-      "Configure your 23step API key in Settings"
+      "Sign in with Browser (OAuth) or configure an API key in Settings"
+    );
+    return;
+  }
+
+  const bearer = await ensureFreshOverlayToken(false);
+  if (!bearer) {
+    setConnectionState(
+      "unauthorized",
+      "OAuth session expired — sign in again in Settings"
     );
     return;
   }
@@ -1015,15 +1089,31 @@ function startLiveStream() {
       headers: {
         Accept: "text/event-stream",
         "Cache-Control": "no-cache",
-        Authorization: "Bearer " + currentConfig.token,
+        Authorization: "Bearer " + bearer,
       },
     },
     (res) => {
+      if (res.statusCode === 401 && currentConfig.authKind === "oauth" && !retriedRefresh) {
+        res.resume();
+        ensureFreshOverlayToken(true).then((nextTok) => {
+          if (nextTok && nextTok !== bearer) {
+            startLiveStream(true);
+          } else {
+            setConnectionState(
+              "unauthorized",
+              "OAuth session expired — sign in again in Settings"
+            );
+          }
+        });
+        return;
+      }
       if (res.statusCode === 401 || res.statusCode === 403) {
         res.resume();
         setConnectionState(
           "unauthorized",
-          "API key rejected — check steps:read scope"
+          currentConfig.authKind === "oauth"
+            ? "OAuth session rejected — sign in again in Settings"
+            : "API key rejected — sign in with OAuth or check runs:read scope"
         );
         return;
       }
@@ -1554,16 +1644,16 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle("save-connection", (_ev, incoming) => {
+    const newStaticToken =
+      incoming && typeof incoming.token === "string" ? incoming.token.trim() : "";
+    const nextAuthKind = newStaticToken ? "api_key" : currentConfig.authKind;
     const merged = {
       apiUrl:
         incoming && incoming.apiUrl ? incoming.apiUrl : currentConfig.apiUrl,
       appUrl: incoming && incoming.appUrl ? incoming.appUrl : "",
-      token:
-        incoming &&
-        typeof incoming.token === "string" &&
-        incoming.token.trim() !== ""
-          ? incoming.token.trim()
-          : currentConfig.token,
+      token: newStaticToken || currentConfig.token,
+      authKind: nextAuthKind,
+      authEmail: newStaticToken ? "" : currentConfig.authEmail,
       preferences: currentConfig.preferences,
     };
     currentConfig = saveConfigToDisk(merged);
@@ -1577,6 +1667,49 @@ app.whenReady().then(async () => {
       overlayUpdater.checkForUpdates({ download: true }).catch(() => {});
     }
     return buildSettingsSnapshot();
+  });
+
+  ipcMain.handle("oauth-login", async (_ev, incoming) => {
+    const targetApi = normalizeBaseUrl(
+      incoming && incoming.apiUrl ? incoming.apiUrl : currentConfig.apiUrl,
+      "https://api.23step.com"
+    );
+    const targetApp = normalizeBaseUrl(
+      incoming && incoming.appUrl ? incoming.appUrl : currentConfig.appUrl,
+      defaultAppUrlForApi(targetApi)
+    );
+    try {
+      const saved = await startBrowserOAuthLogin({
+        apiUrl: targetApi,
+        appUrl: targetApp,
+        openExternal: async (url) => {
+          const safe = isAllowedExternalUrl(url, targetApp);
+          if (!safe) throw new Error("unsafe authorization URL");
+          await shell.openExternal(safe);
+        },
+      });
+      currentConfig = saveConfigToDisk({
+        apiUrl: targetApi,
+        appUrl: targetApp,
+        token: saved.access_token,
+        authKind: "oauth",
+        authEmail: saved.email || "",
+        preferences: currentConfig.preferences,
+        hasLocalShowProgressBar: currentConfig.hasLocalShowProgressBar,
+      });
+      cachedFallbackQuota = null;
+      fallbackQuotaFetchedAt = 0;
+      backoffMs = 1500;
+      startLiveStream();
+      triggerBackgroundReconcileOnce();
+      broadcastSettings();
+      return buildSettingsSnapshot();
+    } catch (err) {
+      return {
+        ...buildSettingsSnapshot(),
+        error: err && err.message ? err.message : String(err),
+      };
+    }
   });
 
   ipcMain.handle("open-settings-window", () => {
@@ -1602,6 +1735,36 @@ app.whenReady().then(async () => {
     if (!safeUrl) return false;
     await shell.openExternal(safeUrl);
     return true;
+  });
+
+  ipcMain.handle("open-harness", async (_ev, target) => {
+    const src = target && typeof target === "object" ? target : {};
+    const cli = sanitizeHarnessCli(src.cli);
+    if (src.mode === "copy") {
+      if (!cli) return { ok: false };
+      try {
+        clipboard.writeText(cli);
+        return { ok: true, method: "copied", command: cli };
+      } catch (_e) {
+        return { ok: false };
+      }
+    }
+    const candidates = buildDesktopHarnessCandidates(src);
+    for (const cand of candidates) {
+      const safe = isAllowedHarnessUrl(cand);
+      if (!safe) continue;
+      try {
+        await shell.openExternal(safe);
+        return { ok: true, method: "uri", url: safe };
+      } catch (_e) {}
+    }
+    if (cli) {
+      try {
+        clipboard.writeText(cli);
+        return { ok: true, method: "copied", command: cli };
+      } catch (_e) {}
+    }
+    return { ok: false };
   });
 
   ipcMain.on("set-interactive", (_ev, interactive) => {
@@ -1688,8 +1851,16 @@ function triggerBackgroundReconcileOnce() {
   try {
     const childEnv = {
       ...process.env,
-      STEP23_TOKEN: currentConfig.token,
     };
+    if (
+      currentConfig.authKind !== "oauth" &&
+      currentConfig.token &&
+      !currentConfig.token.startsWith("sto_")
+    ) {
+      childEnv.STEP23_TOKEN = currentConfig.token;
+    } else {
+      delete childEnv.STEP23_TOKEN;
+    }
     delete childEnv.ELECTRON_RUN_AS_NODE;
     const proc = spawn(bin, ["reconcile", "--api", currentConfig.apiUrl], {
       env: childEnv,

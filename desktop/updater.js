@@ -8,8 +8,68 @@ const os = require("os");
 const path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
 
+// Electron patches Node's `fs` module to treat `.asar` files as virtual
+// read-only directories, causing `fs.rmSync` / `fs.renameSync` on staged or
+// installed app bundles containing `app.asar` to fail with
+// `ENOTDIR: not a directory, rmdir '.../app.asar'`.
+// Use `original-fs` (when running in Electron) + synchronous `process.noAsar`
+// for all real-disk staging, cleanup, and atomic swap operations, while
+// keeping `fs` for reading metadata from inside the running `app.asar`.
+function loadOriginalFs() {
+  try {
+    return require("original-fs");
+  } catch (_e) {
+    return fs;
+  }
+}
+
+const defaultDiskFs = loadOriginalFs();
+
+function withNoAsar(fn) {
+  const prev = process.noAsar;
+  process.noAsar = true;
+  try {
+    return fn();
+  } finally {
+    if (prev === undefined) {
+      delete process.noAsar;
+    } else {
+      process.noAsar = prev;
+    }
+  }
+}
+
+function removePathSync(targetPath, options = {}, diskFs = defaultDiskFs) {
+  const { recursive = true, force = true } = options;
+  return withNoAsar(() =>
+    diskFs.rmSync(targetPath, {
+      recursive,
+      force,
+      maxRetries: 3,
+      retryDelay: 100,
+    })
+  );
+}
+
+function rawExistsSync(targetPath, diskFs = defaultDiskFs) {
+  return withNoAsar(() => diskFs.existsSync(targetPath));
+}
+
+function rawRenameSync(oldPath, newPath, diskFs = defaultDiskFs) {
+  return withNoAsar(() => diskFs.renameSync(oldPath, newPath));
+}
+
+function rawUnlinkSync(targetPath, diskFs = defaultDiskFs) {
+  return withNoAsar(() => diskFs.unlinkSync(targetPath));
+}
+
+function rawMkdirSync(targetPath, options, diskFs = defaultDiskFs) {
+  return withNoAsar(() => diskFs.mkdirSync(targetPath, options));
+}
+
 const APP_PAYLOAD_ASSET = "23step-overlay-app.tar.gz";
 const DEFAULT_CHECK_INTERVAL_MS = 2 * 60 * 1000;
+const DEFAULT_APPLE_TEAM_ID = "2879R39WBH";
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 function isLoopbackHost(rawHost) {
@@ -102,8 +162,8 @@ function verifyManifestSignature(manifestBytes, sigText, pubKeyRaw) {
   return false;
 }
 
-function detectMacBundleCodeSignStatus(macAppBundle) {
-  if (!macAppBundle || !fs.existsSync(macAppBundle)) return "unsigned";
+function detectMacBundleCodeSignStatus(macAppBundle, expectedTeamId = process.env.STEP23_APPLE_TEAM_ID || DEFAULT_APPLE_TEAM_ID) {
+  if (!macAppBundle || !rawExistsSync(macAppBundle)) return "unsigned";
   try {
     const res = spawnSync("/usr/bin/codesign", ["-dvv", macAppBundle], {
       encoding: "utf8",
@@ -112,8 +172,12 @@ function detectMacBundleCodeSignStatus(macAppBundle) {
     if (res.status !== 0) return "unsigned";
     const output = `${res.stdout || ""}\n${res.stderr || ""}`;
     if (/Signature=adhoc/i.test(output)) return "adhoc";
-    if (/^Authority=.+/m.test(output)) return "developer_id";
-    return "unsigned";
+    if (!/^Authority=Developer ID Application:/m.test(output)) return "unsigned";
+    const team = String(expectedTeamId || "").trim();
+    if (team && !new RegExp(`^TeamIdentifier=${team.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m").test(output)) {
+      return "unsigned";
+    }
+    return "developer_id";
   } catch (_e) {
     return "unsigned";
   }
@@ -125,6 +189,13 @@ function verifyMacBundleCodeSign(macAppBundle) {
     ["--verify", "--deep", "--strict", macAppBundle],
     { stdio: "ignore", timeout: 20000 }
   );
+  if (rawExistsSync("/usr/sbin/spctl")) {
+    execFileSync(
+      "/usr/sbin/spctl",
+      ["--assess", "--type", "execute", macAppBundle],
+      { stdio: "ignore", timeout: 20000 }
+    );
+  }
 }
 
 function normalizeArch(nodeArch) {
@@ -151,6 +222,7 @@ const SOURCE_WATCH_FILES = [
   "settings.js",
   "updater.js",
   "token-store.js",
+  "oauth-store.js",
   "index.html",
   "settings.html",
   "styles.css",
@@ -202,7 +274,7 @@ function detectPackagedBundle({ isPackaged, appDir, execPath, platform }) {
     if (
       macBundle.endsWith(".app") &&
       !normExec.includes("/node_modules/electron/") &&
-      fs.existsSync(macBundle)
+      rawExistsSync(macBundle)
     ) {
       return true;
     }
@@ -306,7 +378,13 @@ function requestBuffer(targetUrl, timeoutMs = 20000) {
   });
 }
 
-function downloadToFileVerified(targetUrl, destFile, expectedSha256, timeoutMs = 120000) {
+function downloadToFileVerified(
+  targetUrl,
+  destFile,
+  expectedSha256,
+  timeoutMs = 120000,
+  diskFs = defaultDiskFs
+) {
   return new Promise((resolve, reject) => {
     let parsed;
     try {
@@ -340,7 +418,7 @@ function downloadToFileVerified(targetUrl, destFile, expectedSha256, timeoutMs =
         ) {
           res.resume();
           const next = new URL(res.headers.location, parsed).toString();
-          resolve(downloadToFileVerified(next, destFile, expectedSha256, timeoutMs));
+          resolve(downloadToFileVerified(next, destFile, expectedSha256, timeoutMs, diskFs));
           return;
         }
         if (res.statusCode !== 200) {
@@ -348,9 +426,9 @@ function downloadToFileVerified(targetUrl, destFile, expectedSha256, timeoutMs =
           reject(new Error(`HTTP ${res.statusCode} downloading update`));
           return;
         }
-        fs.mkdirSync(path.dirname(destFile), { recursive: true, mode: 0o700 });
+        rawMkdirSync(path.dirname(destFile), { recursive: true, mode: 0o700 }, diskFs);
         const hash = crypto.createHash("sha256");
-        const out = fs.createWriteStream(destFile, { mode: 0o600 });
+        const out = withNoAsar(() => diskFs.createWriteStream(destFile, { mode: 0o600 }));
         let settled = false;
         const fail = (err) => {
           if (settled) return;
@@ -359,7 +437,7 @@ function downloadToFileVerified(targetUrl, destFile, expectedSha256, timeoutMs =
             out.destroy();
           } catch (_e) {}
           try {
-            fs.unlinkSync(destFile);
+            rawUnlinkSync(destFile, diskFs);
           } catch (_e) {}
           reject(err);
         };
@@ -374,7 +452,7 @@ function downloadToFileVerified(targetUrl, destFile, expectedSha256, timeoutMs =
           const got = hash.digest("hex").toLowerCase();
           if (got !== expectedSha256.toLowerCase()) {
             try {
-              fs.unlinkSync(destFile);
+              rawUnlinkSync(destFile, diskFs);
             } catch (_e) {}
             reject(
               new Error(`Checksum mismatch (expected ${expectedSha256.slice(0, 12)}, got ${got.slice(0, 12)})`)
@@ -392,47 +470,59 @@ function downloadToFileVerified(targetUrl, destFile, expectedSha256, timeoutMs =
   });
 }
 
-function swapDirectoriesAtomic(targetDir, replacementDir) {
+function swapDirectoriesAtomic(targetDir, replacementDir, diskFs = defaultDiskFs) {
   const backupDir = `${targetDir}.prev-${process.pid}`;
-  fs.rmSync(backupDir, { recursive: true, force: true });
-  const targetExisted = fs.existsSync(targetDir);
+  removePathSync(backupDir, { recursive: true, force: true }, diskFs);
+  const targetExisted = rawExistsSync(targetDir, diskFs);
   if (targetExisted) {
-    fs.renameSync(targetDir, backupDir);
+    rawRenameSync(targetDir, backupDir, diskFs);
   }
   try {
-    fs.renameSync(replacementDir, targetDir);
+    rawRenameSync(replacementDir, targetDir, diskFs);
   } catch (err) {
-    if (targetExisted && fs.existsSync(backupDir) && !fs.existsSync(targetDir)) {
+    if (
+      targetExisted &&
+      rawExistsSync(backupDir, diskFs) &&
+      !rawExistsSync(targetDir, diskFs)
+    ) {
       try {
-        fs.renameSync(backupDir, targetDir);
+        rawRenameSync(backupDir, targetDir, diskFs);
       } catch (_rollbackErr) {}
     }
     throw err;
   }
   if (targetExisted) {
-    fs.rmSync(backupDir, { recursive: true, force: true });
+    try {
+      removePathSync(backupDir, { recursive: true, force: true }, diskFs);
+    } catch (_cleanupErr) {}
   }
 }
 
-function swapFileAtomic(targetFile, replacementFile) {
+function swapFileAtomic(targetFile, replacementFile, diskFs = defaultDiskFs) {
   const backupFile = `${targetFile}.prev-${process.pid}`;
-  fs.rmSync(backupFile, { force: true });
-  const targetExisted = fs.existsSync(targetFile);
+  removePathSync(backupFile, { recursive: false, force: true }, diskFs);
+  const targetExisted = rawExistsSync(targetFile, diskFs);
   if (targetExisted) {
-    fs.renameSync(targetFile, backupFile);
+    rawRenameSync(targetFile, backupFile, diskFs);
   }
   try {
-    fs.renameSync(replacementFile, targetFile);
+    rawRenameSync(replacementFile, targetFile, diskFs);
   } catch (err) {
-    if (targetExisted && fs.existsSync(backupFile) && !fs.existsSync(targetFile)) {
+    if (
+      targetExisted &&
+      rawExistsSync(backupFile, diskFs) &&
+      !rawExistsSync(targetFile, diskFs)
+    ) {
       try {
-        fs.renameSync(backupFile, targetFile);
+        rawRenameSync(backupFile, targetFile, diskFs);
       } catch (_rollbackErr) {}
     }
     throw err;
   }
   if (targetExisted) {
-    fs.rmSync(backupFile, { force: true });
+    try {
+      removePathSync(backupFile, { recursive: false, force: true }, diskFs);
+    } catch (_cleanupErr) {}
   }
 }
 
@@ -446,8 +536,12 @@ function createOverlayUpdater(opts) {
     execPath = process.execPath,
     resourcesPath = process.resourcesPath || "",
     manifestPublicKey = "",
+    managedBy = "",
+    homebrewCaskroomDirs = null,
+    homebrewAppsDir = "/Applications",
     inspectMacBundleSignature = detectMacBundleCodeSignStatus,
     verifyMacBundleSignature = verifyMacBundleCodeSign,
+    diskFs = defaultDiskFs,
     getApiUrl = () => "https://api.23step.com",
     isAutoUpdateEnabled = () => true,
     canAutoRestartNow = () => false,
@@ -522,10 +616,10 @@ function createOverlayUpdater(opts) {
     if (platform === "darwin") {
       // execPath inside packaged Electron on macOS: <App>.app/Contents/MacOS/<Executable>
       const macBundle = path.resolve(execPath, "../../..");
-      const isValidApp = macBundle.endsWith(".app") && fs.existsSync(macBundle);
+      const isValidApp = macBundle.endsWith(".app") && rawExistsSync(macBundle, diskFs);
       const resDir = resourcesPath || (isValidApp ? path.join(macBundle, "Contents", "Resources") : "");
       const asarPath = resDir ? path.join(resDir, "app.asar") : "";
-      const usesAsar = appDirIsAsar || (!!asarPath && fs.existsSync(asarPath));
+      const usesAsar = appDirIsAsar || (!!asarPath && rawExistsSync(asarPath, diskFs));
       return {
         appPayloadDir: resDir ? path.join(resDir, "app") : appDir,
         appAsarPath: usesAsar ? asarPath : "",
@@ -536,7 +630,7 @@ function createOverlayUpdater(opts) {
     }
     const resDir = resourcesPath || (execPath ? path.join(path.dirname(execPath), "resources") : "");
     const asarPath = resDir ? path.join(resDir, "app.asar") : "";
-    const usesAsar = appDirIsAsar || (!!asarPath && fs.existsSync(asarPath));
+    const usesAsar = appDirIsAsar || (!!asarPath && rawExistsSync(asarPath, diskFs));
     return {
       appPayloadDir: resDir ? path.join(resDir, "app") : appDir,
       appAsarPath: usesAsar ? asarPath : "",
@@ -549,7 +643,8 @@ function createOverlayUpdater(opts) {
   function dirWritable(dirPath) {
     if (!dirPath) return false;
     try {
-      fs.accessSync(dirPath, fs.constants.W_OK);
+      const wOk = diskFs.constants ? diskFs.constants.W_OK : fs.constants.W_OK;
+      withNoAsar(() => diskFs.accessSync(dirPath, wOk));
       return true;
     } catch (_e) {
       return false;
@@ -602,26 +697,57 @@ function createOverlayUpdater(opts) {
     return true;
   }
 
-  function detectLinuxPackageManager(bundleDir) {
-    if (platform !== "linux" || !bundleDir) return "";
+  function detectPackageManager(bundleDir) {
+    const explicitMgr = String(managedBy || "").trim().toLowerCase();
+    if (explicitMgr) return explicitMgr;
+    if (!bundleDir) return "";
+    const norm = String(bundleDir).replace(/\\/g, "/");
+    if (platform === "darwin") {
+      if (norm.includes("/Caskroom/23step-overlay/")) {
+        return "homebrew";
+      }
+      const resolvedBundle = path.resolve(bundleDir);
+      const expectedBrewApp = path.resolve(homebrewAppsDir || "/Applications", "23step Overlay.app");
+      if (resolvedBundle === expectedBrewApp) {
+        const caskDirs = Array.isArray(homebrewCaskroomDirs)
+          ? homebrewCaskroomDirs
+          : [
+              process.env.HOMEBREW_PREFIX
+                ? path.join(process.env.HOMEBREW_PREFIX, "Caskroom", "23step-overlay")
+                : "",
+              "/opt/homebrew/Caskroom/23step-overlay",
+              "/usr/local/Caskroom/23step-overlay",
+            ];
+        for (const d of caskDirs) {
+          if (d && rawExistsSync(d, diskFs)) {
+            return "homebrew";
+          }
+        }
+      }
+      return "";
+    }
+    if (platform !== "linux") return "";
     const markerFile = path.join(bundleDir, ".23step-package-manager");
     try {
-      const raw = fs.readFileSync(markerFile, "utf8").trim().toLowerCase();
+      const raw = withNoAsar(() => diskFs.readFileSync(markerFile, "utf8"))
+        .trim()
+        .toLowerCase();
       if (["apt", "rpm", "pacman", "flatpak", "system"].includes(raw)) {
         return raw;
       }
     } catch (_e) {}
-    const norm = String(bundleDir).replace(/\\/g, "/");
     if ((norm === "/opt/23step-overlay" || norm.startsWith("/opt/23step-overlay/")) && !dirWritable(bundleDir)) {
-      if (fs.existsSync("/var/lib/dpkg/info/23step-overlay.list")) return "apt";
-      if (fs.existsSync("/var/lib/rpm")) return "rpm";
+      if (rawExistsSync("/var/lib/dpkg/info/23step-overlay.list", diskFs)) return "apt";
+      if (rawExistsSync("/var/lib/rpm", diskFs)) return "rpm";
       return "system";
     }
     return "";
   }
 
-  function linuxPackageUpgradeHint(manager) {
+  function packageUpgradeHint(manager) {
     switch (manager) {
+      case "homebrew":
+        return "brew upgrade --cask 23step-overlay";
       case "apt":
         return "sudo apt-get update && sudo apt-get install --only-upgrade 23step-overlay";
       case "rpm":
@@ -631,7 +757,7 @@ function createOverlayUpdater(opts) {
       case "flatpak":
         return "flatpak update com.23step.overlay";
       default:
-        return "upgrade 23step-overlay with your Linux package manager";
+        return "upgrade 23step-overlay with your system package manager";
     }
   }
 
@@ -649,6 +775,7 @@ function createOverlayUpdater(opts) {
     } = options;
     if (busy) return getSnapshot();
     busy = true;
+    let createdWorkRoot = "";
 
     try {
       if (checkDevSourceChanged()) {
@@ -862,15 +989,15 @@ function createOverlayUpdater(opts) {
 
       const buildLabel = formatBuildLabel(remoteVersion, remoteCommit);
 
-      const linuxPkgMgr = detectLinuxPackageManager(paths.bundleTargetDir);
-      if (linuxPkgMgr) {
-        const upgradeCmd = linuxPackageUpgradeHint(linuxPkgMgr);
+      const pkgMgr = detectPackageManager(paths.bundleTargetDir);
+      if (pkgMgr) {
+        const upgradeCmd = packageUpgradeHint(pkgMgr);
         emit({
           state: "available",
-          detail: `Update ${buildLabel} available (managed by ${linuxPkgMgr}) — run: ${upgradeCmd}`,
+          detail: `Update ${buildLabel} available (managed by ${pkgMgr}) — run: ${upgradeCmd}`,
           availableVersion: remoteVersion,
           availableCommit: remoteCommit,
-          managedBy: linuxPkgMgr,
+          managedBy: pkgMgr,
           upgradeCommand: upgradeCmd,
           lastCheckedAt: new Date().toISOString(),
         });
@@ -880,7 +1007,7 @@ function createOverlayUpdater(opts) {
       if (
         stagedPlan &&
         stagedPlan.expectedSha === remoteSha &&
-        fs.existsSync(stagedPlan.readyDir)
+        rawExistsSync(stagedPlan.readyDir, diskFs)
       ) {
         emit({
           state: "ready",
@@ -920,59 +1047,67 @@ function createOverlayUpdater(opts) {
         ? path.join(stageBaseParent, `.step23-update-${process.pid}`)
         : path.join(userDataDir, "updates", `stage-${process.pid}`);
 
-      fs.rmSync(workRoot, { recursive: true, force: true });
-      fs.mkdirSync(workRoot, { recursive: true, mode: 0o700 });
+      if (stagedPlan && stagedPlan.workRoot === workRoot) {
+        stagedPlan = null;
+      }
+      removePathSync(workRoot, { recursive: true, force: true }, diskFs);
+      rawMkdirSync(workRoot, { recursive: true, mode: 0o700 }, diskFs);
+      createdWorkRoot = workRoot;
 
       const archiveFile = path.join(workRoot, chosenAssetName);
       await downloadToFileVerified(
         `${apiBase}/dist/${chosenAssetName}`,
         archiveFile,
-        expectedSha
+        expectedSha,
+        120000,
+        diskFs
       );
 
       const extractDir = path.join(workRoot, "extracted");
-      fs.mkdirSync(extractDir, { recursive: true, mode: 0o755 });
+      rawMkdirSync(extractDir, { recursive: true, mode: 0o755 }, diskFs);
 
       let readyDir = "";
       let isAsarSwap = false;
       if (chosenKind === "app_payload") {
         execFileSync("tar", ["-xzf", archiveFile, "-C", extractDir]);
         const extractedAsar = path.join(extractDir, "app.asar");
-        if (paths.usesAsar && paths.appAsarPath && fs.existsSync(extractedAsar)) {
+        if (paths.usesAsar && paths.appAsarPath && rawExistsSync(extractedAsar, diskFs)) {
           readyDir = extractedAsar;
           isAsarSwap = true;
         } else {
-          const candidate = fs.existsSync(path.join(extractDir, "app", "main.js"))
+          const candidate = rawExistsSync(path.join(extractDir, "app", "main.js"), diskFs)
             ? path.join(extractDir, "app")
             : extractDir;
           if (
-            !fs.existsSync(path.join(candidate, "main.js")) ||
-            !fs.existsSync(path.join(candidate, "package.json"))
+            !rawExistsSync(path.join(candidate, "main.js"), diskFs) ||
+            !rawExistsSync(path.join(candidate, "package.json"), diskFs)
           ) {
             throw new Error("Extracted app update is missing main.js or package.json");
           }
           // Stamp the verified archive digest so subsequent checks are content-addressed.
           try {
             const biPath = path.join(candidate, "build-info.json");
-            const existingBi = fs.existsSync(biPath)
-              ? JSON.parse(fs.readFileSync(biPath, "utf8"))
+            const existingBi = rawExistsSync(biPath, diskFs)
+              ? JSON.parse(withNoAsar(() => diskFs.readFileSync(biPath, "utf8")))
               : {};
-            fs.writeFileSync(
-              biPath,
-              JSON.stringify({ ...existingBi, app_sha256: expectedSha }, null, 2) + "\n",
-              "utf8"
+            withNoAsar(() =>
+              diskFs.writeFileSync(
+                biPath,
+                JSON.stringify({ ...existingBi, app_sha256: expectedSha }, null, 2) + "\n",
+                "utf8"
+              )
             );
           } catch (_e) {}
           readyDir = candidate;
         }
       } else if (chosenAssetName.endsWith(".zip")) {
-        if (platform === "darwin" && fs.existsSync("/usr/bin/ditto")) {
+        if (platform === "darwin" && rawExistsSync("/usr/bin/ditto", diskFs)) {
           execFileSync("/usr/bin/ditto", ["-x", "-k", archiveFile, extractDir]);
         } else {
           execFileSync("unzip", ["-q", archiveFile, "-d", extractDir]);
         }
         const appBundle = path.join(extractDir, "23step Overlay.app");
-        if (!fs.existsSync(path.join(appBundle, "Contents", "Info.plist"))) {
+        if (!rawExistsSync(path.join(appBundle, "Contents", "Info.plist"), diskFs)) {
           throw new Error("Extracted macOS archive does not contain a valid .app bundle");
         }
         if (platform === "darwin") {
@@ -999,14 +1134,14 @@ function createOverlayUpdater(opts) {
       } else {
         execFileSync("tar", ["-xzf", archiveFile, "-C", extractDir]);
         const linuxBundle = path.join(extractDir, "23step-overlay");
-        if (!fs.existsSync(path.join(linuxBundle, "23step-overlay"))) {
+        if (!rawExistsSync(path.join(linuxBundle, "23step-overlay"), diskFs)) {
           throw new Error("Extracted Linux archive is missing 23step-overlay executable");
         }
         readyDir = linuxBundle;
       }
 
       try {
-        fs.unlinkSync(archiveFile);
+        rawUnlinkSync(archiveFile, diskFs);
       } catch (_e) {}
 
       stagedPlan = {
@@ -1035,6 +1170,11 @@ function createOverlayUpdater(opts) {
       }
       return getSnapshot();
     } catch (err) {
+      if (createdWorkRoot && (!stagedPlan || stagedPlan.workRoot !== createdWorkRoot)) {
+        try {
+          removePathSync(createdWorkRoot, { recursive: true, force: true }, diskFs);
+        } catch (_cleanupErr) {}
+      }
       emit({
         state: "error",
         detail: err && err.message ? err.message : "Update check failed",
@@ -1047,7 +1187,7 @@ function createOverlayUpdater(opts) {
   }
 
   function applyStagedUpdate({ relaunch = true } = {}) {
-    if (!stagedPlan || !fs.existsSync(stagedPlan.readyDir)) {
+    if (!stagedPlan || !rawExistsSync(stagedPlan.readyDir, diskFs)) {
       return false;
     }
     const plan = stagedPlan;
@@ -1066,25 +1206,25 @@ function createOverlayUpdater(opts) {
         if (!targetAsar || !dirWritable(path.dirname(targetAsar))) {
           throw new Error("Application resources directory is not writable");
         }
-        swapFileAtomic(targetAsar, plan.readyDir);
+        swapFileAtomic(targetAsar, plan.readyDir, diskFs);
       } else {
         const targetAppDir = plan.paths.appPayloadDir;
         if (!targetAppDir || !dirWritable(path.dirname(targetAppDir))) {
           throw new Error("Application resources directory is not writable");
         }
-        swapDirectoriesAtomic(targetAppDir, plan.readyDir);
+        swapDirectoriesAtomic(targetAppDir, plan.readyDir, diskFs);
       }
     } else {
       const targetBundle = plan.paths.bundleTargetDir;
       if (!targetBundle || !dirWritable(path.dirname(targetBundle))) {
         throw new Error("Application install directory is not writable");
       }
-      swapDirectoriesAtomic(targetBundle, plan.readyDir);
+      swapDirectoriesAtomic(targetBundle, plan.readyDir, diskFs);
     }
 
     try {
       if (plan.workRoot) {
-        fs.rmSync(plan.workRoot, { recursive: true, force: true });
+        removePathSync(plan.workRoot, { recursive: true, force: true }, diskFs);
       }
     } catch (_e) {}
 
@@ -1210,4 +1350,8 @@ module.exports = {
   parseEd25519PublicKeys,
   verifyManifestSignature,
   detectMacBundleCodeSignStatus,
+  withNoAsar,
+  removePathSync,
+  swapDirectoriesAtomic,
+  swapFileAtomic,
 };

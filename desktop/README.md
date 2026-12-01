@@ -5,7 +5,7 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
 ## Why Use 23step Overlay?
 
 - **Always-on HUD, no browser tab required:** While the web app includes a live dock inside open `app.23step.com` tabs, the Electron app stays pinned to the right edge of your screen across every macOS Space, Linux workspace, IDE, terminal, and full-screen window—click-through everywhere outside interactive pills/cards so it never steals focus.
-- **Cloud, remote VM, and local runs in one stream:** Connects directly to the 23step HTTP/SSE API (`GET /app/live/events`) with a `runs:read` API key—completely independent of the local `23step` capture daemon—so Cursor Cloud Agents, remote Linux VMs, OTLP-only runs, and squad/team runs appear immediately alongside local coding agents.
+- **Cloud, remote VM, and local runs in one stream:** Connects directly to the 23step HTTP/SSE API (`GET /app/live/events`) via OAuth 2.1 (`23step login` or **Sign in with Browser** in Settings) or an optional static `runs:read` API key—completely independent of the local `23step` capture daemon—so Cursor Cloud Agents, remote Linux VMs, OTLP-only runs, and squad/team runs appear immediately alongside local coding agents.
 - **Peripheral awareness without context-switching:** Color-coded thinking-stage halos, start/completion flashes, live screenshot shutter popups with token usage, and 1-click `Open step →` links let you supervise multiple parallel agents at a glance and jump in with mid-run feedback only when needed.
 - **Background local session reconciliation:** Periodically runs `23step reconcile` every 20 seconds in the background (when the `23step` CLI is installed and your key also has `runs:write`), syncing local Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Cline, and Grok Bot transcripts so missed hook events, titles, git branches, and idle turns stay consistent automatically.
 - **Built-in noise control, quota tracking & verified auto-updates:** Separates subagents and background commands into a **Background** tab and Session Marketplace plugins into a **Plugins** tab (both with notifications off by default), lets you mute squad or team alerts on demand, displays monthly step quota in the tray/drawer, and stages SHA-256-verified updates when idle.
@@ -34,7 +34,7 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
    - **macOS Homebrew (recommended):**
      ```bash
      brew install --cask 23step/tap/23step-overlay
-     brew install 23step/tap/23step   # optional: signed 23step CLI for hooks & background reconcile
+     brew install 23step/tap/23step   # optional: signed 23step + 23step-mcp CLI for background reconcile
      open -a "23step Overlay"
      ```
    - **Linux Debian / Ubuntu (GPG-signed APT):**
@@ -60,7 +60,7 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
    - **macOS direct download (Apple Silicon & Intel):**
      - Apple Silicon (`arm64`): https://api.23step.com/dist/23step-overlay-darwin-arm64.zip
      - Intel (`amd64`): https://api.23step.com/dist/23step-overlay-darwin-amd64.zip
-   - **macOS & Linux one-line installer (CLI + Overlay):**
+   - **macOS & Linux one-line installer (CLI + MCP + Overlay):**
      ```bash
      curl -fsSL https://api.23step.com/install.sh | sh -s -- --overlay
      ```
@@ -70,10 +70,10 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
        nohup ~/.local/bin/23step-overlay >/dev/null 2>&1 &
        ```
 
-2. **Create & connect an API key:**
-   - Mint an API key at [app.23step.com/app/account](https://app.23step.com/app/account) with `runs:read` (choose **both** `runs:read` and `runs:write` so the same key powers live SSE streaming and background `23step reconcile`).
-   - **Recommended (OS Keychain):** On first launch **23step Overlay Settings** opens automatically (or open it anytime via `Cmd+,` / `Ctrl+,` or Menu Bar → **Settings…**). Paste your `st_` key under **23step API Connection** and click **Save Connection**—the app encrypts it via **macOS Keychain** (or **Linux Secret Service**) using Electron `safeStorage` so no plaintext token is written to `config.json` (click **Always Allow** if macOS prompts for Keychain access on first use).
-   - **Optional (CLI / headless key file):** If you already share a key with CLI hooks or run headless without an OS keyring, the overlay also reads `~/.config/23step/token`, `~/.config/23step-otel-key`, `STEP23_TOKEN`, and `STEP23_OTEL_KEY` automatically:
+2. **Sign in via OAuth 2.1 (recommended) or connect a static API key:**
+   - **Recommended (OAuth 2.1):** Run `23step login` in your terminal—or on first launch open **23step Overlay Settings** (`Cmd+,` / `Ctrl+,` or Menu Bar → **Settings…**) and click **Sign in with Browser (OAuth 2.1)**. Short-lived access tokens and rotating refresh tokens are saved to `~/.config/23step/credentials.json` (`0600`) and shared across the CLI, hooks, and overlay.
+   - **Optional fallback (static API key in OS Keychain):** If you prefer not to sign in interactively (and your org allows static API keys), mint a key at [app.23step.com/app/account](https://app.23step.com/app/account) with `runs:read` and `runs:write`, paste it under **23step API Connection** in Settings, and click **Save Connection**—the app encrypts it via **macOS Keychain** (or **Linux Secret Service**) using Electron `safeStorage` so no plaintext token is written to `config.json`.
+   - **Optional (CLI / headless key file):** The overlay also reads `~/.config/23step/credentials.json`, `~/.config/23step/token`, `~/.config/23step-otel-key`, `STEP23_TOKEN`, and `STEP23_OTEL_KEY` automatically:
      ```bash
      mkdir -p ~/.config/23step && chmod 700 ~/.config/23step
      printf '%s\n' 'st_REPLACE_WITH_YOUR_KEY' > ~/.config/23step/token

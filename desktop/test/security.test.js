@@ -26,8 +26,16 @@ const {
   decryptToken,
   serializeConfig,
   isAllowedExternalUrl,
+  isAllowedHarnessUrl,
+  sanitizeHarnessCli,
+  buildDesktopHarnessCandidates,
   isLoopbackHost,
 } = require("../token-store");
+const {
+  startBrowserOAuthLogin,
+  getFreshOAuthToken,
+  readOAuthProfile,
+} = require("../oauth-store");
 const {
   createOverlayUpdater,
   verifyManifestSignature,
@@ -703,4 +711,323 @@ test("updater verifyManifestSignature supports dual-key Ed25519 rotation", () =>
   assert.equal(verifyManifestSignature(manifest, sig2, dualPin), true);
   assert.equal(verifyManifestSignature(manifest, `${sigBad}\n${sig2}`, dualPin), true);
   assert.equal(verifyManifestSignature(manifest, sigBad, dualPin), false);
+});
+
+test("oauth-store completes browser PKCE OAuth login, writes 0600 credentials, and rotates expiring tokens", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-oauth-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const credFile = path.join(tmp, "23step", "credentials.json");
+
+  let seenChallenge = "";
+  let seenRedirect = "";
+  let refreshCount = 0;
+
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && u.pathname === "/oauth/authorize") {
+      seenChallenge = u.searchParams.get("code_challenge") || "";
+      seenRedirect = u.searchParams.get("redirect_uri") || "";
+      const cb = new URL(seenRedirect);
+      cb.searchParams.set("code", "stoc_overlay_code_1");
+      cb.searchParams.set("state", u.searchParams.get("state") || "");
+      res.writeHead(302, { Location: cb.toString() });
+      res.end();
+      return;
+    }
+    if (req.method === "POST" && u.pathname === "/oauth/token") {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (body.grant_type === "authorization_code") {
+          const check = crypto
+            .createHash("sha256")
+            .update(body.code_verifier || "")
+            .digest("base64")
+            .replace(/\+/g, "-")
+            .replace(/\//g, "_")
+            .replace(/=+$/g, "");
+          assert.equal(check, seenChallenge);
+          assert.equal(body.redirect_uri, seenRedirect);
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              access_token: "sto_overlay_access_1",
+              refresh_token: "stor_overlay_refresh_1",
+              expires_in: 60, // inside 120s refresh leeway so next getFreshOAuthToken rotates
+              scope: "runs:read runs:write",
+              email: "alice@acme.com",
+              org_id: "org_1",
+              org_name: "Acme",
+            })
+          );
+          return;
+        }
+        if (body.grant_type === "refresh_token") {
+          assert.equal(body.refresh_token, "stor_overlay_refresh_1");
+          refreshCount += 1;
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              access_token: "sto_overlay_access_2",
+              refresh_token: "stor_overlay_refresh_2",
+              expires_in: 3600,
+              scope: "runs:read runs:write",
+              email: "alice@acme.com",
+            })
+          );
+          return;
+        }
+        res.statusCode = 400;
+        res.end("bad grant");
+      });
+      return;
+    }
+    res.statusCode = 404;
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const saved = await startBrowserOAuthLogin({
+    apiUrl: baseUrl,
+    appUrl: baseUrl,
+    filePath: credFile,
+    timeoutMs: 10000,
+    openExternal: async (authUrl) => {
+      // Simulate user browser following redirect to loopback callback.
+      http.get(authUrl, (r) => {
+        if (r.statusCode === 302 && r.headers.location) {
+          http.get(r.headers.location, (r2) => r2.resume()).on("error", () => {});
+        }
+        r.resume();
+      });
+    },
+  });
+
+  assert.equal(saved.access_token, "sto_overlay_access_1");
+  assert.equal(saved.email, "alice@acme.com");
+  assert.equal(fs.statSync(credFile).mode & 0o777, 0o600);
+
+  const fresh = await getFreshOAuthToken(baseUrl, { filePath: credFile });
+  assert.equal(fresh.token, "sto_overlay_access_2");
+  assert.equal(refreshCount, 1);
+  assert.equal(readOAuthProfile(baseUrl, credFile).refresh_token, "stor_overlay_refresh_2");
+});
+
+test("package-dist APP_FILES includes every local JS module required by desktop runtime files", () => {
+  const { APP_FILES } = require("../scripts/package-dist");
+  const desktopRoot = path.resolve(__dirname, "..");
+  const packagedSet = new Set(APP_FILES);
+
+  // Every relative require("./...") in any packaged JS file must itself be packaged in APP_FILES.
+  const localReqRe = /require\(\s*["'](\.\/[^"']+)["']\s*\)/g;
+  for (const rel of APP_FILES) {
+    if (!rel.endsWith(".js")) continue;
+    const src = fs.readFileSync(path.join(desktopRoot, rel), "utf8");
+    let m;
+    while ((m = localReqRe.exec(src)) !== null) {
+      const target = m[1].replace(/^\.\//, "");
+      const withExt = target.endsWith(".js") ? target : `${target}.js`;
+      assert.ok(
+        packagedSet.has(withExt),
+        `${rel} requires ${m[1]}, but ${withExt} is missing from APP_FILES in desktop/scripts/package-dist.js`
+      );
+      assert.ok(
+        fs.existsSync(path.join(desktopRoot, withExt)),
+        `${withExt} listed in APP_FILES does not exist on disk`
+      );
+    }
+  }
+  assert.ok(packagedSet.has("oauth-store.js"), "oauth-store.js must be packaged in APP_FILES");
+});
+
+test("macOS Homebrew Cask-managed overlay reports brew upgrade command instead of mutating /Applications in place", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-mac-brew-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const fakeAppsDir = path.join(tmp, "Applications");
+  const macApp = path.join(fakeAppsDir, "23step Overlay.app");
+  const resDir = path.join(macApp, "Contents", "Resources");
+  const appDir = path.join(resDir, "app");
+  const macBin = path.join(macApp, "Contents", "MacOS", "23step Overlay");
+  const caskroomDir = path.join(tmp, "homebrew", "Caskroom", "23step-overlay");
+
+  fs.mkdirSync(appDir, { recursive: true });
+  fs.mkdirSync(path.dirname(macBin), { recursive: true });
+  fs.mkdirSync(caskroomDir, { recursive: true });
+  fs.writeFileSync(macBin, "");
+  fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ version: "0.1.0" }));
+  fs.writeFileSync(
+    path.join(appDir, "build-info.json"),
+    JSON.stringify({ version: "0.1.0", commit: "1111111", electron_version: "45.5.0" })
+  );
+
+  let downloadCalls = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/dist/manifest.json") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          version: "0.2.0",
+          commit: "2222222",
+          electron_version: "45.5.0",
+          assets: {
+            "23step-overlay-darwin-arm64.zip": {
+              sha256: "e".repeat(64),
+              size: 123,
+              version: "0.2.0",
+              commit: "2222222",
+              electron_version: "45.5.0",
+              signed: true,
+              notarized: true,
+              url: "/dist/23step-overlay-darwin-arm64.zip",
+            },
+          },
+        })
+      );
+      return;
+    }
+    downloadCalls++;
+    res.statusCode = 500;
+    res.end("should not download");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const apiUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const updater = createOverlayUpdater({
+    appDir,
+    resourcesPath: resDir,
+    execPath: macBin,
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "darwin",
+    arch: "arm64",
+    homebrewAppsDir: fakeAppsDir,
+    homebrewCaskroomDirs: [caskroomDir],
+    inspectMacBundleSignature: () => "developer_id",
+    getApiUrl: () => apiUrl,
+    isAutoUpdateEnabled: () => true,
+  });
+
+  const snap = await updater.checkForUpdates({ download: true });
+  assert.equal(snap.state, "available");
+  assert.equal(snap.managedBy, "homebrew");
+  assert.equal(snap.upgradeCommand, "brew upgrade --cask 23step-overlay");
+  assert.match(snap.detail, /managed by homebrew/i);
+  assert.equal(downloadCalls, 0);
+});
+
+test("harness link validator allowlists vetted harness schemes & cloud origins and rejects unsafe URLs", () => {
+  // Allowed native URI schemes
+  assert.equal(
+    isAllowedHarnessUrl("cursor://file/Users/alice/my%20repo"),
+    "cursor://file/Users/alice/my%20repo"
+  );
+  assert.equal(
+    isAllowedHarnessUrl("cursor://anysphere.cursor-deeplink/background-agent?bcId=bc-123"),
+    "cursor://anysphere.cursor-deeplink/background-agent?bcId=bc-123"
+  );
+  assert.equal(isAllowedHarnessUrl("codex://threads/019abc-123"), "codex://threads/019abc-123");
+  assert.equal(isAllowedHarnessUrl("claude://"), "claude://");
+  assert.equal(isAllowedHarnessUrl("antigravity://"), "antigravity://");
+  assert.equal(
+    isAllowedHarnessUrl("antigravity-ide://file/Users/alice/repo"),
+    "antigravity-ide://file/Users/alice/repo"
+  );
+  assert.equal(isAllowedHarnessUrl("grokbot://"), "grokbot://");
+  assert.equal(isAllowedHarnessUrl("vscode://file/Users/alice/repo"), "vscode://file/Users/alice/repo");
+  assert.equal(isAllowedHarnessUrl("windsurf://file/Users/alice/repo"), "windsurf://file/Users/alice/repo");
+  assert.equal(isAllowedHarnessUrl("zed://file/Users/alice/repo"), "zed://file/Users/alice/repo");
+
+  // Allowed cloud HTTPS origins
+  assert.equal(
+    isAllowedHarnessUrl("https://cursor.com/agents/bc-123"),
+    "https://cursor.com/agents/bc-123"
+  );
+  assert.equal(
+    isAllowedHarnessUrl("https://claude.ai/code/session_01abc"),
+    "https://claude.ai/code/session_01abc"
+  );
+
+  // Blocked schemes, origins, and control characters
+  assert.equal(isAllowedHarnessUrl("javascript:alert(1)"), "");
+  assert.equal(isAllowedHarnessUrl("file:///etc/passwd"), "");
+  assert.equal(isAllowedHarnessUrl("http://cursor.com/agents/bc-123"), "");
+  assert.equal(isAllowedHarnessUrl("https://evil.example.com/agents/bc-123"), "");
+  assert.equal(isAllowedHarnessUrl("https://cursor.com/billing"), "");
+  assert.equal(isAllowedHarnessUrl("ssh://evil.example.com"), "");
+  assert.equal(isAllowedHarnessUrl("cursor://file/Users/alice\n/evil"), "");
+
+  // CLI sanitization
+  assert.equal(sanitizeHarnessCli("codex resume 019abc"), "codex resume 019abc");
+  assert.equal(sanitizeHarnessCli("codex resume 019abc\nrm -rf /"), "");
+
+  // Desktop candidate priority: Cursor cloud prefers native deeplink with web fallback
+  const cursorCloud = buildDesktopHarnessCandidates({
+    id: "cursor",
+    url: "cursor://anysphere.cursor-deeplink/background-agent?bcId=bc-999",
+    webUrl: "https://cursor.com/agents/bc-999",
+  });
+  assert.deepEqual(cursorCloud, [
+    "cursor://anysphere.cursor-deeplink/background-agent?bcId=bc-999",
+    "https://cursor.com/agents/bc-999",
+  ]);
+
+  // Desktop candidate priority: Antigravity adapts to installed IDE vs App vs CLI
+  const agyIdeOnly = buildDesktopHarnessCandidates(
+    {
+      id: "antigravity",
+      url: "antigravity://",
+      workspace: "/Users/alice/23step.com",
+      conversationId: "conv-ide-1",
+    },
+    {
+      platform: "darwin",
+      homedir: "/Users/alice",
+      existsSync: (p) => p === "/Applications/Antigravity IDE.app",
+    }
+  );
+  assert.deepEqual(agyIdeOnly, [
+    "antigravity-ide://file/Users/alice/23step.com",
+    "antigravity://",
+  ]);
+
+  const agyAppOnly = buildDesktopHarnessCandidates(
+    {
+      id: "antigravity",
+      url: "antigravity-ide://file/Users/alice/23step.com",
+      workspace: "/Users/alice/23step.com",
+      conversationId: "conv-app-1",
+    },
+    {
+      platform: "darwin",
+      homedir: "/Users/alice",
+      existsSync: (p) =>
+        p === "/Applications/Antigravity.app" ||
+        p === "/Users/alice/.gemini/antigravity/brain/conv-app-1",
+    }
+  );
+  assert.deepEqual(agyAppOnly, [
+    "antigravity://",
+    "antigravity-ide://file/Users/alice/23step.com",
+  ]);
+
+  const agyCliOnly = buildDesktopHarnessCandidates(
+    {
+      id: "antigravity",
+      url: "antigravity://",
+      conversationId: "conv-cli-1",
+    },
+    {
+      platform: "linux",
+      homedir: "/home/alice",
+      existsSync: (p) => p === "/home/alice/.gemini/antigravity-cli/brain/conv-cli-1",
+    }
+  );
+  assert.deepEqual(agyCliOnly, []);
 });

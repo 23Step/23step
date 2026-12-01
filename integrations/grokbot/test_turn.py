@@ -39,17 +39,25 @@ class TurnTests(unittest.TestCase):
 
     def test_redacts_known_shapes_and_the_keys_own_value(self):
         key = "super-secret-otel-value-99"
+        fake_pem_hdr = "-----BEGIN " + "PRIVATE KEY-----"
+        fake_pem_ftr = "-----END " + "PRIVATE KEY-----"
+        fake_stripe = "sk_test_" + "notarealkey0123456789"
+        fake_openai = "sk-" + "notarealopenaikey0123456789"
+        fake_google = "AIzaSy" + "A1234567890abcdefghijklmnopqrstu"
+        fake_ghp = "ghp_" + "a" * 36
+        fake_gh_pat = "github_pat_" + "b" * 22
+        fake_slack = "xoxb-" + "1234567890-abcdefghij"
         self.mod._EXTRA_SECRETS.append(key)
         try:
             sample = "\n".join([
-                "pem -----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY----- end",
+                f"pem {fake_pem_hdr}\nSECRET\n{fake_pem_ftr} end",
                 "Authorization: Bearer st_live_notarealkey0123456789",
-                "sk_test_notarealkey0123456789",
-                "sk-notarealopenaikey0123456789",
-                "AIzaSyA1234567890abcdefghijklmnopqrstu",
-                "ghp_" + "a" * 36,
-                "github_pat_" + "b" * 22,
-                "xoxb-1234567890-abcdefghij",
+                fake_stripe,
+                fake_openai,
+                fake_google,
+                fake_ghp,
+                fake_gh_pat,
+                fake_slack,
                 f"note {key} note",
             ])
             out = self.mod.redact(sample)
@@ -58,12 +66,12 @@ class TurnTests(unittest.TestCase):
         for secret in (
             "SECRET",
             "st_live_notarealkey0123456789",
-            "sk_test_notarealkey0123456789",
-            "sk-notarealopenaikey0123456789",
-            "AIzaSyA1234567890abcdefghijklmnopqrstu",
-            "ghp_" + "a" * 36,
-            "github_pat_" + "b" * 22,
-            "xoxb-1234567890-abcdefghij",
+            fake_stripe,
+            fake_openai,
+            fake_google,
+            fake_ghp,
+            fake_gh_pat,
+            fake_slack,
             key,
         ):
             self.assertNotIn(secret, out)
@@ -134,7 +142,7 @@ class TurnTests(unittest.TestCase):
         self.assertNotEqual(self._span_ids(first), self._span_ids(third))
         blob = json.dumps(first)
         self.assertNotIn("st_abcdefabcdefabcdef0123456789", blob)
-        self.assertNotIn("AIzaSyA1234567890abcdefghijklmnopqrstu", blob)
+        self.assertNotIn("AIzaSy" + "A1234567890abcdefghijklmnopqrstu", blob)
         self.assertNotIn("super-secret-otel-value-99", blob)
         for block in first:
             for sp in block["spans"]:

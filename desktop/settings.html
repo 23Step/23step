@@ -327,12 +327,22 @@
         <input id="cfg-app" type="url" placeholder="https://app.23step.com">
       </div>
 
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-title">Sign in with Browser (OAuth 2.1)</span>
+          <span class="setting-desc" id="oauth-status-desc">Recommended — uses short-lived, auto-refreshing OAuth tokens shared with <code>23step login</code> (no static API key needed).</span>
+        </div>
+        <button type="button" class="btn-primary" id="btn-oauth-login">Sign in with Browser</button>
+      </div>
+
+      <div class="divider"></div>
+
       <div class="field">
         <div class="field-head">
-          <label for="cfg-token">API Key (<code>runs:read</code>)</label>
+          <label for="cfg-token">Optional static API Key (<code>runs:read</code>)</label>
           <button type="button" class="btn-sm-ghost" id="btn-create-key">Create API key ↗</button>
         </div>
-        <input id="cfg-token" type="password" placeholder="st_..." autocomplete="off">
+        <input id="cfg-token" type="password" placeholder="st_... (optional fallback)" autocomplete="off">
       </div>
 
       <div class="form-foot">

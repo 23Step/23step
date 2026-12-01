@@ -30,6 +30,7 @@ import (
 type Options struct {
 	API            string
 	Token          string
+	TokenSource    client.TokenSource
 	RunName        string
 	Hostname       string
 	Prompt         string
@@ -169,14 +170,20 @@ func StartContext(parent context.Context, opt Options) error {
 	}()
 
 	host := ResolveHostname(opt.Hostname)
-	cl := client.New(opt.API, opt.Token)
+	var cl *client.Client
+	if opt.TokenSource != nil {
+		cl = client.NewWithSource(opt.API, opt.TokenSource)
+	} else {
+		cl = client.New(opt.API, opt.Token)
+	}
 	if !reconcilerDisabled() {
 		go func() {
 			_ = reconcile.RunLoop(ctx, reconcile.Options{
-				API:      opt.API,
-				Token:    opt.Token,
-				Hostname: host,
-				Interval: reconcile.DefaultInterval,
+				API:         opt.API,
+				Token:       opt.Token,
+				TokenSource: opt.TokenSource,
+				Hostname:    host,
+				Interval:    reconcile.DefaultInterval,
 			})
 		}()
 	}
@@ -208,6 +215,7 @@ func StartContext(parent context.Context, opt Options) error {
 		st.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		_ = writeStatus(opt.StateDir, st)
 	}
+	write()
 	notes := NewNoteQueue(2 * time.Second)
 	notes.Attach(func(seq int, text string) {
 		id := ctrl.info().ID
@@ -257,7 +265,6 @@ func StartContext(parent context.Context, opt Options) error {
 		write()
 		return nil
 	})
-	write()
 	go fbTracker.Run(ctx, 1500*time.Millisecond)
 	go func() {
 		t := time.NewTicker(time.Second)

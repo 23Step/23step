@@ -245,6 +245,7 @@
   const shotPop = document.querySelector("[data-shot-pop]");
   const shotDot = document.querySelector("[data-shot-dot]");
   const shotTitle = document.querySelector("[data-shot-title]");
+  const shotHarnessBtn = document.querySelector("[data-shot-harness]");
   const shotLinkBtn = document.querySelector("[data-shot-link]");
   const shotClose = document.querySelector("[data-shot-close]");
   const shotThumbWrap = document.querySelector("[data-shot-thumb-wrap]");
@@ -283,6 +284,7 @@
   const popHostname = document.querySelector("[data-pop-hostname]");
   const popTokens = document.querySelector("[data-pop-tokens]");
   const popOpenBtn = document.querySelector("[data-pop-open]");
+  const popHarnessBtn = document.querySelector("[data-pop-harness]");
   const promptTooltip = document.querySelector("[data-prompt-tooltip]");
 
   const panel = document.querySelector("[data-dock-panel]");
@@ -380,9 +382,12 @@
   let activeHoverRunID = "";
   let activeAnchorEl = null;
   let hoverCloseTimer = null;
+  let localHostname = "";
 
   let flashRunID = "";
   let flashOpenUrl = "";
+  let flashHarnessAction = null;
+  let popHarnessAction = null;
   let flashHideTimer = null;
   let flashHovered = false;
 
@@ -390,6 +395,152 @@
   let tipSlot = "";
   let tipAnchorEl = null;
   let tipCloseTimer = null;
+
+  function normalizeHostName(raw) {
+    return String(raw || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\.+$/, "")
+      .replace(/\.local$/i, "");
+  }
+
+  function compactHarnessLabel(label) {
+    const s = String(label || "").trim();
+    if (!s) return "Harness";
+    if (s === "Claude Code") return "Claude";
+    if (s === "VS Code Insiders") return "VS Code";
+    if (s === "Antigravity IDE") return "Antigravity";
+    return s;
+  }
+
+  function resolveAgentHarnessAction(agent) {
+    if (!agent || agent.is_preview) return null;
+    const id = String(agent.harness_id || "").trim().toLowerCase();
+    const label = String(agent.harness_label || "").trim();
+    const url = String(agent.harness_url || "").trim();
+    const webUrl = String(agent.harness_web_url || "").trim();
+    const cli = String(agent.harness_cli || "").trim();
+    const scope = String(agent.harness_scope || "local").trim().toLowerCase();
+    if (!url && !webUrl && !cli) return null;
+
+    const displayLabel = label || (id ? id[0].toUpperCase() + id.slice(1) : "Harness");
+    const shortLabel = compactHarnessLabel(displayLabel);
+    const agentHost = normalizeHostName(agent.hostname);
+    const myHost = normalizeHostName(localHostname);
+    const remoteHost = scope === "local" && !!agentHost && !!myHost && agentHost !== myHost;
+
+    if (remoteHost) {
+      if (!cli) return null;
+      return {
+        id,
+        label: displayLabel,
+        shortText: shortLabel + " \u29c9",
+        buttonText: "Copy " + shortLabel,
+        title: "Running on " + agent.hostname + " \u2014 copy resume command: " + cli,
+        mode: "copy",
+        url: "",
+        webUrl: "",
+        cli,
+        workspace: String(agent.workspace || ""),
+        conversationId: String(agent.conversation_id || ""),
+        scope,
+      };
+    }
+
+    if (!url && !webUrl) {
+      return {
+        id,
+        label: displayLabel,
+        shortText: shortLabel + " \u29c9",
+        buttonText: "Copy " + shortLabel,
+        title: "Copy resume command for " + displayLabel + ": " + cli,
+        mode: "copy",
+        url: "",
+        webUrl: "",
+        cli,
+        workspace: String(agent.workspace || ""),
+        conversationId: String(agent.conversation_id || ""),
+        scope,
+      };
+    }
+
+    const detail = agent.workspace || (scope === "cloud" ? agent.conversation_id : "") || "";
+    const title = "Open in " + displayLabel + (detail ? " \u00b7 " + detail : "");
+    return {
+      id,
+      label: displayLabel,
+      shortText: shortLabel + " \u2197",
+      buttonText: shortLabel + " \u2197",
+      title,
+      mode: "open",
+      url,
+      webUrl,
+      cli,
+      workspace: String(agent.workspace || ""),
+      conversationId: String(agent.conversation_id || ""),
+      scope,
+    };
+  }
+
+  function harnessActionSignature(action) {
+    if (!action) return "";
+    return [action.id, action.mode, action.url, action.webUrl, action.cli].join("|");
+  }
+
+  function flashButtonCopied(btnEl, restoreText) {
+    if (!btnEl) return;
+    const orig = restoreText || btnEl.getAttribute("data-orig-label") || btnEl.textContent || "";
+    btnEl.setAttribute("data-orig-label", orig);
+    btnEl.classList.add("is-copied");
+    btnEl.textContent = "Copied cmd \u2713";
+    if (btnEl._copyTimer) clearTimeout(btnEl._copyTimer);
+    btnEl._copyTimer = setTimeout(() => {
+      btnEl.classList.remove("is-copied");
+      btnEl.textContent = orig;
+      btnEl._copyTimer = null;
+    }, 1800);
+  }
+
+  async function triggerHarnessAction(action, btnEl) {
+    if (!action || !bridge || typeof bridge.openHarness !== "function") return;
+    const orig = btnEl ? btnEl.getAttribute("data-orig-label") || btnEl.textContent : "";
+    try {
+      const res = await bridge.openHarness({
+        id: action.id,
+        url: action.url,
+        webUrl: action.webUrl,
+        cli: action.cli,
+        workspace: action.workspace,
+        conversationId: action.conversationId,
+        mode: action.mode,
+      });
+      if (res && res.ok && res.method === "copied") {
+        flashButtonCopied(btnEl, orig);
+      }
+    } catch (_e) {}
+  }
+
+  function applyHarnessButton(btnEl, action, useButtonText) {
+    if (!btnEl) return;
+    if (!action) {
+      btnEl.hidden = true;
+      btnEl.removeAttribute("data-harness-id");
+      btnEl.removeAttribute("data-harness-url");
+      btnEl.removeAttribute("data-harness-mode");
+      return;
+    }
+    const labelTxt = useButtonText ? action.buttonText : action.shortText;
+    btnEl.setAttribute("data-orig-label", labelTxt);
+    if (!btnEl.classList.contains("is-copied")) {
+      btnEl.textContent = labelTxt;
+    }
+    btnEl.title = action.title;
+    btnEl.setAttribute("aria-label", action.title);
+    btnEl.setAttribute("data-harness-id", action.id || "");
+    btnEl.setAttribute("data-harness-url", action.url || action.webUrl || "");
+    btnEl.setAttribute("data-harness-mode", action.mode || "open");
+    btnEl.hidden = false;
+  }
 
   function reportLayoutState() {
     bridge.setLayoutState({
@@ -1055,11 +1206,18 @@
     }
     flashRunID = "";
     flashOpenUrl = "";
+    flashHarnessAction = null;
+    applyHarnessButton(shotHarnessBtn, null, false);
     shotPop.hidden = true;
     reportLayoutState();
   }
 
   shotClose.addEventListener("click", hideShotPop);
+  if (shotHarnessBtn) {
+    shotHarnessBtn.addEventListener("click", () => {
+      if (flashHarnessAction) triggerHarnessAction(flashHarnessAction, shotHarnessBtn);
+    });
+  }
   shotLinkBtn.addEventListener("click", () => {
     if (flashOpenUrl) bridge.openExternal(flashOpenUrl);
   });
@@ -1102,6 +1260,8 @@
     else shotTitle.removeAttribute("data-full-prompt");
     shotLinkBtn.textContent = kind === "question" ? "Answer \u2192" : "Run \u2192";
     shotLinkBtn.hidden = !!agent.is_preview;
+    flashHarnessAction = resolveAgentHarnessAction(agent);
+    applyHarnessButton(shotHarnessBtn, flashHarnessAction, false);
 
     let dotColor = agent.stage_color || "#a78bfa";
     shotDot.className = "agent-dot";
@@ -1182,6 +1342,8 @@
     stride: { name: "Stride", icon: "⚡", unit: "audit", verb: "Auditing" },
     schemawatch: { name: "SchemaWatch", icon: "◇", unit: "check", verb: "Checking" },
     debtradar: { name: "DebtRadar", icon: "📡", unit: "scan", verb: "Scanning" },
+    polygraph: { name: "Polygraph", icon: "📈", unit: "audit", verb: "Auditing" },
+    robocop: { name: "RoboCop", icon: "🤖", unit: "audit", verb: "Monitoring" },
     guidecraft: { name: "GuideCraft", icon: "📖", unit: "guide", verb: "Crafting" },
     shiplog: { name: "ShipLog", icon: "🚀", unit: "release", verb: "Drafting" },
     skilled: { name: "Skilled", icon: "🛠", unit: "skill", verb: "Distilling" },
@@ -1324,6 +1486,7 @@
     techradar: "Sweeps session languages, frameworks, tools, and migrations onto your living company technology sonar",
     testforge: "Synthesizes runnable Playwright & Cypress E2E specs plus unit and failure-grounded regression tests",
     skilled: "Distills one or more completed sessions on demand into a reusable SKILL.md skill with harness install guides",
+    robocop: "Monitors employee AI sessions for personal off-work usage, side projects, frontier-model overkill, and runaway compute waste",
   };
 
   function pluginTooltipForItem(p) {
@@ -1409,6 +1572,8 @@
     flashRunID = "plugin:" + pluginItemKey(p);
     flashOpenUrl =
       p.open_url || p.plugin_web_url || p.plugin_url || "/app/marketplace";
+    flashHarnessAction = null;
+    applyHarnessButton(shotHarnessBtn, null, false);
     shotPop.setAttribute("data-flash-kind", isReady ? "done" : "start");
     shotTitle.textContent =
       (isReady
@@ -1460,6 +1625,8 @@
     cancelShotFullUpgrade();
     flashRunID = "__quota__";
     flashOpenUrl = quota.open_url || quota.upgrade_url || "/app/billing";
+    flashHarnessAction = null;
+    applyHarnessButton(shotHarnessBtn, null, false);
     shotPop.setAttribute("data-flash-kind", "quota");
     shotTitle.textContent = quota.blocked_label
       ? "Run paused · " + quota.blocked_label
@@ -1496,6 +1663,8 @@
       else shotTitle.removeAttribute("data-full-prompt");
       flashOpenUrl =
         agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
+      flashHarnessAction = resolveAgentHarnessAction(agent);
+      applyHarnessButton(shotHarnessBtn, flashHarnessAction, false);
     }
     shotDot.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
     const curFlashKind = shotPop.getAttribute("data-flash-kind");
@@ -1677,6 +1846,8 @@
     popTokens.textContent = agent.token_summary || "0 tokens";
     popTokens.title = agent.token_detail || "";
     popOpenBtn.hidden = !!agent.is_preview;
+    popHarnessAction = resolveAgentHarnessAction(agent);
+    applyHarnessButton(popHarnessBtn, popHarnessAction, true);
   }
 
   popOpenBtn.addEventListener("click", () => {
@@ -1684,6 +1855,11 @@
     const agent = lookupAgent(activeHoverRunID);
     if (agent) openAgentStep(agent);
   });
+  if (popHarnessBtn) {
+    popHarnessBtn.addEventListener("click", () => {
+      if (popHarnessAction) triggerHarnessAction(popHarnessAction, popHarnessBtn);
+    });
+  }
 
   function showDotPopover(runID, anchor) {
     const agent = lookupAgent(runID);
@@ -2842,6 +3018,7 @@
     let title = "";
     let tooltip = "";
     let openUrl = "";
+    let harnessAction = null;
     for (const m of members) {
       if (!m.is_background && m.session_title && String(m.session_title).trim()) {
         title = String(m.session_title).trim();
@@ -2849,6 +3026,16 @@
       }
       if (!openUrl && (m.session_open_url || m.session_web_url || m.session_url)) {
         openUrl = m.session_open_url || m.session_web_url || m.session_url;
+      }
+      if (!m.is_background) {
+        const ha = resolveAgentHarnessAction(m);
+        if (ha) harnessAction = ha;
+      }
+    }
+    if (!harnessAction) {
+      for (const m of members) {
+        const ha = resolveAgentHarnessAction(m);
+        if (ha) harnessAction = ha;
       }
     }
     if (!title) {
@@ -2899,6 +3086,7 @@
       title,
       tooltip,
       openUrl,
+      harnessAction,
       isPreview: false,
     };
   }
@@ -2918,6 +3106,7 @@
           title: meta.title,
           tooltip: meta.tooltip || meta.title,
           openUrl: meta.openUrl,
+          harnessAction: meta.harnessAction || null,
           isPreview: meta.isPreview,
           runningRuns: [],
           doneRuns: [],
@@ -3017,7 +3206,7 @@
     return svg;
   }
 
-  function renderAgentRow(agent, isRunning, now) {
+  function renderAgentRow(agent, isRunning, now, sessionHarnessSig) {
     const anim = ensureAnim(agent.run_id);
     const quiet = isAgentQuiet(agent);
     const waitingForUser = isAgentWaitingForUser(agent);
@@ -3061,6 +3250,21 @@
     top.appendChild(titleBtn);
 
     if (!agent.is_preview) {
+      const rowActions = document.createElement("span");
+      rowActions.className = "agent-item-actions";
+      const rowHarness = resolveAgentHarnessAction(agent);
+      if (rowHarness && harnessActionSignature(rowHarness) !== (sessionHarnessSig || "")) {
+        const hBtn = document.createElement("button");
+        hBtn.type = "button";
+        hBtn.className = "agent-harness-link";
+        hBtn.setAttribute("data-harness-link", "");
+        applyHarnessButton(hBtn, rowHarness, false);
+        hBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          triggerHarnessAction(rowHarness, hBtn);
+        });
+        rowActions.appendChild(hBtn);
+      }
       const stepBtn = document.createElement("button");
       stepBtn.type = "button";
       stepBtn.className = "agent-step-link";
@@ -3070,7 +3274,8 @@
           ? "Live \u2192"
           : "Open run \u2192";
       stepBtn.addEventListener("click", () => openAgentStep(agent));
-      top.appendChild(stepBtn);
+      rowActions.appendChild(stepBtn);
+      top.appendChild(rowActions);
     }
 
     li.appendChild(top);
@@ -3315,13 +3520,30 @@
       head.appendChild(lblBtn);
     }
 
+    const sessHarness = !group.isPreview ? group.harnessAction : null;
+    const sessHarnessSig = harnessActionSignature(sessHarness);
     if (!group.isPreview) {
+      const sessActions = document.createElement("span");
+      sessActions.className = "agent-session-actions";
+      if (sessHarness) {
+        const hBtn = document.createElement("button");
+        hBtn.type = "button";
+        hBtn.className = "agent-harness-link";
+        hBtn.setAttribute("data-harness-link", "");
+        applyHarnessButton(hBtn, sessHarness, false);
+        hBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          triggerHarnessAction(sessHarness, hBtn);
+        });
+        sessActions.appendChild(hBtn);
+      }
       const sessBtn = document.createElement("button");
       sessBtn.type = "button";
       sessBtn.className = "agent-session-link";
       sessBtn.textContent = "Session \u2192";
       sessBtn.addEventListener("click", () => openAgentSession(group));
-      head.appendChild(sessBtn);
+      sessActions.appendChild(sessBtn);
+      head.appendChild(sessActions);
     }
 
     sessLi.appendChild(head);
@@ -3390,7 +3612,7 @@
       runUl.className = "agent-session-runs";
       runUl.setAttribute("data-session-running-list", group.key);
       for (const ra of group.runningRuns) {
-        runUl.appendChild(renderAgentRow(ra, true, now));
+        runUl.appendChild(renderAgentRow(ra, true, now, sessHarnessSig));
       }
       sessLi.appendChild(runUl);
     }
@@ -3409,7 +3631,7 @@
       doneUl.className = "agent-session-runs agent-session-done-list";
       doneUl.setAttribute("data-session-done-list", group.key);
       for (const da of group.doneRuns) {
-        doneUl.appendChild(renderAgentRow(da, false, now));
+        doneUl.appendChild(renderAgentRow(da, false, now, sessHarnessSig));
       }
       doneWrap.appendChild(doneUl);
       sessLi.appendChild(doneWrap);
@@ -4208,6 +4430,13 @@
 
   bridge.onConnectionState((info) => {
     if (!info) return;
+    if (typeof info.hostname === "string" && info.hostname.trim()) {
+      const nextHost = info.hostname.trim();
+      if (nextHost !== localHostname) {
+        localHostname = nextHost;
+        renderAll();
+      }
+    }
     if (info.state === "live") {
       livePip.removeAttribute("data-state");
       statusBanner.hidden = true;
@@ -4232,6 +4461,9 @@
   bridge.onToggleExpand(() => setExpanded(!expanded));
 
   bridge.getSettings().then((snap) => {
+    if (snap && typeof snap.hostname === "string" && snap.hostname.trim()) {
+      localHostname = snap.hostname.trim();
+    }
     if (snap && typeof snap.hasLocalShowProgressBar === "boolean") {
       hasLocalShowProgressBar = snap.hasLocalShowProgressBar;
     }

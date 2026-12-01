@@ -57,10 +57,12 @@ func NormalizeAgents(raw []string) (agents []string, explicitCline bool, err err
 		case "cline", "openrouter":
 			add("cline")
 			explicitCline = true
+		case "openrouter-sdk", "sdk":
+			add("openrouter-sdk")
 		case "grokbot":
 			add("grokbot")
 		default:
-			return nil, false, fmt.Errorf("unknown agent %q (expected: antigravity, claude, codex, cursor, gemini, cline, grokbot, all)", item)
+			return nil, false, fmt.Errorf("unknown agent %q (expected: antigravity, claude, codex, cursor, gemini, cline, openrouter-sdk, grokbot, all)", item)
 		}
 	}
 	if len(agents) == 0 {

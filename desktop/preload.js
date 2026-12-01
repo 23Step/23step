@@ -37,11 +37,13 @@ contextBridge.exposeInMainWorld("step23Desktop", {
   updateSettings: (patch) => ipcRenderer.invoke("update-settings", patch),
   resetBlinkSettings: () => ipcRenderer.invoke("reset-blink-settings"),
   saveConnection: (cfg) => ipcRenderer.invoke("save-connection", cfg),
+  oauthLogin: (cfg) => ipcRenderer.invoke("oauth-login", cfg),
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
   applyUpdate: () => ipcRenderer.invoke("apply-update"),
   openSettingsWindow: () => ipcRenderer.invoke("open-settings-window"),
   previewEffect: (kind) => ipcRenderer.invoke("preview-effect", kind),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
+  openHarness: (target) => ipcRenderer.invoke("open-harness", target),
   setInteractive: (interactive) => ipcRenderer.send("set-interactive", !!interactive),
   setLayoutState: (layout) => ipcRenderer.send("set-layout-state", layout),
 });

@@ -78,28 +78,40 @@ func doctorCmd(args []string) int {
 	}
 	add("binary", pinStatus, pinDetail)
 
-	// 2. macOS codesign verification for CLI binary and Overlay app when present.
+	// 2. macOS codesign + Apple Developer ID TeamIdentifier (+ Gatekeeper spctl for Overlay) verification.
 	if runtime.GOOS == "darwin" {
 		if info.Executable != "" {
-			if out, err := exec.Command("/usr/bin/codesign", "--verify", "--strict", info.Executable).CombinedOutput(); err == nil {
-				add("macos_cli_codesign", "ok", "codesign --verify --strict passed for "+info.Executable)
+			sigStatus := selfupdate.DetectMacCodeSignStatus(info.Executable)
+			if sigStatus == "developer_id" {
+				if err := selfupdate.VerifyMacCodeSign(info.Executable); err == nil {
+					add("macos_cli_codesign", "ok", fmt.Sprintf("Apple Developer ID signature verified (Team %s) for %s", selfupdate.ExpectedAppleTeamID(), info.Executable))
+				} else {
+					add("macos_cli_codesign", "warn", err.Error())
+				}
+			} else if sigStatus == "adhoc" {
+				add("macos_cli_codesign", "warn", "ad-hoc signed binary (not Apple Developer ID signed): "+info.Executable)
 			} else {
-				add("macos_cli_codesign", "warn", strings.TrimSpace(string(out)))
+				add("macos_cli_codesign", "warn", "binary is not signed with 23step Apple Developer ID certificate: "+info.Executable)
 			}
 		}
 		for _, appPath := range []string{"/Applications/23step Overlay.app", filepath.Join(home, "Applications", "23step Overlay.app")} {
 			if st, err := os.Stat(appPath); err == nil && st.IsDir() {
-				if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", appPath).CombinedOutput(); err == nil {
-					add("macos_overlay_codesign", "ok", "codesign --verify --deep --strict passed for "+appPath)
-				} else {
+				sigStatus := selfupdate.DetectMacCodeSignStatus(appPath)
+				if sigStatus != "developer_id" {
+					add("macos_overlay_codesign", "warn", fmt.Sprintf("%s is %s (not Apple Developer ID signed for Team %s)", appPath, sigStatus, selfupdate.ExpectedAppleTeamID()))
+				} else if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", appPath).CombinedOutput(); err != nil {
 					add("macos_overlay_codesign", "warn", appPath+": "+strings.TrimSpace(string(out)))
+				} else if spOut, spErr := exec.Command("/usr/sbin/spctl", "--assess", "--type", "execute", appPath).CombinedOutput(); spErr != nil {
+					add("macos_overlay_codesign", "warn", appPath+" Gatekeeper check failed: "+strings.TrimSpace(string(spOut)))
+				} else {
+					add("macos_overlay_codesign", "ok", fmt.Sprintf("Apple Developer ID + Gatekeeper notarization verified (Team %s) for %s", selfupdate.ExpectedAppleTeamID(), appPath))
 				}
 				break
 			}
 		}
 	}
 
-	// 3. API key presence & 0600 file permission check.
+	// 3. OAuth 2.1 credentials / API key presence & 0600 file permission check.
 	checkKeyFiles := func() {
 		envKey := strings.TrimSpace(os.Getenv("STEP23_OTEL_KEY"))
 		if envKey == "" {
@@ -108,6 +120,19 @@ func doctorCmd(args []string) int {
 		foundKey := envKey != ""
 		if envKey != "" {
 			add("api_key_env", "ok", "API key present via environment variable")
+		}
+		credPath := strings.TrimSpace(os.Getenv("STEP23_CREDENTIALS_FILE"))
+		if credPath == "" {
+			credPath = filepath.Join(home, ".config", "23step", "credentials.json")
+		}
+		if st, err := os.Stat(credPath); err == nil && !st.IsDir() && st.Size() > 0 {
+			foundKey = true
+			perm := st.Mode().Perm()
+			if perm&0o077 != 0 {
+				add("oauth_credentials", "warn", fmt.Sprintf("%s has overly broad permissions %04o (run: chmod 600 %s)", credPath, perm, credPath))
+			} else {
+				add("oauth_credentials", "ok", fmt.Sprintf("%s present (OAuth 2.1, mode %04o)", credPath, perm))
+			}
 		}
 		candidates := []string{
 			filepath.Join(home, ".config", "23step-otel-key"),
@@ -128,7 +153,7 @@ func doctorCmd(args []string) int {
 			}
 		}
 		if !foundKey {
-			add("api_key", "warn", "no API key found (run `23step login` or save a key to ~/.config/23step-otel-key); hooks fail open until configured")
+			add("api_key", "warn", "not signed in yet (run `23step login` for OAuth 2.1, or save a static key to ~/.config/23step-otel-key); hooks fail open until configured")
 		}
 	}
 	checkKeyFiles()

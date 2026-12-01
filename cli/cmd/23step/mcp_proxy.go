@@ -1,0 +1,367 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/23Step/23step-client/cli/internal/authstore"
+	"github.com/23Step/23step-client/cli/internal/selfupdate"
+	"github.com/23Step/23step-client/cli/internal/tokenfile"
+)
+
+const (
+	defaultProdMCPURL = "https://mcp.23step.com/mcp"
+	defaultDevMCPURL  = "https://dev.23step.com/mcp"
+	maxMCPMessageSize = 16 << 20 // 16 MiB cap per JSON-RPC response
+)
+
+func mcpProxyCmd(args []string) int {
+	fs := flag.NewFlagSet("mcp-proxy", flag.ContinueOnError)
+	mcpURLFlag := fs.String("url", "", "remote Streamable HTTP MCP endpoint (defaults to STEP23_MCP_URL or https://mcp.23step.com/mcp)")
+	devFlag := fs.Bool("dev", false, "target https://dev.23step.com/mcp")
+	tokenFile := fs.String("token-file", "", "optional file containing a runs:read bearer key")
+	timeoutFlag := fs.Duration("timeout", 60*time.Second, "per-request HTTP timeout")
+	fs.SetOutput(os.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	mcpURL := resolveMCPProxyURL(*mcpURLFlag, *devFlag)
+	if !allowedMCPProxyURL(mcpURL) {
+		fmt.Fprintf(os.Stderr, "23step mcp-proxy: refusing insecure MCP URL %q (must use https:// or loopback http://)\n", mcpURL)
+		return 2
+	}
+
+	timeout := *timeoutFlag
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	client := &http.Client{Timeout: timeout}
+	proxy := &mcpStdioProxy{
+		mcpURL:    mcpURL,
+		tokenFile: strings.TrimSpace(*tokenFile),
+		client:    client,
+		resolveAuth: func() (authstore.ResolvedAuth, error) {
+			return resolveMCPProxyAuth(strings.TrimSpace(*tokenFile), mcpURL)
+		},
+	}
+
+	if err := proxy.run(context.Background(), os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "23step mcp-proxy: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func resolveMCPProxyURL(explicit string, dev bool) string {
+	if s := strings.TrimSpace(explicit); s != "" {
+		return s
+	}
+	if dev {
+		return defaultDevMCPURL
+	}
+	if s := strings.TrimSpace(os.Getenv("STEP23_MCP_URL")); s != "" {
+		return s
+	}
+	return defaultProdMCPURL
+}
+
+func allowedMCPProxyURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return true
+	case "http":
+		h := strings.ToLower(strings.TrimSpace(u.Hostname()))
+		return h == "localhost" || h == "127.0.0.1" || h == "::1"
+	default:
+		return false
+	}
+}
+
+func apiBaseForMCPURL(mcpURL string) string {
+	u, err := url.Parse(strings.TrimSpace(mcpURL))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "https://api.23step.com"
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "mcp.23step.com" {
+		return "https://api.23step.com"
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+func isStep23Host(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "23step.com" || strings.HasSuffix(h, ".23step.com")
+}
+
+func expandHomePath(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, strings.TrimPrefix(p, "~"))
+		}
+	}
+	return p
+}
+
+// resolveMCPProxyAuth resolves credentials for the MCP proxy without accepting secrets on argv:
+//  1. explicit --token-file
+//  2. STEP23_MCP_KEY env var
+//  3. STEP23_MCP_KEY_FILE env var
+//  4. ~/.config/23step/mcp-key (when targeting *.23step.com)
+//  5. authstore.Resolve("", apiBaseForMCPURL(mcpURL)) — OAuth 2.1 credentials.json (primary)
+//     plus STEP23_TOKEN / STEP23_OTEL_KEY / ~/.config/23step-otel-key fallbacks.
+func resolveMCPProxyAuth(explicitTokenFile, mcpURL string) (authstore.ResolvedAuth, error) {
+	if explicitTokenFile != "" {
+		tok, err := tokenfile.Load(expandHomePath(explicitTokenFile))
+		if err != nil {
+			return authstore.ResolvedAuth{}, err
+		}
+		return authstore.ResolvedAuth{
+			Source: authstore.StaticSource{Bearer: tok},
+			Kind:   "api_key",
+			Origin: expandHomePath(explicitTokenFile),
+		}, nil
+	}
+	if tok := strings.TrimSpace(os.Getenv("STEP23_MCP_KEY")); tok != "" {
+		if len(tok) < 16 {
+			return authstore.ResolvedAuth{}, errors.New("STEP23_MCP_KEY must be at least 16 characters")
+		}
+		return authstore.ResolvedAuth{
+			Source: authstore.StaticSource{Bearer: tok},
+			Kind:   "api_key",
+			Origin: "env:STEP23_MCP_KEY",
+		}, nil
+	}
+	if kf := strings.TrimSpace(os.Getenv("STEP23_MCP_KEY_FILE")); kf != "" {
+		expanded := expandHomePath(kf)
+		if raw, err := os.ReadFile(expanded); err == nil {
+			if tok := strings.TrimSpace(string(raw)); len(tok) >= 16 {
+				return authstore.ResolvedAuth{
+					Source: authstore.StaticSource{Bearer: tok},
+					Kind:   "api_key",
+					Origin: expanded,
+				}, nil
+			}
+		}
+	}
+	if isStep23Host(mcpURL) {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			mcpKeyPath := filepath.Join(home, ".config", "23step", "mcp-key")
+			if raw, err := os.ReadFile(mcpKeyPath); err == nil {
+				if tok := strings.TrimSpace(string(raw)); len(tok) >= 16 {
+					return authstore.ResolvedAuth{
+						Source: authstore.StaticSource{Bearer: tok},
+						Kind:   "api_key",
+						Origin: mcpKeyPath,
+					}, nil
+				}
+			}
+		}
+	}
+	return authstore.Resolve("", apiBaseForMCPURL(mcpURL))
+}
+
+type mcpStdioProxy struct {
+	mcpURL      string
+	tokenFile   string
+	client      *http.Client
+	sessionID   string
+	resolveAuth func() (authstore.ResolvedAuth, error)
+}
+
+func (p *mcpStdioProxy) run(ctx context.Context, r io.Reader, w io.Writer) error {
+	br := bufio.NewReaderSize(r, 64*1024)
+	for {
+		line, err := br.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			replies := p.forwardLine(ctx, trimmed)
+			for _, rep := range replies {
+				if len(rep) == 0 {
+					continue
+				}
+				if _, werr := w.Write(append(rep, '\n')); werr != nil {
+					return werr
+				}
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+func makeMCPRPCError(id json.RawMessage, code int, message string) []byte {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	payload := struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}{
+		JSONRPC: "2.0",
+		ID:      id,
+	}
+	payload.Error.Code = code
+	payload.Error.Message = message
+	b, _ := json.Marshal(payload)
+	return b
+}
+
+func (p *mcpStdioProxy) forwardLine(ctx context.Context, rawLine []byte) [][]byte {
+	var parsed map[string]json.RawMessage
+	if err := json.Unmarshal(rawLine, &parsed); err != nil {
+		return nil
+	}
+	reqID, hasID := parsed["id"]
+	isNotification := !hasID || len(bytes.TrimSpace(reqID)) == 0
+
+	auth, err := p.resolveAuth()
+	if err != nil {
+		if isNotification {
+			return nil
+		}
+		return [][]byte{makeMCPRPCError(reqID, -32001, "23step MCP authentication not configured: run `23step login` or set STEP23_MCP_KEY / ~/.config/23step/mcp-key")}
+	}
+	tok, err := auth.Source.Token(ctx)
+	if err != nil || strings.TrimSpace(tok) == "" {
+		if isNotification {
+			return nil
+		}
+		msg := "23step MCP authentication failed"
+		if err != nil {
+			msg += ": " + err.Error()
+		}
+		return [][]byte{makeMCPRPCError(reqID, -32001, msg)}
+	}
+
+	status, contentType, body, sessionID, reqErr := p.postOnce(ctx, rawLine, tok)
+	if reqErr == nil && status == http.StatusUnauthorized {
+		if refreshed, rerr := auth.Source.ForceRefresh(ctx, tok); rerr == nil && strings.TrimSpace(refreshed) != "" {
+			status, contentType, body, sessionID, reqErr = p.postOnce(ctx, rawLine, refreshed)
+		}
+	}
+	if sessionID != "" {
+		p.sessionID = sessionID
+	}
+	if reqErr != nil {
+		if isNotification {
+			return nil
+		}
+		return [][]byte{makeMCPRPCError(reqID, -32000, "23step MCP transport error: "+reqErr.Error())}
+	}
+	if status < 200 || status >= 300 {
+		if isNotification {
+			return nil
+		}
+		errMsg := strings.TrimSpace(string(body))
+		if len(errMsg) > 1024 {
+			errMsg = errMsg[:1024]
+		}
+		if errMsg == "" {
+			errMsg = http.StatusText(status)
+		}
+		return [][]byte{makeMCPRPCError(reqID, -32000, fmt.Sprintf("23step MCP HTTP %d: %s", status, errMsg))}
+	}
+	if isNotification || status == http.StatusAccepted || len(bytes.TrimSpace(body)) == 0 {
+		return nil
+	}
+
+	if strings.Contains(strings.ToLower(contentType), "text/event-stream") {
+		return parseSSEJSONPayloads(body)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, bytes.TrimSpace(body)); err != nil {
+		return [][]byte{makeMCPRPCError(reqID, -32000, "23step MCP invalid JSON response")}
+	}
+	return [][]byte{compact.Bytes()}
+}
+
+func (p *mcpStdioProxy) postOnce(ctx context.Context, rawLine []byte, bearer string) (status int, contentType string, body []byte, sessionID string, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.mcpURL, bytes.NewReader(rawLine))
+	if err != nil {
+		return 0, "", nil, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("User-Agent", "23step-mcp-proxy/"+selfupdate.Version)
+	if p.sessionID != "" {
+		req.Header.Set("MCP-Session-Id", p.sessionID)
+	}
+
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return 0, "", nil, "", err
+	}
+	defer resp.Body.Close()
+
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxMCPMessageSize))
+	if err != nil {
+		return resp.StatusCode, resp.Header.Get("Content-Type"), nil, resp.Header.Get("MCP-Session-Id"), err
+	}
+	return resp.StatusCode, resp.Header.Get("Content-Type"), body, resp.Header.Get("MCP-Session-Id"), nil
+}
+
+func parseSSEJSONPayloads(raw []byte) [][]byte {
+	var out [][]byte
+	var dataBuf bytes.Buffer
+	flush := func() {
+		payload := bytes.TrimSpace(dataBuf.Bytes())
+		dataBuf.Reset()
+		if len(payload) == 0 {
+			return
+		}
+		var compact bytes.Buffer
+		if json.Compact(&compact, payload) == nil {
+			out = append(out, compact.Bytes())
+		}
+	}
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		line = bytes.TrimRight(line, "\r")
+		if len(line) == 0 {
+			flush()
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("data:")) {
+			val := bytes.TrimPrefix(line, []byte("data:"))
+			if len(val) > 0 && val[0] == ' ' {
+				val = val[1:]
+			}
+			if dataBuf.Len() > 0 {
+				dataBuf.WriteByte('\n')
+			}
+			dataBuf.Write(val)
+		}
+	}
+	flush()
+	return out
+}

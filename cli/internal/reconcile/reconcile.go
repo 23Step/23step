@@ -34,6 +34,7 @@ const (
 type Options struct {
 	API                 string
 	Token               string
+	TokenSource         client.TokenSource
 	Hostname            string
 	StateDir            string
 	Interval            time.Duration
@@ -120,7 +121,7 @@ func apiEndpointHash(apiURL string) string {
 // already holds the lock for the same API endpoint, RunOnce returns immediately
 // with Stats{SkippedLocked: true}.
 func RunOnce(ctx context.Context, opt Options) (Stats, error) {
-	if strings.TrimSpace(opt.API) == "" || strings.TrimSpace(opt.Token) == "" {
+	if strings.TrimSpace(opt.API) == "" || (strings.TrimSpace(opt.Token) == "" && opt.TokenSource == nil) {
 		return Stats{}, fmt.Errorf("api and token are required")
 	}
 	stateDir := strings.TrimSpace(opt.StateDir)
@@ -149,7 +150,7 @@ func RunOnce(ctx context.Context, opt Options) (Stats, error) {
 // optionally exiting cleanly after opt.IdleExit when there are zero open server
 // runs and zero recent session changes.
 func RunLoop(ctx context.Context, opt Options) error {
-	if strings.TrimSpace(opt.API) == "" || strings.TrimSpace(opt.Token) == "" {
+	if strings.TrimSpace(opt.API) == "" || (strings.TrimSpace(opt.Token) == "" && opt.TokenSource == nil) {
 		return fmt.Errorf("api and token are required")
 	}
 	stateDir := strings.TrimSpace(opt.StateDir)
@@ -238,7 +239,12 @@ func runOnceLocked(ctx context.Context, opt Options, stateDir, epHash string) (S
 	var stats Stats
 	now := time.Now().UTC()
 	host := resolveHostname(opt.Hostname)
-	cl := client.New(opt.API, opt.Token)
+	var cl *client.Client
+	if opt.TokenSource != nil {
+		cl = client.NewWithSource(opt.API, opt.TokenSource)
+	} else {
+		cl = client.New(opt.API, opt.Token)
+	}
 
 	statePath := filepath.Join(stateDir, "state-"+epHash+".json")
 	pState := loadPersistedState(statePath)

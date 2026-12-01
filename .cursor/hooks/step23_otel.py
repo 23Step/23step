@@ -107,6 +107,13 @@ def resolve_endpoint_and_key(helper, dev_default: bool = False, cli_api: str = "
                     return resolved_ep, val
         except Exception:
             pass
+    if helper is not None and hasattr(helper, "_resolve_oauth_token"):
+        try:
+            oauth_tok = helper._resolve_oauth_token(resolved_ep)
+            if oauth_tok:
+                return resolved_ep, oauth_tok
+        except Exception:
+            pass
     if dev_default:
         for dev_kf in ("~/.config/23step-dev-key", "~/.config/23step/otel-key-dev"):
             p = os.path.expanduser(dev_kf)
@@ -118,7 +125,7 @@ def resolve_endpoint_and_key(helper, dev_default: bool = False, cli_api: str = "
                         return (explicit_ep or "https://dev.23step.com").rstrip("/"), val
             except Exception:
                 continue
-    key = helper.resolve_otel_key() if helper is not None else ""
+    key = helper.resolve_otel_key(["--dev"] if dev_default else []) if helper is not None else ""
     return resolved_ep, key
 
 

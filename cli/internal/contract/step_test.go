@@ -102,7 +102,7 @@ func TestClassifyAndResolveStepStatus(t *testing.T) {
 		{"cursor_completed", "completed", "completed", "", StepStatusCompleted, "Completed"},
 		{"agy_token_budget", "", "MAX_TOKEN_BUDGET_EXCEEDED", "", StepStatusQuotaExceeded, "Out of quota"},
 		{"resource_exhausted", "error", "RESOURCE_EXHAUSTED", "Quota exceeded for model", StepStatusQuotaExceeded, "Out of quota"},
-		{"http_429_reason", "", "ERROR", "API returned HTTP 429: rate limit exceeded sk_live_secret123456", StepStatusQuotaExceeded, "Out of quota"},
+		{"http_429_reason", "", "ERROR", "API returned HTTP 429: rate limit exceeded " + fakeToken("sk_live_", "secret123456"), StepStatusQuotaExceeded, "Out of quota"},
 		{"agy_user_canceled", "", "USER_CANCELED", "", StepStatusStoppedByUser, "Stopped by user"},
 		{"cursor_aborted", "", "aborted", "Canceled by user", StepStatusStoppedByUser, "Stopped by user"},
 		{"runtime_error", "", "ERROR", "upstream connection reset", StepStatusError, "Failed"},

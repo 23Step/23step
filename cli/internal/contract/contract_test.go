@@ -83,8 +83,9 @@ func TestCleanHostnameAndValidation(t *testing.T) {
 	if got := CleanHostname("   ...   "); got != "" {
 		t.Fatalf("CleanHostname dots = %q", got)
 	}
-	secret := CleanHostname("host sk_live_abcdefghij123456")
-	if secret == "" || secret == "host sk_live_abcdefghij123456" {
+	fakeStripe := fakeToken("sk_live_", "abcdefghij123456")
+	secret := CleanHostname("host " + fakeStripe)
+	if secret == "" || secret == "host "+fakeStripe {
 		t.Fatalf("CleanHostname did not redact secret: %q", secret)
 	}
 	long := ""

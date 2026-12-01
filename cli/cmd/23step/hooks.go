@@ -36,7 +36,7 @@ Usage:
   23step hooks status [--global|--repo] [--dir PATH] [--json]
 
 Agents:
-  antigravity, claude (claude-code), codex, cursor, gemini (gemini-cli), cline (openrouter), grokbot, all
+  antigravity, claude (claude-code), codex, cursor, gemini (gemini-cli), cline (openrouter), openrouter-sdk (sdk), grokbot, all
 `)
 }
 

@@ -29,11 +29,11 @@ func TestRedactCommandExamples(t *testing.T) {
 			`echo [redacted]`,
 		},
 		{
-			`GH_TOKEN=ghp_1234567890abcdefghijklmnopqrstuv`,
+			`GH_TOKEN=` + fakeToken("ghp_", "1234567890abcdefghijklmnopqrstuv"),
 			`GH_TOKEN=[redacted]`,
 		},
 		{
-			`aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE`,
+			`aws configure set aws_access_key_id ` + fakeToken("AKIA", "IOSFODNN7EXAMPLE"),
 			`aws configure set aws_access_key_id [redacted]`,
 		},
 		{
@@ -100,7 +100,7 @@ func TestRedactSecretsInEveryTextPath(t *testing.T) {
 		{"gitlab", fakeToken("glpat-", "abcdefghijklmnopqrst"), "abcdefghijklmnopqrst"},
 		{"slack", fakeToken("xoxb-", "1234567890-abcdefghij"), "abcdefghij"},
 		{"aws session", fakeToken("ASIA", "IOSFODNN7EXAMPLE"), "IOSFODNN7EXAMPLE"},
-		{"private key cut off", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq", "MIIEvQ"},
+		{"private key cut off", fakeToken("-----BEGIN ", "PRIVATE KEY-----\nMIIEvQIBADANBgkq"), "MIIEvQ"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -155,7 +155,7 @@ func TestRedactTraceKeepsOrdinaryText(t *testing.T) {
 	if got, red, _ := RedactTracePII(mailIn, false); red || got != mailIn {
 		t.Errorf("RedactTracePII(false) should keep email: got %q red=%v", got, red)
 	}
-	if got, red, _ := PreparePromptPII(mailIn+" sk_live_7f3a91c0example", false); !red || !strings.Contains(got, "ada@example.com") || strings.Contains(got, "sk_live") {
+	if got, red, _ := PreparePromptPII(mailIn+" "+fakeToken("sk_live_", "7f3a91c0example"), false); !red || !strings.Contains(got, "ada@example.com") || strings.Contains(got, "sk_live") {
 		t.Errorf("PreparePromptPII(false) should keep email but redact secrets: got %q red=%v", got, red)
 	}
 }

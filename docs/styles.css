@@ -119,6 +119,8 @@ button { font-family: inherit; cursor: pointer; }
 
 /* AI setup prompt card (matches 23step.com hero prompt) */
 .hero-prompt {
+  position: relative;
+  z-index: 2;
   border-radius: 14px;
   border: 1px solid rgba(52, 211, 153, 0.34);
   background: linear-gradient(
@@ -130,7 +132,6 @@ button { font-family: inherit; cursor: pointer; }
     0 18px 44px rgba(0, 0, 0, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
   overflow: hidden;
-  margin-top: 20px;
   margin-bottom: 10px;
 }
 .hero-prompt-head {
@@ -268,7 +269,9 @@ button { font-family: inherit; cursor: pointer; }
   color: var(--accent-hi);
 }
 .hero-prompt-footnote {
-  margin: 0;
+  position: relative;
+  z-index: 2;
+  margin: 0 0 22px;
   font-size: 13px;
   color: var(--muted);
 }
@@ -309,7 +312,6 @@ button { font-family: inherit; cursor: pointer; }
     padding: 4px 0;
   }
   .hero-prompt {
-    margin-top: 14px;
     margin-bottom: 8px;
   }
   .hero-prompt-head {
@@ -362,6 +364,7 @@ button { font-family: inherit; cursor: pointer; }
     line-height: 1.48;
   }
   .hero-prompt-footnote {
+    margin-bottom: 16px;
     font-size: 12.2px;
     line-height: 1.5;
   }

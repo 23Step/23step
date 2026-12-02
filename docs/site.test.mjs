@@ -227,7 +227,7 @@ test("open-site ships dedicated open.23step.com emerald brand logo, favicons, ma
   }
 });
 
-test("open-site hero leads with live demo video player before prompt and dedicated #quickstart section", () => {
+test("open-site hero places AI setup prompt above live demo video player and keeps dedicated #quickstart section", () => {
   const heroMatch = html.match(/<section class="hero">([\s\S]*?)<\/section>/);
   assert.ok(heroMatch, "missing <section class=\"hero\">");
   const heroHtml = heroMatch[1];
@@ -237,10 +237,14 @@ test("open-site hero leads with live demo video player before prompt and dedicat
   assert.doesNotMatch(heroHtml, /class="install-card"/);
   assert.match(html, /<section class="section" id="quickstart">/);
 
-  // Lead with the real 23step Open live demo video before the AI setup prompt.
-  const showcaseIdx = heroHtml.indexOf("hero-showcase");
+  // Place the AI setup prompt (and its footnote) above the real 23step Open live demo video.
   const promptIdx = heroHtml.indexOf("data-hero-prompt");
-  assert.ok(showcaseIdx > 0 && promptIdx > showcaseIdx, "expected hero video showcase before AI setup prompt");
+  const footnoteIdx = heroHtml.indexOf("hero-prompt-footnote");
+  const showcaseIdx = heroHtml.indexOf("hero-showcase");
+  assert.ok(
+    promptIdx > 0 && footnoteIdx > promptIdx && showcaseIdx > footnoteIdx,
+    "expected AI setup prompt and footnote before hero video showcase",
+  );
 
   assert.match(heroHtml, /data-hero-video/);
   assert.match(heroHtml, /src="\.\/23step-open-demo\.mp4"/);

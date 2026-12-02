@@ -1,6 +1,6 @@
-# Contributing to 23step-client (`23step Open`)
+# Contributing to 23step
 
-Thank you for contributing! `23Step/23step-client` is the **upstream source-of-truth repository** for the `23step` CLI, local `23step serve` server, GenAI/OTLP mappers, coding-agent hooks, `23step Overlay` desktop app, and the [open.23step.com](https://open.23step.com) static site. Pull requests merged here ship directly in official releases.
+Thank you for contributing! `23Step/23step` is the **upstream source-of-truth repository** for the `23step` CLI, local `23step serve` replay server, GenAI/OTLP mappers, coding-agent hooks, `23step Overlay` desktop app, and the [open.23step.com](https://open.23step.com) static site. Pull requests merged here ship directly in official releases.
 
 ## Prerequisites
 
@@ -11,8 +11,8 @@ Thank you for contributing! `23Step/23step-client` is the **upstream source-of-t
 ## 30-Second Local Dev Loop
 
 ```bash
-git clone https://github.com/23Step/23step-client.git
-cd 23step-client
+git clone https://github.com/23Step/23step.git
+cd 23step
 
 # Build ./23step and start local server + replay UI at http://127.0.0.1:8787
 make dev
@@ -56,7 +56,7 @@ make test
 2. Keep changes focused and add unit tests for new behavior.
 3. If you touched any hook script, run `make sync-hooks`.
 4. Run `make test` and ensure every check passes cleanly.
-5. Keep `cli/pkg/` API changes backwards-compatible when possible, as `cli/pkg/...` is imported by downstream Go services.
+5. Keep `cli/pkg/` API changes backwards-compatible when possible, as `github.com/23Step/23step/cli/pkg/...` is imported by downstream Go services.
 
 ## License
 

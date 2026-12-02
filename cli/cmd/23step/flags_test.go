@@ -42,8 +42,8 @@ func TestBuiltDaemonSelfUpdateAndDetachedAutoUpdate(t *testing.T) {
 
 	buildWithVer := func(outPath, ver, commit string) {
 		t.Helper()
-		ldflags := "-s -w -X github.com/23Step/23step-client/cli/pkg/selfupdate.Version=" + ver +
-			" -X github.com/23Step/23step-client/cli/pkg/selfupdate.Commit=" + commit
+		ldflags := "-s -w -X github.com/23Step/23step/cli/pkg/selfupdate.Version=" + ver +
+			" -X github.com/23Step/23step/cli/pkg/selfupdate.Commit=" + commit
 		cmd := exec.Command("go", "build", "-trimpath", "-ldflags="+ldflags, "-o", outPath, ".")
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {

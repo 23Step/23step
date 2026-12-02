@@ -180,7 +180,7 @@ func TestCLIHooksDoctorPauseResumeAndRedact(t *testing.T) {
 
 	// 6. 23step redact --json scrubs secrets and emails via stdin.
 	// Assemble fake credentials at runtime so GitHub Push Protection and static
-	// secret scanners do not flag test fixtures when mirroring to 23step-client.
+	// secret scanners do not flag test fixtures in this public repository.
 	fakeStripe := strings.Join([]string{"sk", "live", "1234567890abcdef1234567890"}, "_")
 	fakeGitHub := strings.Join([]string{"ghp", "abcdefghijklmnopqrstuvwxyz0123456789"}, "_")
 	sample := "Authorization: Bearer " + fakeStripe + " email=alice@example.com " + fakeGitHub

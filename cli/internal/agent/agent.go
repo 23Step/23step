@@ -16,14 +16,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/capture"
-	"github.com/23Step/23step-client/cli/internal/cdpinput"
-	"github.com/23Step/23step-client/cli/pkg/client"
-	"github.com/23Step/23step-client/cli/pkg/contract"
-	"github.com/23Step/23step-client/cli/pkg/reconcile"
-	"github.com/23Step/23step-client/cli/pkg/upload"
-	"github.com/23Step/23step-client/cli/internal/urlprobe"
-	"github.com/23Step/23step-client/cli/internal/x11"
+	"github.com/23Step/23step/cli/internal/capture"
+	"github.com/23Step/23step/cli/internal/cdpinput"
+	"github.com/23Step/23step/cli/pkg/client"
+	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/reconcile"
+	"github.com/23Step/23step/cli/pkg/upload"
+	"github.com/23Step/23step/cli/internal/urlprobe"
+	"github.com/23Step/23step/cli/internal/x11"
 )
 
 // Options for `23step start`.

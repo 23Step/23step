@@ -24,7 +24,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/authstore"
+	"github.com/23Step/23step/cli/internal/authstore"
 )
 
 const (

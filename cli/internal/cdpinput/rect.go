@@ -3,8 +3,8 @@ package cdpinput
 import (
 	"math"
 
-	"github.com/23Step/23step-client/cli/internal/capture"
-	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step/cli/internal/capture"
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 // PlaceElementRect converts an element box from viewport CSS pixels into a

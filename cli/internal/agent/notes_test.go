@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/23Step/23step-client/cli/pkg/client"
-	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/client"
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 func TestNoteQueueNextFrameOrLatest(t *testing.T) {

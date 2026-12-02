@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/23Step/23step-client/cli/internal/capture"
+	"github.com/23Step/23step/cli/internal/capture"
 )
 
 func TestElementRectUsesClickOrigin(t *testing.T) {

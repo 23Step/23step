@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/localserver"
-	"github.com/23Step/23step-client/cli/pkg/selfupdate"
+	"github.com/23Step/23step/cli/internal/localserver"
+	"github.com/23Step/23step/cli/pkg/selfupdate"
 )
 
 func serveCmd(args []string) int {

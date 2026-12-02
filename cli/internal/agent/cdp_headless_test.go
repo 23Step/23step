@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/localserver"
-	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step/cli/internal/localserver"
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 func TestHeadlessCDPCapturesScreenshotsWithoutX11(t *testing.T) {

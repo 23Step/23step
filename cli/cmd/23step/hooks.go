@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/23Step/23step-client/cli/internal/hooksinstall"
+	"github.com/23Step/23step/cli/internal/hooksinstall"
 )
 
 func hooksCmd(args []string) int {

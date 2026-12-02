@@ -227,7 +227,7 @@ test("open-site ships dedicated open.23step.com emerald brand logo, favicons, ma
   }
 });
 
-test("open-site hero places AI setup prompt above live demo video player and keeps dedicated #quickstart section", () => {
+test("open-site hero leads with muted live demo video player and volume slider before prompt and #quickstart", () => {
   const heroMatch = html.match(/<section class="hero">([\s\S]*?)<\/section>/);
   assert.ok(heroMatch, "missing <section class=\"hero\">");
   const heroHtml = heroMatch[1];
@@ -237,16 +237,22 @@ test("open-site hero places AI setup prompt above live demo video player and kee
   assert.doesNotMatch(heroHtml, /class="install-card"/);
   assert.match(html, /<section class="section" id="quickstart">/);
 
-  // Place the AI setup prompt (and its footnote) above the real 23step Open live demo video.
+  // Place the real 23step Open live demo video above the AI setup prompt and footnote.
+  const showcaseIdx = heroHtml.indexOf("hero-showcase");
   const promptIdx = heroHtml.indexOf("data-hero-prompt");
   const footnoteIdx = heroHtml.indexOf("hero-prompt-footnote");
-  const showcaseIdx = heroHtml.indexOf("hero-showcase");
   assert.ok(
-    promptIdx > 0 && footnoteIdx > promptIdx && showcaseIdx > footnoteIdx,
-    "expected AI setup prompt and footnote before hero video showcase",
+    showcaseIdx > 0 && promptIdx > showcaseIdx && footnoteIdx > promptIdx,
+    "expected hero video showcase before AI setup prompt and footnote",
   );
 
-  assert.match(heroHtml, /data-hero-video/);
+  assert.match(heroHtml, /data-hero-video-shell[\s\S]*?data-muted="true"/);
+  assert.match(heroHtml, /<video[^>]*data-hero-video[^>]*\bmuted\b/);
+  assert.match(heroHtml, /data-video-mute[^>]*aria-label="Unmute video"/);
+  assert.match(
+    heroHtml,
+    /<input[^>]*type="range"[^>]*class="hero-video-volume-slider"[^>]*data-video-volume[^>]*min="0"[^>]*max="100"[^>]*value="0"[^>]*aria-label="Video volume"/,
+  );
   assert.match(heroHtml, /src="\.\/23step-open-demo\.mp4"/);
   assert.match(heroHtml, /preload="none"/);
   assert.doesNotMatch(heroHtml, /preload="metadata"/, "hero video must use preload=\"none\" to avoid blocking load/LCP");
@@ -264,11 +270,21 @@ test("open-site hero places AI setup prompt above live demo video player and kee
   const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
   assert.match(appJs, /\[data-hero-video-shell\]/);
   assert.match(appJs, /\[data-video-play-cover\]/);
+  assert.match(appJs, /\[data-video-volume\]/);
+  const coverClickMatch = appJs.match(/if\s*\(coverBtn\)\s*\{[\s\S]*?\n\s*\}/);
+  assert.ok(coverClickMatch, "missing coverBtn click handler in app.js");
+  assert.doesNotMatch(
+    coverClickMatch[0],
+    /video\.muted\s*=\s*false/,
+    "clicking the hero video play cover must keep playback muted by default",
+  );
 
   const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
   assert.match(css, /@media\s*\(max-width:\s*639px\)/);
   assert.match(css, /\.hero-video-slot\s*\{/);
   assert.match(css, /\.hero-video-controls\s*\{/);
+  assert.match(css, /\.hero-video-volume\s*\{/);
+  assert.match(css, /\.hero-video-volume-slider\s*\{/);
   assert.match(css, /\.hero-video-poster\s*\{/);
 });
 

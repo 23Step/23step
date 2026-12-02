@@ -244,10 +244,17 @@ test("open-site hero leads with live demo video player before prompt and dedicat
 
   assert.match(heroHtml, /data-hero-video/);
   assert.match(heroHtml, /src="\.\/23step-open-demo\.mp4"/);
-  assert.match(heroHtml, /poster="\.\/23step-open-demo-poster\.webp"/);
+  assert.match(heroHtml, /preload="none"/);
+  assert.doesNotMatch(heroHtml, /preload="metadata"/, "hero video must use preload=\"none\" to avoid blocking load/LCP");
+  assert.match(
+    heroHtml,
+    /<img[^>]*class="hero-video-poster"[^>]*data-video-poster[^>]*src="\.\/23step-open-demo-poster\.webp"[^>]*srcset="[^"]*23step-open-demo-poster-640\.webp 640w[^"]*"[^>]*fetchpriority="high"/,
+  );
   assert.match(heroHtml, /src="\.\/23step-open-demo\.vtt"/);
   assert.ok(fs.existsSync(path.join(root, "23step-open-demo.mp4")), "missing 23step-open-demo.mp4");
   assert.ok(fs.existsSync(path.join(root, "23step-open-demo-poster.webp")), "missing 23step-open-demo-poster.webp");
+  assert.ok(fs.existsSync(path.join(root, "23step-open-demo-poster-640.webp")), "missing 23step-open-demo-poster-640.webp");
+  assert.ok(fs.existsSync(path.join(root, "23step-open-demo-poster-960.webp")), "missing 23step-open-demo-poster-960.webp");
   assert.ok(fs.existsSync(path.join(root, "23step-open-demo.vtt")), "missing 23step-open-demo.vtt");
 
   const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
@@ -258,6 +265,21 @@ test("open-site hero leads with live demo video player before prompt and dedicat
   assert.match(css, /@media\s*\(max-width:\s*639px\)/);
   assert.match(css, /\.hero-video-slot\s*\{/);
   assert.match(css, /\.hero-video-controls\s*\{/);
+  assert.match(css, /\.hero-video-poster\s*\{/);
+});
+
+test("open-site defers Smartlook, preloads responsive LCP poster, and defers app.js", () => {
+  const headMatch = html.match(/<head>([\s\S]*?)<\/head>/i);
+  assert.ok(headMatch, "missing <head>");
+  const head = headMatch[1];
+
+  assert.match(
+    head,
+    /<link[^>]*rel="preload"[^>]*as="image"[^>]*href="\.\/23step-open-demo-poster\.webp"[^>]*imagesrcset="[^"]*23step-open-demo-poster-640\.webp 640w[^"]*"[^>]*fetchpriority="high"/,
+  );
+  assert.match(head, /requestIdleCallback/, "Smartlook should be deferred via requestIdleCallback");
+  assert.match(head, /addEventListener\('load',\s*onLoad/, "Smartlook should wait for window load");
+  assert.match(html, /<script src="\.\/app\.js" defer><\/script>/);
 });
 
 test("open-site navbar renders logo-only brand link while preserving 23step Cloud link", () => {

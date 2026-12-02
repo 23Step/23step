@@ -468,6 +468,20 @@ button { font-family: inherit; cursor: pointer; }
   cursor: pointer;
   background: #06090f;
 }
+.hero-video-poster {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.hero-video-shell[data-started="true"] .hero-video-poster {
+  opacity: 0;
+}
 .hero-video-play-cover {
   position: absolute;
   inset: 0;

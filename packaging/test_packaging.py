@@ -198,9 +198,76 @@ class TestHomebrewFormula(unittest.TestCase):
             alias_path = out_dir / "Aliases" / "23step"
             self.assertTrue(alias_path.is_symlink())
             self.assertEqual(os.readlink(alias_path), "../Formula/step23.rb")
+            self.assertFalse((out_dir / "Casks" / "23step-overlay.rb").exists())
 
             if shutil.which("ruby"):
                 subprocess.run(["ruby", "-c", str(out_dir / "Formula" / "step23.rb")], check=True, stdout=subprocess.PIPE)
+
+    def test_render_cask_with_overlay_checksums(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sums = tmp_path / "SHA256SUMS"
+            sums.write_text(
+                "\n".join([
+                    f"{'a' * 64}  23step_0.3.2_darwin_arm64.tar.gz",
+                    f"{'b' * 64}  23step_0.3.2_darwin_amd64.tar.gz",
+                    f"{'c' * 64}  23step_0.3.2_linux_arm64.tar.gz",
+                    f"{'d' * 64}  23step_0.3.2_linux_amd64.tar.gz",
+                    f"{'e' * 64}  23step-overlay_0.3.2_darwin_arm64.zip",
+                    f"{'f' * 64}  23step-overlay_0.3.2_darwin_amd64.zip",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            out_dir = tmp_path / "tap"
+            rc = brew_mod.main([
+                "--version", "0.3.2",
+                "--checksums", str(sums),
+                "--out-dir", str(out_dir),
+                "--require-cask",
+            ])
+            self.assertEqual(rc, 0)
+
+            cask_path = out_dir / "Casks" / "23step-overlay.rb"
+            self.assertTrue(cask_path.is_file())
+            cask = cask_path.read_text(encoding="utf-8")
+            self.assertIn('cask "23step-overlay" do', cask)
+            self.assertIn('version "0.3.2"', cask)
+            self.assertIn(f'sha256 arm:   "{"e" * 64}",', cask)
+            self.assertIn(f'       intel: "{"f" * 64}"', cask)
+            self.assertIn(
+                'url "https://github.com/23Step/23step/releases/download/v#{version}/23step-overlay_#{version}_darwin_#{arch}.zip",',
+                cask,
+            )
+            self.assertIn('verified: "github.com/23Step/23step/"', cask)
+            self.assertIn('homepage "https://open.23step.com/"', cask)
+            self.assertIn("strategy :github_latest", cask)
+            self.assertIn("depends_on macos: :ventura", cask)
+            self.assertIn('app "23step Overlay.app"', cask)
+
+            if shutil.which("ruby"):
+                subprocess.run(["ruby", "-c", str(cask_path)], check=True, stdout=subprocess.PIPE)
+
+    def test_require_cask_fails_when_overlay_checksums_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            sums = tmp_path / "SHA256SUMS"
+            sums.write_text(
+                "\n".join([
+                    f"{'a' * 64}  23step_0.3.2_darwin_arm64.tar.gz",
+                    f"{'b' * 64}  23step_0.3.2_darwin_amd64.tar.gz",
+                    f"{'c' * 64}  23step_0.3.2_linux_arm64.tar.gz",
+                    f"{'d' * 64}  23step_0.3.2_linux_amd64.tar.gz",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            out_dir = tmp_path / "tap"
+            with self.assertRaises(ValueError):
+                brew_mod.main([
+                    "--version", "0.3.2",
+                    "--checksums", str(sums),
+                    "--out-dir", str(out_dir),
+                    "--require-cask",
+                ])
 
 
 if __name__ == "__main__":

@@ -204,6 +204,44 @@ function normalizeArch(nodeArch) {
   return nodeArch;
 }
 
+function parseSemver(raw) {
+  const s = String(raw || "").trim().replace(/^v/i, "").split("+")[0];
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(s);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    pre: m[4] ? m[4].split(".") : [],
+  };
+}
+
+function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return null;
+  for (const key of ["major", "minor", "patch"]) {
+    if (pa[key] !== pb[key]) return pa[key] > pb[key] ? 1 : -1;
+  }
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= pa.pre.length) return -1;
+    if (i >= pb.pre.length) return 1;
+    const ia = pa.pre[i];
+    const ib = pb.pre[i];
+    if (ia === ib) continue;
+    const na = /^\d+$/.test(ia);
+    const nb = /^\d+$/.test(ib);
+    if (na && nb) return Number(ia) > Number(ib) ? 1 : -1;
+    if (na !== nb) return na ? -1 : 1;
+    return ia > ib ? 1 : -1;
+  }
+  return 0;
+}
+
 function fullBundleAssetName(platform, nodeArch) {
   const arch = normalizeArch(nodeArch);
   if (platform === "darwin" && (arch === "arm64" || arch === "amd64")) {
@@ -941,8 +979,13 @@ function createOverlayUpdater(opts) {
 
       const remoteSha = String((chosenMeta && chosenMeta.sha256) || "").toLowerCase();
       const remoteAppSha = String((appAsset && appAsset.sha256) || "").toLowerCase();
+      const versionCmp = compareSemver(localInfo.version, remoteVersion);
       let isUpToDate = false;
-      if (localInfo.appSha256 && remoteAppSha) {
+      if (versionCmp !== null && versionCmp > 0 && sameElectron) {
+        // Never downgrade a newer tagged release (e.g. GitHub Release 0.3.x) to
+        // an older manifest version (e.g. 0.2.0) when running the same Electron runtime.
+        isUpToDate = true;
+      } else if (localInfo.appSha256 && remoteAppSha) {
         isUpToDate = localInfo.appSha256 === remoteAppSha && sameElectron;
       } else if (
         localInfo.commit &&
@@ -954,7 +997,7 @@ function createOverlayUpdater(opts) {
           (!remoteVersion || localInfo.version === remoteVersion) &&
           sameElectron;
       }
-      if (macCanUpgradeToSignedBundle) {
+      if (macCanUpgradeToSignedBundle && (versionCmp === null || versionCmp <= 0)) {
         // Force a one-time migration from legacy ad-hoc/unsigned macOS bundles
         // to the Developer ID-signed full bundle so macOS Keychain ACLs remain
         // bound to a stable Designated Requirement instead of re-prompting on
@@ -1338,6 +1381,7 @@ function resolveLocalHostname(env = process.env) {
 
 module.exports = {
   APP_PAYLOAD_ASSET,
+  compareSemver,
   fullBundleAssetName,
   loadLocalBuildInfo,
   detectPackagedBundle,

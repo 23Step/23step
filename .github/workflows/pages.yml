@@ -49,7 +49,10 @@ jobs:
             stage="${RUNNER_TEMP}/pkgs-${tag}"
             rm -rf "${stage}"
             mkdir -p "${stage}"
-            if gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" --pattern '*.deb' --pattern '*.rpm' --dir "${stage}" --clobber 2>/dev/null; then
+            # Only collect lightweight 23step CLI .deb/.rpm packages for gh-pages;
+            # 23step-overlay_*.deb/.rpm (~125 MB Electron bundles) exceed GitHub's 100 MB
+            # per-file git push limit and are distributed directly via GitHub Releases.
+            if gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" --pattern '23step_*.deb' --pattern '23step_*.rpm' --dir "${stage}" --clobber 2>/dev/null; then
               if compgen -G "${stage}/*.deb" >/dev/null || compgen -G "${stage}/*.rpm" >/dev/null; then
                 cp "${stage}"/* _pkgs/
                 collected=$((collected + 1))

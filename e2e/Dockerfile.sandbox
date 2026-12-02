@@ -1,0 +1,83 @@
+# Standalone Ubuntu 24.04 sandbox image for 23step E2E container tests.
+# Runs identically on GitHub Actions (ubuntu-latest) and local Linux/macOS Docker
+# with zero Mac-only base images or external secrets.
+
+FROM golang:1.26-bookworm AS cli-build
+WORKDIR /src/cli
+COPY cli/go.mod cli/go.sum ./
+RUN go mod download
+COPY cli/ ./
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+    -ldflags="-s -w -X github.com/23Step/23step/cli/pkg/selfupdate.Version=0.0.0-e2e" \
+    -o /out/23step ./cmd/23step
+
+FROM ubuntu:24.04
+
+ARG NODE_VERSION=22.14.0
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/e2e-venv/bin:/usr/local/node/bin:/usr/local/bin:/usr/bin:/bin"
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      git \
+      jq \
+      openssl \
+      python3 \
+      python3-pip \
+      python3-venv \
+      sqlite3 \
+      xz-utils; \
+    rm -rf /var/lib/apt/lists/*
+
+# Install Node.js 22 (arch-aware for amd64 & arm64) and real agent CLIs.
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) NODE_ARCH="x64" ;; \
+      arm64) NODE_ARCH="arm64" ;; \
+      *) echo "Unsupported arch: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
+      | tar -xJ -C /usr/local; \
+    ln -s "/usr/local/node-v${NODE_VERSION}-linux-${NODE_ARCH}" /usr/local/node; \
+    node --version; \
+    npm install -g --no-audit --no-fund \
+      @anthropic-ai/claude-code \
+      @openai/codex \
+      @google/gemini-cli; \
+    rm -rf /root/.npm /tmp/npm-* 2>/dev/null || true; \
+    claude --version; \
+    codex --version; \
+    gemini --version
+
+# Install Python Playwright + Chromium & headless-shell (for real CDP screenshot E2E).
+RUN set -eux; \
+    python3 -m venv /opt/e2e-venv; \
+    /opt/e2e-venv/bin/pip install --no-cache-dir playwright==1.51.0; \
+    mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}"; \
+    /opt/e2e-venv/bin/playwright install --with-deps chromium; \
+    chmod -R a+rX /opt/e2e-venv "${PLAYWRIGHT_BROWSERS_PATH}"; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=cli-build /out/23step /usr/local/bin/23step
+RUN chmod 0755 /usr/local/bin/23step && /usr/local/bin/23step --version
+
+# Create non-root runner user (uid 1001) so coding-agent CLIs & hooks run unprivileged.
+ENV PATH="/opt/e2e-venv/bin:/usr/local/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+RUN set -eux; \
+    /usr/sbin/groupadd -g 1001 runner; \
+    /usr/sbin/useradd -m -u 1001 -g 1001 -s /bin/bash runner; \
+    mkdir -p /workspace; \
+    chown -R runner:runner /workspace
+
+COPY e2e/ /opt/e2e/
+RUN chmod -R a+rX /opt/e2e
+
+USER runner
+WORKDIR /workspace
+CMD ["/bin/bash"]

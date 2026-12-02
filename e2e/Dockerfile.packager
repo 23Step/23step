@@ -1,0 +1,32 @@
+# Lightweight Debian bookworm builder image for multi-distro Linux packaging E2E.
+# Builds signed .deb/.rpm/.apk/.pkg.tar.zst packages, APT/RPM repositories, PyPI wheels,
+# and Homebrew formula verification without requiring host packager tools.
+
+FROM debian:bookworm-slim
+
+ARG NFPM_VERSION=2.49.0
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      apt-utils \
+      ca-certificates \
+      createrepo-c \
+      curl \
+      dpkg-dev \
+      gnupg \
+      python3 \
+      ruby \
+      tar; \
+    ARCH="$(dpkg --print-architecture)"; \
+    curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_${ARCH}.deb" \
+      -o /tmp/nfpm.deb; \
+    dpkg -i /tmp/nfpm.deb; \
+    rm -f /tmp/nfpm.deb; \
+    rm -rf /var/lib/apt/lists/*; \
+    nfpm --version
+
+WORKDIR /work

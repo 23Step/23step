@@ -494,6 +494,18 @@ func (s *OAuthSource) refreshLocked(ctx context.Context, failedToken string) (st
 	return freshAccess, err
 }
 
+// NoAuthSource yields an empty bearer token without error for keyless loopback
+// `23step serve` instances verified by isLocalServerReachable.
+type NoAuthSource struct{}
+
+func (NoAuthSource) Token(_ context.Context) (string, error) {
+	return "", nil
+}
+
+func (NoAuthSource) ForceRefresh(_ context.Context, _ string) (string, error) {
+	return "", ErrNotRefreshable
+}
+
 // StaticSource wraps an immutable bearer token (API key or env token).
 type StaticSource struct {
 	Bearer string
@@ -599,7 +611,7 @@ func Resolve(explicitTokenFile, apiBase string) (ResolvedAuth, error) {
 	}
 	if isLocalServerReachable(normAPI) {
 		return ResolvedAuth{
-			Source: StaticSource{Bearer: ""},
+			Source: NoAuthSource{},
 			Kind:   "local",
 			Origin: normAPI,
 		}, nil

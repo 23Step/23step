@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -34,6 +35,9 @@ func TestAuthStoreResolvesKeylessLocalServer(t *testing.T) {
 	}
 	if resolved.Kind != "local" {
 		t.Fatalf("resolved.Kind = %q, want local", resolved.Kind)
+	}
+	if tok, err := resolved.Source.Token(context.Background()); err != nil || tok != "" {
+		t.Fatalf("resolved.Source.Token() = (%q, %v), want (\"\", nil) for keyless local server", tok, err)
 	}
 
 	// Non-local health endpoint (without mode:"local") must still require auth.

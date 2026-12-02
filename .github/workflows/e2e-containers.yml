@@ -1,0 +1,111 @@
+name: E2E Container Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly freshness check against latest upstream distro & 23step-server images.
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "E2E suite to run"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - installers
+          - local
+          - selfhost
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-containers-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-local-installers:
+    name: Local Installers (APT Ubuntu 24.04 · RPM Fedora 41 · APK Alpine · PyPI · Homebrew)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'installers'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - name: Build packager image with GHA cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: e2e/Dockerfile.packager
+          load: true
+          tags: 23step-e2e-packager:local
+          cache-from: type=gha,scope=e2e-packager
+          cache-to: type=gha,mode=max,scope=e2e-packager
+      - name: Run multi-distro local installer E2E suite
+        env:
+          STEP23_E2E_SKIP_BUILD: "1"
+        run: bash e2e/test_local_installers.sh
+
+  e2e-local-onboarding:
+    name: Local 23step Open Onboarding (5+ Harnesses · Local MCP · OTLP · Headless CDP)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'local'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - name: Build sandbox image with GHA cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: e2e/Dockerfile.sandbox
+          load: true
+          tags: 23step-e2e-sandbox:local
+          cache-from: type=gha,scope=e2e-sandbox
+          cache-to: type=gha,mode=max,scope=e2e-sandbox
+      - name: Run local 23step serve onboarding E2E suite
+        run: docker run --rm --init 23step-e2e-sandbox:local python3 /opt/e2e/test_local_e2e.py
+
+  e2e-selfhost-onboarding:
+    name: Self-Hosted Docker Onboarding (SQLite · Postgres 16 RLS · OIDC · Auth Proxy · Catch BYOK · Badge Relay)
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'selfhost'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Checkout public 23Step/23step-server
+        uses: actions/checkout@v7
+        with:
+          repository: 23Step/23step-server
+          path: _23step-server
+      - uses: docker/setup-buildx-action@v3
+      - name: Build 23step-server image with GHA cache
+        uses: docker/build-push-action@v6
+        with:
+          context: _23step-server
+          file: _23step-server/Dockerfile
+          load: true
+          tags: 23step-server:e2e
+          cache-from: type=gha,scope=e2e-23step-server
+          cache-to: type=gha,mode=max,scope=e2e-23step-server
+      - name: Build sandbox image with GHA cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: e2e/Dockerfile.sandbox
+          load: true
+          tags: 23step-e2e-sandbox:local
+          cache-from: type=gha,scope=e2e-sandbox
+          cache-to: type=gha,mode=max,scope=e2e-sandbox
+      - name: Run self-hosted Docker onboarding E2E suite
+        env:
+          STEP23_SERVER_DIR: ${{ github.workspace }}/_23step-server
+          STEP23_SERVER_IMAGE: 23step-server:e2e
+          STEP23_SANDBOX_IMAGE: 23step-e2e-sandbox:local
+          STEP23_E2E_SKIP_BUILD: "1"
+        run: bash e2e/test_selfhost_e2e.sh

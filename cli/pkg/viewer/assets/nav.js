@@ -974,6 +974,9 @@
     }
   } catch (e) {}
 
+  var dockSettingsHref = (window.__step23CloudNav && typeof window.__step23CloudNav.settingsHref === "string")
+    ? window.__step23CloudNav.settingsHref
+    : "/app/settings#live-overlay-settings";
   var dock = document.createElement("div");
   dock.className = "agent-dock";
   dock.setAttribute("role", "region");
@@ -1036,7 +1039,7 @@
               '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2a3.5 3.5 0 0 0-3.5 3.5v2.2c0 .6-.22 1.18-.62 1.63L3 10.3h10l-.88-.97a2.4 2.4 0 0 1-.62-1.63V5.5A3.5 3.5 0 0 0 8 2Zm-1.4 9.6a1.55 1.55 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
               '<span class="agent-notif-badge" data-notif-badge hidden></span>' +
             '</button>' +
-            ((window.__step23CloudNav && window.__step23CloudNav.settingsHref) ? ('<a class="agent-icon-btn" data-open-settings href="' + window.__step23CloudNav.settingsHref + '" title="Live widget settings" aria-label="Live widget settings">\u2699</a>') : '') +
+            (dockSettingsHref ? ('<a class="agent-icon-btn" data-open-settings href="' + dockSettingsHref + '" title="Live widget settings" aria-label="Live widget settings">\u2699</a>') : '') +
             '<button type="button" class="agent-clear-btn" data-dock-disable title="Turn off web overlay (re-enable in Settings)">Turn off</button>' +
             '<button type="button" class="agent-panel-collapse" data-dock-collapse aria-label="Collapse live agents">\u203a</button>' +
           '</div>' +
@@ -1078,7 +1081,7 @@
               '<input type="checkbox" data-notif-stage="shot" checked>' +
             '</label>' +
           '</div>' +
-          ((window.__step23CloudNav && window.__step23CloudNav.settingsHref) ? ('<div class="agent-notif-foot"><a class="agent-notif-more" href="' + window.__step23CloudNav.settingsHref + '">Fine-tune popups &amp; blinks in Settings \u2192</a></div>') : '') +
+          (dockSettingsHref ? ('<div class="agent-notif-foot"><a class="agent-notif-more" href="' + dockSettingsHref + '">Fine-tune popups &amp; blinks in Settings \u2192</a></div>') : '') +
         '</div>' +
         '<div class="agent-panel-body" data-panel-body>' +
           ((window.__step23CloudNav && window.__step23CloudNav.billingUrl) ? ('<div class="agent-quota-banner" data-quota-banner hidden><div class="agent-quota-banner-copy"><strong data-quota-banner-title>Plan limit reached</strong><span data-quota-banner-detail></span></div><a class="agent-quota-upgrade" data-quota-banner-cta href="' + window.__step23CloudNav.billingUrl + '">Upgrade \u2192</a></div>') : '') +
@@ -2970,8 +2973,24 @@
     if (!payload || !Array.isArray(payload.agents)) return;
     if (typeof payload.notify_squads === "boolean") notifySquads = payload.notify_squads;
     if (typeof payload.notify_teams === "boolean") notifyTeams = payload.notify_teams;
-    if (typeof payload.notify_background === "boolean") notifyBackground = payload.notify_background;
+    if (typeof payload.notify_background === "boolean") {
+      notifyBackground = payload.notify_background;
+      var liveBgChk = document.getElementById("pref-notify-background");
+      if (liveBgChk) liveBgChk.checked = notifyBackground;
+    }
     if (typeof payload.notify_plugins === "boolean") notifyPlugins = payload.notify_plugins;
+    if (payload.ui_prefs && typeof payload.ui_prefs === "object" && Object.keys(payload.ui_prefs).length > 0) {
+      var hasStoredUIPrefs = false;
+      try { hasStoredUIPrefs = !!localStorage.getItem(STORAGE_UI_PREFS); } catch (e) {}
+      if (!hasStoredUIPrefs || payload.reason === "settings_changed") {
+        if (typeof payload.ui_prefs.showProgressBar === "boolean") {
+          hasLocalShowProgressBar = true;
+        }
+        applyPreferencesToDom(payload.ui_prefs);
+        try { localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(prefs)); } catch (e) {}
+        syncUISettingsInputs();
+      }
+    }
     if (typeof payload.show_progress_bar === "boolean" && (!hasLocalShowProgressBar || payload.reason === "settings_changed")) {
       prefs.showProgressBar = payload.show_progress_bar;
       if (payload.reason === "settings_changed") {
@@ -5067,16 +5086,16 @@
     var dom = getSettingsDom();
     if (dom.uiSettingsCard) {
       var csrf = dom.uiSettingsCard.getAttribute("data-ui-csrf") || (dom.notifCSRF ? dom.notifCSRF.value : "");
-      if (!csrf) return;
-      fetch("/app/settings", {
+      var endpoint = dom.uiSettingsCard.getAttribute("data-ui-endpoint") || (csrf ? "/app/settings" : "/app/live/preferences");
+      if (endpoint === "/app/settings" && !csrf) return;
+      var bodyPayload = endpoint === "/app/settings"
+        ? { action: "ui_prefs", ui_prefs: prefs, csrf: csrf }
+        : { ui_prefs: prefs };
+      fetch(endpoint, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         credentials: "same-origin",
-        body: JSON.stringify({
-          action: "ui_prefs",
-          ui_prefs: prefs,
-          csrf: csrf
-        })
+        body: JSON.stringify(bodyPayload)
       }).then(function (r) {
         var curStatus = document.getElementById("ui-prefs-status");
         if (curStatus) {
@@ -5131,6 +5150,23 @@
     }
 
     if (dom.uiSettingsCard) {
+      var hasLocalPrefs = false;
+      try { hasLocalPrefs = !!localStorage.getItem(STORAGE_UI_PREFS); } catch (e) {}
+      if (!hasLocalPrefs) {
+        var serverRawAttr = dom.uiSettingsCard.getAttribute("data-server-ui-prefs") || "";
+        if (serverRawAttr) {
+          try {
+            var parsedServerAttr = JSON.parse(serverRawAttr);
+            if (parsedServerAttr && typeof parsedServerAttr === "object") {
+              if (typeof parsedServerAttr.showProgressBar === "boolean") {
+                hasLocalShowProgressBar = true;
+              }
+              applyPreferencesToDom(parsedServerAttr);
+              try { localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(prefs)); } catch (e) {}
+            }
+          } catch (e) {}
+        }
+      }
       syncUISettingsInputs();
       if (dom.uiSettingsCard.getAttribute("data-dock-bound") !== "1") {
         dom.uiSettingsCard.setAttribute("data-dock-bound", "1");
@@ -5270,32 +5306,47 @@
       }
     }
 
-    if (dom.squadChk && dom.teamChk && dom.squadChk.getAttribute("data-dock-bound") !== "1") {
-      dom.squadChk.setAttribute("data-dock-bound", "1");
+    var notifBindAnchor = dom.notifForm || dom.bgChk || dom.squadChk || dom.teamChk || dom.pluginsChk;
+    if (notifBindAnchor && (dom.squadChk || dom.teamChk || dom.bgChk || dom.pluginsChk) && notifBindAnchor.getAttribute("data-dock-bound") !== "1") {
+      notifBindAnchor.setAttribute("data-dock-bound", "1");
+      if (dom.squadChk) notifySquads = !!dom.squadChk.checked;
+      if (dom.teamChk) notifyTeams = !!dom.teamChk.checked;
+      if (dom.bgChk) notifyBackground = !!dom.bgChk.checked;
+      if (dom.pluginsChk) notifyPlugins = !!dom.pluginsChk.checked;
       var pushNotifPrefs = function () {
         var d = getSettingsDom();
-        if (!d.squadChk || !d.teamChk) return;
-        notifySquads = !!d.squadChk.checked;
-        notifyTeams = !!d.teamChk.checked;
+        if (d.squadChk) notifySquads = !!d.squadChk.checked;
+        if (d.teamChk) notifyTeams = !!d.teamChk.checked;
         if (d.bgChk) notifyBackground = !!d.bgChk.checked;
         if (d.pluginsChk) notifyPlugins = !!d.pluginsChk.checked;
         renderAll();
-        if (!d.notifCSRF || !d.notifCSRF.value || typeof fetch !== "function") return;
+        if (typeof fetch !== "function") return;
+        var csrfVal = d.notifCSRF ? d.notifCSRF.value : "";
+        var notifEndpoint = (d.notifForm && d.notifForm.getAttribute("data-notif-endpoint")) || (csrfVal ? "/app/settings" : "/app/live/preferences");
+        if (notifEndpoint === "/app/settings" && !csrfVal) return;
+        var notifBody = notifEndpoint === "/app/settings"
+          ? {
+              action: "notifications",
+              notify_squads: notifySquads,
+              notify_teams: notifyTeams,
+              notify_background: notifyBackground,
+              notify_plugins: notifyPlugins,
+              csrf: csrfVal
+            }
+          : { notify_background: notifyBackground };
         if (d.notifStatus) d.notifStatus.textContent = "Saving\u2026";
-        fetch("/app/settings", {
+        fetch(notifEndpoint, {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           credentials: "same-origin",
-          body: JSON.stringify({
-            action: "notifications",
-            notify_squads: notifySquads,
-            notify_teams: notifyTeams,
-            notify_background: notifyBackground,
-            notify_plugins: notifyPlugins,
-            csrf: d.notifCSRF.value
-          })
+          body: JSON.stringify(notifBody)
         }).then(function (r) {
-          if (d.notifStatus) d.notifStatus.textContent = r.ok ? "Saved" : "Error saving";
+          if (d.notifStatus) {
+            d.notifStatus.textContent = r.ok ? "Saved" : "Error saving";
+            if (r.ok && notifEndpoint !== "/app/settings") {
+              setTimeout(function () { if (d.notifStatus && d.notifStatus.textContent === "Saved") d.notifStatus.textContent = ""; }, 1800);
+            }
+          }
           if (r.ok && window.__step23Live && typeof window.__step23Live.refresh === "function") {
             window.__step23Live.refresh();
           }
@@ -5303,15 +5354,18 @@
           if (d.notifStatus) d.notifStatus.textContent = "Error saving";
         });
       };
-      dom.squadChk.addEventListener("change", pushNotifPrefs);
-      dom.teamChk.addEventListener("change", pushNotifPrefs);
+      if (dom.squadChk) dom.squadChk.addEventListener("change", pushNotifPrefs);
+      if (dom.teamChk) dom.teamChk.addEventListener("change", pushNotifPrefs);
       if (dom.bgChk) dom.bgChk.addEventListener("change", pushNotifPrefs);
       if (dom.pluginsChk) dom.pluginsChk.addEventListener("change", pushNotifPrefs);
       if (dom.notifForm) {
         dom.notifForm.addEventListener("submit", function (ev) {
-          if (typeof fetch === "function" && dom.notifCSRF && dom.notifCSRF.value) {
-            ev.preventDefault();
-            pushNotifPrefs();
+          if (typeof fetch === "function") {
+            var hasEndpoint = !!(dom.notifForm.getAttribute("data-notif-endpoint") || (dom.notifCSRF && dom.notifCSRF.value));
+            if (hasEndpoint) {
+              ev.preventDefault();
+              pushNotifPrefs();
+            }
           }
         });
       }
@@ -5449,6 +5503,7 @@
     if (p === "/app/sessions") return "Loading Sessions\u2026";
     if (p.indexOf("/app/sessions/") === 0) return "Loading Session\u2026";
     if (p === "/app/runs" || p === "/app/steps") return "Loading Runs\u2026";
+    if (p === "/app/settings") return "Loading Settings\u2026";
     if (isStepViewerPath(p) || p.indexOf("/app/runs/") === 0 || p.indexOf("/app/steps/") === 0 || (p.indexOf("/runs/") === 0 && p.slice(-5) === "/view")) {
       return "Loading Run\u2026";
     }
@@ -5693,7 +5748,7 @@
 
   function isSoftNavPath(pathname) {
     if (!pathname) return false;
-    if (pathname === "/" || pathname === "/app/dashboard" || pathname === "/app/runs" || pathname === "/app/steps" || pathname === "/app/sessions") {
+    if (pathname === "/" || pathname === "/app/dashboard" || pathname === "/app/runs" || pathname === "/app/steps" || pathname === "/app/sessions" || pathname === "/app/settings") {
       return true;
     }
     if (pathname.indexOf("/app/sessions/") === 0) {
@@ -5924,6 +5979,7 @@
       if (targetPathname === "/" || targetPathname === "/app" || targetPathname === "/app/dashboard") activeNavHref = "/app/dashboard";
       else if (targetPathname === "/app/sessions" || targetPathname.indexOf("/app/sessions/") === 0) activeNavHref = "/app/sessions";
       else if (targetPathname === "/app/runs" || targetPathname === "/app/steps") activeNavHref = "/app/runs";
+      else if (targetPathname === "/app/settings") activeNavHref = "/app/settings";
     }
 
     var navLinks = curHeader.querySelectorAll(".site-nav a");

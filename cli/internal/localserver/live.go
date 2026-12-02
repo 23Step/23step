@@ -126,7 +126,10 @@ func (h *liveHub) notify() {
 	h.mu.Unlock()
 }
 
-const livePrefsKVKey = "live_ui_prefs"
+const (
+	livePrefsKVKey            = "live_ui_prefs"
+	liveNotifyBackgroundKVKey = "live_notify_background"
+)
 
 func (s *Server) loadLocalLivePrefs(ctx context.Context) map[string]any {
 	raw, ok, err := s.store.GetPref(ctx, livePrefsKVKey)
@@ -140,6 +143,51 @@ func (s *Server) loadLocalLivePrefs(ctx context.Context) map[string]any {
 	return m
 }
 
+func (s *Server) loadLocalNotifyBackground(ctx context.Context) bool {
+	raw, ok, err := s.store.GetPref(ctx, liveNotifyBackgroundKVKey)
+	if err != nil || !ok {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) saveLocalNotifyBackground(ctx context.Context, on bool) error {
+	val := "0"
+	if on {
+		val = "1"
+	}
+	return s.store.SetPref(ctx, liveNotifyBackgroundKVKey, val)
+}
+
+func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any, showProgressBar *bool) (map[string]any, error) {
+	merged := s.loadLocalLivePrefs(ctx)
+	if merged == nil {
+		merged = map[string]any{}
+	}
+	for k, v := range patch {
+		if len(k) > 64 {
+			continue
+		}
+		merged[k] = v
+	}
+	if showProgressBar != nil {
+		merged["showProgressBar"] = *showProgressBar
+	}
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.SetPref(ctx, livePrefsKVKey, string(encoded)); err != nil {
+		return nil, err
+	}
+	return merged, nil
+}
+
 func (s *Server) handleGetLivePreferences(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
@@ -149,9 +197,11 @@ func (s *Server) handleGetLivePreferences(w http.ResponseWriter, r *http.Request
 		prefs = map[string]any{}
 	}
 	spb, _ := prefs["showProgressBar"].(bool)
+	notifyBg := s.loadLocalNotifyBackground(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                true,
+		"notify_background": notifyBg,
 		"show_progress_bar": spb,
 		"ui_prefs":          prefs,
 	})
@@ -162,6 +212,7 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body struct {
+		NotifyBackground     *bool           `json:"notify_background"`
 		ShowProgressBar      *bool           `json:"show_progress_bar"`
 		ShowProgressBarCamel *bool           `json:"showProgressBar"`
 		UIPrefs              json.RawMessage `json:"ui_prefs"`
@@ -176,43 +227,43 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 	}
 	trimmedPrefs := strings.TrimSpace(string(body.UIPrefs))
 	hasUIPrefs := trimmedPrefs != "" && trimmedPrefs != "null"
-	if valPtr == nil && !hasUIPrefs {
-		writeJSONErr(w, http.StatusBadRequest, "show_progress_bar or ui_prefs is required")
+	if valPtr == nil && !hasUIPrefs && body.NotifyBackground == nil {
+		writeJSONErr(w, http.StatusBadRequest, "notify_background, show_progress_bar, or ui_prefs is required")
 		return
 	}
-	merged := s.loadLocalLivePrefs(r.Context())
-	if merged == nil {
-		merged = map[string]any{}
-	}
+	var patch map[string]any
 	if hasUIPrefs {
-		var patch map[string]any
 		if err := json.Unmarshal(body.UIPrefs, &patch); err != nil {
 			writeJSONErr(w, http.StatusBadRequest, "invalid ui_prefs json")
 			return
 		}
-		for k, v := range patch {
-			if len(k) > 64 {
-				continue
-			}
-			merged[k] = v
+	}
+	var merged map[string]any
+	var err error
+	if hasUIPrefs || valPtr != nil {
+		merged, err = s.saveLocalUIPrefsPatch(r.Context(), patch, valPtr)
+		if err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else {
+		merged = s.loadLocalLivePrefs(r.Context())
+		if merged == nil {
+			merged = map[string]any{}
 		}
 	}
-	if valPtr != nil {
-		merged["showProgressBar"] = *valPtr
-	}
-	encoded, err := json.Marshal(merged)
-	if err != nil {
-		writeJSONErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := s.store.SetPref(r.Context(), livePrefsKVKey, string(encoded)); err != nil {
-		writeJSONErr(w, http.StatusInternalServerError, err.Error())
-		return
+	if body.NotifyBackground != nil {
+		if err := s.saveLocalNotifyBackground(r.Context(), *body.NotifyBackground); err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	s.hub.notify()
 	spb, _ := merged["showProgressBar"].(bool)
+	notifyBg := s.loadLocalNotifyBackground(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                true,
+		"notify_background": notifyBg,
 		"show_progress_bar": spb,
 		"ui_prefs":          merged,
 	})
@@ -368,7 +419,7 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			spbPtr = &spb
 		}
 	}
-	notifyBg := true
+	notifyBg := s.loadLocalNotifyBackground(ctx)
 	tsNow := now.Format(time.RFC3339Nano)
 	return LiveSnapshot{
 		Reason:           "snapshot",

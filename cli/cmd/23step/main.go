@@ -60,6 +60,8 @@ func main() {
 		os.Exit(authCmd(os.Args[2:]))
 	case "hooks":
 		os.Exit(hooksCmd(os.Args[2:]))
+	case "mcp":
+		os.Exit(mcpCmd(os.Args[2:]))
 	case "mcp-proxy":
 		os.Exit(mcpProxyCmd(os.Args[2:]))
 	case "doctor":
@@ -101,7 +103,8 @@ Usage:
   23step logout [--dev] [--api URL] [--json]
   23step auth <token|status|logout> [--dev] [--api URL]
   23step hooks install|uninstall|status [--global|--repo] [--step-link] [--progress-bar] [--api URL|--dev] <agent...>
-  23step mcp-proxy [--url URL] [--dev] [--token-file PATH] [--timeout 60s]
+  23step mcp install|uninstall|status|proxy [--global|--repo] [--local|--url URL|--dev] [--name NAME] [--stdio] <agent...>
+  23step mcp-proxy [--local|--url URL|--dev] [--token-file PATH] [--timeout 60s]
   23step doctor [--api URL] [--offline] [--json]
   23step pause [--repo|--global] [--reason TEXT]
   23step resume [--repo|--global]

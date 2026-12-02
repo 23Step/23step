@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
@@ -34,12 +35,15 @@ type Config struct {
 	Version      string
 }
 
-// Server serves the local single-user 23step API, OTLP receiver, SSE hub, and embedded replay UI.
+// Server serves the local single-user 23step API, OTLP receiver, SSE hub, MCP server, and embedded replay UI.
 type Server struct {
-	store *Store
-	cfg   Config
-	hub   *liveHub
-	mux   *http.ServeMux
+	store        *Store
+	cfg          Config
+	hub          *liveHub
+	mux          *http.ServeMux
+	mcpFenceOnce sync.Once
+	mcpFenceKey  [32]byte
+	mcpFPCache   sync.Map
 }
 
 // New opens the local store and builds the HTTP server handler.
@@ -115,6 +119,10 @@ func (s *Server) routes() {
 	// Standard OTLP ingest (traces + logs, protobuf or JSON, hex or base64 IDs).
 	m.HandleFunc("POST /v1/traces", s.handleOTLPTraces)
 	m.HandleFunc("POST /v1/logs", s.handleOTLPLogs)
+
+	// Local Streamable HTTP MCP server for token-efficient cross-harness context sharing.
+	m.HandleFunc("POST /mcp", s.handleMCP)
+	m.HandleFunc("OPTIONS /mcp", s.handleMCPPreflight)
 
 	// Daemon & direct SDK capture contract.
 	m.HandleFunc("POST /runs", s.handlePostRun)
@@ -241,6 +249,7 @@ func (s *Server) handleAPIInfo(w http.ResponseWriter, r *http.Request) {
 		"max_disk":      s.cfg.MaxDiskBytes,
 		"feedback_seq":  s.store.FeedbackSeq(),
 		"otlp_endpoint": s.baseURL(r) + "/v1/traces",
+		"mcp_endpoint":  s.baseURL(r) + "/mcp",
 	})
 }
 

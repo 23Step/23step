@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/coder/websocket v1.8.12
 	github.com/jezek/xgb v1.3.1
-	go.opentelemetry.io/proto/otlp v1.11.0
+	go.opentelemetry.io/proto/otlp v1.11.1
 	golang.org/x/image v0.41.0
 	golang.org/x/sys v0.50.0
 	google.golang.org/protobuf v1.36.12

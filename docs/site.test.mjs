@@ -58,3 +58,52 @@ test("open-site documents local MCP context sharing with valid interactive tabs"
     assert.ok(html.includes(`id="${id}"`), `missing tabpanel id="${id}"`);
   }
 });
+
+test("open-site hero exposes AI setup prompt picker with valid local Markdown guides", () => {
+  assert.match(html, /data-hero-prompt/);
+  assert.match(html, /Let your AI set it up/);
+  assert.match(html, /data-hero-copy/);
+  assert.match(html, /Copy prompt/);
+
+  const expectedAgents = [
+    ["claude-code", "getting-started/claude-code.md", "claude"],
+    ["cursor", "getting-started/cursor.md", "cursor"],
+    ["codex", "getting-started/codex.md", "codex"],
+    ["antigravity", "getting-started/antigravity.md", "antigravity"],
+    ["gemini-cli", "getting-started/gemini-cli.md", "gemini"],
+    ["any", "getting-started.md", "claude cursor codex gemini antigravity"],
+  ];
+
+  const sitemap = fs.readFileSync(path.join(root, "sitemap.xml"), "utf8");
+  const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(appJs, /\[data-hero-prompt\]/);
+  assert.match(appJs, /ArrowRight/);
+  assert.match(appJs, /navigator\.clipboard\.writeText/);
+
+  for (const [id, relPath, hookArg] of expectedAgents) {
+    const fullUrl = `https://open.23step.com/${relPath}`;
+    assert.match(html, new RegExp(`data-hero-agent="${id}"`), `missing agent tab: ${id}`);
+    assert.match(
+      html,
+      new RegExp(`data-prompt-url="${fullUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`),
+      `missing prompt URL for ${id}`,
+    );
+    assert.match(sitemap, new RegExp(`<loc>${fullUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</loc>`));
+
+    const guidePath = path.join(root, relPath);
+    assert.ok(fs.existsSync(guidePath), `missing markdown guide: ${relPath}`);
+    const md = fs.readFileSync(guidePath, "utf8");
+    assert.match(md, /127\.0\.0\.1:8787/, `${relPath} should reference local 127.0.0.1:8787`);
+    assert.match(md, /--local-server/, `${relPath} should pass --local-server to hooks install`);
+    assert.match(md, new RegExp(`--local-server ${hookArg}`), `${relPath} should install hooks for ${hookArg}`);
+    assert.match(md, /23step serve/, `${relPath} should explain starting 23step serve`);
+    assert.match(md, /## Check that it worked/, `${relPath} should include a verification step`);
+    assert.match(md, /Do \*\*not\*\* run `23step login`/i, `${relPath} should keep setup 100% local`);
+  }
+
+  // Default rendered prompt text matches the initially selected Claude Code tab.
+  assert.match(
+    html,
+    /<span data-hero-prompt-prefix>Follow <\/span><span class="hero-prompt-url" data-hero-prompt-url>https:\/\/open\.23step\.com\/getting-started\/claude-code\.md<\/span><span data-hero-prompt-suffix> to set up 23step Open locally for Claude Code\.<\/span>/,
+  );
+});

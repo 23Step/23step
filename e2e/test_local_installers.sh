@@ -28,7 +28,12 @@ PACKAGER_IMG="${STEP23_PACKAGER_IMAGE:-23step-e2e-packager:local}"
 cleanup() {
   docker rm -f "${REPO_CTR}" >/dev/null 2>&1 || true
   docker network rm "${NET_NAME}" >/dev/null 2>&1 || true
-  rm -rf "${WORK_DIR}"
+  if [[ -d "${WORK_DIR}" ]]; then
+    if ! rm -rf "${WORK_DIR}" 2>/dev/null; then
+      docker run --rm -v "${WORK_DIR}:/cleanup" alpine:3.21 sh -c 'rm -rf /cleanup/* /cleanup/.[!.]* /cleanup/..?*' >/dev/null 2>&1 || true
+      rm -rf "${WORK_DIR}" 2>/dev/null || true
+    fi
+  fi
 }
 trap cleanup EXIT
 

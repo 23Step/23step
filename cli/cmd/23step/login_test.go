@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -120,8 +121,10 @@ func TestRunBrowserLoginWritesKeyFile0600(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat key file: %v", err)
 	}
-	if mode := info.Mode().Perm(); mode != 0o600 {
-		t.Fatalf("key file mode = %o, want 0600", mode)
+	if runtime.GOOS != "windows" {
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Fatalf("key file mode = %o, want 0600", mode)
+		}
 	}
 
 	code, err := verifyTelemetryKey(context.Background(), ts.Client(), ts.URL, wantKey)
@@ -258,8 +261,10 @@ func TestRunBrowserOAuthLoginAndLogout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat credentials: %v", err)
 	}
-	if mode := fi.Mode().Perm(); mode != 0o600 {
-		t.Fatalf("credentials mode = %o, want 0600", mode)
+	if runtime.GOOS != "windows" {
+		if mode := fi.Mode().Perm(); mode != 0o600 {
+			t.Fatalf("credentials mode = %o, want 0600", mode)
+		}
 	}
 
 	// Verify /auth/me check passes with the OAuth access token.

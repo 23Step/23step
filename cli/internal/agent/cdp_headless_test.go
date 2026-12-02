@@ -235,7 +235,7 @@ func TestStopSignalsHeadlessSubprocess(t *testing.T) {
 	t.Cleanup(ts.Close)
 	t.Cleanup(func() { _ = srv.Close() })
 
-	state, err := os.MkdirTemp("/tmp", "s23s-")
+	state, err := os.MkdirTemp(socketFallbackDir(), "s23s-")
 	if err != nil {
 		t.Fatal(err)
 	}

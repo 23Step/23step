@@ -128,7 +128,7 @@ func doctorCmd(args []string) int {
 		if st, err := os.Stat(credPath); err == nil && !st.IsDir() && st.Size() > 0 {
 			foundKey = true
 			perm := st.Mode().Perm()
-			if perm&0o077 != 0 {
+			if runtime.GOOS != "windows" && perm&0o077 != 0 {
 				add("oauth_credentials", "warn", fmt.Sprintf("%s has overly broad permissions %04o (run: chmod 600 %s)", credPath, perm, credPath))
 			} else {
 				add("oauth_credentials", "ok", fmt.Sprintf("%s present (OAuth 2.1, mode %04o)", credPath, perm))
@@ -146,7 +146,7 @@ func doctorCmd(args []string) int {
 			}
 			foundKey = true
 			perm := st.Mode().Perm()
-			if perm&0o077 != 0 {
+			if runtime.GOOS != "windows" && perm&0o077 != 0 {
 				add("api_key_file", "warn", fmt.Sprintf("%s has overly broad permissions %04o (run: chmod 600 %s)", p, perm, p))
 			} else {
 				add("api_key_file", "ok", fmt.Sprintf("%s present (mode %04o)", p, perm))

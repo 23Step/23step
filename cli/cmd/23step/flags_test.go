@@ -17,6 +17,9 @@ import (
 
 func TestBuiltDaemonAdvertisesPromptAndSession(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "23step")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	cmd := exec.Command("go", "build", "-trimpath", "-o", bin, ".")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -52,12 +53,14 @@ func TestLocalServerEndToEndVertexThinkingClicksAndFeedback(t *testing.T) {
 	}
 	defer srv.Close()
 
-	// Verify private 0700 permissions on data dir and 0600 on index.db.
-	if st, err := os.Stat(dir); err != nil || st.Mode().Perm() != 0o700 {
-		t.Fatalf("data dir mode = %o (err=%v), want 0700", st.Mode().Perm(), err)
-	}
-	if st, err := os.Stat(filepath.Join(dir, "index.db")); err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("index.db mode = %o (err=%v), want 0600", st.Mode().Perm(), err)
+	// Verify private 0700 permissions on data dir and 0600 on index.db (POSIX).
+	if runtime.GOOS != "windows" {
+		if st, err := os.Stat(dir); err != nil || st.Mode().Perm() != 0o700 {
+			t.Fatalf("data dir mode = %o (err=%v), want 0700", st.Mode().Perm(), err)
+		}
+		if st, err := os.Stat(filepath.Join(dir, "index.db")); err != nil || st.Mode().Perm() != 0o600 {
+			t.Fatalf("index.db mode = %o (err=%v), want 0600", st.Mode().Perm(), err)
+		}
 	}
 
 	ts := httptest.NewServer(srv.Handler())

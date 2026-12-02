@@ -449,13 +449,13 @@
     } else if (kind === "question") {
       const qFlashOn = questionFlashEl ? questionFlashEl.checked : true;
       previewCaption.textContent = qFlashOn
-        ? `Question blink (${count}× amber)`
-        : "Question blink disabled";
-      if (qFlashOn) previewDot.classList.add("is-amber");
+        ? "Waiting flash (red until clicked/resumed)"
+        : "Waiting flash disabled";
+      if (qFlashOn) previewDot.classList.add("is-red");
       localAnimTimer = setTimeout(() => {
-        previewDot.classList.remove("is-amber");
+        previewDot.classList.remove("is-red");
         previewCaption.textContent = "Live dot preview";
-      }, count * speed + 200);
+      }, Math.max(2400, count * speed + 400));
     } else if (kind === "done") {
       previewCaption.textContent = doneFlashEl.checked
         ? `Done blink (${count}× green)`

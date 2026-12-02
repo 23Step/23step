@@ -163,7 +163,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
       <div class="overlay-setting-row">
         <div class="overlay-setting-info">
           <span class="overlay-setting-title">Ask a question preview popups</span>
-          <span class="overlay-setting-desc">Pop open an amber &ldquo;Answer &rarr;&rdquo; card when an agent asks a question and waits for your input.</span>
+          <span class="overlay-setting-desc">Pop open a red &ldquo;Answer &rarr;&rdquo; card when an agent is waiting for your input.</span>
         </div>
         <label class="overlay-switch">
           <input id="pref-question-popups" type="checkbox" checked aria-label="Ask a question preview popups">
@@ -227,11 +227,11 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
       <div class="overlay-setting-row">
         <div class="overlay-setting-info">
-          <span class="overlay-setting-title">Amber blink when agent asks a question</span>
-          <span class="overlay-setting-desc">Flash bright amber when an agent pauses and waits for your answer.</span>
+          <span class="overlay-setting-title">Red flash while waiting for you</span>
+          <span class="overlay-setting-desc">Continuously flash bright red while an agent is waiting for your input until clicked or resumed.</span>
         </div>
         <label class="overlay-switch">
-          <input id="pref-question-flash" type="checkbox" checked aria-label="Amber blink when agent asks a question">
+          <input id="pref-question-flash" type="checkbox" checked aria-label="Red flash while waiting for you">
           <span class="overlay-switch-track"></span>
         </label>
       </div>
@@ -249,7 +249,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
       <div class="overlay-slider-row">
         <div class="overlay-slider-head">
-          <label class="overlay-slider-label" for="pref-flash-count">Start, question &amp; done blink count</label>
+          <label class="overlay-slider-label" for="pref-flash-count">Start &amp; done blink count</label>
           <span class="overlay-slider-val" id="val-flash-count">3×</span>
         </div>
         <input id="pref-flash-count" type="range" min="1" max="8" step="1" value="3">

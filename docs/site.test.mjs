@@ -59,7 +59,7 @@ test("open-site documents local MCP context sharing with valid interactive tabs"
   }
 });
 
-test("open-site hero exposes AI setup prompt picker with valid local Markdown guides", () => {
+test("open-site quickstart exposes AI setup prompt picker with valid local Markdown guides", () => {
   assert.match(html, /data-hero-prompt/);
   assert.match(html, /Let your AI set it up/);
   assert.match(html, /data-hero-copy/);
@@ -227,23 +227,34 @@ test("open-site ships dedicated open.23step.com emerald brand logo, favicons, ma
   }
 });
 
-test("open-site hero leads with muted live demo video player and volume slider before prompt and #quickstart", () => {
+test("open-site hero leads with muted live demo video player and places AI prompt under #quickstart", () => {
   const heroMatch = html.match(/<section class="hero">([\s\S]*?)<\/section>/);
   assert.ok(heroMatch, "missing <section class=\"hero\">");
   const heroHtml = heroMatch[1];
 
-  // Keep the manual 5-tab install block out of the hero in its own #quickstart section.
+  // Keep the manual 5-tab install block and AI setup prompt out of the hero in #quickstart.
   assert.doesNotMatch(heroHtml, /id="quickstart"/);
   assert.doesNotMatch(heroHtml, /class="install-card"/);
-  assert.match(html, /<section class="section" id="quickstart">/);
+  assert.doesNotMatch(heroHtml, /data-hero-prompt/);
+  assert.doesNotMatch(heroHtml, /hero-prompt-footnote/);
 
-  // Place the real 23step Open live demo video above the AI setup prompt and footnote.
-  const showcaseIdx = heroHtml.indexOf("hero-showcase");
-  const promptIdx = heroHtml.indexOf("data-hero-prompt");
-  const footnoteIdx = heroHtml.indexOf("hero-prompt-footnote");
+  const quickstartMatch = html.match(/<section class="section" id="quickstart">([\s\S]*?)<\/section>/);
+  assert.ok(quickstartMatch, "missing <section class=\"section\" id=\"quickstart\">");
+  const quickstartHtml = quickstartMatch[1];
+
+  // Place the AI setup prompt and footnote under the "Install in 30 seconds" CLI install card.
+  const headingIdx = quickstartHtml.indexOf("Install in 30 seconds");
+  const installCardIdx = quickstartHtml.indexOf('class="install-card"');
+  const promptIdx = quickstartHtml.indexOf("data-hero-prompt");
+  const footnoteIdx = quickstartHtml.indexOf("hero-prompt-footnote");
   assert.ok(
-    showcaseIdx > 0 && promptIdx > showcaseIdx && footnoteIdx > promptIdx,
-    "expected hero video showcase before AI setup prompt and footnote",
+    headingIdx > 0 && installCardIdx > headingIdx && promptIdx > installCardIdx && footnoteIdx > promptIdx,
+    "expected AI setup prompt and footnote under the Install in 30 seconds CLI install card",
+  );
+  assert.doesNotMatch(
+    quickstartHtml,
+    /href="#quickstart"/,
+    "quickstart prompt footnote should not self-link back to #quickstart",
   );
 
   assert.match(heroHtml, /data-hero-video-shell[\s\S]*?data-muted="true"/);

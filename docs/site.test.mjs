@@ -107,3 +107,38 @@ test("open-site hero exposes AI setup prompt picker with valid local Markdown gu
     /<span data-hero-prompt-prefix>Follow <\/span><span class="hero-prompt-url" data-hero-prompt-url>https:\/\/open\.23step\.com\/getting-started\/claude-code\.md<\/span><span data-hero-prompt-suffix> to set up 23step Open locally for Claude Code\.<\/span>/,
   );
 });
+
+test("open-site highlights semantic search over multiple harnesses with interactive harness filters", () => {
+  assert.match(html, /href="#search"/);
+  assert.match(html, /id="search"/);
+  assert.match(html, /semantic search over multiple harnesses/i);
+  assert.match(html, /data-search-demo/);
+  assert.match(html, /data-search-filter="all"/);
+  for (const harness of ["claude-code", "cursor", "codex", "antigravity"]) {
+    assert.match(html, new RegExp(`data-search-filter="${harness}"`), `missing search filter for ${harness}`);
+    assert.match(html, new RegExp(`data-harness="${harness}"`), `missing search hit card for ${harness}`);
+  }
+  assert.match(html, /harness:claude/);
+  assert.match(html, /has:errors/);
+  assert.match(html, /has:screenshots/);
+
+  const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(appJs, /\[data-search-demo\]/);
+  assert.match(appJs, /data-search-filter/);
+});
+
+test("open-site highlights accurate opt-in prompt progress bars and calibration signals", () => {
+  assert.match(html, /href="#progress"/);
+  assert.match(html, /id="progress"/);
+  assert.match(html, /accurate progress bars for your prompts/i);
+  assert.match(html, /role="progressbar"/);
+  assert.match(html, /--progress-bar/);
+  assert.match(html, /STEP23_PROGRESS_BAR=1/);
+  assert.match(html, /update_steps/);
+  assert.match(html, /TodoWrite/);
+  assert.match(html, /update_plan/);
+  assert.match(html, /Waiting for you/i);
+  assert.match(html, /\/app\/settings#live-overlay-settings/);
+  assert.match(html, /id="prog-cli"/);
+  assert.match(html, /id="prog-ui"/);
+});

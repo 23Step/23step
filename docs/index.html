@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>23step Open — Local Open-Source AI Agent Replay &amp; Telemetry</title>
-  <meta name="description" content="Replay every AI agent thought, tool call, and browser click 100% locally on your machine. Apache-2.0 single binary with SQLite, OTLP ingest for Vertex AI &amp; coding agents, headless CDP screenshots, and live Overlay HUD." />
+  <title>23step Open — Local AI Agent Replay, Cross-Harness Search &amp; Prompt Progress</title>
+  <meta name="description" content="Replay every AI agent thought, tool call, and browser click 100% locally on 127.0.0.1. Apache-2.0 single binary with semantic search over multiple harnesses, accurate live progress bars for prompts, OTLP ingest for Vertex AI, CDP screenshots, and Overlay HUD." />
   <link rel="canonical" href="https://open.23step.com/" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />
-  <meta property="og:title" content="23step Open — Local Open-Source AI Agent Replay" />
-  <meta property="og:description" content="Zero cloud. Zero account. Single 15 MB Apache-2.0 binary that records thoughts, tool calls, and click-marked browser screenshots locally on 127.0.0.1." />
+  <meta property="og:title" content="23step Open — Local AI Agent Replay, Cross-Harness Search &amp; Prompt Progress" />
+  <meta property="og:description" content="Zero cloud. Zero account. Single 15 MB Apache-2.0 binary with semantic search across Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity, accurate live progress bars for your prompts, and click-marked browser replay on 127.0.0.1." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://open.23step.com/" />
   <meta property="og:image" content="https://open.23step.com/og-image.png" />
@@ -34,8 +34,9 @@
       </a>
       <nav class="nav" aria-label="Primary">
         <a href="#quickstart">Quickstart</a>
-        <a href="#features" class="hide-xs">Features</a>
-        <a href="#mcp">MCP</a>
+        <a href="#search">Search</a>
+        <a href="#progress" class="hide-xs">Progress</a>
+        <a href="#mcp" class="hide-xxs">MCP</a>
         <a href="#vertex" class="hide-sm">Vertex &amp; OTel</a>
         <a href="#storage" class="hide-sm">Storage</a>
         <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub</a>
@@ -52,7 +53,8 @@
         <p class="lede">
           <strong>23step Open</strong> is a single-binary local server, CLI capture daemon, and desktop HUD for AI agents.
           Record Claude Code, Cursor, Codex, Gemini CLI, Antigravity, and direct Vertex AI / OpenTelemetry SDK runs
-          right on your machine—zero cloud, zero account, zero lock-in.
+          right on your machine—with <a href="#search">semantic search over multiple harnesses</a>,
+          <a href="#progress">accurate progress bars for your prompts</a>, and zero cloud, account, or lock-in.
         </p>
 
         <div class="hero-actions">
@@ -317,10 +319,15 @@ make build
         </p>
 
         <div class="grid-3">
-          <article class="card">
-            <span class="card-tag">23step serve</span>
-            <h3>Local Replay &amp; Search UI</h3>
-            <p>Interleaved timeline of prompts, thinking blocks, tool calls/results, token counts, and click-marked screenshots at <code>http://127.0.0.1:8787</code>. Export any run as Markdown or JSON, or prune automatically with <code>--retain</code> and <code>--max-disk</code>.</p>
+          <article class="card card-featured">
+            <span class="card-tag">Cross-Harness Search</span>
+            <h3>Semantic Search Over Multiple Harnesses</h3>
+            <p>Unify Claude Code, Cursor, Codex, Gemini CLI, Antigravity, Cline, and Vertex AI runs in one local SQLite index at <code>http://127.0.0.1:8787</code>. Ask in plain English over local MCP or slice instantly with <code>harness:</code>, <code>thought:</code>, <code>tool:</code>, and <code>has:errors</code>. <a href="#search">Explore search →</a></p>
+          </article>
+          <article class="card card-featured">
+            <span class="card-tag">Live Progress &amp; HUD</span>
+            <h3>Accurate Progress Bars for Prompts</h3>
+            <p>Opt in to real-time progress bars with step-tick dividers and ETAs in the floating <code>23step Overlay</code> and local web Live Widget—calibrated from agent plan checklists, <code>[est:]</code> tags, and live stages, pausing cleanly when waiting for your answer. <a href="#progress">See live progress →</a></p>
           </article>
           <article class="card">
             <span class="card-tag">Hooks + Reconcile</span>
@@ -338,15 +345,348 @@ make build
             <p>Attach <code>23step start --headless --cdp http://127.0.0.1:9222</code> to Playwright, Puppeteer, or Chrome. Captures viewport PNGs, click reticles, DOM element bounding boxes, URLs, and safe key categories (never raw keystrokes).</p>
           </article>
           <article class="card">
-            <span class="card-tag">Electron HUD</span>
-            <h3>Floating Live Overlay</h3>
-            <p>Connect the open-source <code>23step Overlay</code> directly to <code>127.0.0.1:8787</code> over SSE—pulsing thinking stages, live screenshot popups, token counters, and 1-click jump to your local replay.</p>
-          </article>
-          <article class="card">
             <span class="card-tag">Mid-Run Steering</span>
             <h3>Pin Screenshots &amp; Steer Live</h3>
-            <p>Click anywhere on a live screenshot or leave a note in the local UI. Running hooks poll <code>GET /runs/{id}/feedback</code> and inject your guidance straight into the agent's next turn.</p>
+            <p>Click anywhere on a live screenshot or leave a note in the local UI. Running hooks poll <code>GET /runs/{id}/feedback</code> and inject your guidance straight into the agent's next turn. Export any run as Markdown or JSON, or prune with <code>--retain</code> and <code>--max-disk</code>.</p>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="search">
+      <div class="wrap">
+        <p class="section-kicker">Cross-Harness Semantic Search</p>
+        <h2>Semantic search across every coding harness—from one local index.</h2>
+        <p class="section-lede">
+          Switch freely between <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Codex</strong>,
+          <strong>Gemini CLI</strong>, <strong>Antigravity</strong>, <strong>Cline</strong>, and <strong>Vertex AI</strong>
+          without hunting through siloed chat logs. Every prompt, thought, tool call, diff, command, and note lands in
+          one local SQLite index (<code>~/.local/share/23step/local/index.db</code>)—so any agent can run plain-English
+          semantic recall over local MCP (<code>127.0.0.1:8787/mcp</code>) while you filter visually in the local UI.
+        </p>
+
+        <div class="showcase search-showcase" data-search-demo aria-label="Cross-harness semantic search preview">
+          <div class="window-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="url-pill">http://127.0.0.1:8787/app/sessions · POST /mcp</div>
+            <span>5 harnesses · 1 local SQLite index · 0 bytes to cloud</span>
+          </div>
+
+          <div class="search-bar-row">
+            <div class="search-query-pill">
+              <svg class="search-icon" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5"></circle>
+                <path d="M10.4 10.4L13.5 13.5"></path>
+              </svg>
+              <span>“how did we fix the webhook replay clock skew and staging OAuth redirect loop?”</span>
+            </div>
+            <div class="search-bar-meta">
+              <span class="pill-accent">Semantic MCP + Local Index</span>
+              <span class="search-count" data-search-count>4 matches across 4 harnesses</span>
+            </div>
+          </div>
+
+          <div class="search-filter-bar" role="group" aria-label="Filter preview results by coding harness">
+            <button type="button" class="harness-filter" aria-pressed="true" data-search-filter="all">All harnesses <span class="filter-num">4</span></button>
+            <button type="button" class="harness-filter" aria-pressed="false" data-search-filter="claude-code">Claude Code <span class="filter-num">1</span></button>
+            <button type="button" class="harness-filter" aria-pressed="false" data-search-filter="cursor">Cursor <span class="filter-num">1</span></button>
+            <button type="button" class="harness-filter" aria-pressed="false" data-search-filter="codex">Codex <span class="filter-num">1</span></button>
+            <button type="button" class="harness-filter" aria-pressed="false" data-search-filter="antigravity">Antigravity <span class="filter-num">1</span></button>
+          </div>
+
+          <div class="search-grid">
+            <div class="search-results" data-search-results>
+              <article class="search-hit" data-harness="claude-code">
+                <div class="search-hit-head">
+                  <div class="search-hit-badges">
+                    <span class="harness-tag harness-claude">Claude Code</span>
+                    <span class="search-hit-model">claude-sonnet-4-6</span>
+                    <span class="search-hit-field">Tool result</span>
+                  </div>
+                  <code>/s/9f4c2a1b</code>
+                </div>
+                <p class="search-hit-title">Fix Stripe webhook HMAC replay window on clock skew</p>
+                <p class="search-hit-excerpt">
+                  <code>billing/webhook.go</code>: replaced one-sided check after <mark>FAIL TestReplayWindow</mark> accepted a +90s <mark>clock skew</mark> timestamp.
+                </p>
+                <div class="search-hit-foot">
+                  <span>acme/api@fix-webhook</span>
+                  <span>42 steps · verified exit 0</span>
+                </div>
+              </article>
+
+              <article class="search-hit" data-harness="cursor">
+                <div class="search-hit-head">
+                  <div class="search-hit-badges">
+                    <span class="harness-tag harness-cursor">Cursor</span>
+                    <span class="search-hit-model">gpt-5.4</span>
+                    <span class="search-hit-field">Thought</span>
+                  </div>
+                  <code>/s/4b8e19d2</code>
+                </div>
+                <p class="search-hit-title">Resolve staging OAuth callback redirect loop</p>
+                <p class="search-hit-excerpt">
+                  Normalized the canonical callback URI and stripped the trailing slash mismatch that bounced <mark>staging OAuth</mark> into a 302 <mark>redirect loop</mark>.
+                </p>
+                <div class="search-hit-foot">
+                  <span>acme/web@fix-oauth</span>
+                  <span>19 steps · 2 screenshots</span>
+                </div>
+              </article>
+
+              <article class="search-hit" data-harness="codex">
+                <div class="search-hit-head">
+                  <div class="search-hit-badges">
+                    <span class="harness-tag harness-codex">Codex</span>
+                    <span class="search-hit-model">o3</span>
+                    <span class="search-hit-field">Command</span>
+                  </div>
+                  <code>/s/7c3a90f4</code>
+                </div>
+                <p class="search-hit-title">Add replay tolerance fuzz tests for billing webhooks</p>
+                <p class="search-hit-excerpt">
+                  Ran <code>go test -run FuzzReplay ./billing/...</code> covering ±300s <mark>webhook replay</mark> bounds and negative <mark>clock skew</mark> fixtures.
+                </p>
+                <div class="search-hit-foot">
+                  <span>acme/api@webhook-tests</span>
+                  <span>11 steps · exit 0</span>
+                </div>
+              </article>
+
+              <article class="search-hit" data-harness="antigravity">
+                <div class="search-hit-head">
+                  <div class="search-hit-badges">
+                    <span class="harness-tag harness-antigravity">Antigravity</span>
+                    <span class="search-hit-model">gemini-2.5-pro</span>
+                    <span class="search-hit-field">Prompt</span>
+                  </div>
+                  <code>/s/2e6d51a8</code>
+                </div>
+                <p class="search-hit-title">Audit auth callback &amp; webhook verification runbooks</p>
+                <p class="search-hit-excerpt">
+                  Cross-checked the <mark>OAuth redirect</mark> URI rules alongside <mark>webhook</mark> signature timestamp validation before release.
+                </p>
+                <div class="search-hit-foot">
+                  <span>acme/docs@auth-guide</span>
+                  <span>16 steps · Markdown exported</span>
+                </div>
+              </article>
+            </div>
+
+            <div class="search-panel">
+              <div class="search-panel-block">
+                <div class="search-panel-head">
+                  <span>1 · Semantic recall from any harness (Local MCP)</span>
+                  <span class="search-panel-tag">Gemini CLI → all runs</span>
+                </div>
+                <p class="search-panel-prompt">
+                  “Search my local Claude Code, Cursor, Codex, and Antigravity runs for how we fixed webhook clock skew and OAuth redirect loops.”
+                </p>
+                <pre class="search-panel-code"><span class="cm">// Queries 127.0.0.1:8787/mcp across all harnesses</span>
+<span class="hi">search_run_logs</span>({ q: "webhook clock skew" })
+<span class="cm">  → claude-code (/s/9f4c2a1b), codex (/s/7c3a90f4)</span>
+<span class="hi">search_run_logs</span>({ q: "OAuth redirect loop" })
+<span class="cm">  → cursor (/s/4b8e19d2), antigravity (/s/2e6d51a8)</span>
+<span class="hi">get_run_summary</span>({ run_id: "/s/9f4c2a1b" })
+<span class="cm">  → &lt;400-token manifest + unified diffs</span></pre>
+              </div>
+
+              <div class="search-panel-block">
+                <div class="search-panel-head">
+                  <span>2 · Instant structured field search in the local UI</span>
+                  <span class="search-panel-tag">index.db</span>
+                </div>
+                <p class="search-panel-copy">
+                  Filter across harnesses, repos, models, and event kinds with inline <code>&lt;mark&gt;</code> highlights and negative filters—no re-indexing step required.
+                </p>
+                <div class="search-operators" aria-label="Supported local search operators">
+                  <code>harness:claude</code>
+                  <code>prompt:</code>
+                  <code>thought:</code>
+                  <code>tool:</code>
+                  <code>cmd:</code>
+                  <code>repo:</code>
+                  <code>branch:</code>
+                  <code>model:</code>
+                  <code>has:errors</code>
+                  <code>has:screenshots</code>
+                  <code>is:running</code>
+                  <code>-exclude</code>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-3 mini-pillars">
+          <article class="card">
+            <h3>Every harness, one timeline</h3>
+            <p>Never dig separately through <code>.claude/</code>, Cursor histories, Codex logs, Gemini CLI transcripts, or Cline tasks—every tool lands in one queryable timeline.</p>
+          </article>
+          <article class="card">
+            <h3>Recall by meaning or exact syntax</h3>
+            <p>Ask any MCP-connected agent in natural language when you remember the problem, or jump straight to exact tool results and error traces in the local web UI.</p>
+          </article>
+          <article class="card">
+            <h3>Redacted &amp; private on disk</h3>
+            <p>Secrets and PII are scrubbed before storage in <code>0600</code> SQLite WAL—your entire multi-harness search history never leaves <code>127.0.0.1</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="progress">
+      <div class="wrap">
+        <p class="section-kicker">Accurate Prompt Progress Bars</p>
+        <h2>Real progress bars &amp; ETAs for your prompts—not a fake spinner.</h2>
+        <p class="section-lede">
+          Running three coding agents in parallel shouldn't feel like staring at three mystery spinners.
+          Opt in to <strong>accurate live progress bars</strong> with plan step ticks and remaining ETAs in both the
+          floating <strong>23step Overlay</strong> desktop HUD and the local web <strong>Live Widget</strong>—grounded
+          in each agent's real plan checklist, mid-run estimates, and execution stages, and pausing cleanly in amber the
+          moment an agent waits for your answer.
+        </p>
+
+        <div class="showcase progress-showcase" aria-label="Accurate live prompt progress bars preview">
+          <div class="window-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="url-pill">23step Overlay · Live Widget · 127.0.0.1:8787</div>
+            <span>Opt-in · Plan ticks + [est:] tags + Waiting-for-you pause</span>
+          </div>
+
+          <div class="progress-grid">
+            <div class="progress-stack">
+              <article class="prog-card is-running">
+                <div class="prog-card-head">
+                  <div class="prog-agent">
+                    <span class="stage-dot dot-running" aria-hidden="true"></span>
+                    <span class="harness-tag harness-claude">Claude Code</span>
+                    <span class="prog-model">claude-sonnet-4-6</span>
+                  </div>
+                  <span class="prog-source-badge src-plan">AI plan</span>
+                </div>
+                <p class="prog-title">Migrate webhook signatures to idempotent retry queue</p>
+                <div class="prog-track" role="progressbar" aria-label="Claude Code prompt progress" aria-valuenow="68" aria-valuemin="0" aria-valuemax="100">
+                  <div class="prog-fill fill-running" style="width:68%"></div>
+                  <span class="prog-ticks" aria-hidden="true">
+                    <span style="left:20%"></span>
+                    <span style="left:40%"></span>
+                    <span style="left:60%"></span>
+                    <span style="left:80%"></span>
+                  </span>
+                </div>
+                <div class="prog-meta">
+                  <span>Step 4/5 · Running <code>go test ./billing/...</code></span>
+                  <strong class="prog-eta">68% · ~35s left</strong>
+                </div>
+                <div class="prog-signal">Calibrated from <code>update_steps</code> (3 done · 1 active · 1 pending)</div>
+              </article>
+
+              <article class="prog-card is-waiting">
+                <div class="prog-card-head">
+                  <div class="prog-agent">
+                    <span class="stage-dot dot-waiting" aria-hidden="true"></span>
+                    <span class="harness-tag harness-cursor">Cursor</span>
+                    <span class="prog-model">gpt-5.4</span>
+                  </div>
+                  <span class="prog-source-badge src-waiting">Waiting for you</span>
+                </div>
+                <p class="prog-title">Refactor checkout tax calculation &amp; add unit tests</p>
+                <div class="prog-track" role="progressbar" aria-label="Cursor prompt progress paused" aria-valuenow="52" aria-valuemin="0" aria-valuemax="100">
+                  <div class="prog-fill fill-waiting" style="width:52%"></div>
+                  <span class="prog-ticks" aria-hidden="true">
+                    <span style="left:16.66%"></span>
+                    <span style="left:33.33%"></span>
+                    <span style="left:50%"></span>
+                    <span style="left:66.66%"></span>
+                    <span style="left:83.33%"></span>
+                  </span>
+                </div>
+                <div class="prog-meta">
+                  <span>Paused · Asked whether VAT applies to annual coupons</span>
+                  <strong class="prog-eta eta-waiting">Held at 52%</strong>
+                </div>
+                <div class="prog-signal">Calibrated from <code>[est: ~6 steps, ~50s]</code> · never drifts to 99% while blocked</div>
+              </article>
+
+              <article class="prog-card is-done">
+                <div class="prog-card-head">
+                  <div class="prog-agent">
+                    <span class="stage-dot dot-done" aria-hidden="true"></span>
+                    <span class="harness-tag harness-codex">Codex</span>
+                    <span class="prog-model">o3</span>
+                  </div>
+                  <span class="prog-source-badge src-done">Done</span>
+                </div>
+                <p class="prog-title">Fix staging OAuth callback trailing-slash redirect</p>
+                <div class="prog-track" role="progressbar" aria-label="Codex prompt completed" aria-valuenow="100" aria-valuemin="0" aria-valuemax="100">
+                  <div class="prog-fill fill-done" style="width:100%"></div>
+                </div>
+                <div class="prog-meta">
+                  <span>Completed in 42s · 14 steps · 18.4k tok</span>
+                  <strong class="prog-eta eta-done">100%</strong>
+                </div>
+                <div class="prog-signal">Verified via <code>update_plan</code> (4/4 steps done) · green completion flash</div>
+              </article>
+            </div>
+
+            <div class="progress-details">
+              <div class="progress-detail-card">
+                <div class="progress-detail-head">
+                  <span>1 · Structured Plan Checklists</span>
+                  <code>AI plan</code>
+                </div>
+                <p>Automatically reads native agent plan tool calls—<code>update_steps</code>, <code>TodoWrite</code>, <code>write_todos</code>, <code>update_plan</code>, and <code>TaskCreate</code> / <code>TaskUpdate</code>—and draws exact step-tick dividers right across the progress track.</p>
+              </div>
+
+              <div class="progress-detail-card">
+                <div class="progress-detail-head">
+                  <span>2 · Lightweight Mid-Run Estimates</span>
+                  <code>AI est</code>
+                </div>
+                <p>When opted in via <code>--progress-bar</code>, hooks add a one-line calibration hint so agents emit concise thought tags like <code>[est: ~8 steps, ~60s]</code> and <code>[progress: 60%]</code>—powering live percent and ETA badges.</p>
+              </div>
+
+              <div class="progress-detail-card">
+                <div class="progress-detail-head">
+                  <span>3 · Honest Stage &amp; Waiting States</span>
+                  <code>SSE live</code>
+                </div>
+                <p>Streams live stages (<code>Reading prompt</code> → <code>Thinking</code> → <code>Running tool</code> → <code>Capturing screen</code> → <code>Responding</code>) over local SSE and freezes the bar in amber whenever the agent is waiting for your input.</p>
+              </div>
+
+              <div class="progress-optin-note">
+                <strong>Off by default · Zero extra tokens unless enabled:</strong> opt in via <code>--progress-bar</code>, <code>STEP23_PROGRESS_BAR=1</code>, or the live toggle in Overlay / Local Settings.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="install-card" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Enable live prompt progress bars">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="prog-cli">Enable via CLI Hooks</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="prog-ui">Overlay &amp; Local Settings</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+
+          <pre class="code-pre" role="tabpanel" id="prog-cli"><span class="cm"># Opt in when installing local hooks (off by default to keep turns token-lean)</span>
+23step hooks install --global --local-server --progress-bar claude cursor codex gemini antigravity
+
+<span class="cm"># Or enable temporarily for a single shell session</span>
+export STEP23_PROGRESS_BAR=1
+
+<span class="cm"># Turn back off anytime</span>
+23step hooks install --global --local-server --no-progress-bar claude cursor codex gemini antigravity</pre>
+
+          <pre class="code-pre" role="tabpanel" id="prog-ui" hidden><span class="cm"># Toggle live without reinstalling hooks (saved in local SQLite index.db):</span>
+<span class="cm"># 1. Local Web UI:</span>
+open http://127.0.0.1:8787/app/settings#live-overlay-settings
+<span class="cm">#    → Enable "Show live progress bar (opt-in)"</span>
+
+<span class="cm"># 2. Floating 23step Overlay (macOS / Linux):</span>
+<span class="cm">#    Press Cmd+, → Enable "Show live progress bar (opt-in)"</span></pre>
         </div>
       </div>
     </section>
@@ -630,13 +970,13 @@ await generateText({
               <p class="tier-sub">Apache-2.0 · Free forever · Runs on <code>127.0.0.1</code></p>
               <ul class="tier-list">
                 <li><code>23step serve</code> local SQLite + PNG replay server</li>
+                <li>Semantic search over multiple harnesses via local MCP + unified SQLite UI search (<code>harness:</code>, <code>thought:</code>, <code>tool:</code>, <code>has:errors</code>)</li>
+                <li>Opt-in accurate prompt progress bars with plan-checklist ticks, ETAs &amp; waiting-for-you pause in Overlay HUD and web Live Widget</li>
                 <li>Local MCP server (<code>127.0.0.1:8787/mcp</code>) &amp; <code>23step mcp-proxy --local</code> for cross-harness context sharing</li>
                 <li>Hooks for Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity</li>
                 <li>Direct OTLP ingest for Vertex AI, OpenLLMetry, OpenInference &amp; Vercel AI SDK</li>
                 <li>Headless CDP &amp; X11 browser click screenshots with DOM highlights</li>
-                <li>Floating Electron Overlay HUD over local SSE</li>
-                <li>Live mid-run screenshot pins &amp; steering comments</li>
-                <li>Markdown &amp; JSON export + local retention pruning</li>
+                <li>Live mid-run screenshot pins, steering comments, Markdown/JSON export &amp; retention pruning</li>
               </ul>
             </div>
             <a class="btn btn-primary" href="#quickstart">Get started locally</a>

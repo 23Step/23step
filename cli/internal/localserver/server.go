@@ -170,7 +170,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/runs/{id}/comments", s.handlePostComment)
 	m.HandleFunc("GET /api/info", s.handleAPIInfo)
 
-	// Full Shared Web UI: Sessions, Runs, and Step Viewer (Player, Run Graph, Connection Graph, Live Widget).
+	// Full Shared Web UI: Dashboard, Sessions, Runs, and Step Viewer (Player, Run Graph, Connection Graph, Live Widget).
+	m.HandleFunc("GET /app/dashboard", s.handleDashboardPage)
+	m.HandleFunc("GET /app", s.handleDashboardPage)
 	m.HandleFunc("GET /s/{id}", s.handleStepPage)
 	m.HandleFunc("GET /runs/{id}/view", s.handleStepPage)
 	m.HandleFunc("GET /app/runs", s.handleRunsPage)
@@ -182,7 +184,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /app/sessions", s.handleSessionsPage)
 	m.HandleFunc("GET /app/sessions/{id}", s.handleSessionDetailPage)
 	m.HandleFunc("POST /app/sessions/delete", s.handlePostDeleteSessions)
-	m.HandleFunc("GET /{$}", s.handleSessionsPage)
+	m.HandleFunc("GET /{$}", s.handleDashboardPage)
 }
 
 func (s *Server) checkAuth(w http.ResponseWriter, r *http.Request) bool {

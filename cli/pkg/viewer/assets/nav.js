@@ -5445,7 +5445,8 @@
       var cl = window.__step23CloudNav.pageLoadLabel(p);
       if (cl) return cl;
     }
-    if (p === "/" || p === "/app/sessions") return "Loading Sessions\u2026";
+    if (p === "/" || p === "/app" || p === "/app/dashboard") return "Loading Dashboard\u2026";
+    if (p === "/app/sessions") return "Loading Sessions\u2026";
     if (p.indexOf("/app/sessions/") === 0) return "Loading Session\u2026";
     if (p === "/app/runs" || p === "/app/steps") return "Loading Runs\u2026";
     if (isStepViewerPath(p) || p.indexOf("/app/runs/") === 0 || p.indexOf("/app/steps/") === 0 || (p.indexOf("/runs/") === 0 && p.slice(-5) === "/view")) {
@@ -5692,7 +5693,7 @@
 
   function isSoftNavPath(pathname) {
     if (!pathname) return false;
-    if (pathname === "/" || pathname === "/app/runs" || pathname === "/app/steps" || pathname === "/app/sessions") {
+    if (pathname === "/" || pathname === "/app/dashboard" || pathname === "/app/runs" || pathname === "/app/steps" || pathname === "/app/sessions") {
       return true;
     }
     if (pathname.indexOf("/app/sessions/") === 0) {
@@ -5733,14 +5734,16 @@
   function isSoftNavURLObj(u) {
     if (!u || u.origin !== location.origin) return false;
     if (!isSoftNavPath(u.pathname)) return false;
-    if (u.searchParams && (u.searchParams.get("format") || "").toLowerCase() === "csv") return false;
+    var fmt = u.searchParams ? (u.searchParams.get("format") || "").toLowerCase() : "";
+    if (fmt === "csv" || fmt === "json") return false;
     return true;
   }
 
   function isSoftNavTargetURLObj(u) {
     if (!u || u.origin !== location.origin) return false;
     if (!isSoftNavPath(u.pathname) && !isSoftNavRedirectOnlyPath(u.pathname)) return false;
-    if (u.searchParams && (u.searchParams.get("format") || "").toLowerCase() === "csv") return false;
+    var fmt = u.searchParams ? (u.searchParams.get("format") || "").toLowerCase() : "";
+    if (fmt === "csv" || fmt === "json") return false;
     return true;
   }
 
@@ -5773,6 +5776,7 @@
     if (!pathname) return false;
     if (
       pathname === "/" ||
+      pathname === "/app/dashboard" ||
       pathname === "/app/runs" ||
       pathname === "/app/steps" ||
       pathname === "/app/sessions" ||
@@ -5917,7 +5921,8 @@
       activeNavHref = window.__step23CloudNav.activeNavHref(targetPathname) || "";
     }
     if (!activeNavHref) {
-      if (targetPathname === "/" || targetPathname === "/app/sessions" || targetPathname.indexOf("/app/sessions/") === 0) activeNavHref = "/app/sessions";
+      if (targetPathname === "/" || targetPathname === "/app" || targetPathname === "/app/dashboard") activeNavHref = "/app/dashboard";
+      else if (targetPathname === "/app/sessions" || targetPathname.indexOf("/app/sessions/") === 0) activeNavHref = "/app/sessions";
       else if (targetPathname === "/app/runs" || targetPathname === "/app/steps") activeNavHref = "/app/runs";
     }
 

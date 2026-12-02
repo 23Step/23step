@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	localBrandHTML    = `<a class="brand" href="/app/sessions" aria-label="23step"><img class="mark" src="/app/mark.png" width="32" height="32" alt="23step"></a>`
+	localBrandHTML    = `<a class="brand" href="/app/dashboard" aria-label="23step"><img class="mark" src="/app/mark.png" width="32" height="32" alt="23step"></a>`
 	localModePillHTML = `<span class="chip chip-compact" title="Local mode — traces and screenshots stay on this machine">Local</span>`
 )
 
@@ -27,6 +27,7 @@ func localNavHTML(active string) string {
 	var b strings.Builder
 	b.WriteString(`<nav class="site-nav" aria-label="Primary">`)
 	items := []struct{ id, href, label string }{
+		{"dashboard", "/app/dashboard", "Dashboard"},
 		{"sessions", "/app/sessions", "Sessions"},
 		{"runs", "/app/runs", "Runs"},
 	}
@@ -88,25 +89,27 @@ type localListedRun struct {
 	StepStatusDetail string
 	StepStatusTitle  string
 	BackgroundBadge  string
+	SearchHit        *localSearchHit `json:"search_hit,omitempty"`
 }
 
 type localSessionRunMini struct {
-	ID              string `json:"id"`
-	Href            string `json:"href"`
-	CleanHref       string `json:"-"`
-	Label           string `json:"label"`
-	IsBackground    bool   `json:"is_background,omitempty"`
-	BackgroundBadge string `json:"background_badge,omitempty"`
-	AgentName       string `json:"agent_name,omitempty"`
-	AgentRole       string `json:"agent_role,omitempty"`
-	Killed          bool   `json:"killed,omitempty"`
-	Finalized       bool   `json:"finalized"`
-	Status          string `json:"status"`
-	StatusLabel     string `json:"status_label"`
-	DurationLabel   string `json:"duration_label,omitempty"`
-	StepCount       int    `json:"step_count"`
-	ErrorCount      int    `json:"error_count,omitempty"`
-	CreatedAt       string `json:"created_at"`
+	ID              string          `json:"id"`
+	Href            string          `json:"href"`
+	CleanHref       string          `json:"-"`
+	Label           string          `json:"label"`
+	IsBackground    bool            `json:"is_background,omitempty"`
+	BackgroundBadge string          `json:"background_badge,omitempty"`
+	AgentName       string          `json:"agent_name,omitempty"`
+	AgentRole       string          `json:"agent_role,omitempty"`
+	Killed          bool            `json:"killed,omitempty"`
+	Finalized       bool            `json:"finalized"`
+	Status          string          `json:"status"`
+	StatusLabel     string          `json:"status_label"`
+	DurationLabel   string          `json:"duration_label,omitempty"`
+	StepCount       int             `json:"step_count"`
+	ErrorCount      int             `json:"error_count,omitempty"`
+	CreatedAt       string          `json:"created_at"`
+	SearchHit       *localSearchHit `json:"search_hit,omitempty"`
 }
 
 type localListedSession struct {
@@ -148,6 +151,7 @@ type localListedSession struct {
 	UpdatedUnix     int64                 `json:"-"`
 	PreviewRuns     []localSessionRunMini `json:"runs"`
 	HiddenRunCount  int                   `json:"hidden_run_count,omitempty"`
+	SearchHit       *localSearchHit       `json:"search_hit,omitempty"`
 }
 
 type localSessionsFilter struct {
@@ -767,6 +771,7 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		updatedAt          string
 		updatedUnix        int64
 		latestRunHref      string
+		sessionHit         *localSearchHit
 	)
 
 	mini := make([]localSessionRunMini, 0, len(runs))
@@ -842,6 +847,13 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		if query != "" {
 			href += "?" + url.Values{"q": {query}}.Encode()
 		}
+		if r.SearchHit != nil {
+			hitCopy := *r.SearchHit
+			hitCopy.RunID = r.ID
+			hitCopy.RunLabel = r.Label
+			hitCopy.RunHref = href
+			sessionHit = &hitCopy
+		}
 		mini = append(mini, localSessionRunMini{
 			ID:              r.ID,
 			Href:            href,
@@ -859,6 +871,7 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 			StepCount:       r.EntryCount,
 			ErrorCount:      r.ErrorCount,
 			CreatedAt:       r.CreatedAt,
+			SearchHit:       r.SearchHit,
 		})
 	}
 
@@ -976,6 +989,7 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		UpdatedUnix:     updatedUnix,
 		PreviewRuns:     shown,
 		HiddenRunCount:  hidden,
+		SearchHit:       sessionHit,
 	}
 }
 
@@ -1006,7 +1020,6 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	runs, err := s.store.ListRuns(r.Context(), ListFilter{
-		Query:   query,
 		Harness: harness,
 		Model:   model,
 		Limit:   500,
@@ -1015,15 +1028,19 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	var hitMap map[string]*localSearchHit
+	if query != "" {
+		runs, hitMap = s.store.SearchRunsWithHits(r.Context(), runs, query, scope)
+	}
 	now := time.Now().UTC()
 	listed := make([]localListedRun, 0, len(runs))
 	for _, run := range runs {
-		if scope == "prompts" && query != "" && !strings.Contains(strings.ToLower(run.Prompt+" "+run.RunName+" "+run.SessionTitle), strings.ToLower(query)) {
-			continue
-		}
 		lr := s.buildLocalListedRun(r.Context(), run, now, false)
 		if hostname != "" && !strings.EqualFold(lr.Hostname, hostname) {
 			continue
+		}
+		if hitMap != nil {
+			lr.SearchHit = hitMap[run.ID]
 		}
 		listed = append(listed, lr)
 	}
@@ -1096,12 +1113,21 @@ func (s *Server) handleSessionDetailPage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	var hitMap map[string]*localSearchHit
+	if query != "" {
+		_, hitMap = s.store.SearchRunsWithHits(r.Context(), runs, query, "")
+	}
+
 	now := time.Now().UTC()
 	listed := make([]localListedRun, len(runs))
 	for i, run := range runs {
 		listed[i] = s.buildLocalListedRun(r.Context(), run, now, true)
+		if hitMap != nil {
+			listed[i].SearchHit = hitMap[run.ID]
+		}
 	}
-	session := buildLocalListedSession(sid, listed, "", 0)
+	session := buildLocalListedSession(sid, listed, query, 0)
 	if wantsJSONAccept(r) {
 		writeJSON(w, http.StatusOK, session)
 		return
@@ -1112,7 +1138,7 @@ func (s *Server) handleSessionDetailPage(w http.ResponseWriter, r *http.Request)
 	_ = localSessionDetailTmpl.Execute(w, map[string]any{
 		"Session":        session,
 		"Runs":           listed,
-		"Query":          strings.TrimSpace(r.URL.Query().Get("q")),
+		"Query":          query,
 		"SessionsFilter": localSessionsFilter{},
 		"RunsFilter":     localRunsFilter{},
 		"Header":         localPageHeader("sessions"),
@@ -1148,7 +1174,6 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	runs, err := s.store.ListRuns(r.Context(), ListFilter{
-		Query:     query,
 		Harness:   harness,
 		Model:     model,
 		SessionID: storeSess,
@@ -1159,15 +1184,16 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	var hitMap map[string]*localSearchHit
+	if query != "" {
+		runs, hitMap = s.store.SearchRunsWithHits(r.Context(), runs, query, scope)
+	}
 
 	now := time.Now().UTC()
 	includePreview := layout != "list"
 	filtered := make([]localListedRun, 0, len(runs))
 	for _, run := range runs {
 		if singleRunID != "" && run.ID != singleRunID {
-			continue
-		}
-		if scope == "prompts" && query != "" && !strings.Contains(strings.ToLower(run.Prompt+" "+run.RunName+" "+run.SessionTitle), strings.ToLower(query)) {
 			continue
 		}
 		if kind == "prompts" && run.IsBackground {
@@ -1177,6 +1203,9 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		lr := s.buildLocalListedRun(r.Context(), run, now, includePreview)
+		if hitMap != nil {
+			lr.SearchHit = hitMap[run.ID]
+		}
 		if hostname != "" && !strings.EqualFold(lr.Hostname, hostname) {
 			continue
 		}
@@ -1305,6 +1334,10 @@ func safeLocalReturnTo(raw, fallback string) string {
 	switch u.Path {
 	case "/":
 		safePath = "/"
+	case "/app":
+		safePath = "/app"
+	case "/app/dashboard":
+		safePath = "/app/dashboard"
 	case "/app/sessions":
 		safePath = "/app/sessions"
 	case "/app/runs":
@@ -1537,6 +1570,7 @@ func localStepStatusTitle(status, label, detail, durLabel string) string {
 
 var localPageFuncs = template.FuncMap{
 	"eqFold":             strings.EqualFold,
+	"hlText":             highlightLocalInline,
 	"stepStatusClass":    localStatusClass,
 	"stepStatusIcon":     localStatusIcon,
 	"stepErrorIcon":      localErrorIcon,
@@ -1665,10 +1699,11 @@ __LOCAL_HEAD__</head><body>
 {{$q := .Query}}{{$returnTo := .Filter.Href}}
 <ul class="sessions-list" data-sessions-list>
 {{range .Sessions}}
+{{$sess := .}}
 <li class="card session-card{{if .Running}} is-running{{end}}{{if eq .Status "waiting_for_user"}} is-waiting{{end}}" data-session-id="{{.SessionID}}" data-session-status="{{.Status}}">
 <div class="session-head">
 <div class="session-title-group">
-<h2 class="session-title"><a href="{{stepHref .Href $q}}">{{.Title}}</a></h2>
+<h2 class="session-title"><a href="{{stepHref .Href $q}}">{{range hlText .Title $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</a></h2>
 <p class="session-subline muted">
 <code class="session-id-code" title="Session ID">{{.SessionID}}</code>
 {{if .HasDistinctConv}}<code class="session-id-code" title="Conversation ID">conv:{{.ConversationID}}</code>{{end}}
@@ -1695,6 +1730,7 @@ __LOCAL_HEAD__</head><body>
 {{if .Model}}<a class="chip chip-model{{if eqFold $.Model .Model}} is-active{{end}}" href="{{$.Filter.WithModel .Model}}">{{.Model}}</a>{{end}}
 {{if .TokenSummary}}<span class="chip chip-tokens" title="{{.TokenDetail}}">{{.TokenSummary}}</span>{{end}}
 </div>
+{{with .SearchHit}}<p class="search-hit session-search-hit"><span class="hit-kind">{{.Label}}{{if and (gt $sess.RunCount 1) .RunLabel}} · <a class="hit-run-ref" href="{{.RunHref}}">{{snippetShort .RunLabel}}</a>{{end}}</span><span class="hit-text">{{range .Segs}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></p>{{end}}
 {{if .PreviewRuns}}
 <ul class="session-runs-mini">
 {{if gt .HiddenRunCount 0}}<li class="muted" style="font-size:0.76rem"><a href="{{stepHref .Href $q}}">+ {{.HiddenRunCount}} earlier {{if eq .HiddenRunCount 1}}run{{else}}runs{{end}} in this session…</a></li>{{end}}
@@ -1703,7 +1739,7 @@ __LOCAL_HEAD__</head><body>
 <div class="session-run-row">
 <div class="session-run-left">
 <span class="chip chip-duration chip-compact {{if .Killed}}is-killed{{else}}{{stepStatusClass .Status}}{{end}}">{{stepStatusIcon .Status}}<span>{{.StatusLabel}}</span></span>
-<a class="session-run-link" href="{{.Href}}">{{.Label}}</a>
+<a class="session-run-link" href="{{.Href}}">{{range hlText .Label $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</a>
 {{if .IsBackground}}<span class="chip chip-bg chip-compact">{{.BackgroundBadge}}</span>{{end}}
 {{if and .AgentName (not .IsBackground)}}<span class="chip chip-agent chip-compact">{{.AgentName}}{{if .AgentRole}} · {{.AgentRole}}{{end}}</span>{{end}}
 </div>
@@ -1713,6 +1749,7 @@ __LOCAL_HEAD__</head><body>
 <button type="button" class="ghost btn btn-2xs copy-url-btn js-copy-url" data-copy-url="{{.CleanHref}}" data-copy-label="Copy URL" title="Copy run URL">Copy URL</button>
 </div>
 </div>
+{{if gt (len $sess.PreviewRuns) 1}}{{with .SearchHit}}<p class="session-run-hit"><span class="hit-kind">{{.Label}}:</span> <span class="session-run-hit-text">{{range .Segs}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></p>{{end}}{{end}}
 </li>
 {{end}}
 </ul>
@@ -1760,14 +1797,16 @@ __LOCAL_HEAD__</head><body>
 </div>
 </section>
 {{$q := .Query}}
+{{if $q}}<div class="session-detail-query-bar"><span>Highlighting matches for <b>{{$q}}</b> across runs in this session</span><a class="ghost btn btn-2xs" href="{{.Session.Href}}">Clear highlight</a></div>{{end}}
 <ul class="steps">
 {{range .Runs}}
 {{$href := stepHref .Href $q}}
 <li class="card step-card{{if not .Finalized}} is-running{{end}}{{if eq .StepStatus "waiting_for_user"}} is-waiting{{end}}{{if .IsBackground}} is-background{{end}}" data-run-id="{{.ID}}">
-<div class="shot">{{if or (gt .EntryCount 0) .Preview.HasAny}}<a class="sheet-card preview-card{{if .Preview.HasScreenshot}} has-shot{{else}} no-shot{{end}}" href="{{$href}}"><div class="pv-rows">{{if .Preview.PromptSample}}<div class="pv-row pv-prompt"><span class="pv-badge">{{previewPromptBadge .RunRecord}}</span><span class="pv-text">{{.Preview.PromptSample}}</span></div>{{end}}{{if .Preview.ThoughtSample}}<div class="pv-row pv-thought"><span class="pv-badge">THOUGHT</span><span class="pv-text">{{.Preview.ThoughtSample}}</span></div>{{end}}{{if or .Preview.ToolResultSample .Preview.ToolName}}<div class="pv-row pv-tool{{if .Preview.ToolIsError}} is-err{{end}}"><div class="pv-tool-head"><span class="pv-badge">{{if .Preview.ToolIsError}}TOOL ERROR{{else}}TOOL RESULT{{end}}</span>{{if .Preview.ToolName}}<code class="pv-pill">{{.Preview.ToolName}}</code>{{end}}</div>{{if .Preview.ToolResultSample}}<span class="pv-text">{{.Preview.ToolResultSample}}</span>{{end}}</div>{{else if .Preview.FallbackSample}}<div class="pv-row pv-fallback"><span class="pv-badge">{{.Preview.FallbackBadge}}</span><span class="pv-text">{{.Preview.FallbackSample}}</span></div>{{else if and (not .Preview.PromptSample) (not .Preview.ThoughtSample) (not .Preview.HasScreenshot)}}<div class="pv-row pv-fallback"><span class="pv-badge">RUN</span><span class="pv-text">{{momentCountLabel .EntryCount}} recorded</span></div>{{end}}</div>{{if .Preview.HasScreenshot}}<div class="pv-shot"><div class="pv-shot-head"><span class="pv-badge">{{.Preview.ScreenshotBadge}}</span>{{if .Preview.ScreenshotMeta}}<span class="pv-meta">{{.Preview.ScreenshotMeta}}</span>{{end}}</div><img alt="" loading="lazy" decoding="async" width="720" src="{{.Preview.ScreenshotURL}}" data-thumb-src="{{.Preview.ScreenshotURL}}"{{if .Preview.ScreenshotFullURL}} data-full-src="{{.Preview.ScreenshotFullURL}}"{{end}}></div>{{else}}<div class="pv-no-shot" hidden>0 screenshots in this run</div>{{end}}</a><div class="shot-bar">{{if gt .EntryCount 0}}<p class="sheet-count">{{momentCountLabel .EntryCount}}</p>{{end}}</div>{{else}}<a class="sheet-card sheet-empty" href="{{$href}}">No screenshots</a>{{end}}</div>
+<div class="shot">{{if or (gt .EntryCount 0) .Preview.HasAny}}<a class="sheet-card preview-card{{if .Preview.HasScreenshot}} has-shot{{else}} no-shot{{end}}" href="{{$href}}"><div class="pv-rows">{{if .Preview.PromptSample}}<div class="pv-row pv-prompt"><span class="pv-badge">{{previewPromptBadge .RunRecord}}</span><span class="pv-text">{{range hlText .Preview.PromptSample $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></div>{{end}}{{if .Preview.ThoughtSample}}<div class="pv-row pv-thought"><span class="pv-badge">THOUGHT</span><span class="pv-text">{{range hlText .Preview.ThoughtSample $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></div>{{end}}{{if or .Preview.ToolResultSample .Preview.ToolName}}<div class="pv-row pv-tool{{if .Preview.ToolIsError}} is-err{{end}}"><div class="pv-tool-head"><span class="pv-badge">{{if .Preview.ToolIsError}}TOOL ERROR{{else}}TOOL RESULT{{end}}</span>{{if .Preview.ToolName}}<code class="pv-pill">{{.Preview.ToolName}}</code>{{end}}</div>{{if .Preview.ToolResultSample}}<span class="pv-text">{{range hlText .Preview.ToolResultSample $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}</div>{{else if .Preview.FallbackSample}}<div class="pv-row pv-fallback"><span class="pv-badge">{{.Preview.FallbackBadge}}</span><span class="pv-text">{{range hlText .Preview.FallbackSample $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></div>{{else if and (not .Preview.PromptSample) (not .Preview.ThoughtSample) (not .Preview.HasScreenshot)}}<div class="pv-row pv-fallback"><span class="pv-badge">RUN</span><span class="pv-text">{{momentCountLabel .EntryCount}} recorded</span></div>{{end}}</div>{{if .Preview.HasScreenshot}}<div class="pv-shot"><div class="pv-shot-head"><span class="pv-badge">{{.Preview.ScreenshotBadge}}</span>{{if .Preview.ScreenshotMeta}}<span class="pv-meta">{{.Preview.ScreenshotMeta}}</span>{{end}}</div><img alt="" loading="lazy" decoding="async" width="720" src="{{.Preview.ScreenshotURL}}" data-thumb-src="{{.Preview.ScreenshotURL}}"{{if .Preview.ScreenshotFullURL}} data-full-src="{{.Preview.ScreenshotFullURL}}"{{end}}></div>{{else}}<div class="pv-no-shot" hidden>0 screenshots in this run</div>{{end}}</a><div class="shot-bar">{{if gt .EntryCount 0}}<p class="sheet-count">{{momentCountLabel .EntryCount}}</p>{{end}}</div>{{else}}<a class="sheet-card sheet-empty" href="{{$href}}">No screenshots</a>{{end}}</div>
 <div class="step-body">
-<h3 class="step-title"><a href="{{$href}}">{{.Label}}</a></h3>
+<h3 class="step-title"><a href="{{$href}}">{{range hlText .Label $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</a></h3>
 <p class="step-byline muted">{{if .Hostname}}<a class="step-host-link" href="{{$.RunsFilter.WithHostname .Hostname}}">{{.Hostname}}</a><span class="dot-sep" aria-hidden="true">·</span>{{end}}<time class="localtime" datetime="{{.CreatedAt}}">{{when .CreatedAt}} UTC</time></p>
+{{with .SearchHit}}<p class="search-hit"><span class="hit-kind">{{.Label}}</span><span class="hit-text">{{range .Segs}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></p>{{end}}
 <div class="step-foot">
 <div class="chips">
 <a class="chip chip-duration {{if .Killed}}is-killed{{else}}{{stepStatusClass .StepStatus}}{{end}}" href="{{$.RunsFilter.WithStatus .StepStatus}}" data-step-status="{{.StepStatus}}" title="{{.StepStatusTitle}}">{{stepStatusIcon .StepStatus}}<span data-step-status-label>{{.StepStatusLabel}}</span><span class="dot-sep" aria-hidden="true">·</span><span data-step-duration{{if not .Finalized}} data-live-start="{{.LiveStartMS}}"{{end}}>{{.DurationLabel}}</span></a>
@@ -1862,8 +1901,8 @@ __LOCAL_HEAD__</head><body>
 <td class="col-select"><label class="step-select-label" title="Select {{.Label}}"><input type="checkbox" name="id" value="{{.ID}}" form="bulk-delete" aria-label="Select {{.Label}}"><span class="step-select-indicator" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.3 6.2l2.4 2.4 5-5.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></label></td>
 <td class="col-step">
 <div class="list-step-main">
-<div class="list-step-title-row"><a class="list-step-title" href="{{$href}}">{{.Label}}</a>{{if .IsBackground}}<span class="chip chip-bg chip-compact">{{.BackgroundBadge}}</span>{{end}}{{if and .AgentName (not .IsBackground)}}<span class="chip chip-agent chip-compact">{{.AgentName}}{{if .AgentRole}} · {{.AgentRole}}{{end}}</span>{{end}}{{if .SessionID}}<a class="chip chip-session chip-compact" href="/app/sessions/{{.SessionID}}">{{if .SessionTitle}}{{snippetShort .SessionTitle}}{{else}}Session{{end}}</a>{{end}}{{if or .GitRepo .GitBranch}}<span class="chip chip-repo chip-compact">{{repoLabel .GitRepo .GitBranch}}</span>{{end}}{{if gt .ScreenshotCount 0}}<span class="list-shot-badge" title="{{.ScreenshotCount}} screenshots"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75" fill="none" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>{{.ScreenshotCount}}</span>{{end}}</div>
-{{if .ConciseSummary}}<p class="list-step-sub muted">{{.ConciseSummary}}</p>{{end}}
+<div class="list-step-title-row"><a class="list-step-title" href="{{$href}}">{{range hlText .Label $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</a>{{if .IsBackground}}<span class="chip chip-bg chip-compact">{{.BackgroundBadge}}</span>{{end}}{{if and .AgentName (not .IsBackground)}}<span class="chip chip-agent chip-compact">{{.AgentName}}{{if .AgentRole}} · {{.AgentRole}}{{end}}</span>{{end}}{{if .SessionID}}<a class="chip chip-session chip-compact" href="/app/sessions/{{.SessionID}}">{{if .SessionTitle}}{{snippetShort .SessionTitle}}{{else}}Session{{end}}</a>{{end}}{{if or .GitRepo .GitBranch}}<span class="chip chip-repo chip-compact">{{repoLabel .GitRepo .GitBranch}}</span>{{end}}{{if gt .ScreenshotCount 0}}<span class="list-shot-badge" title="{{.ScreenshotCount}} screenshots"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75" fill="none" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>{{.ScreenshotCount}}</span>{{end}}</div>
+{{with .SearchHit}}<p class="list-step-sub"><span class="hit-kind">{{.Label}}:</span> {{range .Segs}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p>{{else}}{{if .ConciseSummary}}<p class="list-step-sub muted">{{.ConciseSummary}}</p>{{end}}{{end}}
 </div>
 </td>
 <td class="col-status"><a class="chip chip-duration chip-compact {{if .Killed}}is-killed{{else}}{{stepStatusClass .StepStatus}}{{end}}{{if eq $.Status .StepStatus}} is-active{{end}}" href="{{$.Filter.WithStatus .StepStatus}}" data-step-status="{{.StepStatus}}" title="{{.StepStatusTitle}}">{{stepStatusIcon .StepStatus}}<span data-step-status-label>{{.StepStatusLabel}}</span></a>{{if gt .ErrorCount 0}}<a href="{{$.Filter.ToggleErrors}}" class="chip chip-errors chip-compact has-errors" title="{{.ErrorDetail}}">{{stepErrorIcon}}{{.ErrorCount}}</a>{{end}}</td>
@@ -1884,10 +1923,11 @@ __LOCAL_HEAD__</head><body>
 {{range .Runs}}
 {{$href := stepHref .Href $q}}
 <li class="card step-card{{if not .Finalized}} is-running{{end}}{{if eq .StepStatus "waiting_for_user"}} is-waiting{{end}}{{if .IsBackground}} is-background{{end}}" data-run-id="{{.ID}}" data-error-count="{{.ErrorCount}}"{{if .IsBackground}} data-background="true" data-background-kind="{{.BackgroundKind}}"{{end}}{{if .Harness}} data-harness="{{.Harness}}"{{end}}{{if .Model}} data-model="{{.Model}}"{{end}}{{if .Hostname}} data-hostname="{{.Hostname}}"{{end}}{{if or (gt .ScreenshotCount 0) .Preview.HasScreenshot}} data-has-screenshots="true"{{end}}>
-<div class="shot" data-share="{{.ID}}" data-entries="{{.EntryCount}}">{{if or (gt .EntryCount 0) .Preview.HasAny}}<a class="sheet-card preview-card{{if .Preview.HasScreenshot}} has-shot{{else}} no-shot{{end}}" href="{{$href}}"><div class="pv-rows">{{if .Preview.PromptSample}}<div class="pv-row pv-prompt"><span class="pv-badge">{{previewPromptBadge .RunRecord}}</span><span class="pv-text">{{.Preview.PromptSample}}</span></div>{{end}}{{if .Preview.ThoughtSample}}<div class="pv-row pv-thought"><span class="pv-badge">THOUGHT</span><span class="pv-text">{{.Preview.ThoughtSample}}</span></div>{{end}}{{if or .Preview.ToolResultSample .Preview.ToolName}}<div class="pv-row pv-tool{{if .Preview.ToolIsError}} is-err{{end}}"><div class="pv-tool-head"><span class="pv-badge">{{if .Preview.ToolIsError}}TOOL ERROR{{else}}TOOL RESULT{{end}}</span>{{if .Preview.ToolName}}<code class="pv-pill">{{.Preview.ToolName}}</code>{{end}}</div>{{if .Preview.ToolResultSample}}<span class="pv-text">{{.Preview.ToolResultSample}}</span>{{end}}</div>{{else if .Preview.FallbackSample}}<div class="pv-row pv-fallback"><span class="pv-badge">{{.Preview.FallbackBadge}}</span><span class="pv-text">{{.Preview.FallbackSample}}</span></div>{{else if and (not .Preview.PromptSample) (not .Preview.ThoughtSample) (not .Preview.HasScreenshot)}}<div class="pv-row pv-fallback"><span class="pv-badge">RUN</span><span class="pv-text">{{momentCountLabel .EntryCount}} recorded</span></div>{{end}}</div>{{if .Preview.HasScreenshot}}<div class="pv-shot"><div class="pv-shot-head"><span class="pv-badge">{{.Preview.ScreenshotBadge}}</span>{{if .Preview.ScreenshotMeta}}<span class="pv-meta">{{.Preview.ScreenshotMeta}}</span>{{end}}</div><img alt="" loading="lazy" decoding="async" width="720" src="{{.Preview.ScreenshotURL}}" data-thumb-src="{{.Preview.ScreenshotURL}}"{{if .Preview.ScreenshotFullURL}} data-full-src="{{.Preview.ScreenshotFullURL}}"{{end}}></div>{{else}}<div class="pv-no-shot" hidden>0 screenshots in this run</div>{{end}}</a><div class="shot-bar">{{if gt .EntryCount 0}}<p class="sheet-count">{{momentCountLabel .EntryCount}}</p>{{end}}</div>{{else}}<a class="sheet-card sheet-empty" href="{{$href}}">No screenshots</a>{{end}}</div>
+<div class="shot" data-share="{{.ID}}" data-entries="{{.EntryCount}}">{{if or (gt .EntryCount 0) .Preview.HasAny}}<a class="sheet-card preview-card{{if .Preview.HasScreenshot}} has-shot{{else}} no-shot{{end}}" href="{{$href}}"><div class="pv-rows">{{if .Preview.PromptSample}}<div class="pv-row pv-prompt"><span class="pv-badge">{{previewPromptBadge .RunRecord}}</span><span class="pv-text">{{range hlText .Preview.PromptSample $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></div>{{end}}{{if .Preview.ThoughtSample}}<div class="pv-row pv-thought"><span class="pv-badge">THOUGHT</span><span class="pv-text">{{range hlText .Preview.ThoughtSample $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></div>{{end}}{{if or .Preview.ToolResultSample .Preview.ToolName}}<div class="pv-row pv-tool{{if .Preview.ToolIsError}} is-err{{end}}"><div class="pv-tool-head"><span class="pv-badge">{{if .Preview.ToolIsError}}TOOL ERROR{{else}}TOOL RESULT{{end}}</span>{{if .Preview.ToolName}}<code class="pv-pill">{{.Preview.ToolName}}</code>{{end}}</div>{{if .Preview.ToolResultSample}}<span class="pv-text">{{range hlText .Preview.ToolResultSample $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}</div>{{else if .Preview.FallbackSample}}<div class="pv-row pv-fallback"><span class="pv-badge">{{.Preview.FallbackBadge}}</span><span class="pv-text">{{range hlText .Preview.FallbackSample $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></div>{{else if and (not .Preview.PromptSample) (not .Preview.ThoughtSample) (not .Preview.HasScreenshot)}}<div class="pv-row pv-fallback"><span class="pv-badge">RUN</span><span class="pv-text">{{momentCountLabel .EntryCount}} recorded</span></div>{{end}}</div>{{if .Preview.HasScreenshot}}<div class="pv-shot"><div class="pv-shot-head"><span class="pv-badge">{{.Preview.ScreenshotBadge}}</span>{{if .Preview.ScreenshotMeta}}<span class="pv-meta">{{.Preview.ScreenshotMeta}}</span>{{end}}</div><img alt="" loading="lazy" decoding="async" width="720" src="{{.Preview.ScreenshotURL}}" data-thumb-src="{{.Preview.ScreenshotURL}}"{{if .Preview.ScreenshotFullURL}} data-full-src="{{.Preview.ScreenshotFullURL}}"{{end}}></div>{{else}}<div class="pv-no-shot" hidden>0 screenshots in this run</div>{{end}}</a><div class="shot-bar">{{if gt .EntryCount 0}}<p class="sheet-count">{{momentCountLabel .EntryCount}}</p>{{end}}</div>{{else}}<a class="sheet-card sheet-empty" href="{{$href}}">No screenshots</a>{{end}}</div>
 <div class="step-body">
-<h3 class="step-title"><a href="{{$href}}">{{.Label}}</a></h3>
+<h3 class="step-title"><a href="{{$href}}">{{range hlText .Label $q}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</a></h3>
 <p class="step-byline muted">{{if .Hostname}}<a class="step-host step-host-link{{if eqFold $.Hostname .Hostname}} is-active{{end}}" href="{{$.Filter.WithHostname .Hostname}}">{{.Hostname}}</a><span class="dot-sep" aria-hidden="true">·</span>{{end}}<time class="localtime" datetime="{{.CreatedAt}}">{{when .CreatedAt}} UTC</time>{{if and (eq $.Sort "updated") .UpdatedAt}}<span class="dot-sep" aria-hidden="true">·</span><span>updated <time class="localtime" datetime="{{.UpdatedAt}}">{{when .UpdatedAt}} UTC</time></span>{{else if and (eq $.Sort "completed") .Finalized .FinalizedAt}}<span class="dot-sep" aria-hidden="true">·</span><span>done <time class="localtime" datetime="{{.FinalizedAt}}">{{when .FinalizedAt}} UTC</time></span>{{end}}</p>
+{{with .SearchHit}}<p class="search-hit"><span class="hit-kind">{{.Label}}</span><span class="hit-text">{{range .Segs}}{{if .Mark}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</span></p>{{end}}
 <div class="step-foot">
 <div class="chips">
 <a class="chip chip-duration {{if .Killed}}is-killed{{else}}{{stepStatusClass .StepStatus}}{{end}}{{if eq $.Status .StepStatus}} is-active{{end}}" href="{{$.Filter.WithStatus .StepStatus}}" data-step-status="{{.StepStatus}}"{{if not .Finalized}} role="status"{{end}} title="{{.StepStatusTitle}}">{{stepStatusIcon .StepStatus}}<span data-step-status-label>{{.StepStatusLabel}}</span><span class="dot-sep" aria-hidden="true">·</span><span data-step-duration{{if not .Finalized}} data-live-start="{{.LiveStartMS}}"{{end}}>{{.DurationLabel}}</span></a>

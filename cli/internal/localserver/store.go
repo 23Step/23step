@@ -1497,11 +1497,16 @@ func (s *Store) ListRuns(ctx context.Context, f ListFilter) ([]RunRecord, error)
 		like := "%" + q + "%"
 		conds = append(conds, `(
 			LOWER(r.prompt) LIKE LOWER(?) OR LOWER(r.run_name) LIKE LOWER(?) OR
-			LOWER(r.session_id) LIKE LOWER(?) OR LOWER(r.git_repo) LIKE LOWER(?) OR
-			LOWER(r.git_branch) LIKE LOWER(?) OR LOWER(r.model) LIKE LOWER(?) OR
-			EXISTS (SELECT 1 FROM trace_events e WHERE e.run_id = r.id AND (LOWER(e.text) LIKE LOWER(?) OR LOWER(e.tool_name) LIKE LOWER(?)))
+			LOWER(r.session_title) LIKE LOWER(?) OR LOWER(r.session_id) LIKE LOWER(?) OR
+			LOWER(r.git_repo) LIKE LOWER(?) OR LOWER(r.git_branch) LIKE LOWER(?) OR
+			LOWER(r.harness) LIKE LOWER(?) OR LOWER(r.model) LIKE LOWER(?) OR
+			LOWER(r.hostname) LIKE LOWER(?) OR
+			EXISTS (SELECT 1 FROM trace_events e WHERE e.run_id = r.id AND (
+				LOWER(e.text) LIKE LOWER(?) OR LOWER(e.tool_name) LIKE LOWER(?) OR
+				LOWER(e.args) LIKE LOWER(?) OR LOWER(e.result) LIKE LOWER(?)
+			))
 		)`)
-		args = append(args, like, like, like, like, like, like, like, like)
+		args = append(args, like, like, like, like, like, like, like, like, like, like, like, like, like)
 	}
 	where := ""
 	if len(conds) > 0 {

@@ -566,3 +566,246 @@ func jsonNumber(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestLocalServerDashboardHTMLJSONCSVAndIsolation(t *testing.T) {
+	srv, err := New(Config{
+		DataDir:   filepath.Join(t.TempDir(), "local"),
+		RedactPII: true,
+		Version:   "test",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	mustCreateRun := func(body string) string {
+		t.Helper()
+		resp, err := http.Post(ts.URL+"/runs", "application/json", strings.NewReader(body))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /runs err=%v status=%v", err, resp)
+		}
+		var out contract.CreateRunResponse
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		return out.RunID
+	}
+
+	// Include a CSV formula-injection title on one run to verify CSV sanitization.
+	run1 := mustCreateRun(`{"session_id":"dash-sess-1","session_title":"=CMD|Refactor checkout","prompt":"Refactor checkout service","hostname":"dev-mac","git_repo":"23step","git_branch":"main","screen_w":1280,"screen_h":720,"scale":1}`)
+	run2 := mustCreateRun(`{"session_id":"dash-sess-1","session_title":"=CMD|Refactor checkout","previous_step":"` + run1 + `","prompt":"Run tests and verify build","is_background":true,"background_kind":"subagent","agent_name":"tester","hostname":"dev-mac","git_repo":"23step","git_branch":"main","screen_w":1280,"screen_h":720,"scale":1}`)
+
+	// Post OTLP trace spans with token counts, model, harness, and tool calls.
+	otlp := `{"resourceSpans":[{"resource":{"attributes":[{"key":"step23.run_id","value":{"stringValue":"` + run1 + `"}},{"key":"step23.session_id","value":{"stringValue":"dash-sess-1"}},{"key":"service.name","value":{"stringValue":"claude-code"}}]},"scopeSpans":[{"spans":[{"traceId":"aa11223344556677889900aabbcc1122","spanId":"1122334455661122","name":"generate_content claude-sonnet-4","startTimeUnixNano":"1733100000000000000","endTimeUnixNano":"1733100002500000000","attributes":[{"key":"gen_ai.operation.name","value":{"stringValue":"generate_content"}},{"key":"gen_ai.request.model","value":{"stringValue":"claude-sonnet-4"}},{"key":"gen_ai.usage.input_tokens","value":{"intValue":"1200"}},{"key":"gen_ai.usage.output_tokens","value":{"intValue":"300"}},{"key":"gen_ai.usage.cache_read.input_tokens","value":{"intValue":"800"}},{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"model\",\"parts\":[{\"type\":\"reasoning\",\"content\":\"Planning refactor\"},{\"type\":\"tool_call\",\"name\":\"EditFile\",\"arguments\":{\"path\":\"checkout.go\"}},{\"type\":\"text\",\"content\":\"Updated checkout\"}]}]"}}]}]}]}]}`
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/traces", strings.NewReader(otlp))
+	req.Header.Set("Content-Type", "application/json")
+	tResp, err := http.DefaultClient.Do(req)
+	if err != nil || tResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/traces err=%v status=%v", err, tResp)
+	}
+	tResp.Body.Close()
+
+	// Record a frame with app name so Captured Applications populates.
+	fResp, err := http.Post(ts.URL+"/runs/"+run1+"/frames", "application/json", strings.NewReader(`{"seq":1,"trigger":"click","ts":"2026-12-02T01:00:05Z","x":10,"y":10,"width":320,"height":180,"window_title":"Checkout","app":"Chrome","url":"http://127.0.0.1:3000"}`))
+	if err != nil || fResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /frames err=%v status=%v", err, fResp)
+	}
+	fResp.Body.Close()
+
+	// Finalize run1 and run2.
+	for _, rid := range []string{run1, run2} {
+		fin, err := http.Post(ts.URL+"/runs/"+rid+"/finalize", "application/json", strings.NewReader(`{"outcome":"completed"}`))
+		if err != nil || fin.StatusCode != http.StatusOK {
+			t.Fatalf("finalize %s err=%v status=%v", rid, err, fin)
+		}
+		fin.Body.Close()
+	}
+
+	// 1. HTML dashboard on /, /app, /app/dashboard, and /app/dashboard?range=7d.
+	for _, p := range []string{"/", "/app", "/app/dashboard", "/app/dashboard?range=7d", "/app/dashboard?harness=claude-code"} {
+		resp, err := http.Get(ts.URL + p)
+		if err != nil {
+			t.Fatalf("GET %s: %v", p, err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d", p, resp.StatusCode)
+		}
+		html := string(b)
+		for _, want := range []string{
+			`<h1>Usage Dashboard</h1>`,
+			`<a href="/app/dashboard" aria-current="page">Dashboard</a>`,
+			`<a href="/app/sessions">Sessions</a>`,
+			`<a href="/app/runs">Runs</a>`,
+			`data-kpi="tokens"`,
+			`data-kpi="sessions"`,
+			`data-kpi="runs"`,
+			`data-kpi="capture"`,
+			`data-kpi="duration"`,
+			`data-kpi="tooling"`,
+			`data-trend-chart`,
+			`data-chart-mode="sessions"`,
+			`claude-sonnet-4`,
+			`claude-code`,
+			`EditFile`,
+			`Chrome`,
+			`Highest-Usage Sessions`,
+			`Highest-Usage Runs`,
+			localAssetURL("viewer.css"),
+			localAssetURL("nav.js"),
+			localAssetURL("runs.js"),
+		} {
+			if !strings.Contains(html, want) {
+				t.Fatalf("GET %s missing %q", p, want)
+			}
+		}
+		// Strictly assert zero Cloud-only UI leaked into local Dashboard.
+		for _, forbidden := range []string{
+			"Team &amp; Squad",
+			"Org Quota",
+			"Individual Leaderboard",
+			"dash-plan-badge",
+			"/app/marketplace",
+			"/app/billing",
+			"/app/brain",
+			"tier-fill-org",
+		} {
+			if strings.Contains(html, forbidden) {
+				t.Fatalf("GET %s leaked cloud-only token %q", p, forbidden)
+			}
+		}
+	}
+
+	// 2. JSON export.
+	jResp, err := http.Get(ts.URL + "/app/dashboard?format=json")
+	if err != nil || jResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET ?format=json err=%v status=%v", err, jResp)
+	}
+	var doc localDashboardDocument
+	if err := json.NewDecoder(jResp.Body).Decode(&doc); err != nil {
+		t.Fatalf("decode dashboard json: %v", err)
+	}
+	jResp.Body.Close()
+	if doc.Focus.TotalSessions != 1 || doc.Focus.TotalRuns != 2 || doc.Focus.BackgroundRuns != 1 || doc.Focus.TotalTokens != 2300 {
+		t.Fatalf("unexpected dashboard json rollup: %+v", doc.Focus)
+	}
+	if len(doc.Focus.Models) == 0 || doc.Focus.Models[0].Model != "claude-sonnet-4" {
+		t.Fatalf("expected claude-sonnet-4 in models breakdown, got %+v", doc.Focus.Models)
+	}
+	if len(doc.Focus.Tools) == 0 || doc.Focus.Tools[0].Tool != "EditFile" {
+		t.Fatalf("expected EditFile in tools breakdown, got %+v", doc.Focus.Tools)
+	}
+
+	// 3. CSV export + formula injection neutralization.
+	cResp, err := http.Get(ts.URL + "/app/dashboard?format=csv")
+	if err != nil || cResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET ?format=csv err=%v status=%v", err, cResp)
+	}
+	csvBytes, _ := io.ReadAll(cResp.Body)
+	cResp.Body.Close()
+	csvText := string(csvBytes)
+	if !strings.Contains(csvText, "section,name,sessions,runs,steps,total_tokens") {
+		t.Fatalf("CSV missing expected header:\n%s", csvText)
+	}
+	if !strings.Contains(csvText, "'=CMD|Refactor checkout") {
+		t.Fatalf("CSV did not sanitize leading '=' formula cell:\n%s", csvText)
+	}
+}
+
+func TestLocalServerSearchHighlighting(t *testing.T) {
+	srv, err := New(Config{
+		DataDir:   filepath.Join(t.TempDir(), "local"),
+		RedactPII: true,
+		Version:   "test",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	mustCreateRun := func(body string) string {
+		t.Helper()
+		resp, err := http.Post(ts.URL+"/runs", "application/json", strings.NewReader(body))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /runs err=%v status=%v", err, resp)
+		}
+		var out contract.CreateRunResponse
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		return out.RunID
+	}
+
+	// Multi-run session: runA has term in prompt (with XSS chars to verify escaping); runB has term only in tool args.
+	runA := mustCreateRun(`{"session_id":"sess-hl-1","session_title":"Checkout tax investigation","prompt":"Audit checkout tax calculation <script>alert(1)</script>","hostname":"dev-mac","screen_w":1280,"screen_h":720,"scale":1}`)
+	runB := mustCreateRun(`{"session_id":"sess-hl-1","session_title":"Checkout tax investigation","previous_step":"` + runA + `","prompt":"Run smoke check","hostname":"dev-mac","screen_w":1280,"screen_h":720,"scale":1}`)
+	// Unrelated session that should be filtered out.
+	_ = mustCreateRun(`{"session_id":"sess-hl-other","session_title":"Unrelated docs update","prompt":"Update README badges","hostname":"dev-mac","screen_w":1280,"screen_h":720,"scale":1}`)
+
+	// Add trace event on runB whose args contain "goreleaser-checksum" and "checkout tax".
+	otlp := `{"resourceSpans":[{"resource":{"attributes":[{"key":"step23.run_id","value":{"stringValue":"` + runB + `"}},{"key":"step23.session_id","value":{"stringValue":"sess-hl-1"}}]},"scopeSpans":[{"spans":[{"traceId":"bb11223344556677889900aabbcc3344","spanId":"2233445566778899","name":"generate_content gemini-2.5-pro","startTimeUnixNano":"1733100000000000000","endTimeUnixNano":"1733100001000000000","attributes":[{"key":"gen_ai.operation.name","value":{"stringValue":"generate_content"}},{"key":"gen_ai.request.model","value":{"stringValue":"gemini-2.5-pro"}},{"key":"gen_ai.output.messages","value":{"stringValue":"[{\"role\":\"model\",\"parts\":[{\"type\":\"tool_call\",\"name\":\"Bash\",\"arguments\":{\"command\":\"verify goreleaser-checksum for checkout tax\"}}]}]"}}]}]}]}]}`
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/traces", strings.NewReader(otlp))
+	req.Header.Set("Content-Type", "application/json")
+	tResp, err := http.DefaultClient.Do(req)
+	if err != nil || tResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/traces err=%v status=%v", err, tResp)
+	}
+	tResp.Body.Close()
+
+	getBody := func(p string) string {
+		t.Helper()
+		resp, err := http.Get(ts.URL + p)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s err=%v status=%v", p, err, resp)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return string(b)
+	}
+
+	// 1. /app/sessions?q=checkout+tax highlights session title, .session-search-hit, and per-run .session-run-hit, and excludes unrelated session.
+	sessHTML := getBody("/app/sessions?q=" + url.QueryEscape(`"checkout tax"`))
+	if !strings.Contains(sessHTML, `class="search-hit session-search-hit"`) || !strings.Contains(sessHTML, `<mark>checkout tax</mark>`) {
+		t.Fatalf("expected highlighted .session-search-hit with <mark>checkout tax</mark>:\n%s", sessHTML)
+	}
+	if !strings.Contains(sessHTML, `class="session-run-hit"`) {
+		t.Fatalf("expected per-run .session-run-hit highlight for multi-run session")
+	}
+	if strings.Contains(sessHTML, "Unrelated docs update") {
+		t.Fatalf("unrelated session should be excluded by search query")
+	}
+	if strings.Contains(sessHTML, "<script>alert(1)</script>") {
+		t.Fatalf("raw script tag must be HTML-escaped")
+	}
+
+	// 2. /app/sessions/{id}?q=goreleaser-checksum renders query bar + .search-hit <mark> from tool_call args!
+	detailHTML := getBody("/app/sessions/sess-hl-1?q=goreleaser-checksum")
+	if !strings.Contains(detailHTML, `class="session-detail-query-bar"`) || !strings.Contains(detailHTML, `<mark>goreleaser-checksum</mark>`) {
+		t.Fatalf("expected query bar and <mark>goreleaser-checksum</mark> on session detail:\n%s", detailHTML)
+	}
+
+	// 3. /app/runs?q=goreleaser-checksum (Cards) & layout=list both highlight <mark>goreleaser-checksum</mark> and match tool args!
+	runsCards := getBody("/app/runs?q=goreleaser-checksum")
+	if !strings.Contains(runsCards, `class="search-hit"`) || !strings.Contains(runsCards, `<mark>goreleaser-checksum</mark>`) {
+		t.Fatalf("expected .search-hit with <mark>goreleaser-checksum</mark> on runs cards:\n%s", runsCards)
+	}
+	runsList := getBody("/app/runs?layout=list&q=goreleaser-checksum")
+	if !strings.Contains(runsList, `class="list-step-sub"`) || !strings.Contains(runsList, `<mark>goreleaser-checksum</mark>`) {
+		t.Fatalf("expected .list-step-sub with <mark>goreleaser-checksum</mark> on runs list:\n%s", runsList)
+	}
+
+	// 4. Scope `in=prompts` excludes runs matching only in tool args, and negation `-smoke` excludes runB.
+	promptsOnly := getBody("/app/runs?q=goreleaser-checksum&in=prompts")
+	if strings.Contains(promptsOnly, runB) {
+		t.Fatalf("in=prompts should not match term appearing only in tool_call args")
+	}
+	negated := getBody("/app/runs?q=" + url.QueryEscape(`"checkout tax" -smoke`))
+	if !strings.Contains(negated, runA) || strings.Contains(negated, runB) {
+		t.Fatalf("negation -smoke should keep runA (%s) and exclude runB (%s)", runA, runB)
+	}
+}

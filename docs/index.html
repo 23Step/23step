@@ -45,7 +45,7 @@
       </a>
       <nav class="nav" aria-label="Primary">
         <a href="#quickstart">Quickstart</a>
-        <a href="#search">Search</a>
+        <a href="#search" class="hide-3xs">Search</a>
         <a href="#progress" class="hide-xs">Progress</a>
         <a href="#mcp" class="hide-xxs">MCP</a>
         <a href="#self-host" class="hide-sm">Self-Host</a>
@@ -59,19 +59,65 @@
   <main id="top">
     <section class="hero">
       <div class="wrap">
-        <span class="kicker"><span class="kicker-dot"></span>Apache-2.0 · 15 MB static binary · 100% local on 127.0.0.1</span>
-        <h1>Replay every AI agent thought and browser click — locally.</h1>
+        <span class="kicker"><span class="kicker-dot"></span>Apache-2.0 · 100% local on 127.0.0.1</span>
+        <h1>Replay every AI agent locally.</h1>
         <p class="lede">
-          <strong>23step Open</strong> is a single-binary local server, CLI capture daemon, and desktop HUD for AI agents.
-          Record Claude Code, Cursor, Codex, Gemini CLI, Antigravity, and direct Vertex AI / OpenTelemetry SDK runs
-          right on your machine—with <a href="#search">semantic search over multiple harnesses</a>,
-          <a href="#progress">accurate progress bars for your prompts</a>, and zero cloud, account, or lock-in.
+          Single-binary local replay, <a href="#search">semantic search over multiple harnesses</a>, and
+          <a href="#progress">accurate progress bars for your prompts</a> — zero cloud or account.
         </p>
 
         <div class="hero-actions">
-          <a class="btn btn-primary" href="#quickstart">Install &amp; run locally</a>
-          <a class="btn" href="#self-host">Self-host with Docker (AGPLv3)</a>
-          <a class="btn" href="https://github.com/23Step/23step" target="_blank" rel="noopener">Inspect source on GitHub ↗</a>
+          <a class="btn btn-primary" href="#quickstart">Install locally</a>
+          <a class="btn" href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub ↗</a>
+          <a class="hero-inline-link" href="#self-host">Docker self-host →</a>
+        </div>
+
+        <div class="showcase hero-showcase" aria-label="Local replay UI preview">
+          <div class="window-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="url-pill">http://127.0.0.1:8787/s/9f4c2a1b…</div>
+            <span class="window-bar-meta">Local · SQLite + PNGs · 0 bytes sent to cloud</span>
+          </div>
+          <div class="showcase-grid">
+            <div class="mock-browser">
+              <div class="mock-page">
+                <div class="mock-nav">
+                  <span>http://127.0.0.1:3000/checkout</span>
+                  <span style="color:var(--accent)">CDP 1280×720</span>
+                </div>
+                <div class="mock-toggle">
+                  <span>Annual billing (-20%)</span>
+                  <span class="mock-reticle" aria-hidden="true"></span>
+                </div>
+                <div class="mock-cards">
+                  <div class="mock-card">Subtotal<strong>$96.00 / yr</strong></div>
+                  <div class="mock-card">Tax &amp; total<strong>$104.64</strong></div>
+                </div>
+              </div>
+              <div class="mock-caption">
+                <span>Frame #4 · click (420, 180) · &lt;button&gt; "Annual billing"</span>
+                <span>1,300 tok · gemini-2.5-pro</span>
+              </div>
+            </div>
+            <div class="mock-timeline">
+              <div class="trace-row thought">
+                <span class="trace-label">Thought · Vertex AI</span>
+                <p>Checkout defaults to monthly. Clicking "Annual billing" at (420, 180) to verify the total.</p>
+              </div>
+              <div class="trace-row tool">
+                <span class="trace-label">Tool Call · click_at</span>
+                <p><code>{"x": 420, "y": 180, "button": "left"}</code></p>
+              </div>
+              <div class="trace-row click">
+                <span class="trace-label">Browser Click · CDP Frame #4</span>
+                <p>Viewport PNG + DOM box for <code>&lt;button&gt; Annual billing</code>.</p>
+              </div>
+              <div class="trace-row steer">
+                <span class="trace-label">Local Steering Pin · You</span>
+                <p>Also test the coupon field — injected via <code>/runs/{id}/feedback</code>.</p>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="hero-prompt" role="region" aria-labelledby="hero-prompt-title" data-hero-prompt>
@@ -183,11 +229,43 @@
           </div>
         </div>
         <p class="hero-prompt-footnote">
-          Paste into your coding agent for hands-free local setup on <code>127.0.0.1:8787</code> (zero cloud or login) ·
-          <a href="./getting-started.md">Read plain-Markdown guide</a> · Or install manually below.
+          Local setup on <code>127.0.0.1:8787</code> (zero login) ·
+          <a href="./getting-started.md">Markdown guide</a> ·
+          <a href="#quickstart">Manual CLI install ↓</a>
+        </p>
+      </div>
+    </section>
+
+    <div class="wrap">
+      <div class="trust-strip" aria-label="Local trust guarantees">
+        <div class="trust-item">
+          <strong>Loopback by default</strong>
+          <span>Binds <code>127.0.0.1:8787</code> and refuses LAN binding without an explicit token.</span>
+        </div>
+        <div class="trust-item">
+          <strong>Private 0700 / 0600 storage</strong>
+          <span>Saved in <code>~/.local/share/23step/local/</code> with automatic secret &amp; PII redaction.</span>
+        </div>
+        <div class="trust-item">
+          <strong>Signed &amp; verifiable</strong>
+          <span>Apple notarized, GPG-signed APT/RPM, Cosign attestations, SBOM, and <code>23step doctor</code>.</span>
+        </div>
+        <div class="trust-item">
+          <strong>15 MB, zero dependencies</strong>
+          <span>Pure Go static binary (embedded SQLite + replay UI). No Docker, Postgres, or Redis.</span>
+        </div>
+      </div>
+    </div>
+
+    <section class="section" id="quickstart">
+      <div class="wrap">
+        <p class="section-kicker">Quickstart · Manual CLI Install</p>
+        <h2>Install in 30 seconds — zero cloud, zero login.</h2>
+        <p class="section-lede">
+          One static binary for macOS, Linux, and Windows. Start <code>23step serve</code> on <code>127.0.0.1:8787</code> and wire coding-agent hooks plus local MCP in two commands.
         </p>
 
-        <div class="install-card" id="quickstart" data-tab-group>
+        <div class="install-card" style="margin-bottom:0" data-tab-group>
           <div class="tab-bar">
             <div class="tabs" role="tablist" aria-label="Install method">
               <button class="tab-btn" role="tab" aria-selected="true" aria-controls="install-brew">macOS / Linux (Homebrew)</button>
@@ -250,77 +328,8 @@ make build
 ./23step hooks install --global --local-server claude cursor codex gemini antigravity
 ./23step mcp install --global --local all</pre>
         </div>
-
-        <div class="showcase" aria-label="Local replay UI preview">
-          <div class="window-bar">
-            <div class="dots"><span></span><span></span><span></span></div>
-            <div class="url-pill">http://127.0.0.1:8787/s/9f4c2a1b…</div>
-            <span>Local · SQLite + PNGs · 0 bytes sent to cloud</span>
-          </div>
-          <div class="showcase-grid">
-            <div class="mock-browser">
-              <div class="mock-page">
-                <div class="mock-nav">
-                  <span>http://127.0.0.1:3000/checkout</span>
-                  <span style="color:var(--accent)">CDP Viewport 1280×720</span>
-                </div>
-                <div class="mock-toggle">
-                  <span>Annual billing (-20%)</span>
-                  <span class="mock-reticle" aria-hidden="true"></span>
-                </div>
-                <div class="mock-cards">
-                  <div class="mock-card">Subtotal<strong>$96.00 / yr</strong></div>
-                  <div class="mock-card">Tax &amp; total<strong>$104.64</strong></div>
-                </div>
-              </div>
-              <div class="mock-caption">
-                <span>Frame #4 · click (420, 180) · &lt;button&gt; "Annual billing"</span>
-                <span>1,300 tok · gemini-2.5-pro</span>
-              </div>
-            </div>
-            <div class="mock-timeline">
-              <div class="trace-row thought">
-                <span class="trace-label">Thought · Vertex AI</span>
-                <p>The checkout toggle defaults to monthly. Let me click "Annual billing" at (420, 180) and verify the recalculated total.</p>
-              </div>
-              <div class="trace-row tool">
-                <span class="trace-label">Tool Call · click_at</span>
-                <p><code>{"x": 420, "y": 180, "button": "left"}</code></p>
-              </div>
-              <div class="trace-row click">
-                <span class="trace-label">Browser Click · CDP Frame #4</span>
-                <p>Captured viewport PNG + DOM bounding box for <code>&lt;button&gt; Annual billing</code>.</p>
-              </div>
-              <div class="trace-row steer">
-                <span class="trace-label">Local Steering Pin · You</span>
-                <p>Also test the coupon field before finalizing — injected on the next hook via <code>/runs/{id}/feedback</code>.</p>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
     </section>
-
-    <div class="wrap">
-      <div class="trust-strip" aria-label="Local trust guarantees">
-        <div class="trust-item">
-          <strong>Loopback by default</strong>
-          <span>Binds <code>127.0.0.1:8787</code> and refuses LAN binding without an explicit token.</span>
-        </div>
-        <div class="trust-item">
-          <strong>Private 0700 / 0600 storage</strong>
-          <span>Saved in <code>~/.local/share/23step/local/</code> with automatic secret &amp; PII redaction.</span>
-        </div>
-        <div class="trust-item">
-          <strong>Signed &amp; verifiable</strong>
-          <span>Apple notarized, GPG-signed APT/RPM, Cosign attestations, SBOM, and <code>23step doctor</code>.</span>
-        </div>
-        <div class="trust-item">
-          <strong>15 MB, zero dependencies</strong>
-          <span>Pure Go static binary (embedded SQLite + replay UI). No Docker, Postgres, or Redis.</span>
-        </div>
-      </div>
-    </div>
 
     <section class="section" id="features">
       <div class="wrap">

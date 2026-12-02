@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -240,15 +239,12 @@ func startTestChrome(t *testing.T, chrome string, extraEnv []string, extraArgs .
 	}
 	cmd.Stdout = io.Discard
 	cmd.Stderr = chromeLog
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureChromeCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start chrome: %v", err)
 	}
 	t.Cleanup(func() {
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			_, _ = cmd.Process.Wait()
-		}
+		killChromeCmd(cmd)
 	})
 
 	deadline := time.Now().Add(30 * time.Second)
@@ -263,7 +259,7 @@ func startTestChrome(t *testing.T, chrome string, extraEnv []string, extraArgs .
 				}
 			}
 		}
-		if cmd.Process == nil || cmd.Process.Signal(syscall.Signal(0)) != nil {
+		if chromeExited(cmd) {
 			t.Fatalf("chrome exited before DevTools opened:\n%s", chromeLog.String())
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -486,25 +482,6 @@ func startAgentXvfb(t *testing.T) (string, func()) {
 	}
 	t.Fatal("no free X display")
 	return "", func() {}
-}
-
-func displayBusy(n int) bool {
-	sock := fmt.Sprintf("/tmp/.X11-unix/X%d", n)
-	lock := fmt.Sprintf("/tmp/.X%d-lock", n)
-	b, err := os.ReadFile(lock)
-	if err != nil {
-		if _, statErr := os.Stat(sock); statErr == nil {
-			return true
-		}
-		return false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || syscall.Kill(pid, 0) == nil {
-		return true
-	}
-	_ = os.Remove(sock)
-	_ = os.Remove(lock)
-	return false
 }
 
 func findChrome() string {

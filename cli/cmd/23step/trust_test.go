@@ -30,12 +30,13 @@ func runCLI(t *testing.T, bin, dir, home string, stdin string, extraEnv []string
 	cmd.Dir = dir
 	env := make([]string, 0, len(os.Environ())+len(extraEnv)+2)
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "STEP23_PAUSED=") || strings.HasPrefix(kv, "STEP23_OTEL_KEY=") || strings.HasPrefix(kv, "STEP23_TOKEN=") {
+		upper := strings.ToUpper(kv)
+		if strings.HasPrefix(upper, "HOME=") || strings.HasPrefix(upper, "USERPROFILE=") || strings.HasPrefix(kv, "STEP23_PAUSED=") || strings.HasPrefix(kv, "STEP23_OTEL_KEY=") || strings.HasPrefix(kv, "STEP23_TOKEN=") {
 			continue
 		}
 		env = append(env, kv)
 	}
-	env = append(env, "HOME="+home)
+	env = append(env, "HOME="+home, "USERPROFILE="+home)
 	env = append(env, extraEnv...)
 	cmd.Env = env
 	if stdin != "" {

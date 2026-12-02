@@ -612,6 +612,10 @@ func verifyExecutableHeader(goos string, header []byte) error {
 		default:
 			return errors.New("downloaded payload is not a valid Mach-O binary")
 		}
+	case "windows":
+		if header[0] != 'M' || header[1] != 'Z' {
+			return errors.New("downloaded payload is not a valid PE executable")
+		}
 	}
 	return nil
 }

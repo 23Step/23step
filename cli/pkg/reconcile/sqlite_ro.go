@@ -47,9 +47,13 @@ func openReadOnlySQLite(ctx context.Context, dbPath string) (*sql.DB, error) {
 		hasActiveWAL = true
 	}
 
+	slashPath := filepath.ToSlash(clean)
+	if !strings.HasPrefix(slashPath, "/") {
+		slashPath = "/" + slashPath
+	}
 	u := url.URL{
 		Scheme: "file",
-		Path:   filepath.ToSlash(clean),
+		Path:   slashPath,
 	}
 	roDSN := u.String() + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(2500)"
 	var lastROErr error

@@ -30,7 +30,7 @@ func newCDPScope(probe *urlprobe.Probe, stateDir, sessionID string) *cdpScope {
 		probe:     probe,
 		stateDir:  strings.TrimSpace(stateDir),
 		sessionID: strings.TrimSpace(sessionID),
-		ownerDir:  "/tmp",
+		ownerDir:  socketFallbackDir(),
 	}
 }
 
@@ -88,7 +88,7 @@ func (s *cdpScope) allowBase(base string) bool {
 func (s *cdpScope) releaseOwnedPorts() {
 	dir := s.ownerDir
 	if dir == "" {
-		dir = "/tmp"
+		dir = socketFallbackDir()
 	}
 	matches, err := filepath.Glob(filepath.Join(dir, fmt.Sprintf("s23-%d-cdp-*.json", os.Getuid())))
 	if err != nil {
@@ -112,7 +112,7 @@ func (s *cdpScope) releaseOwnedPorts() {
 func (s *cdpScope) portOwnerPath(port string) string {
 	dir := s.ownerDir
 	if dir == "" {
-		dir = "/tmp"
+		dir = socketFallbackDir()
 	}
 	return filepath.Join(dir, fmt.Sprintf("s23-%d-cdp-%s.json", os.Getuid(), port))
 }

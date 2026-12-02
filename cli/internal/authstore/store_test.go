@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -84,8 +85,10 @@ func TestOAuthSourceConcurrentRefreshSingleFlight(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat credentials: %v", err)
 	}
-	if mode := fi.Mode().Perm(); mode != 0o600 {
-		t.Fatalf("credentials mode = %o, want 0600", mode)
+	if runtime.GOOS != "windows" {
+		if mode := fi.Mode().Perm(); mode != 0o600 {
+			t.Fatalf("credentials mode = %o, want 0600", mode)
+		}
 	}
 
 	// Launch 12 concurrent Token() calls -> must serialize via lock and call /oauth/token exactly once!
@@ -140,6 +143,7 @@ func TestOAuthSourceConcurrentRefreshSingleFlight(t *testing.T) {
 func TestResolvePrecedenceOAuthPrimaryWithAPIKeyFallback(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("STEP23_TOKEN", "")
 	t.Setenv("STEP23_OTEL_KEY", "")
 	t.Setenv("STEP23_OTEL_KEY_FILE", "")

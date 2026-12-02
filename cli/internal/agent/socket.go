@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
@@ -20,14 +19,14 @@ import (
 
 // SocketPath is the daemon's note socket. The directory is 0700 and the socket is 0600.
 // When stateDir exceeds Unix domain socket sun_path limits (104 bytes on macOS),
-// fall back to a deterministic /tmp socket scoped to the current UID.
+// fall back to a deterministic temp socket scoped to the current user.
 func SocketPath(stateDir string) string {
 	p := filepath.Join(stateDir, "23step.sock")
 	if len(p) <= 100 {
 		return p
 	}
 	sum := sha256.Sum256([]byte(filepath.Clean(stateDir)))
-	return filepath.Join("/tmp", fmt.Sprintf("s23-%d-%s.sock", os.Getuid(), hex.EncodeToString(sum[:])[:12]))
+	return filepath.Join(socketFallbackDir(), fmt.Sprintf("s23-%s-%s.sock", socketUserTag(), hex.EncodeToString(sum[:])[:12]))
 }
 
 // NoteListener accepts one JSON line per connection for notes or live feedback queries.
@@ -36,6 +35,7 @@ type NoteListener struct {
 	mu         sync.RWMutex
 	fb         *FeedbackTracker
 	onFinalize func(prompt string) error
+	onStop     func()
 }
 
 // SetFeedback attaches a live feedback tracker to the socket listener.
@@ -57,6 +57,26 @@ func (l *NoteListener) SetFinalize(fn func(prompt string) error) {
 	l.mu.Lock()
 	l.onFinalize = fn
 	l.mu.Unlock()
+}
+
+// SetStop registers the handler for a graceful `23step stop` control request
+// (used on platforms like Windows that lack POSIX SIGTERM).
+func (l *NoteListener) SetStop(fn func()) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.onStop = fn
+	l.mu.Unlock()
+}
+
+func (l *NoteListener) stopFn() func() {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.onStop
 }
 
 func (l *NoteListener) finalize() func(prompt string) error {
@@ -87,14 +107,8 @@ func ListenNotes(stateDir string, q *NoteQueue) (*NoteListener, error) {
 		return nil, err
 	}
 	_ = os.Remove(path)
-	old := syscall.Umask(0o077)
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	syscall.Umask(old)
+	ln, err := listenUnixPrivate(path)
 	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
 		return nil, err
 	}
 	l := &NoteListener{ln: ln}
@@ -137,6 +151,16 @@ func (l *NoteListener) serveConn(conn *net.UnixConn, q *NoteQueue) {
 	}
 	if err := json.NewDecoder(bufio.NewReaderSize(conn, 8192)).Decode(&req); err != nil {
 		writeNoteResult(conn, false, "invalid json")
+		return
+	}
+	if req.Action == "stop" {
+		fn := l.stopFn()
+		if fn == nil {
+			writeNoteResult(conn, false, "stop unavailable")
+			return
+		}
+		writeNoteResult(conn, true, "")
+		go fn()
 		return
 	}
 	if req.Action == "finalize" {
@@ -265,6 +289,32 @@ func RequestFinalize(stateDir, prompt string) (idle bool, err error) {
 		return false, errors.New(resp.Error)
 	}
 	return resp.Idle, nil
+}
+
+func requestStop(stateDir string) error {
+	conn, err := net.DialTimeout("unix", SocketPath(stateDir), 1500*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if err := json.NewEncoder(conn).Encode(map[string]string{"action": "stop"}); err != nil {
+		return err
+	}
+	var resp struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		return err
+	}
+	if !resp.OK {
+		if resp.Error == "" {
+			resp.Error = "rejected"
+		}
+		return errors.New(resp.Error)
+	}
+	return nil
 }
 
 // SendNote dials the daemon socket and queues text. It does not talk to the API.

@@ -1,0 +1,589 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build (e.g. v0.3.0; defaults to git tag on tag pushes)
+        type: string
+        required: true
+      dry_run:
+        description: Build and verify all artifacts without publishing to GitHub Releases, PyPI, Homebrew, or Pages
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  pages: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+      commit: ${{ steps.meta.outputs.commit }}
+      built_at: ${{ steps.meta.outputs.built_at }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Compute release version & metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            tag="${INPUT_TAG}"
+            dry_run="${INPUT_DRY_RUN:-false}"
+          else
+            tag="${REF_NAME}"
+            dry_run="false"
+          fi
+          if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "ERROR: tag '${tag}' must follow semver (e.g. v0.3.0 or v0.3.0-rc.1)" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          is_prerelease="false"
+          if [[ "${version}" == *-* ]]; then
+            is_prerelease="true"
+          fi
+          commit=$(git rev-parse --short=7 HEAD)
+          built_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          {
+            echo "tag=${tag}"
+            echo "version=${version}"
+            echo "is_prerelease=${is_prerelease}"
+            echo "dry_run=${dry_run}"
+            echo "commit=${commit}"
+            echo "built_at=${built_at}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Release: tag=${tag} version=${version} commit=${commit} prerelease=${is_prerelease} dry_run=${dry_run}"
+
+  build-binaries:
+    name: Build binaries (${{ matrix.goos }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            runner: ubuntu-latest
+            arches: "amd64 arm64"
+          - goos: darwin
+            runner: macos-latest
+            arches: "arm64 amd64"
+          - goos: windows
+            runner: windows-latest
+            arches: "amd64 arm64"
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+
+      - name: Build static Go binaries (${{ matrix.goos }})
+        shell: bash
+        env:
+          TARGET_GOOS: ${{ matrix.goos }}
+          TARGET_ARCHES: ${{ matrix.arches }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          BUILT_AT: ${{ needs.prepare.outputs.built_at }}
+          MANIFEST_PUBKEY: ${{ vars.STEP23_MANIFEST_PUBKEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-bins dist-archives
+          mod="github.com/23Step/23step/cli/pkg/selfupdate"
+          ldflags="-s -w -X ${mod}.Version=${VERSION} -X ${mod}.Commit=${COMMIT} -X ${mod}.BuiltAt=${BUILT_AT}"
+          if [[ -n "${MANIFEST_PUBKEY}" ]]; then
+            ldflags+=" -X ${mod}.ManifestPublicKey=${MANIFEST_PUBKEY}"
+          fi
+          ext=""
+          [[ "${TARGET_GOOS}" == "windows" ]] && ext=".exe"
+          for goarch in ${TARGET_ARCHES}; do
+            out="dist-bins/23step-${TARGET_GOOS}-${goarch}${ext}"
+            (
+              cd cli
+              CGO_ENABLED=0 GOOS="${TARGET_GOOS}" GOARCH="${goarch}" \
+                go build -trimpath -buildvcs=false -ldflags="${ldflags}" -o "../${out}" ./cmd/23step
+            )
+            if [[ "${TARGET_GOOS}" == "linux" ]]; then
+              if file "${out}" | grep -q 'dynamically linked'; then
+                echo "ERROR: ${out} is dynamically linked" >&2
+                exit 1
+              fi
+            fi
+            ls -lh "${out}"
+          done
+
+      - name: Sign & notarize macOS binaries (when Apple secrets are configured)
+        if: matrix.goos == 'darwin'
+        shell: bash
+        env:
+          P12_B64: ${{ secrets.STEP23_APPLE_CERT_P12_BASE64 }}
+          P12_PASS: ${{ secrets.STEP23_APPLE_CERT_PASSWORD }}
+          SIGN_ID: ${{ secrets.STEP23_APPLE_SIGNING_IDENTITY }}
+          API_P8_B64: ${{ secrets.STEP23_APPLE_API_KEY_P8_BASE64 }}
+          API_KEY_ID: ${{ secrets.STEP23_APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.STEP23_APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${P12_B64}" || -z "${P12_PASS}" ]]; then
+            echo "NOTE: STEP23_APPLE_CERT_P12_BASE64/PASSWORD not set; publishing unsigned macOS binaries."
+            exit 0
+          fi
+
+          TMP_APPLE=$(mktemp -d "${RUNNER_TEMP}/apple-sign.XXXXXX")
+          KC_PATH="${TMP_APPLE}/signing.keychain-db"
+          ORIG_KCS=$(/usr/bin/security list-keychains -d user | tr -d '"' | awk '{$1=$1};1')
+          cleanup() {
+            if [[ -n "${ORIG_KCS}" ]]; then
+              # shellcheck disable=SC2086
+              /usr/bin/security list-keychains -d user -s ${ORIG_KCS} >/dev/null 2>&1 || true
+            fi
+            /usr/bin/security delete-keychain "${KC_PATH}" >/dev/null 2>&1 || true
+            rm -rf "${TMP_APPLE}"
+          }
+          trap cleanup EXIT
+
+          P12_FILE="${TMP_APPLE}/developer_id.p12"
+          (umask 077 && printf '%s' "${P12_B64}" | base64 --decode > "${P12_FILE}")
+          KC_PW=$(openssl rand -hex 16)
+
+          /usr/bin/security create-keychain -p "${KC_PW}" "${KC_PATH}"
+          /usr/bin/security set-keychain-settings -lut 21600 "${KC_PATH}"
+          /usr/bin/security unlock-keychain -p "${KC_PW}" "${KC_PATH}"
+          # shellcheck disable=SC2086
+          /usr/bin/security list-keychains -d user -s "${KC_PATH}" ${ORIG_KCS}
+          /usr/bin/security import "${P12_FILE}" -k "${KC_PATH}" -P "${P12_PASS}" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+          /usr/bin/security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KC_PW}" "${KC_PATH}" >/dev/null
+
+          if [[ -z "${SIGN_ID}" ]]; then
+            SIGN_ID=$(/usr/bin/security find-identity -v -p codesigning "${KC_PATH}" | awk -F'"' '/Developer ID Application:/ {print $2; exit}')
+          fi
+          if [[ -z "${SIGN_ID}" ]]; then
+            echo "ERROR: No Developer ID Application identity found in P12 certificate" >&2
+            exit 1
+          fi
+
+          for goarch in arm64 amd64; do
+            bin="dist-bins/23step-darwin-${goarch}"
+            /usr/bin/codesign --force --options runtime --timestamp --keychain "${KC_PATH}" --sign "${SIGN_ID}" "${bin}"
+            /usr/bin/codesign --verify --strict "${bin}"
+            echo "Signed ${bin}"
+          done
+
+          if [[ -n "${API_P8_B64}" && -n "${API_KEY_ID}" && -n "${API_ISSUER}" ]]; then
+            P8_FILE="${TMP_APPLE}/AuthKey.p8"
+            (umask 077 && printf '%s' "${API_P8_B64}" | base64 --decode > "${P8_FILE}")
+            NOTARY_DIR="${TMP_APPLE}/bins"
+            mkdir -p "${NOTARY_DIR}"
+            cp dist-bins/23step-darwin-arm64 dist-bins/23step-darwin-amd64 "${NOTARY_DIR}/"
+            NOTARY_ZIP="${TMP_APPLE}/23step-darwin.zip"
+            /usr/bin/ditto -c -k --keepParent "${NOTARY_DIR}" "${NOTARY_ZIP}"
+            out=$(/usr/bin/xcrun notarytool submit "${NOTARY_ZIP}" --key "${P8_FILE}" --key-id "${API_KEY_ID}" --issuer "${API_ISSUER}" --wait --output-format json)
+            echo "${out}"
+            status=$(printf '%s' "${out}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
+            if [[ "${status}" != "Accepted" ]]; then
+              echo "ERROR: Apple notarization failed (status=${status})" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Smoke test native binary & package archives (Unix)
+        if: matrix.goos != 'windows'
+        shell: bash
+        env:
+          TARGET_GOOS: ${{ matrix.goos }}
+          TARGET_ARCHES: ${{ matrix.arches }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          host_arch=$(go env GOARCH)
+          "./dist-bins/23step-${TARGET_GOOS}-${host_arch}" version --json
+          "./dist-bins/23step-${TARGET_GOOS}-${host_arch}" --version | grep -F "${VERSION}"
+          for goarch in ${TARGET_ARCHES}; do
+            stage="${RUNNER_TEMP}/pkg-${TARGET_GOOS}-${goarch}"
+            rm -rf "${stage}"
+            mkdir -p "${stage}"
+            cp "dist-bins/23step-${TARGET_GOOS}-${goarch}" "${stage}/23step"
+            chmod 0755 "${stage}/23step"
+            tar -C "${stage}" -czf "dist-archives/23step_${VERSION}_${TARGET_GOOS}_${goarch}.tar.gz" 23step
+          done
+          ls -lh dist-archives/
+
+      - name: Smoke test native binary & package archives (Windows)
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $verJson = & ".\dist-bins\23step-windows-amd64.exe" version --json
+          Write-Host $verJson
+          if (-not ($verJson -match [regex]::Escape($env:VERSION))) {
+            throw "Expected version $($env:VERSION) in output: $verJson"
+          }
+          foreach ($goarch in @("amd64", "arm64")) {
+            $stage = Join-Path $env:RUNNER_TEMP "pkg-windows-$goarch"
+            if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+            New-Item -ItemType Directory -Path $stage | Out-Null
+            Copy-Item "dist-bins\23step-windows-$goarch.exe" (Join-Path $stage "23step.exe")
+            Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+            Copy-Item "README.md" (Join-Path $stage "README.md")
+            $zipPath = "dist-archives\23step_$($env:VERSION)_windows_$goarch.zip"
+            Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+          }
+          Get-ChildItem dist-archives
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries-${{ matrix.goos }}
+          path: dist-bins/
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archives-${{ matrix.goos }}
+          path: dist-archives/
+          retention-days: 7
+
+  package-linux:
+    name: Build Linux packages (.deb, .rpm, .apk, Arch)
+    needs: [prepare, build-binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: binaries-linux
+          path: bins
+      - name: Install nfpm
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_amd64.deb" -o "${RUNNER_TEMP}/nfpm.deb"
+          sudo dpkg -i "${RUNNER_TEMP}/nfpm.deb"
+          nfpm --version
+      - name: Build .deb, .rpm, .apk, and .pkg.tar.zst packages
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          STEP23_GPG_PRIVATE_KEY_BASE64: ${{ secrets.STEP23_GPG_PRIVATE_KEY_BASE64 }}
+        run: |
+          chmod +x bins/23step-linux-amd64 bins/23step-linux-arm64
+          bash packaging/build-linux-packages.sh \
+            --version "${VERSION}" \
+            --bin-dir bins \
+            --out-dir linux-pkgs
+          ls -lh linux-pkgs/
+      - name: Smoke test .deb installation
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          deb="linux-pkgs/23step_${VERSION}_linux_amd64.deb"
+          dpkg-deb --info "${deb}"
+          dpkg-deb --contents "${deb}"
+          sudo dpkg -i "${deb}"
+          out=$(/usr/bin/23step version --json)
+          echo "${out}"
+          echo "${out}" | grep -F "\"version\":\"${VERSION}\""
+          echo "${out}" | grep -F '"managed_by":"apt"'
+          sudo dpkg -r 23step
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-packages
+          path: linux-pkgs/
+          retention-days: 7
+
+  package-pypi:
+    name: Build & verify PyPI wheels
+    needs: [prepare, build-binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: binaries-*
+          path: bins
+          merge-multiple: true
+      - name: Build platform wheels for Linux, macOS, and Windows
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          chmod +x bins/23step-linux-* bins/23step-darwin-*
+          python3 packaging/build-pypi-wheels.py \
+            --version "${VERSION}" \
+            --bin-dir bins \
+            --out-dir dist-wheels \
+            --readme README.md \
+            --license LICENSE \
+            --require-all
+          ls -lh dist-wheels/
+      - name: Validate wheels with twine check & pip install smoke test
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade twine
+          twine check --strict dist-wheels/*.whl
+
+          python3 -m venv "${RUNNER_TEMP}/whl-venv"
+          "${RUNNER_TEMP}/whl-venv/bin/pip" install --no-deps --no-index dist-wheels/*manylinux*x86_64*.whl
+          out=$("${RUNNER_TEMP}/whl-venv/bin/23step" version --json)
+          echo "${out}"
+          echo "${out}" | grep -F "\"version\":\"${VERSION}\""
+          echo "${out}" | grep -F '"managed_by":"pip"'
+          "${RUNNER_TEMP}/whl-venv/bin/python" -m step23 --version | grep -F "${VERSION}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pypi-wheels
+          path: dist-wheels/
+          retention-days: 7
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-binaries, package-linux, package-pypi]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archives-*
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-packages
+          path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi-wheels
+          path: release-assets
+
+      - name: Generate SHA256SUMS (and optional GPG signature)
+        env:
+          STEP23_GPG_PRIVATE_KEY_BASE64: ${{ secrets.STEP23_GPG_PRIVATE_KEY_BASE64 }}
+          STEP23_GPG_PASSPHRASE: ${{ secrets.STEP23_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          (
+            cd release-assets
+            LC_ALL=C sha256sum 23step_* 23step-*.whl > SHA256SUMS
+          )
+          cat release-assets/SHA256SUMS
+
+          if [[ -n "${STEP23_GPG_PRIVATE_KEY_BASE64}" ]]; then
+            export GNUPGHOME="${RUNNER_TEMP}/gnupg-rel"
+            mkdir -p "${GNUPGHOME}" && chmod 700 "${GNUPGHOME}"
+            (umask 077 && printf '%s' "${STEP23_GPG_PRIVATE_KEY_BASE64}" | base64 --decode > "${RUNNER_TEMP}/rel-gpg.asc")
+            printf '%s' "${STEP23_GPG_PASSPHRASE:-}" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 --import "${RUNNER_TEMP}/rel-gpg.asc"
+            fpr=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+            printf '%s' "${STEP23_GPG_PASSPHRASE:-}" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+              --local-user "${fpr}" --armor --detach-sign --output release-assets/SHA256SUMS.asc release-assets/SHA256SUMS
+            gpg --batch --yes --armor --export "${fpr}" > release-assets/23step.gpg.asc
+          fi
+
+          mkdir -p checksums-out
+          cp release-assets/SHA256SUMS checksums-out/SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-checksums
+          path: checksums-out/
+          retention-days: 7
+
+      - name: Create or update GitHub Release
+        if: needs.prepare.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/notes.md" <<EOF
+          ## 23step ${TAG} (\`${COMMIT}\`)
+
+          Cross-platform release of the open-source **23step** local replay server, CLI capture daemon, and coding-agent hooks.
+
+          ### Install
+          - **Homebrew (macOS & Linux):** \`brew install 23step/tap/23step\`
+          - **PyPI (Linux, macOS & Windows):** \`pip install 23step\` or \`uvx 23step serve --open\`
+          - **Debian / Ubuntu (APT):** hosted repo at \`https://open.23step.com/apt\` or download \`.deb\` below
+          - **Fedora / RHEL / Rocky (DNF/RPM):** \`sudo curl -fsSL https://open.23step.com/rpm/23step.repo -o /etc/yum.repos.d/23step.repo && sudo dnf install -y 23step\`
+          - **Alpine / Arch:** download \`.apk\` or \`.pkg.tar.zst\` below
+          - **Windows:** \`pip install 23step\` / \`uv tool install 23step\`, or download \`23step_${VERSION}_windows_amd64.zip\` / \`arm64.zip\` below
+
+          ### Verify checksums
+          \`\`\`bash
+          sha256sum -c --ignore-missing SHA256SUMS
+          23step version --json
+          \`\`\`
+          EOF
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file "${RUNNER_TEMP}/notes.md"
+          else
+            extra_flags=()
+            if [[ "${IS_PRERELEASE}" == "true" ]]; then
+              extra_flags+=(--prerelease)
+            fi
+            gh release create "${TAG}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "23step ${TAG}" \
+              --notes-file "${RUNNER_TEMP}/notes.md" \
+              --generate-notes \
+              "${extra_flags[@]}"
+          fi
+
+      - name: Attest build provenance
+        if: needs.prepare.outputs.dry_run != 'true'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release-assets/23step_*.tar.gz
+            release-assets/23step_*.zip
+            release-assets/23step_*.deb
+            release-assets/23step_*.rpm
+            release-assets/23step_*.apk
+            release-assets/23step_*.pkg.tar.zst
+
+  publish-homebrew:
+    name: Update 23Step/homebrew-tap
+    needs: [prepare, github-release]
+    if: needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.is_prerelease != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-checksums
+          path: checksums
+      - name: Render Formula/step23.rb and verify Ruby syntax
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 packaging/render-homebrew-formula.py \
+            --version "${VERSION}" \
+            --tag "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --checksums checksums/SHA256SUMS \
+            --out-dir rendered-tap
+          ruby -c rendered-tap/Formula/step23.rb
+          cat rendered-tap/Formula/step23.rb
+      - name: Push formula to 23Step/homebrew-tap
+        env:
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || '23Step/homebrew-tap' }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_SSH_KEY: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TAP_TOKEN}" && -z "${TAP_SSH_KEY}" ]]; then
+            echo "WARNING: Neither HOMEBREW_TAP_TOKEN nor HOMEBREW_TAP_SSH_KEY is configured; skipping 23Step/homebrew-tap push." | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          TAP_DIR="${RUNNER_TEMP}/homebrew-tap"
+          rm -rf "${TAP_DIR}"
+
+          if [[ -n "${TAP_TOKEN}" ]]; then
+            git clone --depth=1 "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" "${TAP_DIR}"
+          else
+            KEY_FILE="${RUNNER_TEMP}/homebrew_tap_deploy_key"
+            (umask 077 && printf '%s\n' "${TAP_SSH_KEY}" > "${KEY_FILE}")
+            export GIT_SSH_COMMAND="ssh -i ${KEY_FILE} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            git clone --depth=1 "git@github.com:${TAP_REPO}.git" "${TAP_DIR}"
+          fi
+
+          mkdir -p "${TAP_DIR}/Formula" "${TAP_DIR}/Aliases"
+          cp rendered-tap/Formula/step23.rb "${TAP_DIR}/Formula/step23.rb"
+          rm -f "${TAP_DIR}/Aliases/23step"
+          ln -s "../Formula/step23.rb" "${TAP_DIR}/Aliases/23step"
+
+          cd "${TAP_DIR}"
+          git add Formula/step23.rb Aliases/23step
+          if git diff --cached --quiet; then
+            echo "Homebrew tap ${TAP_REPO} is already up to date for ${TAG}."
+            exit 0
+          fi
+          git config user.name "23step-release-bot"
+          git config user.email "release-bot@23step.com"
+          git commit -m "chore(release): bump 23step to ${TAG}"
+          git push origin HEAD:main
+
+  publish-pypi:
+    name: Publish wheels to PyPI
+    needs: [prepare, github-release]
+    if: needs.prepare.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/23step
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi-wheels
+          path: dist
+      - name: Detect PyPI auth mode
+        id: auth
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [[ -n "${PYPI_API_TOKEN}" ]]; then
+            echo "has_token=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "has_token=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Publish to PyPI (OIDC Trusted Publishing)
+        if: steps.auth.outputs.has_token != 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true
+      - name: Publish to PyPI (API Token)
+        if: steps.auth.outputs.has_token == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true
+
+  publish-linux-repos:
+    name: Publish APT & RPM repos to open.23step.com
+    needs: [prepare, github-release]
+    if: needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.is_prerelease != 'true'
+    uses: ./.github/workflows/pages.yml
+    secrets: inherit

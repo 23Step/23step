@@ -552,6 +552,8 @@ func discoverLocalHookConvFiles(opt Options, now, cutoff time.Time, forcedConvID
 	if err != nil {
 		return
 	}
+	normOptAPI := strings.ToLower(strings.TrimRight(strings.TrimSpace(opt.API), "/"))
+	hintMTime := make(map[string]time.Time)
 	for _, p := range matches {
 		fi, serr := os.Stat(p)
 		if serr != nil || fi.IsDir() {
@@ -565,6 +567,7 @@ func discoverLocalHookConvFiles(opt Options, now, cutoff time.Time, forcedConvID
 			RunID          string `json:"run_id"`
 			SessionID      string `json:"session_id"`
 			ConversationID string `json:"conversation_id"`
+			APIBase        string `json:"api_base"`
 			Finalized      *bool  `json:"finalized"`
 			HarnessPID     int    `json:"harness_pid"`
 		}
@@ -575,8 +578,13 @@ func discoverLocalHookConvFiles(opt Options, now, cutoff time.Time, forcedConvID
 		if !isOpen && !fi.ModTime().After(cutoff) {
 			continue
 		}
-		if info.SessionID != "" && contract.ValidRunID(info.RunID) {
-			localRunBySession[info.SessionID] = info.RunID
+		normInfoAPI := strings.ToLower(strings.TrimRight(strings.TrimSpace(info.APIBase), "/"))
+		apiMatches := normOptAPI == "" || normInfoAPI == "" || normInfoAPI == normOptAPI
+		if apiMatches && info.SessionID != "" && contract.ValidRunID(info.RunID) {
+			if prevT, hasPrev := hintMTime[info.SessionID]; !hasPrev || fi.ModTime().After(prevT) {
+				localRunBySession[info.SessionID] = info.RunID
+				hintMTime[info.SessionID] = fi.ModTime()
+			}
 		}
 		cid := firstNonEmpty(info.ConversationID, extractConvIDFromSessionID(info.SessionID))
 		if cid != "" && isOpen {

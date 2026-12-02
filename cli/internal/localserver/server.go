@@ -856,7 +856,7 @@ func (s *Server) handlePostReconcile(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if resp.RunsCreated > 0 || resp.StepsInserted > 0 || resp.RunsFinalized > 0 {
+	if resp.RunsCreated > 0 || resp.RunsUpdated > 0 || resp.StepsInserted > 0 || resp.StepsEnriched > 0 || resp.RunsFinalized > 0 || resp.SessionsUpdated > 0 {
 		s.hub.notify()
 	}
 	writeJSON(w, http.StatusOK, resp)

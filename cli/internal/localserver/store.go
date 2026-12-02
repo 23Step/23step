@@ -40,6 +40,7 @@ type RunRecord struct {
 	ID              string  `json:"run_id"`
 	SessionID       string  `json:"session_id,omitempty"`
 	PreviousRunID   string  `json:"previous_run_id,omitempty"`
+	CorrelationID   string  `json:"correlation_id,omitempty"`
 	RunName         string  `json:"run_name,omitempty"`
 	Prompt          string  `json:"prompt,omitempty"`
 	Harness         string  `json:"harness,omitempty"`
@@ -455,6 +456,7 @@ func (s *Store) CreateOrJoinRun(ctx context.Context, in contract.CreateRunReques
 		ID:             id,
 		SessionID:      in.SessionID,
 		PreviousRunID:  prev,
+		CorrelationID:  in.CorrelationID,
 		RunName:        name,
 		Prompt:         in.Prompt,
 		Hostname:       in.Hostname,
@@ -588,7 +590,7 @@ func (s *Store) writeRunJSON(rec RunRecord) {
 }
 
 const runSelectCols = `
-	id, session_id, previous_run_id, run_name, prompt, harness, model, hostname,
+	id, session_id, previous_run_id, correlation_id, run_name, prompt, harness, model, hostname,
 	git_repo, git_branch, workspace, source, screen_w, screen_h, scale,
 	is_background, background_kind, agent_name, agent_role, conversation_id, session_title,
 	finalized, finalized_at, outcome, status, outcome_detail, killed,
@@ -600,7 +602,7 @@ func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
 	var r RunRecord
 	var isBg, fin, killed int
 	err := row.Scan(
-		&r.ID, &r.SessionID, &r.PreviousRunID, &r.RunName, &r.Prompt, &r.Harness, &r.Model, &r.Hostname,
+		&r.ID, &r.SessionID, &r.PreviousRunID, &r.CorrelationID, &r.RunName, &r.Prompt, &r.Harness, &r.Model, &r.Hostname,
 		&r.GitRepo, &r.GitBranch, &r.Workspace, &r.Source, &r.ScreenW, &r.ScreenH, &r.Scale,
 		&isBg, &r.BackgroundKind, &r.AgentName, &r.AgentRole, &r.ConversationID, &r.SessionTitle,
 		&fin, &r.FinalizedAt, &r.Outcome, &r.Status, &r.OutcomeDetail, &killed,
@@ -684,10 +686,26 @@ func (s *Store) StoreTraceEvents(ctx context.Context, events []otelmap.Event, re
 
 		// Update run metadata from the event.
 		promptText, _, _ := contract.PreparePromptPII(ev.Text, redactPII)
-		if ev.Kind == "user_prompt" && promptText != "" && (run.Prompt == "" || len(promptText) > len(run.Prompt)) {
+		if (ev.Kind == "user_prompt" || (ev.IsBackground && ev.Kind == "subagent")) &&
+			promptText != "" && (strings.TrimSpace(run.Prompt) == "" || prefersPromptText(promptText, run.Prompt)) {
 			run.Prompt = promptText
-			if run.RunName == "" || run.RunName == "Untitled" {
+			if run.RunName == "" || run.RunName == "Untitled" || run.RunName == "Step" {
 				run.RunName = contract.PromptTitle(promptText)
+			}
+		}
+		if run.Finalized && !run.Killed && !ev.Killed && ev.RunID == run.ID && (ev.Kind == "tool_call" || ev.Kind == "subagent") {
+			var finUnix int64
+			if ft, ok := contract.ParseStepTime(run.FinalizedAt); ok {
+				finUnix = ft.UnixNano()
+			}
+			if finUnix == 0 || ev.TsUnix > finUnix {
+				if s.reopenRunLocked(ctx, run.ID, now) {
+					run.Finalized = false
+					run.FinalizedAt = ""
+					run.Outcome = ""
+					run.Status = ""
+					run.OutcomeDetail = ""
+				}
 			}
 		}
 		if ev.Harness != "" && run.Harness == "" {
@@ -726,21 +744,23 @@ func (s *Store) StoreTraceEvents(ctx context.Context, events []otelmap.Event, re
 		run.UpdatedUnix = now.UnixNano()
 
 		evID := otelmap.EventID(run.ID, ev.SpanID, ev.Kind, ev.Ts)
-		res, ierr := s.db.ExecContext(ctx, `
-			INSERT OR IGNORE INTO trace_events (
-				id, run_id, kind, ts, ts_unix, duration_ms, tool_name, harness, model, hostname, status,
-				text, args, result, input_tokens, output_tokens, cache_read_tokens, total_tokens,
-				redacted, truncated, span_id
-			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			evID, run.ID, ev.Kind, ev.Ts, ev.TsUnix, ev.DurationMS, ev.ToolName, ev.Harness, ev.Model, ev.Hostname, ev.Status,
-			ev.Text, ev.Args, ev.Result, ev.InputTokens, ev.OutputTokens, ev.CacheReadTokens, ev.TotalTokens,
-			boolInt(ev.Redacted), boolInt(ev.Truncated), ev.SpanID,
-		)
-		if ierr != nil {
-			return stored, primaryRunID, ierr
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			stored++
+		if !s.mergeLiveDuplicateTraceEventLocked(ctx, run.ID, ev) {
+			res, ierr := s.db.ExecContext(ctx, `
+				INSERT OR IGNORE INTO trace_events (
+					id, run_id, kind, ts, ts_unix, duration_ms, tool_name, harness, model, hostname, status,
+					text, args, result, input_tokens, output_tokens, cache_read_tokens, total_tokens,
+					redacted, truncated, span_id
+				) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				evID, run.ID, ev.Kind, ev.Ts, ev.TsUnix, ev.DurationMS, ev.ToolName, ev.Harness, ev.Model, ev.Hostname, ev.Status,
+				ev.Text, ev.Args, ev.Result, ev.InputTokens, ev.OutputTokens, ev.CacheReadTokens, ev.TotalTokens,
+				boolInt(ev.Redacted), boolInt(ev.Truncated), ev.SpanID,
+			)
+			if ierr != nil {
+				return stored, primaryRunID, ierr
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				stored++
+			}
 		}
 
 		_, _ = s.db.ExecContext(ctx, `
@@ -789,7 +809,23 @@ func (s *Store) resolveTraceRunLocked(ctx context.Context, ev otelmap.Event, red
 		// auto-finalize the previous turn and start a chained run.
 		if ev.Kind == "user_prompt" && !ev.IsBackground && !run.IsBackground &&
 			strings.TrimSpace(ev.Text) != "" && strings.TrimSpace(run.Prompt) != "" &&
-			!samePromptText(ev.Text, run.Prompt) {
+			!sameUserPromptText(ev.Text, run.Prompt) && !prefersPromptText(ev.Text, run.Prompt) {
+			s.finalizeRunLocked(ctx, run.ID, contract.FinalizeRequest{
+				Outcome: "completed",
+				Status:  contract.StepStatusCompleted,
+			})
+			if ev.PreviousRunID == "" {
+				ev.PreviousRunID = run.ID
+			}
+		} else if ev.Kind == "user_prompt" && !ev.IsBackground && contract.HasHumanPrompt(ev.Text) &&
+			run.IsBackground && run.BackgroundKind == "" && !contract.HasHumanPrompt(run.Prompt) &&
+			run.CreatedUnix > 0 && now.UnixNano()-run.CreatedUnix > int64(15*time.Second) {
+			s.finalizeRunLocked(ctx, run.ID, contract.FinalizeRequest{
+				Outcome: "completed",
+				Status:  contract.StepStatusCompleted,
+			})
+		} else if ev.Kind == "user_prompt" && ev.IsBackground && !run.IsBackground &&
+			strings.TrimSpace(run.Prompt) != "" {
 			s.finalizeRunLocked(ctx, run.ID, contract.FinalizeRequest{
 				Outcome: "completed",
 				Status:  contract.StepStatusCompleted,
@@ -802,10 +838,13 @@ func (s *Store) resolveTraceRunLocked(ctx context.Context, ev otelmap.Event, red
 		}
 	}
 	// If this is a trailing event right after a finalized run (<30s), attach it instead of creating a ghost run.
-	if ev.Kind == "assistant_response" || ev.Kind == "thought" || ev.Kind == "tool_result" {
+	if ev.Kind == "assistant_response" || ev.Kind == "thought" || ev.Kind == "tool_result" || ev.Kind == "session" {
 		if prev, err := s.latestAnySessionRunLocked(ctx, ev.SessionID); err == nil && prev.Finalized {
-			if now.UnixNano()-prev.UpdatedUnix <= int64(30*time.Second) {
+			if ev.Kind != "session" && now.UnixNano()-prev.UpdatedUnix <= int64(30*time.Second) {
 				return prev, nil
+			}
+			if ev.Kind == "session" {
+				return RunRecord{}, ErrNotFound
 			}
 		}
 	}
@@ -850,15 +889,6 @@ func (s *Store) resolveTraceRunLocked(ctx context.Context, ev otelmap.Event, red
 	}
 	s.writeRunJSON(rec)
 	return rec, nil
-}
-
-func samePromptText(a, b string) bool {
-	na := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(a))), " ")
-	nb := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(b))), " ")
-	if na == "" || nb == "" {
-		return na == nb
-	}
-	return na == nb || strings.HasPrefix(na, nb) || strings.HasPrefix(nb, na)
 }
 
 func (s *Store) recomputeRunCountersLocked(ctx context.Context, runID string) {
@@ -1701,164 +1731,6 @@ func (s *Store) OpenReconcileRuns(ctx context.Context, hostname string) ([]contr
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-// ApplyReconcile merges reconciled transcript sessions/runs into the local database.
-func (s *Store) ApplyReconcile(ctx context.Context, req contract.ReconcileRequest, redactPII bool) (contract.ReconcileResponse, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	var resp contract.ReconcileResponse
-	resp.OK = true
-	now := time.Now().UTC()
-
-	for _, sess := range req.Sessions {
-		if strings.TrimSpace(sess.SessionID) == "" {
-			continue
-		}
-		sessUpdated := false
-		for _, rr := range sess.Runs {
-			var run RunRecord
-			var found bool
-			if rr.RunID != "" {
-				if r, err := s.getRunLocked(ctx, rr.RunID); err == nil {
-					run = r
-					found = true
-				}
-			}
-			if !found {
-				if r, err := s.latestOpenSessionRunLocked(ctx, sess.SessionID); err == nil {
-					run = r
-					found = true
-				}
-			}
-			if !found && (rr.CreateIfMissing || sess.CreateMissingRuns) {
-				id := rr.RunID
-				if !contract.ValidRunID(id) {
-					var err error
-					id, err = contract.NewRunID()
-					if err != nil {
-						continue
-					}
-				}
-				pr, _, _ := contract.PreparePromptPII(rr.Prompt, redactPII)
-				createdAt := rr.CreatedAt
-				createdUnix := now.UnixNano()
-				if t, ok := contract.ParseStepTime(createdAt); ok {
-					createdUnix = t.UnixNano()
-				} else {
-					createdAt = now.Format(time.RFC3339Nano)
-				}
-				run = RunRecord{
-					ID:             id,
-					SessionID:      sess.SessionID,
-					PreviousRunID:  rr.PreviousRunID,
-					RunName:        contract.PromptTitle(pr),
-					Prompt:         pr,
-					Harness:        sess.Harness,
-					Model:          rr.Model,
-					Hostname:       firstNonEmpty(sess.Hostname, req.Hostname),
-					GitRepo:        sess.GitRepo,
-					GitBranch:      sess.GitBranch,
-					Workspace:      sess.Workspace,
-					Source:         "reconcile",
-					Scale:          1,
-					IsBackground:   rr.IsBackground || sess.IsBackground,
-					BackgroundKind: firstNonEmpty(rr.BackgroundKind, sess.BackgroundKind),
-					AgentName:      sess.AgentName,
-					AgentRole:      sess.AgentRole,
-					ConversationID: sess.ConversationID,
-					SessionTitle:   sess.SessionTitle,
-					CreatedAt:      createdAt,
-					CreatedUnix:    createdUnix,
-					UpdatedUnix:    now.UnixNano(),
-				}
-				if err := s.insertRunLocked(ctx, run, rr.CorrelationID); err == nil {
-					s.writeRunJSON(run)
-					found = true
-					resp.RunsCreated++
-					sessUpdated = true
-				}
-			}
-			if !found {
-				continue
-			}
-
-			for idx, st := range rr.Steps {
-				ts := st.Ts
-				tsUnix := now.UnixNano() + int64(idx)*int64(time.Millisecond)
-				if t, ok := contract.ParseStepTime(ts); ok {
-					tsUnix = t.UnixNano()
-				} else {
-					ts = time.Unix(0, tsUnix).UTC().Format(time.RFC3339Nano)
-				}
-				txt, redT, truncT := contract.RedactTracePII(st.Text, redactPII)
-				args, redA, truncA := contract.RedactTracePII(st.Args, redactPII)
-				resText, redR, truncR := contract.RedactTracePII(st.Result, redactPII)
-				seed := st.Key
-				if seed == "" {
-					seed = fmt.Sprintf("reconcile:%d:%s:%s", idx, st.Kind, st.ToolName)
-				}
-				evID := otelmap.EventID(run.ID, seed, st.Kind, ts)
-				totalTok := contract.ResolveTotalTokens(st.InputTokens, st.CacheReadTokens, st.OutputTokens, st.TotalTokens)
-				r, err := s.db.ExecContext(ctx, `
-					INSERT OR IGNORE INTO trace_events (
-						id, run_id, kind, ts, ts_unix, duration_ms, tool_name, harness, model, hostname, status,
-						text, args, result, input_tokens, output_tokens, cache_read_tokens, total_tokens,
-						redacted, truncated, span_id
-					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-					evID, run.ID, st.Kind, ts, tsUnix, st.DurationMS, st.ToolName, sess.Harness, firstNonEmpty(st.Model, rr.Model),
-					firstNonEmpty(sess.Hostname, req.Hostname), st.Status, txt, args, resText,
-					st.InputTokens, st.OutputTokens, st.CacheReadTokens, totalTok,
-					boolInt(redT || redA || redR), boolInt(truncT || truncA || truncR), seed,
-				)
-				if err == nil {
-					if n, _ := r.RowsAffected(); n > 0 {
-						resp.StepsInserted++
-						sessUpdated = true
-					}
-				}
-			}
-
-			if rr.Finalized && !run.Finalized {
-				_, _ = s.finalizeRunLocked(ctx, run.ID, contract.FinalizeRequest{
-					Outcome:        rr.Outcome,
-					Status:         rr.Status,
-					Reason:         rr.Reason,
-					FinalizedAt:    rr.FinalizedAt,
-					Killed:         rr.Killed || sess.Killed,
-					ConversationID: sess.ConversationID,
-					SessionTitle:   sess.SessionTitle,
-					AgentName:      sess.AgentName,
-					AgentRole:      sess.AgentRole,
-					GitRepo:        sess.GitRepo,
-					GitBranch:      sess.GitBranch,
-					Workspace:      sess.Workspace,
-				})
-				resp.RunsFinalized++
-				sessUpdated = true
-			} else {
-				resp.RunsUpdated++
-			}
-			s.recomputeRunCountersLocked(ctx, run.ID)
-		}
-		if sess.Idle {
-			if openRun, err := s.latestOpenSessionRunLocked(ctx, sess.SessionID); err == nil {
-				_, _ = s.finalizeRunLocked(ctx, openRun.ID, contract.FinalizeRequest{
-					Outcome:     "completed",
-					Status:      contract.StepStatusCompleted,
-					FinalizedAt: sess.IdleAt,
-					Killed:      sess.Killed,
-				})
-				resp.RunsFinalized++
-				sessUpdated = true
-			}
-		}
-		if sessUpdated {
-			resp.SessionsUpdated++
-		}
-	}
-	return resp, nil
 }
 
 // Prune deletes finalized runs older than retain or exceeding maxBytes on disk.

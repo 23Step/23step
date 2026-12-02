@@ -27,6 +27,17 @@ Works with **Claude Code**, **Cursor**, **OpenAI Codex**, **Gemini CLI**, **Anti
 brew install 23step/tap/23step
 brew install --cask 23step/tap/23step-overlay   # optional floating HUD on macOS
 
+# Linux / macOS / Windows (PyPI — bundles native static binary, zero Go toolchain needed)
+pip install 23step
+# or run without installing globally:
+uvx 23step serve --open
+```
+
+- **Debian / Ubuntu (APT):** hosted repo at `https://open.23step.com/apt` or download `.deb` from [GitHub Releases](https://github.com/23Step/23step/releases)
+- **Fedora / RHEL / Rocky (DNF/RPM):** `sudo curl -fsSL https://open.23step.com/rpm/23step.repo -o /etc/yum.repos.d/23step.repo && sudo dnf install -y 23step`
+- **Alpine / Arch / Windows:** download `.apk`, `.pkg.tar.zst`, or `windows_amd64.zip` / `windows_arm64.zip` from [GitHub Releases](https://github.com/23Step/23step/releases)
+
+```bash
 # 1. Start the local replay server (http://127.0.0.1:8787)
 23step serve --open
 
@@ -66,7 +77,8 @@ make test    # runs Go CLI, Desktop Overlay, hook, and open.23step.com tests
 | `cli/internal/` | Local server & capture internals (`localserver`, `agent`, `authstore`, `capture`, `cdpinput`, `hooksinstall`, `tokenfile`, `urlprobe`, `x11`) |
 | `desktop/` | Hardened Electron `23step Overlay` floating HUD |
 | `.agents/hooks/`, `.cursor/hooks/`, `integrations/grokbot/` | Coding-agent hook scripts (run `make sync-hooks` after editing to update embedded copies) |
-| `docs/` | Static site published at [open.23step.com](https://open.23step.com) |
+| `docs/` | Static site & hosted APT/RPM repos published at [open.23step.com](https://open.23step.com) |
+| `packaging/` | Release packaging scripts (PyPI binary wheels, Homebrew formula renderer, Linux `.deb`/`.rpm`/`.apk`/Arch builders) |
 
 ## Local Open Source vs. 23step Cloud
 

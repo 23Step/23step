@@ -90,7 +90,7 @@ func DistAssetName(binaryName, goos, goarch string) (string, bool) {
 		return "", false
 	}
 	switch goos {
-	case "linux", "darwin":
+	case "linux", "darwin", "windows":
 	default:
 		return "", false
 	}
@@ -99,7 +99,11 @@ func DistAssetName(binaryName, goos, goarch string) (string, bool) {
 	default:
 		return "", false
 	}
-	return binaryName + "-" + goos + "-" + goarch, true
+	name := binaryName + "-" + goos + "-" + goarch
+	if goos == "windows" {
+		name += ".exe"
+	}
+	return name, true
 }
 
 const defaultLinuxPackageMarker = "/usr/share/23step/.package-manager"
@@ -131,6 +135,15 @@ func DetectPackageManagerWithMarker(exePath, markerPath string) string {
 	}
 	if strings.HasPrefix(norm, "/nix/store/") {
 		return "nix"
+	}
+	if strings.Contains(norm, "/uv/tools/") {
+		return "uv"
+	}
+	if strings.Contains(norm, "/pipx/venvs/") {
+		return "pipx"
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(resolved)), "pyvenv.cfg")); err == nil {
+		return "pip"
 	}
 	if strings.HasPrefix(norm, "/usr/bin/") ||
 		strings.HasPrefix(norm, "/usr/sbin/") ||
@@ -166,6 +179,14 @@ func UpgradeCommand(manager string) string {
 		return "sudo dnf upgrade 23step"
 	case "pacman":
 		return "yay -Syu 23step-bin"
+	case "apk":
+		return "sudo apk upgrade 23step"
+	case "pypi", "pip":
+		return "pip install --upgrade 23step"
+	case "uv":
+		return "uv tool upgrade 23step"
+	case "pipx":
+		return "pipx upgrade 23step"
 	case "nix":
 		return "nix profile upgrade 23step"
 	case "system":

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
@@ -20,14 +19,14 @@ import (
 
 // SocketPath is the daemon's note socket. The directory is 0700 and the socket is 0600.
 // When stateDir exceeds Unix domain socket sun_path limits (104 bytes on macOS),
-// fall back to a deterministic /tmp socket scoped to the current UID.
+// fall back to a deterministic temp socket scoped to the current user.
 func SocketPath(stateDir string) string {
 	p := filepath.Join(stateDir, "23step.sock")
 	if len(p) <= 100 {
 		return p
 	}
 	sum := sha256.Sum256([]byte(filepath.Clean(stateDir)))
-	return filepath.Join("/tmp", fmt.Sprintf("s23-%d-%s.sock", os.Getuid(), hex.EncodeToString(sum[:])[:12]))
+	return filepath.Join(socketFallbackDir(), fmt.Sprintf("s23-%s-%s.sock", socketUserTag(), hex.EncodeToString(sum[:])[:12]))
 }
 
 // NoteListener accepts one JSON line per connection for notes or live feedback queries.
@@ -87,14 +86,8 @@ func ListenNotes(stateDir string, q *NoteQueue) (*NoteListener, error) {
 		return nil, err
 	}
 	_ = os.Remove(path)
-	old := syscall.Umask(0o077)
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	syscall.Umask(old)
+	ln, err := listenUnixPrivate(path)
 	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
 		return nil, err
 	}
 	l := &NoteListener{ln: ln}

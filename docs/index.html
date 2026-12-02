@@ -55,12 +55,14 @@
           <div class="tab-bar">
             <div class="tabs" role="tablist" aria-label="Install method">
               <button class="tab-btn" role="tab" aria-selected="true" aria-controls="install-brew">macOS / Linux (Homebrew)</button>
-              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-apt">Debian / Ubuntu (APT)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-pypi">PyPI (pip / uvx)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-linux">Linux (APT / RPM)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-windows">Windows</button>
               <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-src">Build from source</button>
             </div>
             <button type="button" class="copy-btn" data-copy-active>Copy</button>
           </div>
-          <pre class="code-pre" role="tabpanel" id="install-brew"><span class="cm"># 1. Install signed CLI (and optional floating Overlay HUD on macOS)</span>
+          <pre class="code-pre" role="tabpanel" id="install-brew"><span class="cm"># 1. Install CLI (and optional floating Overlay HUD on macOS)</span>
 brew install 23step/tap/23step
 brew install --cask 23step/tap/23step-overlay
 
@@ -70,13 +72,32 @@ brew install --cask 23step/tap/23step-overlay
 <span class="cm"># 3. Wire your coding-agent hooks straight to your local server</span>
 23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
 
-          <pre class="code-pre" role="tabpanel" id="install-apt" hidden><span class="cm"># 1. Add the GPG-signed APT repository and install</span>
-sudo install -m 0755 -d /usr/share/keyrings
-curl -fsSL https://api.23step.com/dist/23step.gpg | sudo tee /usr/share/keyrings/23step.gpg >/dev/null
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/23step.gpg] https://api.23step.com/dist/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list >/dev/null
-sudo apt-get update && sudo apt-get install -y 23step 23step-overlay
+          <pre class="code-pre" role="tabpanel" id="install-pypi" hidden><span class="cm"># Works on Linux, macOS, and Windows (bundles the native static binary)</span>
+pip install 23step
+<span class="cm"># Or with uv:</span>
+uv tool install 23step
 
-<span class="cm"># 2. Run locally on 127.0.0.1:8787 and connect hooks</span>
+<span class="cm"># Start the local replay server on 127.0.0.1:8787 and connect hooks</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-linux" hidden><span class="cm"># Debian / Ubuntu (APT repo hosted on open.23step.com)</span>
+echo "deb [arch=$(dpkg --print-architecture) trusted=yes] https://open.23step.com/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null
+sudo apt-get update &amp;&amp; sudo apt-get install -y 23step
+
+<span class="cm"># Fedora / RHEL / Rocky (DNF/RPM repo)</span>
+sudo curl -fsSL https://open.23step.com/rpm/23step.repo -o /etc/yum.repos.d/23step.repo
+sudo dnf install -y 23step
+
+<span class="cm"># Run locally on 127.0.0.1:8787 and connect hooks</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-windows" hidden><span class="cm"># Install native Windows binary via PyPI (amd64 &amp; arm64)</span>
+pip install 23step
+<span class="cm"># Or download 23step_&lt;ver&gt;_windows_amd64.zip from github.com/23Step/23step/releases</span>
+
+<span class="cm"># Start the local replay server on 127.0.0.1:8787</span>
 23step serve --open
 23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
 

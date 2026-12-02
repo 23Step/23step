@@ -11,32 +11,60 @@ permissions:
 
 jobs:
   cli:
-    name: Go CLI build & tests
-    runs-on: ubuntu-latest
+    name: Go CLI build & tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: cli
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: cli/go.mod
           cache-dependency-path: cli/go.sum
       - name: Build static CLI binary
-        run: CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o ../23step ./cmd/23step
+        shell: bash
+        run: |
+          ext=""
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            ext=".exe"
+          fi
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o "../23step${ext}" ./cmd/23step
+          "../23step${ext}" --version
+      - name: Verify 6-platform cross-compilation
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            ext=""
+            [[ "${goos}" == "windows" ]] && ext=".exe"
+            CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
+              go build -trimpath -buildvcs=false -ldflags="-s -w" \
+              -o "${RUNNER_TEMP}/23step-${goos}-${goarch}${ext}" ./cmd/23step
+          done
       - name: Verify embedded hooks match repo sources
         run: go test -v ./internal/hooksinstall -run TestEmbeddedHookScriptsMatchRepoSources
       - name: Run unit tests
         run: go test ./...
 
-  desktop-hooks-and-docs:
-    name: Desktop Overlay, hooks & open.23step.com tests
+  desktop-hooks-docs-and-packaging:
+    name: Desktop Overlay, hooks, docs & packaging tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
       - name: Desktop Overlay security, updater & preferences tests
         working-directory: desktop
         run: node --test test/security.test.js test/updater.test.js test/preferences.test.js
@@ -47,3 +75,7 @@ jobs:
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest test_turn.py -v
       - name: Static site tests (open.23step.com)
         run: node --test docs/site.test.mjs
+      - name: Packaging script tests
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest packaging/test_packaging.py -v
+          bash -n packaging/build-linux-packages.sh packaging/build-linux-repos.sh

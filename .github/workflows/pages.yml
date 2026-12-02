@@ -1,0 +1,110 @@
+name: Pages & Linux Package Repos
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'packaging/build-linux-repos.sh'
+      - '.github/workflows/pages.yml'
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build open.23step.com + APT/RPM repos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Install APT/RPM repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils createrepo-c gnupg
+
+      - name: Stage static site (docs/)
+        run: |
+          rm -rf _site _pkgs
+          mkdir -p _site _pkgs
+          cp -a docs/. _site/
+          touch _site/.nojekyll
+
+      - name: Download .deb and .rpm packages from recent GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --exclude-pre-releases --limit 8 --json tagName --jq '.[].tagName')
+          collected=0
+          for tag in ${tags}; do
+            stage="${RUNNER_TEMP}/pkgs-${tag}"
+            rm -rf "${stage}"
+            mkdir -p "${stage}"
+            if gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" --pattern '*.deb' --pattern '*.rpm' --dir "${stage}" --clobber 2>/dev/null; then
+              if compgen -G "${stage}/*.deb" >/dev/null || compgen -G "${stage}/*.rpm" >/dev/null; then
+                cp "${stage}"/* _pkgs/
+                collected=$((collected + 1))
+                echo "Collected Linux packages from ${tag}"
+              fi
+            fi
+            if [[ "${collected}" -ge 3 ]]; then
+              break
+            fi
+          done
+          ls -la _pkgs/
+
+      - name: Build hosted APT and RPM repositories
+        env:
+          STEP23_GPG_PRIVATE_KEY_BASE64: ${{ secrets.STEP23_GPG_PRIVATE_KEY_BASE64 }}
+          STEP23_GPG_PASSPHRASE: ${{ secrets.STEP23_GPG_PASSPHRASE }}
+        run: |
+          bash packaging/build-linux-repos.sh \
+            --pkg-dir _pkgs \
+            --site-dir _site \
+            --base-url https://open.23step.com
+
+      - name: Verify generated repository metadata
+        run: |
+          set -euo pipefail
+          test -f _site/index.html
+          test -f _site/CNAME
+          if [[ -d _site/apt ]]; then
+            test -s _site/apt/dists/stable/Release
+            test -s _site/apt/dists/stable/main/binary-amd64/Packages
+            test -s _site/apt/dists/stable/main/binary-arm64/Packages
+            echo "Verified APT repository metadata"
+          fi
+          if [[ -d _site/rpm ]]; then
+            test -s _site/rpm/repodata/repomd.xml
+            test -s _site/rpm/23step.repo
+            echo "Verified RPM repository metadata"
+          fi
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy open.23step.com
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

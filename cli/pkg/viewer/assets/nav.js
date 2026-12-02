@@ -1892,7 +1892,7 @@
   });
 
   shotImg.addEventListener("error", function () {
-    var fallback = shotImg.getAttribute("data-fallback-src");
+    var fallback = safeImgSrc(shotImg.getAttribute("data-fallback-src"));
     if (fallback && shotImg.src.indexOf(fallback) === -1) {
       shotImg.src = fallback;
     }

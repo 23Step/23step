@@ -52,9 +52,16 @@
       im.__step23FullProbe = null;
     }
   }
+  function safeCardImgSrc(raw) {
+    if (typeof raw !== "string" || !raw) return "";
+    if (/^\/(?:s|runs|media|app)\/[A-Za-z0-9._~/?&=%+-]+$/.test(raw) && raw.indexOf("..") === -1) {
+      return raw;
+    }
+    return "";
+  }
   function startImageUpgrade(im) {
     if (!im || im.getAttribute("data-upgraded") === "1") return;
-    var fullSrc = im.getAttribute("data-full-src") || "";
+    var fullSrc = safeCardImgSrc(im.getAttribute("data-full-src") || "");
     if (!fullSrc || im.getAttribute("src") === fullSrc) return;
     if (im.__step23WatchTimer || im.__step23FullProbe) return;
     if (!isImageWatched(im)) return;
@@ -78,7 +85,7 @@
     im.__step23WatchTimer = setTimeout(function () {
       im.__step23WatchTimer = null;
       if (!isImageWatched(im) || im.getAttribute("data-upgraded") === "1") return;
-      var targetFull = im.getAttribute("data-full-src") || "";
+      var targetFull = safeCardImgSrc(im.getAttribute("data-full-src") || "");
       if (!targetFull) return;
       var probe = new Image();
       probe.decoding = "async";
@@ -113,12 +120,12 @@
     : null;
   function watchProgressiveImage(im) {
     if (!im) return;
-    var fullSrc = im.getAttribute("data-full-src") || "";
+    var fullSrc = safeCardImgSrc(im.getAttribute("data-full-src") || "");
     if (!fullSrc) return;
     if (!im.__step23Bound) {
       im.__step23Bound = true;
       im.addEventListener("error", function () {
-        var fallback = im.getAttribute("data-full-src") || "";
+        var fallback = safeCardImgSrc(im.getAttribute("data-full-src") || "");
         if (fallback && im.getAttribute("src") !== fallback) {
           cancelImageUpgrade(im);
           im.setAttribute("data-upgraded", "1");

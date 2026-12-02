@@ -40,18 +40,44 @@
     }
   }
   function localStepURL(raw) {
-    if (!raw) return "";
+    if (typeof raw !== "string" || !raw) return "";
     try {
       var u = new URL(raw, location.origin);
-      if (u.pathname.indexOf("/s/") === 0 || u.pathname.indexOf("/runs/") === 0) {
+      if (u.origin === location.origin && (u.pathname.indexOf("/s/") === 0 || u.pathname.indexOf("/runs/") === 0)) {
         return u.pathname + u.search;
       }
     } catch (e) {}
-    return raw;
+    return "";
+  }
+  function safeSameOriginImgURL(raw) {
+    if (typeof raw !== "string" || !raw) return "";
+    try {
+      var u = new URL(raw, location.origin);
+      if (u.origin === location.origin && /^\/(?:s|runs|media|app)\//.test(u.pathname) && u.pathname.indexOf("..") === -1) {
+        return u.pathname + u.search;
+      }
+    } catch (e) {}
+    return "";
+  }
+  function safeUpgradeHref(raw) {
+    if (typeof raw !== "string" || !raw) return "";
+    if (/^\/[^/\\]/.test(raw)) return raw;
+    try {
+      var u = new URL(raw);
+      if (u.protocol === "https:") return u.href;
+    } catch (e) {}
+    return "";
   }
   function trimStr(s) { return String(s || "").replace(/^\s+|\s+$/g, ""); }
-  function escapeText(s) { return String(s == null ? "" : s).replace(/[&<>]/g, function (c) { return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c]; }); }
-  function escapeAttr(s) { return escapeText(s).replace(/"/g, "&quot;"); }
+  function escapeText(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+  function escapeAttr(s) { return escapeText(s); }
   var BT = "\x60";
   function isWordChar(ch) { return !!ch && /[A-Za-z0-9]/.test(ch); }
   function parseJSONPayload(raw) {
@@ -235,7 +261,7 @@
       if (/\s/.test(ch)) {
         var ws = i + 1;
         while (ws < n && /\s/.test(s.charAt(ws))) ws++;
-        out += s.slice(i, ws);
+        out += escapeText(s.slice(i, ws));
         i = ws;
         continue;
       }
@@ -330,7 +356,7 @@
           if (s.charAt(ws) === "\n") atCmd = true;
           ws++;
         }
-        out += s.slice(i, ws);
+        out += escapeText(s.slice(i, ws));
         i = ws;
         continue;
       }
@@ -465,7 +491,7 @@
           if (/\s/.test(tc)) {
             var tw = i + 1;
             while (tw < n && /\s/.test(s.charAt(tw))) tw++;
-            out += s.slice(i, tw);
+            out += escapeText(s.slice(i, tw));
             i = tw;
             continue;
           }
@@ -546,7 +572,7 @@
       if (/\s/.test(ch)) {
         var ws = i + 1;
         while (ws < n && /\s/.test(s.charAt(ws))) ws++;
-        out += s.slice(i, ws);
+        out += escapeText(s.slice(i, ws));
         i = ws;
         continue;
       }
@@ -708,7 +734,7 @@
   function safeMarkdownHref(rawUrl) {
     var u = trimStr(rawUrl);
     if (!u) return "";
-    if (u.charAt(0) === "/" || u.charAt(0) === "#") return u;
+    if (u.charAt(0) === "#" || (u.charAt(0) === "/" && u.charAt(1) !== "/" && u.charAt(1) !== "\\")) return u;
     if (/^(https?:|mailto:)/i.test(u)) return u;
     return "";
   }
@@ -2752,7 +2778,7 @@
         var span = document.createElement("span");
         span.textContent = reason;
         expiresTip.appendChild(span);
-        var upgradeHref = doc.retention_upgrade_url || (window.__step23CloudStep && window.__step23CloudStep.billingUrl) || "";
+        var upgradeHref = safeUpgradeHref(doc.retention_upgrade_url || (window.__step23CloudStep && window.__step23CloudStep.billingUrl) || "");
         if (doc.viewer && upgradeHref && reason.indexOf("Upgrade") !== -1) {
           var br = document.createElement("br");
           expiresTip.appendChild(br);
@@ -3090,7 +3116,7 @@
   function renderDeferredBarHTML(evId, label, byteCount) {
     if (!evId) return "";
     var sizeText = byteCount > 0 ? (" (" + formatByteSize(byteCount) + ")") : "";
-    return "<div class=\"trace-deferred-bar\" data-ui-chrome=\"1\"><span class=\"trace-deferred-note\">Preview shown — full " + escapeText(label) + escapeText(sizeText) + "</span><button type=\"button\" class=\"ghost btn-xs trace-deferred-btn\" data-hydrate-event=\"" + escapeText(evId) + "\">Load full " + escapeText(label) + "</button></div>";
+    return "<div class=\"trace-deferred-bar\" data-ui-chrome=\"1\"><span class=\"trace-deferred-note\">Preview shown — full " + escapeText(label) + escapeText(sizeText) + "</span><button type=\"button\" class=\"ghost btn-xs trace-deferred-btn\" data-hydrate-event=\"" + escapeAttr(evId) + "\">Load full " + escapeText(label) + "</button></div>";
   }
   function createDeferredBarNode(evId, label, byteCount) {
     var wrap = document.createElement("div");
@@ -5206,7 +5232,7 @@
   }
   function startInlineImgUpgrade(im) {
     if (!im || im.getAttribute("data-upgraded") === "1") return;
-    var fullUrl = im.getAttribute("data-full-src") || "";
+    var fullUrl = safeSameOriginImgURL(im.getAttribute("data-full-src") || "");
     if (!fullUrl || im.getAttribute("src") === fullUrl) return;
     if (im.__stepWatchTimer || im.__stepFullProbe) return;
     if (!isInlineImgStillWatched(im)) return;
@@ -5230,7 +5256,7 @@
     im.__stepWatchTimer = setTimeout(function () {
       im.__stepWatchTimer = null;
       if (!isInlineImgStillWatched(im) || im.getAttribute("data-upgraded") === "1") return;
-      var targetFull = im.getAttribute("data-full-src") || "";
+      var targetFull = safeSameOriginImgURL(im.getAttribute("data-full-src") || "");
       if (!targetFull) return;
       var probe = new Image();
       probe.decoding = "async";
@@ -5265,12 +5291,12 @@
     : null;
   function watchInlineProgressiveImg(im) {
     if (!im) return;
-    var fullUrl = im.getAttribute("data-full-src") || "";
+    var fullUrl = safeSameOriginImgURL(im.getAttribute("data-full-src") || "");
     if (!fullUrl || im.getAttribute("data-upgraded") === "1" || im.getAttribute("src") === fullUrl) return;
     if (!im.__stepProgBound) {
       im.__stepProgBound = true;
       im.addEventListener("error", function () {
-        var fallback = im.getAttribute("data-full-src") || "";
+        var fallback = safeSameOriginImgURL(im.getAttribute("data-full-src") || "");
         if (fallback && im.getAttribute("src") !== fallback) {
           cancelInlineImgUpgrade(im);
           im.setAttribute("data-upgraded", "1");
@@ -5331,21 +5357,22 @@
     }
   }
   function takeHarvestedImage(map, fullUrl, cls, altText, thumbUrl, dims) {
-    var pvUrl = thumbUrl || deriveThumbURL(fullUrl) || fullUrl;
-    var pool = fullUrl && map ? map[fullUrl] : null;
+    var safeFull = safeSameOriginImgURL(fullUrl);
+    var pvUrl = safeSameOriginImgURL(thumbUrl || deriveThumbURL(safeFull) || safeFull);
+    var pool = safeFull && map ? map[safeFull] : null;
     var im = (pool && pool.length) ? pool.shift() : null;
     if (!im) {
       im = document.createElement("img");
       im.loading = "lazy";
       im.decoding = "async";
-      im.setAttribute("data-thumb-src", pvUrl);
-      if (fullUrl && fullUrl !== pvUrl) {
-        im.setAttribute("data-full-src", fullUrl);
+      if (pvUrl) im.setAttribute("data-thumb-src", pvUrl);
+      if (safeFull && safeFull !== pvUrl) {
+        im.setAttribute("data-full-src", safeFull);
       }
-      if (fullUrl && fullDecodedByUrl[fullUrl]) {
+      if (safeFull && fullDecodedByUrl[safeFull]) {
         im.setAttribute("data-upgraded", "1");
-        im.src = fullUrl;
-      } else {
+        im.src = safeFull;
+      } else if (pvUrl) {
         im.src = pvUrl;
       }
     }
@@ -5526,12 +5553,12 @@
             if (stage) stage.classList.remove("loading");
             return;
           }
-          var initialSrc = fullDecodedByUrl[fullUrl] ? fullUrl : (previewDecodedByUrl[previewUrl] ? previewUrl : fullUrl);
-          if (initialSrc === fullUrl) img.setAttribute("data-upgraded", "1");
+          var initialSrc = safeSameOriginImgURL(fullDecodedByUrl[fullUrl] ? fullUrl : (previewDecodedByUrl[previewUrl] ? previewUrl : fullUrl));
+          if (initialSrc && initialSrc === safeSameOriginImgURL(fullUrl)) img.setAttribute("data-upgraded", "1");
           else img.removeAttribute("data-upgraded");
-          img.setAttribute("data-thumb-src", previewUrl);
-          img.setAttribute("data-full-src", fullUrl);
-          img.src = initialSrc;
+          img.setAttribute("data-thumb-src", safeSameOriginImgURL(previewUrl));
+          img.setAttribute("data-full-src", safeSameOriginImgURL(fullUrl));
+          if (initialSrc) img.src = initialSrc;
           if (img.complete && img.naturalWidth > 0) {
             if (stage) stage.classList.remove("loading");
             img.alt = "frame " + (f.seq || "");
@@ -5610,16 +5637,18 @@
   }
   function formatTime(ts) {
     var d = new Date(ts);
-    if (isNaN(d.getTime())) return ts || "";
+    if (isNaN(d.getTime())) return escapeText(ts || "");
     var start = frames.length ? new Date(frames[0].ts) : d;
     var off = (d.getTime() - start.getTime()) / 1000;
     var rel = (off >= 0 ? "+" : "") + off.toFixed(1) + "s";
-    return '<time class="localtime" datetime="' + escapeText(ts) + '">' + d.toLocaleString(undefined, {day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit"}) + " (" + rel + ")</time>";
+    return '<time class="localtime" datetime="' + escapeAttr(ts) + '">' + escapeText(d.toLocaleString(undefined, {day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit"}) + " (" + rel + ")") + "</time>";
   }
   function durationText(ms) {
     if (ms == null || ms === "") return "";
-    if (ms < 1000) return ms + "ms";
-    return (ms / 1000).toFixed(1) + "s";
+    var n = Number(ms);
+    if (!isFinite(n) || n < 0) return "";
+    if (n < 1000) return Math.round(n) + "ms";
+    return (n / 1000).toFixed(1) + "s";
   }
   function findMarkdownTolerantSpan(s, q) {
     var stripped = stripMarkdownSyntax(q);
@@ -5689,7 +5718,7 @@
     return out;
   }
   function renderCommand(f) {
-    var exit = f.exit_code == null ? "<span class=\"muted\">exit —</span>" : "<span class=\"" + (f.exit_code === 0 ? "ok" : "bad") + "\">exit " + f.exit_code + "</span>";
+    var exit = f.exit_code == null ? "<span class=\"muted\">exit —</span>" : "<span class=\"" + (Number(f.exit_code) === 0 ? "ok" : "bad") + "\">exit " + escapeText(String(f.exit_code)) + "</span>";
     var bits = [];
     if (f.cwd) bits.push("<span>" + highlightHTML(f.cwd, activeTerms) + "</span>");
     if (f.shell) bits.push("<span>" + highlightHTML(f.shell, activeTerms) + "</span>");
@@ -5832,7 +5861,7 @@
       modelRow,
       harnessRow,
       hostRow,
-      ["exit", f.exit_code == null ? "" : String(f.exit_code)],
+      ["exit", f.exit_code == null ? "" : escapeText(String(f.exit_code))],
       ["duration", durationText(f.duration_ms)],
       ["note", (f.annotations && f.annotations.comment) ? highlightHTML(f.annotations.comment, activeTerms) : ""],
       ["time", formatTime(f.ts)]
@@ -5851,7 +5880,7 @@
     ] : f.artifact ? [
       ["artifact", "<code>" + highlightHTML(f.artifact.name || f.window_title || "", activeTerms) + "</code>"],
       ["type", highlightHTML(artifactKindLabel(f.artifact), activeTerms)],
-      ["page", f.artifact.pages > 1 ? (f.artifact.page + " of " + f.artifact.pages) : ""],
+      ["page", f.artifact.pages > 1 ? escapeText(String(f.artifact.page) + " of " + String(f.artifact.pages)) : ""],
       modelRow,
       harnessRow,
       hostRow,
@@ -5868,7 +5897,7 @@
       ["element", formatElement(f.element)],
       ["key", highlightHTML(f.key_category || "", activeTerms)],
       ["source", highlightHTML(f.source || doc.source || "", activeTerms)],
-      ["button", f.button == null ? "" : String(f.button)],
+      ["button", f.button == null ? "" : escapeText(String(f.button))],
       ["note", (f.annotations && f.annotations.comment) ? highlightHTML(f.annotations.comment, activeTerms) : ""],
       ["time", formatTime(f.ts)]
     ];

@@ -1294,10 +1294,37 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 
 func safeLocalReturnTo(raw, fallback string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") {
+	if s == "" || strings.ContainsAny(s, "\\\r\n") {
 		return fallback
 	}
-	return s
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" {
+		return fallback
+	}
+	var safePath string
+	switch u.Path {
+	case "/":
+		safePath = "/"
+	case "/app/sessions":
+		safePath = "/app/sessions"
+	case "/app/runs":
+		safePath = "/app/runs"
+	case "/app/steps":
+		safePath = "/app/steps"
+	default:
+		return fallback
+	}
+	if u.RawQuery == "" {
+		return safePath
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return safePath
+	}
+	if enc := q.Encode(); enc != "" {
+		return safePath + "?" + enc
+	}
+	return safePath
 }
 
 func (s *Server) handlePostDeleteRuns(w http.ResponseWriter, r *http.Request) {

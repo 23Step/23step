@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/23Step/23step-client/cli/internal/agent"
-	"github.com/23Step/23step-client/cli/internal/selfupdate"
+	"github.com/23Step/23step-client/cli/pkg/selfupdate"
 )
 
 func TestBackgroundUpdateUsesDaemonAPI(t *testing.T) {

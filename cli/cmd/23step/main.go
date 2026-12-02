@@ -17,8 +17,8 @@ import (
 	"github.com/23Step/23step-client/cli/internal/agent"
 	"github.com/23Step/23step-client/cli/internal/authstore"
 	"github.com/23Step/23step-client/cli/internal/hooksinstall"
-	"github.com/23Step/23step-client/cli/internal/reconcile"
-	"github.com/23Step/23step-client/cli/internal/selfupdate"
+	"github.com/23Step/23step-client/cli/pkg/reconcile"
+	"github.com/23Step/23step-client/cli/pkg/selfupdate"
 )
 
 func main() {
@@ -31,6 +31,8 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "serve":
+		os.Exit(serveCmd(os.Args[2:]))
 	case "start":
 		os.Exit(start(os.Args[2:]))
 	case "stop":
@@ -87,6 +89,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `23step records X11 clicks and key presses and uploads a screenshot per action.
 
 Usage:
+  23step serve [--addr 127.0.0.1:8787] [--data PATH] [--retain 14d] [--max-disk 2GB] [--no-pii] [--open]
   23step start --api URL [--run-name NAME] [--prompt TEXT] [--session grok-agent-CONVERSATION] [--hostname NAME] [--token-file PATH] [--cdp URL] [--headless] [--no-urls]
   23step stop
   23step finalize

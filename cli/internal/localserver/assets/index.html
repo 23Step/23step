@@ -1,0 +1,799 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>23step Open — Local Agent Replay</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --bg-deep: #06090f;
+      --panel: #111827;
+      --panel-2: #161f31;
+      --line: #1f2937;
+      --line-hi: #334155;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --dim: #6b7280;
+      --accent: #34d399;
+      --accent-dim: rgba(52, 211, 153, 0.14);
+      --thought: #a78bfa;
+      --thought-dim: rgba(167, 139, 250, 0.14);
+      --click: #ffb086;
+      --click-dim: rgba(255, 176, 134, 0.16);
+      --tool: #fbbf24;
+      --tool-dim: rgba(251, 191, 36, 0.13);
+      --danger: #f87171;
+      --font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: var(--mono); }
+    button { font-family: inherit; cursor: pointer; }
+
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 20px;
+      background: rgba(11, 15, 23, 0.9);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 600; font-size: 15px; text-decoration: none; }
+    .brand:hover { text-decoration: none; }
+    .mark {
+      width: 28px; height: 28px; border-radius: 7px;
+      background: linear-gradient(135deg, #34d399 0%, #059669 100%);
+      color: #06090f; font-weight: 800; font-size: 13px; letter-spacing: -0.04em;
+      display: grid; place-items: center;
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 500;
+      border: 1px solid var(--line-hi); background: var(--panel); color: var(--muted);
+    }
+    .pill.local { border-color: rgba(52, 211, 153, 0.35); background: var(--accent-dim); color: var(--accent); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
+    .dot.pulse { animation: pulse 1.6s infinite; }
+    .dot.off { background: var(--dim); animation: none; }
+    @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.85); } }
+
+    .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .top-link { color: var(--muted); font-size: 12px; }
+    .top-link:hover { color: #fff; text-decoration: none; }
+
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 20px; }
+
+    /* Filters */
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      margin-bottom: 16px;
+    }
+    .input, .select {
+      background: var(--panel); border: 1px solid var(--line-hi); color: var(--text);
+      border-radius: 8px; padding: 8px 11px; font-size: 13px;
+    }
+    .input { flex: 1; min-width: 220px; }
+    .input:focus, .select:focus { outline: 2px solid rgba(52,211,153,0.35); border-color: var(--accent); }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--panel); border: 1px solid var(--line-hi); color: var(--text);
+      border-radius: 8px; padding: 7px 12px; font-size: 12.5px; font-weight: 500;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .btn:hover { border-color: var(--accent); color: #fff; text-decoration: none; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #06090f; font-weight: 600; }
+    .btn.primary:hover { background: #6ee7b7; border-color: #6ee7b7; color: #06090f; }
+    .btn.danger { color: var(--danger); }
+    .btn.danger:hover { border-color: var(--danger); background: rgba(248,113,113,0.1); }
+    .btn.active { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
+
+    /* Run List */
+    .runs-grid { display: flex; flex-direction: column; gap: 10px; }
+    .run-card {
+      display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+      padding: 14px 16px; transition: border-color 0.15s, transform 0.12s;
+      cursor: pointer;
+    }
+    .run-card:hover { border-color: var(--line-hi); background: var(--panel-2); }
+    .run-title { font-size: 15px; font-weight: 600; color: #fff; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+    .run-meta { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; color: var(--muted); font-size: 12px; }
+    .tag {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 7px; border-radius: 6px; font-size: 11px; font-family: var(--mono);
+      background: rgba(255,255,255,0.04); border: 1px solid var(--line); color: var(--muted);
+    }
+    .tag.thought { color: var(--thought); border-color: rgba(167,139,250,0.3); background: var(--thought-dim); }
+    .tag.click { color: var(--click); border-color: rgba(255,176,134,0.3); background: var(--click-dim); }
+    .tag.live { color: var(--accent); border-color: rgba(52,211,153,0.4); background: var(--accent-dim); }
+    .tag.tool { color: var(--tool); border-color: rgba(251,191,36,0.3); background: var(--tool-dim); }
+    .run-right { display: flex; align-items: center; gap: 10px; }
+    .run-thumb {
+      width: 112px; height: 68px; border-radius: 7px; object-fit: cover;
+      border: 1px solid var(--line-hi); background: var(--bg-deep);
+    }
+
+    /* Empty state */
+    .empty {
+      background: var(--panel); border: 1px dashed var(--line-hi); border-radius: 14px;
+      padding: 32px; max-width: 760px; margin: 28px auto;
+    }
+    .empty h2 { margin: 0 0 8px; color: #fff; font-size: 19px; }
+    .empty p { margin: 0 0 18px; color: var(--muted); }
+    .code-box {
+      background: var(--bg-deep); border: 1px solid var(--line); border-radius: 9px;
+      padding: 12px 14px; font-family: var(--mono); font-size: 12px; color: #d1fae5;
+      overflow-x: auto; margin: 8px 0 16px; white-space: pre;
+    }
+
+    /* Detail view */
+    .detail-head {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 14px;
+      padding-bottom: 16px; border-bottom: 1px solid var(--line); margin-bottom: 18px;
+    }
+    .detail-head h1 { margin: 6px 0 8px; font-size: 20px; color: #fff; line-height: 1.3; }
+    .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; align-items: start; }
+    @media (max-width: 980px) { .detail-layout { grid-template-columns: 1fr; } }
+
+    /* Stage */
+    .stage-card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+      overflow: hidden; margin-bottom: 18px;
+    }
+    .stage-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 14px; background: var(--panel-2); border-bottom: 1px solid var(--line);
+      font-size: 12px;
+    }
+    .stage-url { font-family: var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; }
+    .stage-viewport {
+      position: relative; background: var(--bg-deep); display: flex; justify-content: center; align-items: center;
+      min-height: 220px; cursor: crosshair; user-select: none;
+    }
+    .stage-img-wrap { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+    .stage-img-wrap img { display: block; max-width: 100%; max-height: 540px; width: auto; height: auto; }
+    .click-marker {
+      position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+      border-radius: 50%; border: 2.5px solid var(--click);
+      background: rgba(255, 176, 134, 0.25);
+      box-shadow: 0 0 0 4px rgba(255, 176, 134, 0.2), 0 0 14px rgba(255, 176, 134, 0.7);
+      pointer-events: none;
+    }
+    .click-marker::after {
+      content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px;
+      margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: #fff;
+    }
+    .elem-box {
+      position: absolute; border: 2px solid rgba(52, 211, 153, 0.85);
+      background: rgba(52, 211, 153, 0.12); border-radius: 4px; pointer-events: none;
+    }
+    .pin-dot {
+      position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+      border-radius: 50%; background: var(--accent); color: #06090f;
+      font-weight: 700; font-size: 11px; display: grid; place-items: center;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.5); border: 2px solid #fff; pointer-events: none;
+    }
+    .stage-controls {
+      display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+      border-top: 1px solid var(--line); background: var(--panel-2);
+    }
+    .scrubber { flex: 1; accent-color: var(--accent); }
+
+    /* Timeline */
+    .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .timeline { display: flex; flex-direction: column; gap: 9px; }
+    .item {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+      padding: 11px 14px; border-left: 3px solid var(--line-hi);
+    }
+    .item.kind-thought { border-left-color: var(--thought); background: linear-gradient(90deg, rgba(167,139,250,0.07), var(--panel) 45%); }
+    .item.kind-tool_call, .item.kind-tool_result { border-left-color: var(--tool); }
+    .item.kind-assistant_response { border-left-color: var(--accent); }
+    .item.kind-user_prompt { border-left-color: #60a5fa; }
+    .item.kind-frame { border-left-color: var(--click); cursor: pointer; }
+    .item.kind-frame.active { border-color: var(--click); background: rgba(255,176,134,0.08); }
+    .item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+    .item-body { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 13px; color: var(--text); }
+    .item-code {
+      margin: 6px 0 0; padding: 9px 11px; border-radius: 7px;
+      background: var(--bg-deep); border: 1px solid var(--line);
+      font-family: var(--mono); font-size: 12px; color: #d1d5db;
+      overflow-x: auto; max-height: 240px; white-space: pre-wrap; word-break: break-word;
+    }
+
+    /* Steering / Comments sidebar */
+    .side-card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+      padding: 14px; position: sticky; top: 68px;
+    }
+    .side-card h3 { margin: 0 0 4px; font-size: 14px; color: #fff; }
+    .side-sub { margin: 0 0 12px; font-size: 12px; color: var(--muted); }
+    .comments-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; margin-bottom: 12px; }
+    .comment {
+      background: var(--bg-deep); border: 1px solid var(--line); border-radius: 8px;
+      padding: 9px 10px; font-size: 12.5px;
+    }
+    .comment-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    textarea.input { width: 100%; min-height: 76px; resize: vertical; font-family: inherit; }
+    .pin-hint { font-size: 11.5px; color: var(--accent); margin: 6px 0; display: flex; justify-content: space-between; align-items: center; }
+
+    .siblings { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .footer-note {
+      margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--line);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+      font-size: 12px; color: var(--dim);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" onclick="navTo('/', event)">
+      <span class="mark">23</span>
+      <span>23step Open</span>
+      <span class="pill local"><span class="dot pulse" id="live-dot"></span><span id="live-label">Local · 127.0.0.1</span></span>
+    </a>
+    <div class="top-right">
+      <span class="pill" id="data-dir-pill" title="Local storage path">~/.local/share/23step/local</span>
+      <a class="top-link" href="https://open.23step.com" target="_blank" rel="noopener">Docs</a>
+      <a class="top-link" href="https://23step.com" target="_blank" rel="noopener">23step Cloud</a>
+    </div>
+  </header>
+
+  <main class="wrap" id="app"></main>
+
+  <footer class="wrap footer-note">
+    <span>Running 100% locally — zero cloud, zero account, data stays on your disk.</span>
+    <span>Need team sharing, Shared Team Brain, or AI code review plugins? <a href="https://23step.com" target="_blank" rel="noopener">Explore 23step Cloud →</a></span>
+  </footer>
+
+<script>
+const state = {
+  route: location.pathname,
+  runs: [],
+  detail: null,
+  filterQ: new URLSearchParams(location.search).get("q") || "",
+  filterHarness: "",
+  filterStatus: "",
+  filterShots: false,
+  filterSession: new URLSearchParams(location.search).get("session") || "",
+  timelineFilter: "all",
+  frameIdx: 0,
+  playing: false,
+  playTimer: null,
+  pendingPin: null,
+  info: null,
+};
+
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function relTime(iso) {
+  if (!iso) return "";
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  if (ms < 5000) return "just now";
+  if (ms < 60000) return Math.floor(ms / 1000) + "s ago";
+  if (ms < 3600000) return Math.floor(ms / 60000) + "m ago";
+  if (ms < 86400000) return Math.floor(ms / 3600000) + "h ago";
+  return Math.floor(ms / 86400000) + "d ago";
+}
+
+function fmtTokens(n) {
+  if (!n) return "";
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M tok";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k tok";
+  return n + " tok";
+}
+
+function runIdFromPath(p) {
+  const m = p.match(/^\/(?:s|app\/runs|runs)\/([0-9a-f-]{36})/i);
+  return m ? m[1] : "";
+}
+
+function navTo(path, ev) {
+  if (ev) ev.preventDefault();
+  stopPlay();
+  history.pushState({}, "", path);
+  state.route = location.pathname;
+  state.filterSession = new URLSearchParams(location.search).get("session") || "";
+  state.frameIdx = 0;
+  state.pendingPin = null;
+  loadCurrentView();
+}
+
+window.addEventListener("popstate", () => {
+  stopPlay();
+  state.route = location.pathname;
+  state.filterSession = new URLSearchParams(location.search).get("session") || "";
+  loadCurrentView();
+});
+
+async function loadInfo() {
+  try {
+    const r = await fetch("/api/info");
+    if (r.ok) {
+      state.info = await r.json();
+      const pill = document.getElementById("data-dir-pill");
+      if (pill && state.info.data_dir) pill.textContent = state.info.data_dir;
+    }
+  } catch (_) {}
+}
+
+async function loadCurrentView() {
+  const rid = runIdFromPath(state.route);
+  if (rid) {
+    await loadRunDetail(rid);
+  } else {
+    state.detail = null;
+    await loadRuns();
+  }
+}
+
+async function loadRuns() {
+  const params = new URLSearchParams();
+  if (state.filterQ) params.set("q", state.filterQ);
+  if (state.filterHarness) params.set("harness", state.filterHarness);
+  if (state.filterStatus) params.set("status", state.filterStatus);
+  if (state.filterShots) params.set("shots", "1");
+  if (state.filterSession) params.set("session", state.filterSession);
+  const r = await fetch("/api/runs?" + params.toString());
+  if (!r.ok) return;
+  const data = await r.json();
+  state.runs = data.runs || [];
+  renderList();
+}
+
+async function loadRunDetail(rid) {
+  const r = await fetch("/api/runs/" + encodeURIComponent(rid));
+  if (!r.ok) {
+    document.getElementById("app").innerHTML = `<div class="empty"><h2>Step not found</h2><p>This local run may have been deleted or pruned.</p><a class="btn primary" href="/" onclick="navTo('/', event)">← Back to local runs</a></div>`;
+    return;
+  }
+  state.detail = await r.json();
+  const frames = state.detail.frames || [];
+  if (state.frameIdx >= frames.length) state.frameIdx = Math.max(0, frames.length - 1);
+  renderDetail();
+}
+
+function renderList() {
+  const harnesses = Array.from(new Set(state.runs.map(r => r.harness).filter(Boolean))).sort();
+  const app = document.getElementById("app");
+  let html = `
+    <div class="toolbar">
+      <input class="input" id="q-input" placeholder="Search prompts, thoughts, tools, repos…" value="${esc(state.filterQ)}" />
+      <select class="select" id="harness-sel">
+        <option value="">All harnesses</option>
+        ${harnesses.map(h => `<option value="${esc(h)}" ${state.filterHarness===h?'selected':''}>${esc(h)}</option>`).join("")}
+      </select>
+      <select class="select" id="status-sel">
+        <option value="">All states</option>
+        <option value="running" ${state.filterStatus==='running'?'selected':''}>Live</option>
+        <option value="completed" ${state.filterStatus==='completed'?'selected':''}>Completed</option>
+      </select>
+      <button class="btn ${state.filterShots?'active':''}" id="shots-btn">With screenshots</button>
+      ${state.filterSession ? `<button class="btn active" onclick="navTo('/')">Session: ${esc(state.filterSession.slice(0,22))} ×</button>` : ""}
+    </div>
+  `;
+
+  if (!state.runs.length) {
+    const otlp = (state.info && state.info.otlp_endpoint) || (location.origin + "/v1/traces");
+    html += `
+      <div class="empty">
+        <h2>Ready to record locally</h2>
+        <p>Every prompt, thinking trace, tool call, and browser click screenshot lands right here on your machine — nothing leaves <code>127.0.0.1</code>.</p>
+        <strong>1. Wire coding-agent hooks locally (Claude Code, Cursor, Codex, Gemini, Antigravity):</strong>
+        <div class="code-box">23step hooks install --global --local-server claude cursor codex gemini antigravity</div>
+        <strong>2. Or send Vertex AI / OpenLLMetry / OpenInference OTLP traces directly:</strong>
+        <div class="code-box">export OTEL_EXPORTER_OTLP_ENDPOINT="${esc(location.origin)}"
+export OTEL_RESOURCE_ATTRIBUTES="step23.session_id=vertex-demo-1"</div>
+        <strong>3. Attach headless browser click capture (optional):</strong>
+        <div class="code-box">23step start --api ${esc(location.origin)} --headless --cdp http://127.0.0.1:9222 --join-session --session vertex-demo-1</div>
+        <div style="font-size:12px;color:var(--dim)">OTLP endpoint: <code>${esc(otlp)}</code></div>
+      </div>
+    `;
+  } else {
+    html += `<div class="runs-grid">`;
+    for (const r of state.runs) {
+      const title = r.run_name || (r.prompt ? r.prompt.slice(0, 110) : ("Run " + r.run_id.slice(0, 8)));
+      const live = !r.finalized;
+      html += `
+        <div class="run-card" onclick="navTo('/s/${esc(r.run_id)}', event)">
+          <div>
+            <div class="run-title">
+              ${live ? `<span class="tag live"><span class="dot pulse"></span>Live</span>` : `<span class="tag">${esc(r.status || 'Done')}</span>`}
+              <span>${esc(title)}</span>
+            </div>
+            <div class="run-meta">
+              ${r.harness ? `<span class="tag">${esc(r.harness)}</span>` : ""}
+              ${r.model ? `<span class="tag">${esc(r.model)}</span>` : ""}
+              ${r.thought_count ? `<span class="tag thought">${r.thought_count} thought${r.thought_count===1?'':'s'}</span>` : ""}
+              ${r.frame_count ? `<span class="tag click">${r.frame_count} frame${r.frame_count===1?'':'s'}</span>` : ""}
+              ${r.event_count ? `<span class="tag tool">${r.event_count} events</span>` : ""}
+              ${r.total_tokens ? `<span class="tag">${esc(fmtTokens(r.total_tokens))}</span>` : ""}
+              ${r.comment_count ? `<span class="tag">${r.comment_count} note${r.comment_count===1?'':'s'}</span>` : ""}
+              ${r.git_repo ? `<span>${esc(r.git_repo)}${r.git_branch ? ':' + esc(r.git_branch) : ''}</span>` : ""}
+              <span>${esc(relTime(r.created_at))}</span>
+            </div>
+          </div>
+          <div class="run-right">
+            ${r.frame_count ? `<img class="run-thumb" loading="lazy" src="/s/${esc(r.run_id)}/thumb/1" alt="frame preview" onerror="this.style.display='none'" />` : ""}
+            <button class="btn danger" title="Delete local run" onclick="deleteRun('${esc(r.run_id)}', event)">Delete</button>
+          </div>
+        </div>
+      `;
+    }
+    html += `</div>`;
+  }
+  app.innerHTML = html;
+
+  const qInput = document.getElementById("q-input");
+  let debounce = null;
+  qInput.addEventListener("input", () => {
+    state.filterQ = qInput.value;
+    clearTimeout(debounce);
+    debounce = setTimeout(loadRuns, 160);
+  });
+  document.getElementById("harness-sel").addEventListener("change", e => { state.filterHarness = e.target.value; loadRuns(); });
+  document.getElementById("status-sel").addEventListener("change", e => { state.filterStatus = e.target.value; loadRuns(); });
+  document.getElementById("shots-btn").addEventListener("click", () => { state.filterShots = !state.filterShots; loadRuns(); });
+}
+
+async function deleteRun(rid, ev) {
+  if (ev) ev.stopPropagation();
+  if (!confirm("Delete this local run and its screenshots from disk?")) return;
+  await fetch("/runs/" + encodeURIComponent(rid), { method: "DELETE" });
+  if (runIdFromPath(state.route) === rid) {
+    navTo("/");
+  } else {
+    loadRuns();
+  }
+}
+
+function stopPlay() {
+  state.playing = false;
+  if (state.playTimer) { clearInterval(state.playTimer); state.playTimer = null; }
+}
+
+function togglePlay() {
+  const frames = (state.detail && state.detail.frames) || [];
+  if (frames.length < 2) return;
+  if (state.playing) { stopPlay(); renderDetail(); return; }
+  state.playing = true;
+  state.playTimer = setInterval(() => {
+    const fs = (state.detail && state.detail.frames) || [];
+    if (!fs.length) { stopPlay(); return; }
+    state.frameIdx = (state.frameIdx + 1) % fs.length;
+    renderStageOnly();
+  }, 1100);
+  renderDetail();
+}
+
+function stepFrame(delta) {
+  const frames = (state.detail && state.detail.frames) || [];
+  if (!frames.length) return;
+  stopPlay();
+  state.frameIdx = Math.max(0, Math.min(frames.length - 1, state.frameIdx + delta));
+  renderDetail();
+}
+
+function jumpToFrameSeq(seq) {
+  const frames = (state.detail && state.detail.frames) || [];
+  const idx = frames.findIndex(f => f.seq === seq);
+  if (idx >= 0) {
+    stopPlay();
+    state.frameIdx = idx;
+    renderDetail();
+    const el = document.querySelector(".stage-card");
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+
+function buildTimeline(detail) {
+  const items = [];
+  for (const ev of (detail.events || [])) {
+    items.push({
+      type: "event",
+      ts: ev.ts_unix || Date.parse(ev.ts) * 1e6 || 0,
+      data: ev,
+    });
+  }
+  for (const f of (detail.frames || [])) {
+    items.push({
+      type: "frame",
+      ts: (Date.parse(f.ts) || 0) * 1e6,
+      data: f,
+    });
+  }
+  items.sort((a, b) => a.ts - b.ts);
+  return items;
+}
+
+function renderStageHTML(run, frames, comments) {
+  if (!frames.length) return "";
+  const f = frames[state.frameIdx] || frames[0];
+  const imgW = f.width || run.screen_w || 1280;
+  const imgH = f.height || run.screen_h || 720;
+  const showClick = f.trigger === "click" && imgW > 0 && imgH > 0;
+  const clickLeft = ((f.x / imgW) * 100).toFixed(3) + "%";
+  const clickTop = ((f.y / imgH) * 100).toFixed(3) + "%";
+  const elemRect = f.element && f.element.rect;
+  const elemLabel = f.element ? [f.element.tag, f.element.role, f.element.name].filter(Boolean).join(" · ") : "";
+  const framePins = (comments || []).filter(c => c.seq === f.seq && c.x != null && c.y != null);
+
+  return `
+    <section class="stage-card">
+      <div class="stage-bar">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0">
+          <span class="tag click">#${f.seq} ${esc(f.trigger)}</span>
+          ${showClick ? `<span class="tag">(${f.x}, ${f.y})</span>` : ""}
+          ${elemLabel ? `<span class="tag">${esc(elemLabel)}</span>` : ""}
+          <span class="stage-url" title="${esc(f.url || f.window_title || '')}">${esc(f.url || f.window_title || f.app || '')}</span>
+        </div>
+        <span style="color:var(--dim);font-size:11.5px">Click screenshot to drop a steering pin</span>
+      </div>
+      <div class="stage-viewport" id="stage-vp">
+        <div class="stage-img-wrap" id="stage-img-wrap">
+          <img id="stage-img" src="/s/${esc(run.run_id)}/frames/${f.seq}" alt="Frame #${f.seq}" />
+          ${elemRect ? `<div class="elem-box" style="left:${(elemRect.x*100).toFixed(2)}%;top:${(elemRect.y*100).toFixed(2)}%;width:${(elemRect.w*100).toFixed(2)}%;height:${(elemRect.h*100).toFixed(2)}%"></div>` : ""}
+          ${showClick ? `<div class="click-marker" style="left:${clickLeft};top:${clickTop}" title="Click at (${f.x}, ${f.y})"></div>` : ""}
+          ${framePins.map((p, idx) => `<div class="pin-dot" style="left:${(p.x*100).toFixed(2)}%;top:${(p.y*100).toFixed(2)}%" title="${esc(p.text)}">${idx+1}</div>`).join("")}
+          ${state.pendingPin && state.pendingPin.seq === f.seq ? `<div class="pin-dot" style="left:${(state.pendingPin.x*100).toFixed(2)}%;top:${(state.pendingPin.y*100).toFixed(2)}%;background:#fbbf24">★</div>` : ""}
+        </div>
+      </div>
+      <div class="stage-controls">
+        <button class="btn" onclick="stepFrame(-1)">← Prev</button>
+        <button class="btn primary" onclick="togglePlay()">${state.playing ? "Pause" : "Play"}</button>
+        <button class="btn" onclick="stepFrame(1)">Next →</button>
+        <input class="scrubber" type="range" min="0" max="${Math.max(0, frames.length - 1)}" value="${state.frameIdx}" id="frame-scrub" />
+        <span style="font-family:var(--mono);font-size:12px;color:var(--muted)">${state.frameIdx + 1} / ${frames.length}</span>
+      </div>
+    </section>
+  `;
+}
+
+function renderStageOnly() {
+  if (!state.detail) return;
+  const old = document.querySelector(".stage-card");
+  if (!old) { renderDetail(); return; }
+  const tmp = document.createElement("div");
+  tmp.innerHTML = renderStageHTML(state.detail.run, state.detail.frames || [], state.detail.comments || []);
+  old.replaceWith(tmp.firstElementChild);
+  bindStageEvents();
+}
+
+function bindStageEvents() {
+  const scrub = document.getElementById("frame-scrub");
+  if (scrub) {
+    scrub.addEventListener("input", () => {
+      stopPlay();
+      state.frameIdx = parseInt(scrub.value, 10) || 0;
+      renderStageOnly();
+    });
+  }
+  const wrap = document.getElementById("stage-img-wrap");
+  if (wrap && state.detail) {
+    wrap.addEventListener("click", ev => {
+      const rect = wrap.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const y = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      const f = (state.detail.frames || [])[state.frameIdx];
+      if (!f) return;
+      state.pendingPin = { seq: f.seq, x, y };
+      renderDetail();
+      const box = document.getElementById("comment-text");
+      if (box) box.focus();
+    });
+  }
+}
+
+function renderDetail() {
+  const d = state.detail;
+  if (!d) return;
+  const r = d.run;
+  const frames = d.frames || [];
+  const comments = d.comments || [];
+  const timeline = buildTimeline(d);
+  const title = r.run_name || (r.prompt ? r.prompt.slice(0, 120) : ("Run " + r.run_id.slice(0, 8)));
+
+  const filtered = timeline.filter(it => {
+    if (state.timelineFilter === "all") return true;
+    if (state.timelineFilter === "thoughts") return it.type === "event" && it.data.kind === "thought";
+    if (state.timelineFilter === "frames") return it.type === "frame";
+    if (state.timelineFilter === "tools") return it.type === "event" && (it.data.kind === "tool_call" || it.data.kind === "tool_result");
+    if (state.timelineFilter === "responses") return it.type === "event" && (it.data.kind === "assistant_response" || it.data.kind === "user_prompt");
+    return true;
+  });
+
+  const activeFrameSeq = frames[state.frameIdx] ? frames[state.frameIdx].seq : 0;
+
+  const app = document.getElementById("app");
+  app.innerHTML = `
+    <div class="detail-head">
+      <div>
+        <a href="/" onclick="navTo('/', event)" style="font-size:12.5px">← All local runs</a>
+        <h1>${esc(title)}</h1>
+        <div class="run-meta">
+          ${!r.finalized ? `<span class="tag live"><span class="dot pulse"></span>Live</span>` : `<span class="tag">${esc(r.status || 'Completed')}</span>`}
+          ${r.harness ? `<span class="tag">${esc(r.harness)}</span>` : ""}
+          ${r.model ? `<span class="tag">${esc(r.model)}</span>` : ""}
+          ${r.thought_count ? `<span class="tag thought">${r.thought_count} thoughts</span>` : ""}
+          ${frames.length ? `<span class="tag click">${frames.length} frames</span>` : ""}
+          ${r.total_tokens ? `<span class="tag">${esc(fmtTokens(r.total_tokens))} (${r.input_tokens} in / ${r.output_tokens} out)</span>` : ""}
+          ${r.git_repo ? `<span class="tag">${esc(r.git_repo)}${r.git_branch ? ':' + esc(r.git_branch) : ''}</span>` : ""}
+          <span>${esc(relTime(r.created_at))}</span>
+        </div>
+        ${(d.siblings && d.siblings.length > 1) ? `
+          <div class="siblings">
+            ${d.siblings.map((s, i) => `<a class="btn ${s.run_id===r.run_id?'active':''}" href="/s/${esc(s.run_id)}" onclick="navTo('/s/${esc(s.run_id)}', event)">Turn ${i+1}</a>`).join("")}
+          </div>
+        ` : ""}
+      </div>
+      <div class="detail-actions">
+        <a class="btn" href="/s/${esc(r.run_id)}?format=md" target="_blank">Export Markdown</a>
+        <a class="btn" href="/s/${esc(r.run_id)}?format=json" target="_blank">Export JSON</a>
+        <button class="btn danger" onclick="deleteRun('${esc(r.run_id)}', event)">Delete</button>
+      </div>
+    </div>
+
+    <div class="detail-layout">
+      <div>
+        ${renderStageHTML(r, frames, comments)}
+
+        <div class="filter-pills">
+          ${[
+            ["all", "All (" + timeline.length + ")"],
+            ["thoughts", "Thoughts (" + (d.events || []).filter(e => e.kind === "thought").length + ")"],
+            ["frames", "Clicks & Frames (" + frames.length + ")"],
+            ["tools", "Tools (" + (d.events || []).filter(e => e.kind === "tool_call" || e.kind === "tool_result").length + ")"],
+            ["responses", "Prompts & Replies"],
+          ].map(([k, lbl]) => `<button class="btn ${state.timelineFilter===k?'active':''}" onclick="setTimelineFilter('${k}')">${esc(lbl)}</button>`).join("")}
+        </div>
+
+        <div class="timeline">
+          ${filtered.length ? filtered.map(it => {
+            if (it.type === "frame") {
+              const f = it.data;
+              const elem = f.element ? [f.element.tag, f.element.name].filter(Boolean).join(" ") : "";
+              return `
+                <div class="item kind-frame ${f.seq===activeFrameSeq?'active':''}" onclick="jumpToFrameSeq(${f.seq})">
+                  <div class="item-head">
+                    <span><span class="tag click">Frame #${f.seq} · ${esc(f.trigger)}</span> ${f.trigger==='click' ? `<span class="tag">(${f.x}, ${f.y})</span>` : ""} ${elem ? `<strong>${esc(elem)}</strong>` : ""}</span>
+                    <span style="color:var(--dim);font-family:var(--mono);font-size:11px">${esc(f.url || f.window_title || '')}</span>
+                  </div>
+                  ${f.description ? `<p class="item-body">${esc(f.description)}</p>` : ""}
+                </div>
+              `;
+            }
+            const ev = it.data;
+            const badgeClass = ev.kind === "thought" ? "thought" : (ev.kind === "tool_call" || ev.kind === "tool_result" ? "tool" : "");
+            return `
+              <div class="item kind-${esc(ev.kind)}">
+                <div class="item-head">
+                  <span>
+                    <span class="tag ${badgeClass}">${esc(ev.kind.replace('_', ' '))}</span>
+                    ${ev.tool_name ? `<strong style="margin-left:6px;font-family:var(--mono)">${esc(ev.tool_name)}</strong>` : ""}
+                    ${ev.duration_ms ? `<span class="tag">${ev.duration_ms}ms</span>` : ""}
+                    ${ev.total_tokens ? `<span class="tag">${esc(fmtTokens(ev.total_tokens))}</span>` : ""}
+                  </span>
+                  <span style="color:var(--dim);font-family:var(--mono);font-size:11px">${esc(ev.ts ? ev.ts.slice(11, 19) : '')}</span>
+                </div>
+                ${ev.text && ev.kind !== "tool_call" && ev.kind !== "tool_result" ? `<p class="item-body">${esc(ev.text)}</p>` : ""}
+                ${ev.args ? `<pre class="item-code">${esc(ev.args)}</pre>` : ""}
+                ${ev.result ? `<pre class="item-code">${esc(ev.result)}</pre>` : ""}
+              </div>
+            `;
+          }).join("") : `<div class="item"><p class="item-body" style="color:var(--muted)">No events match this filter yet.</p></div>`}
+        </div>
+      </div>
+
+      <aside class="side-card">
+        <h3>Local Steering &amp; Notes</h3>
+        <p class="side-sub">Comments posted here are saved locally and delivered to running agents on their next hook via <code>GET /runs/{id}/feedback</code>.</p>
+        <div class="comments-list">
+          ${comments.length ? comments.map(c => `
+            <div class="comment">
+              <div class="comment-meta">
+                <span><strong>${esc(c.author)}</strong>${c.seq ? ` · <a href="#" onclick="jumpToFrameSeq(${c.seq});return false">Frame #${c.seq}</a>` : ""}</span>
+                <span>${esc(relTime(c.created_at))}</span>
+              </div>
+              <div style="white-space:pre-wrap">${esc(c.text)}</div>
+            </div>
+          `).join("") : `<div style="font-size:12px;color:var(--dim);padding:6px 0">No notes yet. Click any screenshot to pin a spot, or type below.</div>`}
+        </div>
+        ${state.pendingPin ? `
+          <div class="pin-hint">
+            <span>Pinned on Frame #${state.pendingPin.seq} (${Math.round(state.pendingPin.x*100)}%, ${Math.round(state.pendingPin.y*100)}%)</span>
+            <button class="btn" style="padding:2px 7px;font-size:11px" onclick="clearPin()">Clear</button>
+          </div>
+        ` : ""}
+        <form id="comment-form">
+          <textarea class="input" id="comment-text" placeholder="Steer the live agent or leave a note…"></textarea>
+          <div style="display:flex;justify-content:flex-end;margin-top:8px">
+            <button class="btn primary" type="submit">Send local feedback</button>
+          </div>
+        </form>
+      </aside>
+    </div>
+  `;
+
+  bindStageEvents();
+  const form = document.getElementById("comment-form");
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const box = document.getElementById("comment-text");
+    const text = box.value.trim();
+    if (!text) return;
+    const payload = { text };
+    if (state.pendingPin) {
+      payload.seq = state.pendingPin.seq;
+      payload.x = state.pendingPin.x;
+      payload.y = state.pendingPin.y;
+    }
+    const resp = await fetch("/api/runs/" + encodeURIComponent(r.run_id) + "/comments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (resp.ok) {
+      box.value = "";
+      state.pendingPin = null;
+      await loadRunDetail(r.run_id);
+    }
+  });
+}
+
+function setTimelineFilter(k) {
+  state.timelineFilter = k;
+  renderDetail();
+}
+
+function clearPin() {
+  state.pendingPin = null;
+  renderDetail();
+}
+
+document.addEventListener("keydown", ev => {
+  if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA")) return;
+  if (!state.detail || !(state.detail.frames || []).length) return;
+  if (ev.key === "ArrowLeft") { ev.preventDefault(); stepFrame(-1); }
+  else if (ev.key === "ArrowRight") { ev.preventDefault(); stepFrame(1); }
+  else if (ev.key === " ") { ev.preventDefault(); togglePlay(); }
+});
+
+function connectSSE() {
+  const dot = document.getElementById("live-dot");
+  const lbl = document.getElementById("live-label");
+  const es = new EventSource("/app/live/events");
+  es.addEventListener("snapshot", () => {
+    if (dot) { dot.classList.remove("off"); dot.classList.add("pulse"); }
+    if (lbl) lbl.textContent = "Local · Live";
+    const rid = runIdFromPath(state.route);
+    if (rid) {
+      if (!document.activeElement || document.activeElement.id !== "comment-text") {
+        loadRunDetail(rid);
+      }
+    } else {
+      loadRuns();
+    }
+  });
+  es.onerror = () => {
+    if (dot) { dot.classList.remove("pulse"); dot.classList.add("off"); }
+    if (lbl) lbl.textContent = "Local · Reconnecting…";
+  };
+}
+
+loadInfo();
+loadCurrentView();
+connectSSE();
+</script>
+</body>
+</html>

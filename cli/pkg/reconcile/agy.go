@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 )
 
 const (

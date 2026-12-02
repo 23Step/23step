@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 )
 
 // NoteQueue holds agent notes until the next captured frame, or attaches them

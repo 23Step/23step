@@ -1022,8 +1022,17 @@ function stopLiveStream() {
   }
 }
 
+function isLoopbackApiUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || "").trim());
+    return (u.protocol === "http:" || u.protocol === "https:") && isLoopbackHost(u.hostname);
+  } catch (_e) {
+    return false;
+  }
+}
+
 async function pollSnapshotOnce() {
-  if (!currentConfig || !currentConfig.token) return;
+  if (!currentConfig || (!currentConfig.token && !isLoopbackApiUrl(currentConfig.apiUrl))) return;
   try {
     const res = await requestApiBuffer("/app/live/snapshot", 8000);
     if (res.status === 401 || res.status === 403) {
@@ -1052,16 +1061,17 @@ function scheduleReconnect() {
 
 async function startLiveStream(retriedRefresh = false) {
   stopLiveStream();
-  if (!currentConfig || !currentConfig.token) {
+  const allowLocalNoAuth = !!(currentConfig && isLoopbackApiUrl(currentConfig.apiUrl));
+  if (!currentConfig || (!currentConfig.token && !allowLocalNoAuth)) {
     setConnectionState(
       "needs_token",
-      "Sign in with Browser (OAuth) or configure an API key in Settings"
+      "Sign in with Browser (OAuth), configure an API key, or point at 23step serve (127.0.0.1:8787)"
     );
     return;
   }
 
   const bearer = await ensureFreshOverlayToken(false);
-  if (!bearer) {
+  if (!bearer && !allowLocalNoAuth) {
     setConnectionState(
       "unauthorized",
       "OAuth session expired — sign in again in Settings"
@@ -1082,15 +1092,18 @@ async function startLiveStream(retriedRefresh = false) {
 
   setConnectionState("connecting", "Connecting to " + currentConfig.apiUrl);
   const mod = target.protocol === "https:" ? https : http;
+  const reqHeaders = {
+    Accept: "text/event-stream",
+    "Cache-Control": "no-cache",
+  };
+  if (bearer) {
+    reqHeaders.Authorization = "Bearer " + bearer;
+  }
   const req = mod.request(
     target,
     {
       method: "GET",
-      headers: {
-        Accept: "text/event-stream",
-        "Cache-Control": "no-cache",
-        Authorization: "Bearer " + bearer,
-      },
+      headers: reqHeaders,
     },
     (res) => {
       if (res.statusCode === 401 && currentConfig.authKind === "oauth" && !retriedRefresh) {

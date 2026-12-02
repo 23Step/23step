@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 )
 
 // SocketPath is the daemon's note socket. The directory is 0700 and the socket is 0600.

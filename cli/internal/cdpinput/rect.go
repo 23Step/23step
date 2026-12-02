@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/23Step/23step-client/cli/internal/capture"
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 )
 
 // PlaceElementRect converts an element box from viewport CSS pixels into a

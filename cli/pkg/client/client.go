@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 )
 
 // ErrUnauthorized is returned when the API rejects the bearer token.
@@ -164,7 +164,9 @@ func (c *Client) GetFeedbackWithPRSyncState(ctx context.Context, runID string, i
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+tok)
+		if strings.TrimSpace(tok) != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 		req.Header.Set("User-Agent", "23step")
 		return req, nil
 	})
@@ -241,7 +243,9 @@ func (c *Client) get(ctx context.Context, path string, dest any) error {
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+tok)
+		if strings.TrimSpace(tok) != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 		req.Header.Set("User-Agent", "23step")
 		return req, nil
 	})
@@ -280,7 +284,9 @@ func (c *Client) post(ctx context.Context, path string, body any, dest any) erro
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+tok)
+		if strings.TrimSpace(tok) != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 		req.Header.Set("User-Agent", "23step")
 		return req, nil
 	})

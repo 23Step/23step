@@ -597,7 +597,46 @@ func Resolve(explicitTokenFile, apiBase string) (ResolvedAuth, error) {
 			return ResolvedAuth{Source: StaticSource{Bearer: tok}, Kind: "api_key", Origin: p}, nil
 		}
 	}
+	if isLocalServerReachable(normAPI) {
+		return ResolvedAuth{
+			Source: StaticSource{Bearer: ""},
+			Kind:   "local",
+			Origin: normAPI,
+		}, nil
+	}
 	return ResolvedAuth{}, ErrNotAuthenticated
+}
+
+func isLoopbackURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+func isLocalServerReachable(rawURL string) bool {
+	if !isLoopbackURL(rawURL) {
+		return false
+	}
+	cl := &http.Client{Timeout: 350 * time.Millisecond}
+	resp, err := cl.Get(strings.TrimRight(rawURL, "/") + "/health")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var body struct {
+		OK   bool   `json:"ok"`
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body); err != nil {
+		return false
+	}
+	return body.OK && body.Mode == "local"
 }
 
 func isDefaultKeyHost(rawURL string) bool {

@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>23step Open — Local Open-Source AI Agent Replay &amp; Telemetry</title>
+  <meta name="description" content="Replay every AI agent thought, tool call, and browser click 100% locally on your machine. Apache-2.0 single binary with SQLite, OTLP ingest for Vertex AI &amp; coding agents, headless CDP screenshots, and live Overlay HUD." />
+  <link rel="canonical" href="https://open.23step.com/" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />
+  <meta property="og:title" content="23step Open — Local Open-Source AI Agent Replay" />
+  <meta property="og:description" content="Zero cloud. Zero account. Single 15 MB Apache-2.0 binary that records thoughts, tool calls, and click-marked browser screenshots locally on 127.0.0.1." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://open.23step.com/" />
+  <meta property="og:image" content="https://open.23step.com/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-bar">
+      <a class="brand" href="#top" aria-label="23step Open home">
+        <img src="./23step-mark-ui.png" width="28" height="28" alt="" />
+        <span>23step</span>
+        <span class="brand-badge">Open</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#quickstart">Quickstart</a>
+        <a href="#features">Features</a>
+        <a href="#vertex" class="hide-sm">Vertex &amp; OTel</a>
+        <a href="#storage" class="hide-sm">Storage</a>
+        <a href="https://github.com/23Step/23step-client" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://23step.com" class="cloud-subtle" target="_blank" rel="noopener">23step Cloud ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap">
+        <span class="kicker"><span class="kicker-dot"></span>Apache-2.0 · 15 MB static binary · 100% local on 127.0.0.1</span>
+        <h1>Replay every AI agent thought and browser click — locally.</h1>
+        <p class="lede">
+          <strong>23step Open</strong> is a single-binary local server, CLI capture daemon, and desktop HUD for AI agents.
+          Record Claude Code, Cursor, Codex, Gemini CLI, Antigravity, and direct Vertex AI / OpenTelemetry SDK runs
+          right on your machine—zero cloud, zero account, zero lock-in.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#quickstart">Install &amp; run locally</a>
+          <a class="btn" href="https://github.com/23Step/23step-client" target="_blank" rel="noopener">Inspect source on GitHub ↗</a>
+        </div>
+
+        <div class="install-card" id="quickstart" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Install method">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="install-brew">macOS / Linux (Homebrew)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-apt">Debian / Ubuntu (APT)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-src">Build from source</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+          <pre class="code-pre" role="tabpanel" id="install-brew"><span class="cm"># 1. Install signed CLI (and optional floating Overlay HUD on macOS)</span>
+brew install 23step/tap/23step
+brew install --cask 23step/tap/23step-overlay
+
+<span class="cm"># 2. Start the local replay server on 127.0.0.1:8787 (zero login)</span>
+23step serve --open
+
+<span class="cm"># 3. Wire your coding-agent hooks straight to your local server</span>
+23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-apt" hidden><span class="cm"># 1. Add the GPG-signed APT repository and install</span>
+sudo install -m 0755 -d /usr/share/keyrings
+curl -fsSL https://api.23step.com/dist/23step.gpg | sudo tee /usr/share/keyrings/23step.gpg >/dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/23step.gpg] https://api.23step.com/dist/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list >/dev/null
+sudo apt-get update && sudo apt-get install -y 23step 23step-overlay
+
+<span class="cm"># 2. Run locally on 127.0.0.1:8787 and connect hooks</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-src" hidden><span class="cm"># Auditable, reproducible static build (CGO_ENABLED=0)</span>
+git clone https://github.com/23Step/23step-client.git
+cd 23step-client
+make build
+
+./23step serve --addr 127.0.0.1:8787 --open
+./23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+        </div>
+
+        <div class="showcase" aria-label="Local replay UI preview">
+          <div class="window-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="url-pill">http://127.0.0.1:8787/s/9f4c2a1b…</div>
+            <span>Local · SQLite + PNGs · 0 bytes sent to cloud</span>
+          </div>
+          <div class="showcase-grid">
+            <div class="mock-browser">
+              <div class="mock-page">
+                <div class="mock-nav">
+                  <span>http://127.0.0.1:3000/checkout</span>
+                  <span style="color:var(--accent)">CDP Viewport 1280×720</span>
+                </div>
+                <div class="mock-toggle">
+                  <span>Annual billing (-20%)</span>
+                  <span class="mock-reticle" aria-hidden="true"></span>
+                </div>
+                <div class="mock-cards">
+                  <div class="mock-card">Subtotal<strong>$96.00 / yr</strong></div>
+                  <div class="mock-card">Tax &amp; total<strong>$104.64</strong></div>
+                </div>
+              </div>
+              <div class="mock-caption">
+                <span>Frame #4 · click (420, 180) · &lt;button&gt; "Annual billing"</span>
+                <span>1,300 tok · gemini-2.5-pro</span>
+              </div>
+            </div>
+            <div class="mock-timeline">
+              <div class="trace-row thought">
+                <span class="trace-label">Thought · Vertex AI</span>
+                <p>The checkout toggle defaults to monthly. Let me click "Annual billing" at (420, 180) and verify the recalculated total.</p>
+              </div>
+              <div class="trace-row tool">
+                <span class="trace-label">Tool Call · click_at</span>
+                <p><code>{"x": 420, "y": 180, "button": "left"}</code></p>
+              </div>
+              <div class="trace-row click">
+                <span class="trace-label">Browser Click · CDP Frame #4</span>
+                <p>Captured viewport PNG + DOM bounding box for <code>&lt;button&gt; Annual billing</code>.</p>
+              </div>
+              <div class="trace-row steer">
+                <span class="trace-label">Local Steering Pin · You</span>
+                <p>Also test the coupon field before finalizing — injected on the next hook via <code>/runs/{id}/feedback</code>.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="wrap">
+      <div class="trust-strip" aria-label="Local trust guarantees">
+        <div class="trust-item">
+          <strong>Loopback by default</strong>
+          <span>Binds <code>127.0.0.1:8787</code> and refuses LAN binding without an explicit token.</span>
+        </div>
+        <div class="trust-item">
+          <strong>Private 0700 / 0600 storage</strong>
+          <span>Saved in <code>~/.local/share/23step/local/</code> with automatic secret &amp; PII redaction.</span>
+        </div>
+        <div class="trust-item">
+          <strong>Signed &amp; verifiable</strong>
+          <span>Apple notarized, GPG-signed APT/RPM, Cosign attestations, SBOM, and <code>23step doctor</code>.</span>
+        </div>
+        <div class="trust-item">
+          <strong>15 MB, zero dependencies</strong>
+          <span>Pure Go static binary (embedded SQLite + replay UI). No Docker, Postgres, or Redis.</span>
+        </div>
+      </div>
+    </div>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <p class="section-kicker">What's in 23step Open</p>
+        <h2>Everything a solo developer needs to see and steer agents.</h2>
+        <p class="section-lede">
+          Built from the exact same capture engine, OTLP mapper, and hardened Electron overlay as 23step Cloud—packaged to run privately on your laptop.
+        </p>
+
+        <div class="grid-3">
+          <article class="card">
+            <span class="card-tag">23step serve</span>
+            <h3>Local Replay &amp; Search UI</h3>
+            <p>Interleaved timeline of prompts, thinking blocks, tool calls/results, token counts, and click-marked screenshots at <code>http://127.0.0.1:8787</code>. Export any run as Markdown or JSON, or prune automatically with <code>--retain</code> and <code>--max-disk</code>.</p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Hooks + Reconcile</span>
+            <h3>All Major Coding Agents</h3>
+            <p>Zero-dependency Python stdlib hooks for Claude Code, Cursor, Codex, Gemini CLI, and Antigravity—plus background <code>23step reconcile</code> for Cline and orphaned turns.</p>
+          </article>
+          <article class="card">
+            <span class="card-tag">OTLP /v1/traces</span>
+            <h3>Vertex AI &amp; OpenTelemetry SDKs</h3>
+            <p>Accepts standard OTLP protobuf &amp; hex JSON directly from Vertex AI (<code>google-genai</code>), OpenLLMetry, OpenInference, OpenLIT, and Vercel AI SDK—automatically splitting multi-part <code>generate_content</code> spans into thoughts, tool calls, and replies.</p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Headless CDP &amp; X11</span>
+            <h3>Browser Click Screenshots</h3>
+            <p>Attach <code>23step start --headless --cdp http://127.0.0.1:9222</code> to Playwright, Puppeteer, or Chrome. Captures viewport PNGs, click reticles, DOM element bounding boxes, URLs, and safe key categories (never raw keystrokes).</p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Electron HUD</span>
+            <h3>Floating Live Overlay</h3>
+            <p>Connect the open-source <code>23step Overlay</code> directly to <code>127.0.0.1:8787</code> over SSE—pulsing thinking stages, live screenshot popups, token counters, and 1-click jump to your local replay.</p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Mid-Run Steering</span>
+            <h3>Pin Screenshots &amp; Steer Live</h3>
+            <p>Click anywhere on a live screenshot or leave a note in the local UI. Running hooks poll <code>GET /runs/{id}/feedback</code> and inject your guidance straight into the agent's next turn.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="vertex">
+      <div class="wrap">
+        <p class="section-kicker">Vertex AI + Browser Clicks</p>
+        <h2>Plug in Vertex AI, OpenLLMetry, or OpenInference in 5 lines.</h2>
+        <p class="section-lede">
+          Point any OTLP-compatible AI SDK instrumentor at <code>http://127.0.0.1:8787</code> and pair it with headless Chrome DevTools so every thinking block and browser click lands on the same local replay timeline.
+        </p>
+
+        <div class="install-card" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="SDK example">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="ex-vertex">Python · Vertex AI + OpenTelemetry</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="ex-cdp">Browser · Playwright / CDP Clicks</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="ex-vercel">TypeScript · Vercel AI SDK</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+          <pre class="code-pre" role="tabpanel" id="ex-vertex"><span class="cm"># Terminal 1: start local 23step server</span>
+23step serve --open
+
+<span class="cm"># Terminal 2: export OTLP straight to 127.0.0.1:8787 (hex JSON or protobuf)</span>
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:8787"
+export OTEL_RESOURCE_ATTRIBUTES="step23.session_id=vertex-browser-1"
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT="SPAN_ONLY"
+
+<span class="cm"># In Python (with opentelemetry-instrumentation-google-genai or openinference):</span>
+from google import genai
+from google.genai.types import GenerateContentConfig, ThinkingConfig
+
+client = genai.Client(vertexai=True, project="YOUR_PROJECT", location="global")
+resp = client.models.generate_content(
+    model="gemini-2.5-pro",
+    contents="Verify the pricing toggle on http://127.0.0.1:3000",
+    config=GenerateContentConfig(thinking_config=ThinkingConfig(include_thoughts=True)),
+)</pre>
+
+          <pre class="code-pre" role="tabpanel" id="ex-cdp" hidden><span class="cm"># 1. Launch Playwright/Chromium with a loopback DevTools port</span>
+const browser = await chromium.launch({
+  args: ["--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222"],
+});
+
+<span class="cm"># 2. Attach the 23step capture daemon to the same local session_id</span>
+23step start \
+  --api http://127.0.0.1:8787 \
+  --headless \
+  --cdp http://127.0.0.1:9222 \
+  --join-session \
+  --session vertex-browser-1</pre>
+
+          <pre class="code-pre" role="tabpanel" id="ex-vercel" hidden>import { generateText } from "ai";
+import { vertex } from "@ai-sdk/google-vertex";
+import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
+import { NodeSDK } from "@opentelemetry/sdk-node";
+
+const sdk = new NodeSDK({
+  traceExporter: new OTLPTraceExporter({ url: "http://127.0.0.1:8787/v1/traces" }),
+  serviceName: "my-vertex-agent",
+});
+sdk.start();
+
+await generateText({
+  model: vertex("gemini-2.5-pro"),
+  prompt: "Audit the checkout form",
+  experimental_telemetry: {
+    isEnabled: true,
+    metadata: { sessionId: "vertex-browser-1" },
+  },
+});</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="storage">
+      <div class="wrap split-2">
+        <div>
+          <p class="section-kicker">Transparent Local Storage</p>
+          <h2>Plain SQLite and PNG files you own completely.</h2>
+          <p class="section-lede" style="margin-bottom:16px">
+            Every run lives inside <code>~/.local/share/23step/local/</code> (or any directory passed via <code>--data</code>).
+            No opaque cloud buckets, no telemetry phone-home, and automatic disk hygiene whenever you want it.
+          </p>
+          <p style="font-size:13.5px;color:var(--muted)">
+            Pause capture in any repository with <code>23step pause --repo</code> (creates <code>.23stepignore</code>),
+            preview secret/PII scrubbing offline with <code>23step redact</code>, and inspect every outbound endpoint with <code>23step doctor</code>.
+          </p>
+        </div>
+        <div class="install-card" style="margin-bottom:0">
+          <div class="tab-bar">
+            <span style="font-family:var(--mono);font-size:12px;color:var(--muted)">~/.local/share/23step/local/ (0700)</span>
+            <span style="font-family:var(--mono);font-size:11px;color:var(--accent)">--retain 14d --max-disk 2GB</span>
+          </div>
+          <pre class="code-pre">~/.local/share/23step/local/
+├── index.db                   <span class="cm"># SQLite WAL (0600): runs, thoughts, tools, notes</span>
+└── runs/
+    └── &lt;run_id&gt;/
+        ├── run.json           <span class="cm"># Screen size, harness, model, repo metadata</span>
+        ├── manifest.json      <span class="cm"># Written on finalize</span>
+        └── frames/
+            ├── 000001.json    <span class="cm"># Click coords, URL, DOM element, dedup ref</span>
+            ├── 000001.png     <span class="cm"># Full viewport screenshot</span>
+            └── 000001.jpg     <span class="cm"># Thumbnail for fast list &amp; Overlay HUD</span></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="cloud" style="border-bottom:none">
+      <div class="wrap">
+        <p class="section-kicker">Open Core</p>
+        <h2>Free forever on your laptop. Cloud only when your team needs it.</h2>
+        <p class="section-lede">
+          23step Open is not a crippled trial—it is the complete single-player local replay stack under Apache-2.0.
+          If your engineering org later wants shared workspaces, Team Brain, or automated PR review plugins, 23step Cloud uses the exact same CLI and hooks.
+        </p>
+
+        <div class="compare-grid">
+          <div class="tier-card open">
+            <div>
+              <h3>23step Open</h3>
+              <p class="tier-sub">Apache-2.0 · Free forever · Runs on <code>127.0.0.1</code></p>
+              <ul class="tier-list">
+                <li><code>23step serve</code> local SQLite + PNG replay server</li>
+                <li>Hooks for Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity</li>
+                <li>Direct OTLP ingest for Vertex AI, OpenLLMetry, OpenInference &amp; Vercel AI SDK</li>
+                <li>Headless CDP &amp; X11 browser click screenshots with DOM highlights</li>
+                <li>Floating Electron Overlay HUD over local SSE</li>
+                <li>Live mid-run screenshot pins &amp; steering comments</li>
+                <li>Markdown &amp; JSON export + local retention pruning</li>
+              </ul>
+            </div>
+            <a class="btn btn-primary" href="#quickstart">Get started locally</a>
+          </div>
+
+          <div class="tier-card cloud">
+            <div>
+              <h3>23step Cloud</h3>
+              <p class="tier-sub">Managed team platform at <code>app.23step.com</code></p>
+              <ul class="tier-list">
+                <li>Team, squad &amp; org workspaces with Google / Microsoft Entra SSO &amp; RBAC</li>
+                <li>Shareable private or public replay links with cloud retention</li>
+                <li>Shared Team Brain — hybrid RAG engineering memory over MCP</li>
+                <li>Automated AI review &amp; compliance plugins (Catch, Lore, Aegis, RoboCop, CR Badges)</li>
+                <li>Multi-machine, CI runner &amp; Cursor Cloud Agent aggregation</li>
+                <li>Hosted MCP server (<code>mcp.23step.com</code>) &amp; enterprise audit controls</li>
+              </ul>
+            </div>
+            <a class="btn" href="https://23step.com" target="_blank" rel="noopener">Learn about 23step Cloud →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <span>23step Open · Apache-2.0 · Built for local-first AI agent observability.</span>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="https://github.com/23Step/23step-client" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://23step.com/security" target="_blank" rel="noopener">Security &amp; Signatures</a>
+        <a href="https://23step.com/docs" target="_blank" rel="noopener">Docs</a>
+        <a href="https://23step.com" target="_blank" rel="noopener">23step Cloud</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

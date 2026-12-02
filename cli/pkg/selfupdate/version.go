@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// Build metadata stamped via -ldflags "-X github.com/23Step/23step-client/cli/internal/selfupdate.Version=...".
+// Build metadata stamped via -ldflags "-X github.com/23Step/23step-client/cli/pkg/selfupdate.Version=...".
 var (
 	Version           = "dev"
 	Commit            = "unknown"

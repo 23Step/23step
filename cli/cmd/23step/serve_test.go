@@ -1,0 +1,79 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/23Step/23step-client/cli/internal/authstore"
+	"github.com/23Step/23step-client/cli/internal/localserver"
+)
+
+func TestAuthStoreResolvesKeylessLocalServer(t *testing.T) {
+	srv, err := localserver.New(localserver.Config{DataDir: filepath.Join(t.TempDir(), "local"), Version: "test"})
+	if err != nil {
+		t.Fatalf("localserver.New: %v", err)
+	}
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("STEP23_TOKEN", "")
+	t.Setenv("STEP23_OTEL_KEY", "")
+	t.Setenv("STEP23_OTEL_KEY_FILE", "")
+	t.Setenv("STEP23_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials.json"))
+
+	resolved, err := authstore.Resolve("", ts.URL)
+	if err != nil {
+		t.Fatalf("authstore.Resolve local server: %v", err)
+	}
+	if resolved.Kind != "local" {
+		t.Fatalf("resolved.Kind = %q, want local", resolved.Kind)
+	}
+
+	// Non-local health endpoint (without mode:"local") must still require auth.
+	cloudTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	}))
+	defer cloudTS.Close()
+	if _, err := authstore.Resolve("", cloudTS.URL); err == nil {
+		t.Fatalf("expected ErrNotAuthenticated for non-local health endpoint")
+	}
+}
+
+func TestHooksInstallLocalServerFlag(t *testing.T) {
+	repoDir := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	code := hooksInstallCmd([]string{"--repo", "--local-server", "--dir", repoDir, "claude"}, false)
+	if code != 0 {
+		t.Fatalf("hooksInstallCmd exited %d, want 0", code)
+	}
+	raw, err := os.ReadFile(filepath.Join(repoDir, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatalf("read .claude/settings.json: %v", err)
+	}
+	if !strings.Contains(string(raw), "http://127.0.0.1:8787") {
+		t.Fatalf("expected local server URL in .claude/settings.json, got:\n%s", raw)
+	}
+}
+
+func TestParseRetentionDuration(t *testing.T) {
+	d, err := parseRetentionDuration("14d")
+	if err != nil || d.Hours() != 14*24 {
+		t.Fatalf("14d -> (%v, %v)", d, err)
+	}
+	d2, err := parseRetentionDuration("48h")
+	if err != nil || d2.Hours() != 48 {
+		t.Fatalf("48h -> (%v, %v)", d2, err)
+	}
+	if _, err := parseRetentionDuration("-5d"); err == nil {
+		t.Fatalf("expected error on negative duration")
+	}
+}

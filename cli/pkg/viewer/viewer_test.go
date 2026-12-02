@@ -61,4 +61,10 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 			}
 		}
 	}
+
+	// Local mode omits Cloud-only visibility/discoverability controls; step.js
+	// must guard them so mountStepInstance finishes cleanly without throwing.
+	if !strings.Contains(string(StepJS), "if (vis && disc)") {
+		t.Errorf("step.js must guard optional #visibility/#discoverability elements for local mode")
+	}
 }

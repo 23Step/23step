@@ -30,3 +30,14 @@ test("open-site keeps Cloud upsells minimal and links cleanly to 23step.com", ()
   assert.ok(cloudMentions >= 2 && cloudMentions <= 6, `expected restrained Cloud links, got ${cloudMentions}`);
   assert.doesNotMatch(html, /upgrade now|credit card|free trial|limited time/i);
 });
+
+test("open-site configures separate Smartlook EU tracking and links to privacy policy", () => {
+  assert.match(html, /https:\/\/web-sdk\.smartlook\.com\/recorder\.js/);
+  assert.match(
+    html,
+    /smartlook\('init',\s*'1a6d6e9dc93e9f042857e3f38d333ef210bbd49a',\s*\{\s*region:\s*'eu'\s*\}\)/,
+  );
+  // Must stay separate from the 23step.com / app.23step.com Smartlook project.
+  assert.doesNotMatch(html, /85e640d51e65bfa257ac06ca8556708456a9d8f4/);
+  assert.match(html, /href="https:\/\/23step\.com\/privacy#session-recording"/);
+});

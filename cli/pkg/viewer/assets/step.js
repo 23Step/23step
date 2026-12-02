@@ -6962,7 +6962,7 @@
     var prevEl = document.createElement("span");
     prevEl.className = "ctx-sec-preview";
     prevEl.setAttribute("data-ui-chrome", "1");
-    prevEl.textContent = (isCollapsed && previewText) ? previewText : "";
+    setHighlightedText(prevEl, (isCollapsed && previewText) ? previewText : "", activeTerms);
     prevEl.hidden = !(isCollapsed && previewText);
     btn.appendChild(prevEl);
 
@@ -7622,7 +7622,7 @@
     var previewEl = document.createElement("span");
     previewEl.className = "ctx-collapsed-preview";
     previewEl.setAttribute("data-ui-chrome", "1");
-    previewEl.textContent = (isEventCollapsed && previewText) ? previewText : "";
+    setHighlightedText(previewEl, (isEventCollapsed && previewText) ? previewText : "", activeTerms);
     previewEl.hidden = !(isEventCollapsed && previewText);
     head.appendChild(previewEl);
 
@@ -10172,6 +10172,68 @@
       }
     }
   }
+  function syncActiveSearchMarks() {
+    Array.prototype.forEach.call(document.querySelectorAll("mark.is-search-active"), function (el) {
+      el.classList.remove("is-search-active");
+    });
+    if (!activeTerms.length || !searchFocusTarget) return null;
+    var host = null;
+    if (searchFocusTarget.type === "prompt") {
+      host = document.getElementById("prompttext");
+    } else if (searchFocusTarget.type === "comment") {
+      var ul = document.getElementById("thread");
+      host = ul ? ul.querySelectorAll("li")[searchFocusTarget.commentIndex] : null;
+    } else if (searchFocusTarget.type === "moment") {
+      if (viewMode === "context" && contextListEl) {
+        host = contextListEl.querySelector('.ctx-card[data-index="' + searchFocusTarget.index + '"]');
+      } else if (viewMode === "raw") {
+        var list = document.getElementById("textlist");
+        host = list ? list.querySelector('.text-entry[data-index="' + searchFocusTarget.index + '"]') : null;
+      } else {
+        host = document.getElementById("stage");
+      }
+    }
+    if (!host) return null;
+    var marks = host.querySelectorAll("mark:not(.pin-quote-mark)");
+    var first = null;
+    for (var mi = 0; mi < marks.length; mi++) {
+      marks[mi].classList.add("is-search-active");
+      if (!first) first = marks[mi];
+    }
+    return first;
+  }
+  function scrollFocusedSearchHitIntoList(hit, scrollOuter) {
+    if (!hit || hit.type !== "moment") return;
+    if (viewMode === "context") {
+      syncContextView({instant: true});
+      var firstCtxMark = syncActiveSearchMarks();
+      if (firstCtxMark && contextScrollEl) {
+        scrollContainerToChild(contextScrollEl, firstCtxMark);
+        if (ctxVirtualActive) updateContextVirtualWindow(false);
+      }
+      if (scrollOuter && firstCtxMark && firstCtxMark.scrollIntoView) {
+        var r = firstCtxMark.getBoundingClientRect();
+        if (r.top < 0 || r.bottom > window.innerHeight) {
+          firstCtxMark.scrollIntoView({block: "nearest"});
+        }
+      }
+    } else if (viewMode === "raw") {
+      markTextActive({instant: true});
+      var firstRawMark = syncActiveSearchMarks();
+      var list = document.getElementById("textlist");
+      if (firstRawMark && list) {
+        scrollContainerToChild(list, firstRawMark);
+      } else if (scrollOuter && list) {
+        var el = list.querySelector('.text-entry[data-index="' + hit.index + '"]');
+        if (el && el.scrollIntoView) el.scrollIntoView({block: "nearest"});
+      }
+    } else {
+      var firstStageMark = syncActiveSearchMarks();
+      if (firstStageMark && traceBox && traceBox.contains(firstStageMark)) {
+        scrollContainerToChild(traceBox, firstStageMark);
+      }
+    }
+  }
   function refreshSearchHighlights() {
     syncPromptHighlight();
     markerBars.forEach(function (bar, i) {
@@ -10197,6 +10259,7 @@
     if (viewMode === "raw") renderTextList();
     else if (viewMode === "context") { renderContextView(); syncContextView({keepContextScroll: true}); }
     else if (viewMode === "preview") { renderPreviewView(); syncPreviewView(); }
+    syncActiveSearchMarks();
   }
   function focusSearchHit(pos, scrollTarget) {
     if (!searchHits.length) return;
@@ -10226,15 +10289,11 @@
           });
         }
       }
-      show(hit.index);
+      ctxDirty = true;
+      textDirty = true;
+      show(hit.index, {keepContextScroll: true, keepTextScroll: true});
       refreshSearchHighlights();
-      if (scrollTarget && viewMode === "raw") {
-        var list = document.getElementById("textlist");
-        var el = list && list.querySelector('.text-entry[data-index="' + hit.index + '"]');
-        if (el && el.scrollIntoView) el.scrollIntoView({block: "nearest"});
-      } else if (scrollTarget && viewMode === "context") {
-        syncContextView({instant: true});
-      }
+      scrollFocusedSearchHitIntoList(hit, !!scrollTarget);
     } else if (hit.type === "prompt") {
       if (viewMode === "context") {
         delete collapsedCtxSections["__banner__"];
@@ -10244,13 +10303,19 @@
         ctxDirty = true;
       }
       refreshSearchHighlights();
+      var firstPromptMark = syncActiveSearchMarks();
       var card = document.getElementById("promptcard");
-      if (scrollTarget && card && card.scrollIntoView) card.scrollIntoView({block: "nearest"});
+      if (scrollTarget && (firstPromptMark || card) && (firstPromptMark || card).scrollIntoView) {
+        (firstPromptMark || card).scrollIntoView({block: "nearest"});
+      }
     } else if (hit.type === "comment") {
       refreshSearchHighlights();
+      var firstCmtMark = syncActiveSearchMarks();
       var ul = document.getElementById("thread");
       var li = ul && ul.querySelectorAll("li")[hit.commentIndex];
-      if (scrollTarget && li && li.scrollIntoView) li.scrollIntoView({block: "nearest"});
+      if (scrollTarget && (firstCmtMark || li) && (firstCmtMark || li).scrollIntoView) {
+        (firstCmtMark || li).scrollIntoView({block: "nearest"});
+      }
     }
   }
   function stepSearchHit(delta) {
@@ -10349,6 +10414,9 @@
       searchFocusTarget = searchHits[searchPos];
       updateSearchControls();
       refreshSearchHighlights();
+      if (shownOnce && searchFocusTarget && searchFocusTarget.type === "moment" && searchFocusTarget.index === index) {
+        scrollFocusedSearchHitIntoList(searchFocusTarget, false);
+      }
     }
   }
   function setSearchQuery(q, opts) {
@@ -14365,6 +14433,10 @@
     api.opening = openAt;
     syncViewVisibility();
     show(openAt, {instant: true, initialOpen: true});
+    if (activeTerms.length && searchFocusTarget) {
+      if (searchFocusTarget.type === "moment") scrollFocusedSearchHitIntoList(searchFocusTarget, false);
+      else syncActiveSearchMarks();
+    }
   } else {
     syncViewVisibility();
     renderPins();

@@ -23,6 +23,20 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	if !strings.Contains(StepPageTemplate, `id="sessiongraph"`) || !strings.Contains(StepPageTemplate, `id="toolgraphsec"`) || !strings.Contains(StepPageTemplate, `id="stage"`) {
 		t.Fatalf("StepPageTemplate missing required player/graph containers")
 	}
+	if !strings.Contains(DashboardInlineScript, "data-trend-chart") || !strings.Contains(DashboardInlineScript, "data-chart-mode") {
+		t.Fatalf("DashboardInlineScript missing trend chart switcher")
+	}
+	for _, needle := range []string{".dash-toolbar", ".trend-bars", ".usage-kpi-grid", ".is-search-active"} {
+		if !strings.Contains(string(CoreCSS), needle) {
+			t.Errorf("viewer.css missing expected rule %q", needle)
+		}
+	}
+	if !strings.Contains(string(NavJS), `"/app/dashboard"`) {
+		t.Errorf("nav.js missing /app/dashboard soft-nav support")
+	}
+	if !strings.Contains(string(StepJS), "syncActiveSearchMarks") {
+		t.Errorf("step.js missing syncActiveSearchMarks search highlight helper")
+	}
 
 	// Strict Cloud-only leakage guard: paid plugins, billing, Team Brain, and
 	// third-party analytics must never enter the shared open-source viewer assets.

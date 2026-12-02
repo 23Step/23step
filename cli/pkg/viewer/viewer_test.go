@@ -96,9 +96,13 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	}
 
 	// Shared Live Overlay settings CSS & nav.js /app/settings support.
-	for _, needle := range []string{".overlay-tuning-card", ".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot"} {
+	for _, needle := range []string{
+		".overlay-tuning-card", ".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
+		".sessions-list", ".session-card", ".session-runs-mini", ".session-hero-meta",
+		".chip.chip-session", ".chip.chip-repo", ".chip.chip-agent", ".chip.chip-killed",
+	} {
 		if !strings.Contains(string(CoreCSS), needle) {
-			t.Errorf("viewer.css missing live overlay settings rule %q", needle)
+			t.Errorf("viewer.css missing expected shared CSS rule %q", needle)
 		}
 	}
 	for _, needle := range []string{`"/app/settings#live-overlay-settings"`, `"/app/settings"`} {

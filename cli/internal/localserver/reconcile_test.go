@@ -535,7 +535,11 @@ func TestDualEndpointHookStateIsolation(t *testing.T) {
 	// is still ignored and replaced cleanly (preserves existing Cloud hook test contract).
 	legacyConv := "legacy-foreign-conv-99"
 	sum := sha256.Sum256([]byte("gemini-agent-" + legacyConv))
-	legacyDir := filepath.Join(stateRoot, fmt.Sprintf("s23-%d-%s", os.Getuid(), hex.EncodeToString(sum[:])[:12]))
+	uid := os.Getuid()
+	if uid < 0 {
+		uid = 0
+	}
+	legacyDir := filepath.Join(stateRoot, fmt.Sprintf("s23-%d-%s", uid, hex.EncodeToString(sum[:])[:12]))
 	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

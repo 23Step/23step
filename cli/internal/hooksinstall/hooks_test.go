@@ -304,8 +304,22 @@ func TestInstallWritesModularPackageAndPrunesStaleFiles(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err == nil {
 		env := []string{
 			"HOME=" + home,
+			"USERPROFILE=" + home,
 			"PATH=" + os.Getenv("PATH"),
 			"STEP23_OTEL_KEY=",
+		}
+		for _, k := range []string{"SYSTEMROOT", "COMSPEC", "TEMP", "TMP", "PATHEXT"} {
+			if v := os.Getenv(k); v != "" {
+				env = append(env, k+"="+v)
+			}
+		}
+		claudePayload, err := json.Marshal(map[string]any{
+			"hook_event_name": "PreToolUse",
+			"session_id":      "s1",
+			"cwd":             repo,
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 		cases := []struct {
 			script string
@@ -316,7 +330,7 @@ func TestInstallWritesModularPackageAndPrunesStaleFiles(t *testing.T) {
 			{
 				script: filepath.Join(repo, ".agents", "hooks", "step23_otel.py"),
 				args:   []string{"--claude"},
-				stdin:  `{"hook_event_name":"PreToolUse","session_id":"s1","cwd":"` + repo + `"}`,
+				stdin:  string(claudePayload),
 				want:   "{}",
 			},
 			{

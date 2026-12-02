@@ -160,3 +160,69 @@ test("open-site documents AGPLv3 Docker self-hosted server, auth modes, BYOK Cat
   assert.match(html, /23step Self-Hosted/);
   assert.doesNotMatch(html, /robocop/i);
 });
+
+function readPngSize(filePath) {
+  const buf = fs.readFileSync(filePath);
+  assert.equal(buf.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", `invalid PNG signature: ${filePath}`);
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+test("open-site ships dedicated open.23step.com emerald brand logo, favicons, manifest, and OG card", () => {
+  assert.match(html, /<img src="\.\/23step-open-mark-ui\.png" width="28" height="28"/);
+  assert.match(html, /<link rel="icon" href="\.\/favicon\.ico" sizes="32x32"/);
+  assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\.\/favicon\.svg"/);
+  assert.match(html, /<link rel="icon" type="image\/png" sizes="32x32" href="\.\/favicon-32\.png"/);
+  assert.match(html, /<link rel="icon" type="image\/png" sizes="16x16" href="\.\/favicon-16\.png"/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\.\/apple-touch-icon\.png"/);
+  assert.match(html, /<link rel="manifest" href="\.\/site\.webmanifest"/);
+  assert.match(html, /<meta property="og:image" content="https:\/\/open\.23step\.com\/og-image\.png"/);
+  assert.match(html, /<meta property="og:image:width" content="1200"/);
+  assert.match(html, /<meta property="og:image:height" content="630"/);
+  assert.match(html, /<meta name="twitter:image" content="https:\/\/open\.23step\.com\/og-image\.png"/);
+
+  const expectedPngs = [
+    ["23step-open-logo.png", 1024, 1024],
+    ["23step-open-mark.png", 1024, 1024],
+    ["23step-open-mark-ui.png", 64, 64],
+    ["23step-mark-ui.png", 64, 64],
+    ["apple-touch-icon.png", 180, 180],
+    ["icon-192.png", 192, 192],
+    ["icon-512.png", 512, 512],
+    ["favicon-32.png", 32, 32],
+    ["favicon-16.png", 16, 16],
+    ["og-image.png", 1200, 630],
+  ];
+  for (const [file, width, height] of expectedPngs) {
+    const p = path.join(root, file);
+    assert.ok(fs.existsSync(p), `missing PNG asset: ${file}`);
+    assert.deepEqual(readPngSize(p), { width, height }, `unexpected PNG size for ${file}`);
+  }
+
+  // Ensure legacy path 23step-mark-ui.png matches the new emerald mark for cache/external compatibility.
+  assert.equal(
+    Buffer.compare(
+      fs.readFileSync(path.join(root, "23step-open-mark-ui.png")),
+      fs.readFileSync(path.join(root, "23step-mark-ui.png")),
+    ),
+    0,
+    "23step-mark-ui.png should match 23step-open-mark-ui.png",
+  );
+
+  const favSvg = fs.readFileSync(path.join(root, "favicon.svg"), "utf8");
+  assert.match(favSvg, /#056D57/i);
+  assert.match(favSvg, /#14B882/i);
+  assert.doesNotMatch(favSvg, /#dff56a/i, "favicon.svg should use the emerald Open palette, not the legacy lime bars");
+
+  const ico = fs.readFileSync(path.join(root, "favicon.ico"));
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), 2, "favicon.ico should bundle 16x16 and 32x32 icons");
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "site.webmanifest"), "utf8"));
+  assert.equal(manifest.name, "23step Open");
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
+  for (const icon of manifest.icons) {
+    const rel = icon.src.replace(/^\.\//, "");
+    assert.ok(fs.existsSync(path.join(root, rel)), `manifest icon missing: ${icon.src}`);
+  }
+});

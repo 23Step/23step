@@ -249,6 +249,101 @@
             2:45 live demo — floating Live Widget progress, Search, Sessions, Runs, Screenshot Viewer with local MCP pins, Tool Results, Errors, and Connection Graph.
           </p>
         </div>
+      </div>
+    </section>
+
+    <div class="wrap">
+      <div class="trust-strip" aria-label="Local trust guarantees">
+        <div class="trust-item">
+          <strong>Loopback by default</strong>
+          <span>Binds <code>127.0.0.1:8787</code> and refuses LAN binding without an explicit token.</span>
+        </div>
+        <div class="trust-item">
+          <strong>Private 0700 / 0600 storage</strong>
+          <span>Saved in <code>~/.local/share/23step/local/</code> with automatic secret &amp; PII redaction.</span>
+        </div>
+        <div class="trust-item">
+          <strong>Signed &amp; verifiable</strong>
+          <span>Apple notarized, GPG-signed APT/RPM, Cosign attestations, SBOM, and <code>23step doctor</code>.</span>
+        </div>
+        <div class="trust-item">
+          <strong>15 MB, zero dependencies</strong>
+          <span>Pure Go static binary (embedded SQLite + replay UI). No Docker, Postgres, or Redis.</span>
+        </div>
+      </div>
+    </div>
+
+    <section class="section" id="quickstart">
+      <div class="wrap">
+        <p class="section-kicker">Quickstart · CLI &amp; AI Setup</p>
+        <h2>Install in 30 seconds — zero cloud, zero login.</h2>
+        <p class="section-lede">
+          One static binary for macOS, Linux, and Windows. Start <code>23step serve</code> on <code>127.0.0.1:8787</code> and wire coding-agent hooks plus local MCP in two commands.
+        </p>
+
+        <div class="install-card" style="margin-bottom:0" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Install method">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="install-brew">macOS / Linux (Homebrew)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-pypi">PyPI (pip / uvx)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-linux">Linux (APT / RPM)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-windows">Windows</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-src">Build from source</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+          <pre class="code-pre" role="tabpanel" id="install-brew"><span class="cm"># 1. Install CLI (and optional floating Overlay HUD on macOS)</span>
+brew install 23step/tap/23step
+brew install --cask 23step/tap/23step-overlay
+
+<span class="cm"># 2. Start the local replay + MCP server on 127.0.0.1:8787 (zero login)</span>
+23step serve --open
+
+<span class="cm"># 3. Wire coding-agent hooks &amp; local MCP context sharing across harnesses</span>
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-pypi" hidden><span class="cm"># Works on Linux, macOS, and Windows (bundles the native static binary)</span>
+pip install 23step
+<span class="cm"># Or with uv:</span>
+uv tool install 23step
+
+<span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787 and connect hooks + MCP</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-linux" hidden><span class="cm"># Debian / Ubuntu (APT repo hosted on open.23step.com)</span>
+echo "deb [arch=$(dpkg --print-architecture) trusted=yes] https://open.23step.com/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null
+sudo apt-get update &amp;&amp; sudo apt-get install -y 23step
+
+<span class="cm"># Fedora / RHEL / Rocky (DNF/RPM repo)</span>
+sudo curl -fsSL https://open.23step.com/rpm/23step.repo -o /etc/yum.repos.d/23step.repo
+sudo dnf install -y 23step
+
+<span class="cm"># Run locally on 127.0.0.1:8787 and connect hooks + local MCP</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-windows" hidden><span class="cm"># Install native Windows binary via PyPI (amd64 &amp; arm64)</span>
+pip install 23step
+<span class="cm"># Or download 23step_&lt;ver&gt;_windows_amd64.zip from github.com/23Step/23step/releases</span>
+
+<span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-src" hidden><span class="cm"># Auditable, reproducible static build (CGO_ENABLED=0)</span>
+git clone https://github.com/23Step/23step.git
+cd 23step
+make build
+
+./23step serve --addr 127.0.0.1:8787 --open
+./23step hooks install --global --local-server claude cursor codex gemini antigravity
+./23step mcp install --global --local all</pre>
+        </div>
 
         <div class="hero-prompt" role="region" aria-labelledby="hero-prompt-title" data-hero-prompt>
           <div class="hero-prompt-head">
@@ -360,104 +455,8 @@
         </div>
         <p class="hero-prompt-footnote">
           Local setup on <code>127.0.0.1:8787</code> (zero login) ·
-          <a href="./getting-started.md">Markdown guide</a> ·
-          <a href="#quickstart">Manual CLI install ↓</a>
+          <a href="./getting-started.md">Markdown guide</a>
         </p>
-      </div>
-    </section>
-
-    <div class="wrap">
-      <div class="trust-strip" aria-label="Local trust guarantees">
-        <div class="trust-item">
-          <strong>Loopback by default</strong>
-          <span>Binds <code>127.0.0.1:8787</code> and refuses LAN binding without an explicit token.</span>
-        </div>
-        <div class="trust-item">
-          <strong>Private 0700 / 0600 storage</strong>
-          <span>Saved in <code>~/.local/share/23step/local/</code> with automatic secret &amp; PII redaction.</span>
-        </div>
-        <div class="trust-item">
-          <strong>Signed &amp; verifiable</strong>
-          <span>Apple notarized, GPG-signed APT/RPM, Cosign attestations, SBOM, and <code>23step doctor</code>.</span>
-        </div>
-        <div class="trust-item">
-          <strong>15 MB, zero dependencies</strong>
-          <span>Pure Go static binary (embedded SQLite + replay UI). No Docker, Postgres, or Redis.</span>
-        </div>
-      </div>
-    </div>
-
-    <section class="section" id="quickstart">
-      <div class="wrap">
-        <p class="section-kicker">Quickstart · Manual CLI Install</p>
-        <h2>Install in 30 seconds — zero cloud, zero login.</h2>
-        <p class="section-lede">
-          One static binary for macOS, Linux, and Windows. Start <code>23step serve</code> on <code>127.0.0.1:8787</code> and wire coding-agent hooks plus local MCP in two commands.
-        </p>
-
-        <div class="install-card" style="margin-bottom:0" data-tab-group>
-          <div class="tab-bar">
-            <div class="tabs" role="tablist" aria-label="Install method">
-              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="install-brew">macOS / Linux (Homebrew)</button>
-              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-pypi">PyPI (pip / uvx)</button>
-              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-linux">Linux (APT / RPM)</button>
-              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-windows">Windows</button>
-              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-src">Build from source</button>
-            </div>
-            <button type="button" class="copy-btn" data-copy-active>Copy</button>
-          </div>
-          <pre class="code-pre" role="tabpanel" id="install-brew"><span class="cm"># 1. Install CLI (and optional floating Overlay HUD on macOS)</span>
-brew install 23step/tap/23step
-brew install --cask 23step/tap/23step-overlay
-
-<span class="cm"># 2. Start the local replay + MCP server on 127.0.0.1:8787 (zero login)</span>
-23step serve --open
-
-<span class="cm"># 3. Wire coding-agent hooks &amp; local MCP context sharing across harnesses</span>
-23step hooks install --global --local-server claude cursor codex gemini antigravity
-23step mcp install --global --local all</pre>
-
-          <pre class="code-pre" role="tabpanel" id="install-pypi" hidden><span class="cm"># Works on Linux, macOS, and Windows (bundles the native static binary)</span>
-pip install 23step
-<span class="cm"># Or with uv:</span>
-uv tool install 23step
-
-<span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787 and connect hooks + MCP</span>
-23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity
-23step mcp install --global --local all</pre>
-
-          <pre class="code-pre" role="tabpanel" id="install-linux" hidden><span class="cm"># Debian / Ubuntu (APT repo hosted on open.23step.com)</span>
-echo "deb [arch=$(dpkg --print-architecture) trusted=yes] https://open.23step.com/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null
-sudo apt-get update &amp;&amp; sudo apt-get install -y 23step
-
-<span class="cm"># Fedora / RHEL / Rocky (DNF/RPM repo)</span>
-sudo curl -fsSL https://open.23step.com/rpm/23step.repo -o /etc/yum.repos.d/23step.repo
-sudo dnf install -y 23step
-
-<span class="cm"># Run locally on 127.0.0.1:8787 and connect hooks + local MCP</span>
-23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity
-23step mcp install --global --local all</pre>
-
-          <pre class="code-pre" role="tabpanel" id="install-windows" hidden><span class="cm"># Install native Windows binary via PyPI (amd64 &amp; arm64)</span>
-pip install 23step
-<span class="cm"># Or download 23step_&lt;ver&gt;_windows_amd64.zip from github.com/23Step/23step/releases</span>
-
-<span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787</span>
-23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity
-23step mcp install --global --local all</pre>
-
-          <pre class="code-pre" role="tabpanel" id="install-src" hidden><span class="cm"># Auditable, reproducible static build (CGO_ENABLED=0)</span>
-git clone https://github.com/23Step/23step.git
-cd 23step
-make build
-
-./23step serve --addr 127.0.0.1:8787 --open
-./23step hooks install --global --local-server claude cursor codex gemini antigravity
-./23step mcp install --global --local all</pre>
-        </div>
       </div>
     </section>
 

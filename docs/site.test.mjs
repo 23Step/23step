@@ -226,3 +226,23 @@ test("open-site ships dedicated open.23step.com emerald brand logo, favicons, ma
     assert.ok(fs.existsSync(path.join(root, rel)), `manifest icon missing: ${icon.src}`);
   }
 });
+
+test("open-site hero stays streamlined with showcase before prompt and dedicated #quickstart section", () => {
+  const heroMatch = html.match(/<section class="hero">([\s\S]*?)<\/section>/);
+  assert.ok(heroMatch, "missing <section class=\"hero\">");
+  const heroHtml = heroMatch[1];
+
+  // Keep the manual 5-tab install block out of the hero in its own #quickstart section.
+  assert.doesNotMatch(heroHtml, /id="quickstart"/);
+  assert.doesNotMatch(heroHtml, /class="install-card"/);
+  assert.match(html, /<section class="section" id="quickstart">/);
+
+  // Lead with the local replay UI preview before the AI setup prompt.
+  const showcaseIdx = heroHtml.indexOf("hero-showcase");
+  const promptIdx = heroHtml.indexOf("data-hero-prompt");
+  assert.ok(showcaseIdx > 0 && promptIdx > showcaseIdx, "expected hero showcase before AI setup prompt");
+
+  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  assert.match(css, /@media\s*\(max-width:\s*639px\)/);
+  assert.match(css, /\.hero-showcase\s+\.window-bar-meta\s*\{\s*display:\s*none;/);
+});

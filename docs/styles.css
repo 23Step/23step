@@ -96,7 +96,7 @@ button { font-family: inherit; cursor: pointer; }
 .hero .lede {
   margin: 0 0 28px; max-width: 60ch; color: var(--muted); font-size: 1.08rem;
 }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 32px; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
 .btn {
   display: inline-flex; align-items: center; gap: 8px;
   padding: 10px 16px; border-radius: 9px; font-size: 14px; font-weight: 600;
@@ -106,6 +106,165 @@ button { font-family: inherit; cursor: pointer; }
 .btn:hover { border-color: var(--accent); text-decoration: none; }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: #06090f; }
 .btn-primary:hover { background: var(--accent-hi); border-color: var(--accent-hi); color: #06090f; }
+
+/* AI setup prompt card (matches 23step.com hero prompt) */
+.hero-prompt {
+  border-radius: 14px;
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  background: linear-gradient(
+    145deg,
+    rgba(52, 211, 153, 0.09),
+    rgba(11, 15, 23, 0.96) 62%
+  );
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.hero-prompt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.015);
+}
+.hero-prompt-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 9px;
+  min-width: 0;
+  flex: 1 1 20rem;
+}
+.hero-prompt-badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  color: var(--accent);
+}
+.hero-prompt-badge svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+.hero-prompt-title {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  white-space: nowrap;
+  margin-right: 2px;
+}
+.hero-agent-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.hero-agent-tab {
+  appearance: none;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.2px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.hero-agent-tab:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.05);
+}
+.hero-agent-tab:focus-visible,
+.hero-prompt-copy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.hero-agent-tab[aria-selected="true"] {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: var(--accent-hi);
+  font-weight: 600;
+}
+.hero-prompt-copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  background: rgba(52, 211, 153, 0.13);
+  color: var(--accent-hi);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.hero-prompt-copy:hover {
+  background: rgba(52, 211, 153, 0.22);
+  border-color: rgba(52, 211, 153, 0.68);
+  color: #fff;
+}
+.hero-prompt-copy svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hero-prompt-copy .icon-check {
+  display: none;
+  stroke-width: 1.8;
+}
+.hero-prompt-copy.is-done {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg-deep);
+}
+.hero-prompt-copy.is-done .icon-copy { display: none; }
+.hero-prompt-copy.is-done .icon-check { display: block; }
+.hero-prompt-body {
+  padding: 12px 15px;
+  background: rgba(6, 9, 15, 0.72);
+}
+.hero-prompt-body p {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.hero-prompt-url {
+  color: var(--accent-hi);
+}
+.hero-prompt-footnote {
+  margin: 0 0 22px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.hero-prompt-footnote code {
+  font-size: 0.9em;
+  color: var(--text);
+}
 
 /* Install box */
 .install-card {

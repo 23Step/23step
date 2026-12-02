@@ -60,6 +60,119 @@
           <a class="btn" href="https://github.com/23Step/23step" target="_blank" rel="noopener">Inspect source on GitHub ↗</a>
         </div>
 
+        <div class="hero-prompt" role="region" aria-labelledby="hero-prompt-title" data-hero-prompt>
+          <div class="hero-prompt-head">
+            <div class="hero-prompt-picker">
+              <span class="hero-prompt-badge" aria-hidden="true">
+                <svg viewBox="0 0 20 20">
+                  <path d="M10 2l1.8 4.7L16.5 8.5l-4.7 1.8L10 15l-1.8-4.7L3.5 8.5l4.7-1.8z"></path>
+                  <path d="M16 13l.8 2.2L19 16l-2.2.8L16 19l-.8-2.2L13 16l2.2-.8z"></path>
+                </svg>
+              </span>
+              <span id="hero-prompt-title" class="hero-prompt-title">Let your AI set it up</span>
+              <div class="hero-agent-tabs" role="tablist" aria-label="Choose your coding agent">
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="true"
+                  tabindex="0"
+                  data-hero-agent="claude-code"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/claude-code.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Claude Code."
+                >
+                  Claude Code
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="cursor"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/cursor.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Cursor."
+                >
+                  Cursor
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="codex"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/codex.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Codex."
+                >
+                  Codex
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="antigravity"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/antigravity.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Antigravity."
+                >
+                  Antigravity
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="gemini-cli"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/gemini-cli.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Gemini CLI."
+                >
+                  Gemini CLI
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="any"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started.md"
+                  data-prompt-suffix=" to set up 23step Open locally."
+                >
+                  Any agent
+                </button>
+              </div>
+            </div>
+            <button type="button" class="hero-prompt-copy" data-hero-copy aria-label="Copy the setup prompt">
+              <svg class="icon-copy" viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="5" y="5" width="9" height="9" rx="1.5"></rect>
+                <path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"></path>
+              </svg>
+              <svg class="icon-check" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3.2 8.4 6.5 11.7 12.8 4.8"></path>
+              </svg>
+              <span data-hero-copy-label>Copy prompt</span>
+            </button>
+          </div>
+          <div class="hero-prompt-body">
+            <p data-hero-copy-text>
+              <span data-hero-prompt-prefix>Follow </span><span class="hero-prompt-url" data-hero-prompt-url>https://open.23step.com/getting-started/claude-code.md</span><span data-hero-prompt-suffix> to set up 23step Open locally for Claude Code.</span>
+            </p>
+          </div>
+        </div>
+        <p class="hero-prompt-footnote">
+          Paste into your coding agent for hands-free local setup on <code>127.0.0.1:8787</code> (zero cloud or login) ·
+          <a href="./getting-started.md">Read plain-Markdown guide</a> · Or install manually below.
+        </p>
+
         <div class="install-card" id="quickstart" data-tab-group>
           <div class="tab-bar">
             <div class="tabs" role="tablist" aria-label="Install method">

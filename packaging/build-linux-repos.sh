@@ -110,7 +110,7 @@ if [[ ${#RPMS[@]} -gt 0 ]]; then
     cp "${rpm}" "${RPM_DIR}/packages/$(basename "${rpm}")"
   done
 
-  createrepo_c --no-database "${RPM_DIR}"
+  createrepo_c --no-database --general-compress-type=gz "${RPM_DIR}"
 
   if [[ "${GPG_SIGNED}" == "1" ]]; then
     printf '%s' "${STEP23_GPG_PASSPHRASE:-}" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \

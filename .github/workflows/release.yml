@@ -19,7 +19,6 @@ permissions:
   contents: write
   id-token: write
   attestations: write
-  pages: write
 
 concurrency:
   group: release-${{ github.ref_name }}

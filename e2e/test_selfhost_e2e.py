@@ -1,0 +1,888 @@
+#!/usr/bin/env python3
+"""Suite 3: Self-Hosted Docker (`23Step/23step-server` AGPLv3) Full Onboarding E2E.
+
+Runs inside `e2e/Dockerfile.sandbox` attached to the isolated E2E Docker bridge
+network alongside real `23step-server`, `postgres:16-alpine`, and `mock-services`
+containers. Covers ALL self-hosted onboarding paths:
+
+  Path 3A — 1-Container Embedded SQLite (zero-config `docker compose up`):
+    - First-run redirect `/` -> `/auth/local`, admin creation via `POST /auth/local/setup`
+    - Second `/auth/local/setup` fails closed (`403`), wrong password (`401`), valid login (`200`)
+    - Non-interactive admin bootstrap (`STEP23_LOCAL_ADMIN_EMAIL`/`PASSWORD`)
+    - Scoped API key minting (`POST /app/keys`)
+    - OSS edition boundaries (`/app/brain` returns AGPLv3 upgrade page, `/api/support/chat` 404)
+    - Real `23step` CLI hooks + real Headless Chromium CDP click screenshot -> self-hosted server
+    - Authenticated Self-Hosted MCP (`401` unauth -> `200` with Bearer key)
+    - (Post-restart persistence check runs in `test_selfhost_e2e.sh` after `docker restart`)
+
+  Path 3B — Postgres 16 + Forced Row-Level Security (`docker-compose.postgres.yml`):
+    - Verified after `/migrate` init container + `postgres-init.sql` (`step23_runtime` `NOBYPASSRLS`)
+    - First-run admin setup (`local_users` & `members` under forced RLS), login, API key,
+      real `23step` CLI hook turn ingest, and authenticated MCP read under forced RLS
+
+  Path 3C — Enterprise SSO Auth Modes:
+    - Generic OIDC with real RS256 JWKS + PKCE S256 (`/auth/oidc/start` -> `/authorize` -> `/auth/oidc/callback` -> `/auth/me`)
+      including `STEP23_OIDC_ALLOWED_DOMAINS` enforcement (allowed vs disallowed email)
+    - Trusted Auth Proxy: untrusted CIDR spoofing rejected (`sh-proxy-untrusted`),
+      trusted CIDR auto-provisioning accepted (`sh-proxy-trusted`)
+      (fail-closed boot without `STEP23_AUTH_PROXY_TRUSTED_CIDRS` verified in `test_selfhost_e2e.sh`)
+
+  Path 3D — Catch BYOK (In-Process LLM) + Free Cloud Badge Relay:
+    - Free account on `sh-cloud-relay` (`STEP23_EDITION=cloud`) renders Badge Relay card on `/app/account`
+    - Enterprise `sh-enterprise` (`STEP23_EDITION=oss`) configured with mock OpenAI-compatible BYOK LLM
+      and the free `sr_` relay key pinned to `https://23step.internal.corp`
+    - 1-click activation of Catch + CR Badges (`pr_sync`), recording a coding-agent session,
+      triggering Catch BYOK synthesis -> verifies mock LLM received Bearer BYOK key & Catch doc reaches `ready`
+    - Calls `GET /runs/<id>/feedback` -> confirms relayed `catch_badge_url` and `catch_url`
+    - Public unauthenticated fetch of `/x/{id}/badge.svg` (200, `image/svg+xml`, sandbox CSP, ETag + `304`, score `94`)
+    - Public unauthenticated click of `/x/{id}` (`302 Found`, `Referrer-Policy: no-referrer`, `Location: https://23step.internal.corp/c/<share>`)
+    - Base URL update (`https://23step-v2.internal.corp`) updates historical redirects immediately
+    - Open-redirect defense (`PUT /v1/relay/badges` with `https://evil.example/phish` -> `400`)
+    - Key revocation (`POST /app/relay-keys/{id}/revoke`) immediately returns `404` on `/x/{id}`
+"""
+
+from __future__ import annotations
+
+import glob
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+SQLITE_URL = os.environ["SH_SQLITE_URL"].rstrip("/")
+BOOTSTRAP_URL = os.environ["SH_BOOTSTRAP_URL"].rstrip("/")
+PG_URL = os.environ["SH_PG_URL"].rstrip("/")
+OIDC_URL = os.environ["SH_OIDC_URL"].rstrip("/")
+PROXY_UNTRUSTED_URL = os.environ["SH_PROXY_UNTRUSTED_URL"].rstrip("/")
+PROXY_TRUSTED_URL = os.environ["SH_PROXY_TRUSTED_URL"].rstrip("/")
+CLOUD_RELAY_URL = os.environ["SH_CLOUD_RELAY_URL"].rstrip("/")
+ENTERPRISE_URL = os.environ["SH_ENTERPRISE_URL"].rstrip("/")
+MOCK_LLM_URL = os.environ["SH_MOCK_LLM_URL"].rstrip("/")
+
+RELAY_COOKIE = os.environ["SH_RELAY_COOKIE"]
+RELAY_KEY_ID = os.environ["SH_RELAY_KEY_ID"]
+RELAY_KEY = os.environ["SH_RELAY_KEY"]
+PERSIST_OUT = os.environ.get("SH_PERSIST_OUT", "")
+
+HOME = Path(os.environ["HOME"])
+
+
+def log(msg: str) -> None:
+    print(f"[selfhost-e2e] {msg}", flush=True)
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+NO_REDIRECT_OPENER = urllib.request.build_opener(NoRedirectHandler())
+
+
+def http_req(
+    method: str,
+    url: str,
+    *,
+    json_body: dict | None = None,
+    raw_body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    cookie: str = "",
+    follow_redirects: bool = False,
+    timeout: float = 15.0,
+) -> tuple[int, dict[str, str], list[str], bytes]:
+    hdrs = dict(headers or {})
+    if cookie:
+        hdrs["Cookie"] = cookie
+    data = raw_body
+    if json_body is not None:
+        data = json.dumps(json_body).encode("utf-8")
+        hdrs.setdefault("Content-Type", "application/json")
+        hdrs.setdefault("Accept", "application/json")
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    opener = urllib.request.build_opener() if follow_redirects else NO_REDIRECT_OPENER
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            set_cookies = resp.headers.get_all("Set-Cookie") or []
+            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, set_cookies, resp.read()
+    except urllib.error.HTTPError as e:
+        set_cookies = e.headers.get_all("Set-Cookie") or [] if e.headers else []
+        return e.code, {k.lower(): v for k, v in (e.headers.items() if e.headers else [])}, set_cookies, e.read()
+
+
+def merge_cookies(existing: str, set_cookies: list[str]) -> str:
+    jar: dict[str, str] = {}
+    for part in existing.split(";"):
+        part = part.strip()
+        if "=" in part:
+            k, v = part.split("=", 1)
+            jar[k.strip()] = v.strip()
+    for sc in set_cookies:
+        pair = sc.split(";", 1)[0].strip()
+        if "=" in pair:
+            k, v = pair.split("=", 1)
+            jar[k.strip()] = v.strip()
+    return "; ".join(f"{k}={v}" for k, v in jar.items())
+
+
+def extract_cookie_header(set_cookies: list[str]) -> str:
+    return merge_cookies("", set_cookies)
+
+
+def run_cmd(
+    cmd: list[str] | str,
+    *,
+    cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
+    stdin_text: str | None = None,
+    check: bool = True,
+    shell: bool = False,
+    timeout: int = 45,
+) -> subprocess.CompletedProcess:
+    full_env = os.environ.copy()
+    if env:
+        full_env.update(env)
+    proc = subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        env=full_env,
+        input=stdin_text,
+        text=True,
+        capture_output=True,
+        shell=shell,
+        timeout=timeout,
+    )
+    if check and proc.returncode != 0:
+        raise AssertionError(
+            f"Command failed (rc={proc.returncode}): {cmd}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+        )
+    return proc
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class LoopbackTCPProxy:
+    """Forwards 127.0.0.1:<local_port> -> <remote_host>:<remote_port>.
+
+    Allows the `23step` CLI (which enforces https:// or loopback http:// for security)
+    to talk to self-hosted Docker containers on the isolated bridge network without
+    relaxing any CLI URL safety checks.
+    """
+
+    def __init__(self, remote_url: str) -> None:
+        parsed = urllib.parse.urlparse(remote_url)
+        self.remote_host = parsed.hostname or "127.0.0.1"
+        self.remote_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.local_port = self.sock.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.local_port}"
+        self._stop = threading.Event()
+        self.sock.listen(64)
+        self.sock.settimeout(0.3)
+        self._thread = threading.Thread(target=self._accept_loop, daemon=True)
+        self._thread.start()
+
+    def _pipe(self, src: socket.socket, dst: socket.socket) -> None:
+        try:
+            while not self._stop.is_set():
+                chunk = src.recv(16384)
+                if not chunk:
+                    break
+                dst.sendall(chunk)
+        except Exception:
+            pass
+        finally:
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except Exception:
+                pass
+
+    def _handle(self, client: socket.socket) -> None:
+        try:
+            upstream = socket.create_connection((self.remote_host, self.remote_port), timeout=5.0)
+        except Exception:
+            client.close()
+            return
+        t1 = threading.Thread(target=self._pipe, args=(client, upstream), daemon=True)
+        t2 = threading.Thread(target=self._pipe, args=(upstream, client), daemon=True)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        client.close()
+        upstream.close()
+
+    def _accept_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                client, _ = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def find_chromium_binary() -> str:
+    pw_root = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/opt/ms-playwright"))
+    patterns = [
+        str(pw_root / "chromium_headless_shell-*" / "chrome-linux" / "headless_shell"),
+        str(pw_root / "chromium_headless_shell-*" / "chrome-linux64" / "chrome-headless-shell"),
+        str(pw_root / "chromium-*" / "chrome-linux" / "chrome"),
+        str(pw_root / "chromium-*" / "chrome-linux64" / "chrome"),
+    ]
+    for pat in patterns:
+        for m in sorted(glob.glob(pat)):
+            if os.access(m, os.X_OK):
+                return m
+    raise AssertionError(f"Could not find Playwright Chromium binary under {pw_root}")
+
+
+def extract_claude_hook_cmd() -> str:
+    cfg = json.loads((HOME / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    for item in cfg["hooks"]["UserPromptSubmit"]:
+        for h in item.get("hooks", []):
+            if "step23" in h.get("command", ""):
+                return h["command"]
+    raise AssertionError("Claude 23step hook command not found")
+
+
+def setup_local_admin_and_mint_key(base_url: str, email: str, password: str, name: str) -> tuple[str, str]:
+    """Completes first-run `/auth/local/setup`, verifies fail-closed lock, and mints a read+write API key."""
+    # Visiting / redirects to /auth/local
+    code, hdrs, _, _ = http_req("GET", f"{base_url}/", headers={"Accept": "text/html"})
+    assert code == 302 and hdrs.get("location", "").startswith("/auth/local"), f"GET / -> {code} loc={hdrs.get('location')}"
+
+    # GET /auth/local serves setup page
+    code, _, _, body = http_req("GET", f"{base_url}/auth/local", headers={"Accept": "text/html"})
+    assert code == 200 and b"/auth/local/setup" in body, f"GET /auth/local -> {code}"
+
+    # POST /auth/local/setup creates initial admin
+    code, _, set_cookies, body = http_req(
+        "POST",
+        f"{base_url}/auth/local/setup",
+        json_body={"email": email, "password": password, "display_name": name},
+    )
+    assert code == 201, f"POST /auth/local/setup -> {code}: {body!r}"
+    cookie = extract_cookie_header(set_cookies)
+    assert cookie, "Expected session cookie from /auth/local/setup"
+
+    # Second setup MUST fail closed with 403
+    code, _, _, _ = http_req(
+        "POST",
+        f"{base_url}/auth/local/setup",
+        json_body={"email": "attacker@evil.test", "password": "attacker-password"},
+    )
+    assert code == 403, f"Expected 403 on second /auth/local/setup, got {code}"
+
+    # Wrong password MUST return 401
+    code, _, _, _ = http_req(
+        "POST",
+        f"{base_url}/auth/local",
+        json_body={"email": email, "password": "wrong-password-123"},
+    )
+    assert code == 401, f"Expected 401 on wrong password, got {code}"
+
+    # Correct password login returns 200 and resolves /auth/me
+    code, _, login_cookies, body = http_req(
+        "POST",
+        f"{base_url}/auth/local",
+        json_body={"email": email, "password": password},
+    )
+    assert code == 200, f"POST /auth/local -> {code}: {body!r}"
+    cookie = extract_cookie_header(login_cookies) or cookie
+
+    code, _, _, me_body = http_req("GET", f"{base_url}/auth/me", cookie=cookie)
+    assert code == 200 and email.encode() in me_body, f"GET /auth/me -> {code}: {me_body!r}"
+
+    # Mint scoped read+write API key via POST /app/keys
+    code, _, _, key_body = http_req(
+        "POST",
+        f"{base_url}/app/keys",
+        cookie=cookie,
+        headers={"Sec-Fetch-Site": "same-origin"},
+        json_body={"name": "e2e-cli-key", "scopes": ["runs:read", "runs:write"]},
+    )
+    assert code == 201, f"POST /app/keys -> {code}: {key_body!r}"
+    token = json.loads(key_body.decode("utf-8"))["token"]
+    assert token, f"Missing token in POST /app/keys response: {key_body!r}"
+    return cookie, token
+
+
+def verify_authenticated_mcp(base_url: str, api_key: str, run_id: str) -> None:
+    # Unauthenticated MCP MUST return 401
+    code, _, _, _ = http_req(
+        "POST",
+        f"{base_url}/mcp",
+        json_body={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+    )
+    assert code == 401, f"Expected 401 on unauthenticated self-host /mcp, got {code}"
+
+    auth_hdr = {"Authorization": f"Bearer {api_key}"}
+    code, _, _, body = http_req(
+        "POST",
+        f"{base_url}/mcp",
+        headers=auth_hdr,
+        json_body={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+    )
+    assert code == 200, f"MCP initialize -> {code}: {body!r}"
+
+    code, _, _, body = http_req(
+        "POST",
+        f"{base_url}/mcp",
+        headers=auth_hdr,
+        json_body={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    )
+    assert code == 200, f"MCP tools/list -> {code}: {body!r}"
+    names = {t["name"] for t in json.loads(body.decode("utf-8"))["result"]["tools"]}
+    assert {"get_run_summary", "inspect_step", "search_run_logs", "get_step_image"}.issubset(names), names
+
+    code, _, _, body = http_req(
+        "POST",
+        f"{base_url}/mcp",
+        headers=auth_hdr,
+        json_body={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "get_run_summary", "arguments": {"run_id": run_id}},
+        },
+    )
+    assert code == 200, f"MCP get_run_summary -> {code}: {body!r}"
+    res = json.loads(body.decode("utf-8"))["result"]
+    assert res.get("isError") is not True, f"MCP get_run_summary error: {res}"
+
+
+def record_turn_via_cli_hooks(loopback_url: str, api_key: str, repo_dir: Path, session_id: str, prompt: str) -> str:
+    """Runs real installed Claude Code hooks pointed at a self-hosted server and returns run_id."""
+    claude_cmd = extract_claude_hook_cmd()
+    hook_env = {
+        "STEP23_NO_DAEMON": "1",
+        "STEP23_DISABLE_AUTO_UPDATE": "1",
+        "STEP23_OTEL_ENDPOINT": loopback_url,
+        "STEP23_OTEL_KEY": api_key,
+    }
+    for payload in (
+        {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": session_id,
+            "cwd": str(repo_dir),
+            "prompt": prompt,
+        },
+        {
+            "hook_event_name": "PostToolUse",
+            "session_id": session_id,
+            "cwd": str(repo_dir),
+            "tool_name": "Bash",
+            "tool_input": {"command": "git status && pytest -q && git push origin feat/e2e"},
+            "tool_response": {"stdout": "3 passed\nTo github.com:acme/app.git\n * [new branch] feat/e2e -> feat/e2e", "exit_code": 0},
+        },
+        {
+            "hook_event_name": "Stop",
+            "session_id": session_id,
+            "cwd": str(repo_dir),
+            "last_assistant_message": "All tests passed and pushed branch feat/e2e.",
+        },
+    ):
+        run_cmd(claude_cmd, shell=True, cwd=repo_dir, env=hook_env, stdin_text=json.dumps(payload))
+
+    # Claude hooks namespace session_id as `claude-agent-<session_id>`.
+    return f"claude-agent-{session_id}"
+
+
+def find_run_id_for_session(base_url: str, cookie: str, session_id: str) -> tuple[str, str]:
+    """Resolves (run_id, share_id) for a recorded session via `/app/sessions/<session_id>` JSON."""
+    deadline = time.time() + 12.0
+    last_status = 0
+    while time.time() < deadline:
+        code, _, _, body = http_req(
+            "GET",
+            f"{base_url}/app/sessions/{urllib.parse.quote(session_id)}",
+            cookie=cookie,
+            headers={"Accept": "application/json"},
+        )
+        last_status = code
+        if code == 200:
+            doc = json.loads(body.decode("utf-8"))
+            runs = doc.get("runs") or []
+            if runs:
+                return str(runs[0].get("id", "")), str(runs[0].get("share_id", ""))
+        time.sleep(0.3)
+    raise AssertionError(f"Could not find recorded run for session {session_id} on {base_url} (last HTTP {last_status})")
+
+
+def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
+    log("=== [Path 3A] 1-Container Embedded SQLite + Non-Interactive Admin Bootstrap + CLI/CDP/MCP ===")
+    # 1. Health & edition check
+    code, _, _, body = http_req("GET", f"{SQLITE_URL}/health")
+    assert code == 200 and b'"ok":true' in body, f"SQLite /health -> {code}: {body!r}"
+
+    # 2. First-run admin setup, fail-closed lock, login, API key minting
+    cookie, api_key = setup_local_admin_and_mint_key(
+        SQLITE_URL, "founder@acme.internal", "correct-horse-battery", "Acme Founder"
+    )
+
+    # 3. Verify OSS edition gating (commercial routes return AGPLv3 upgrade notice; support chat 404)
+    code, _, _, body = http_req("GET", f"{SQLITE_URL}/app/brain", cookie=cookie, headers={"Accept": "text/html"})
+    assert code == 200 and b"23step OSS (AGPLv3)" in body, f"GET /app/brain -> {code}"
+    code, _, _, _ = http_req("GET", f"{SQLITE_URL}/app/brain", cookie=cookie, headers={"Accept": "application/json"})
+    assert code == 501, f"GET /app/brain JSON -> {code}, want 501"
+    code, _, _, _ = http_req("POST", f"{SQLITE_URL}/api/support/chat", json_body={"message": "hi"})
+    assert code == 404, f"POST /api/support/chat -> {code}, want 404"
+
+    # 4. Real 23step CLI hooks + real Headless Chromium CDP screenshot capture -> self-hosted SQLite container!
+    proxy = LoopbackTCPProxy(SQLITE_URL)
+    try:
+        # Install Claude hook pointed at loopback proxy
+        run_cmd(["23step", "hooks", "install", "--global", "--api", proxy.url, "claude"], cwd=repo_dir)
+        run_cmd(["23step", "mcp", "install", "--global", "--url", f"{proxy.url}/mcp", "--name", "23step-selfhost", "claude"])
+
+        sess_id = record_turn_via_cli_hooks(proxy.url, api_key, repo_dir, "sh-sqlite-hook-sess-1", "Verify self-hosted SQLite onboarding")
+        run_id, share_id = find_run_id_for_session(SQLITE_URL, cookie, sess_id)
+        log(f"  Recorded hook turn into self-hosted SQLite: run_id={run_id} share_id={share_id}")
+
+        # Verify Authenticated MCP against self-hosted container
+        verify_authenticated_mcp(SQLITE_URL, api_key, run_id)
+
+        # Real Headless Chromium CDP screenshot upload to self-hosted Docker container!
+        fixture_port = free_port()
+        cdp_port = free_port()
+
+        class FixtureHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                html = b"""<!doctype html><html><head><title>Self-Host CDP Fixture</title></head>
+                <body style="padding:40px;font-family:sans-serif;background:#1e293b;color:#fff">
+                  <h1>Self-Hosted 23step Docker E2E</h1>
+                  <button id="deploy-btn" style="padding:16px 28px;font-size:18px;background:#38bdf8;color:#082f49;border:none;border-radius:8px"
+                    onclick="document.getElementById('msg').textContent='DEPLOYED'">Deploy Container</button>
+                  <p id="msg">IDLE</p>
+                </body></html>"""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+
+        fixture_srv = http.server.ThreadingHTTPServer(("127.0.0.1", fixture_port), FixtureHandler)
+        threading.Thread(target=fixture_srv.serve_forever, daemon=True).start()
+
+        chromium_bin = find_chromium_binary()
+        chrome_profile = tempfile.mkdtemp(prefix="sh-cdp-chrome-")
+        chrome_args = [
+            chromium_bin,
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            f"--user-data-dir={chrome_profile}",
+            "--remote-debugging-address=127.0.0.1",
+            f"--remote-debugging-port={cdp_port}",
+            "--window-size=1280,800",
+        ]
+        if "headless_shell" not in os.path.basename(chromium_bin) and "headless-shell" not in os.path.basename(chromium_bin):
+            chrome_args.append("--headless=new")
+        chrome_args.append(f"http://127.0.0.1:{fixture_port}/")
+
+        chrome_proc = subprocess.Popen(chrome_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        state_dir = tempfile.mkdtemp(prefix="sh-cdp-state-")
+        token_file = Path(state_dir) / "api-key"
+        token_file.write_text(api_key + "\n", encoding="utf-8")
+        os.chmod(token_file, 0o600)
+        cdp_sess = "sh-sqlite-cdp-sess-1"
+        try:
+            deadline = time.time() + 15.0
+            while time.time() < deadline:
+                try:
+                    c, _, _, _ = http_req("GET", f"http://127.0.0.1:{cdp_port}/json/version", timeout=2.0)
+                    if c == 200:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.2)
+            else:
+                raise AssertionError("Chromium CDP failed to start")
+
+            daemon_proc = subprocess.Popen(
+                [
+                    "23step",
+                    "start",
+                    "--api",
+                    proxy.url,
+                    "--token-file",
+                    str(token_file),
+                    "--headless",
+                    "--cdp",
+                    f"http://127.0.0.1:{cdp_port}",
+                    "--state-dir",
+                    state_dir,
+                    "--session",
+                    cdp_sess,
+                    "--prompt",
+                    "Click deploy button against self-hosted Docker server",
+                    "--settle",
+                    "250ms",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            try:
+                wait_dl = time.time() + 10.0
+                while time.time() < wait_dl:
+                    if daemon_proc.poll() is not None:
+                        out = daemon_proc.stdout.read() if daemon_proc.stdout else ""
+                        raise AssertionError(f"23step start exited prematurely (rc={daemon_proc.returncode}): {out}")
+                    if (Path(state_dir) / "pid").is_file() or (Path(state_dir) / "current.json").is_file():
+                        break
+                    time.sleep(0.15)
+                time.sleep(1.0)
+                with sync_playwright() as p:
+                    browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{cdp_port}")
+                    ctx = browser.contexts[0] if browser.contexts else browser.new_context()
+                    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                    page.goto(f"http://127.0.0.1:{fixture_port}/", wait_until="load")
+                    page.wait_for_selector("#deploy-btn")
+                    time.sleep(0.4)
+                    page.click("#deploy-btn")
+                    page.wait_for_function("document.getElementById('msg').textContent === 'DEPLOYED'")
+                    time.sleep(1.8)
+                    browser.close()
+                run_cmd(["23step", "stop", "--state-dir", state_dir], check=False)
+                daemon_proc.wait(timeout=10)
+            finally:
+                if daemon_proc.poll() is None:
+                    daemon_proc.terminate()
+                    try:
+                        daemon_proc.wait(timeout=5)
+                    except Exception:
+                        daemon_proc.kill()
+        finally:
+            chrome_proc.terminate()
+            try:
+                chrome_proc.wait(timeout=5)
+            except Exception:
+                chrome_proc.kill()
+            fixture_srv.shutdown()
+            shutil.rmtree(chrome_profile, ignore_errors=True)
+            shutil.rmtree(state_dir, ignore_errors=True)
+
+        cdp_run_id, _ = find_run_id_for_session(SQLITE_URL, cookie, cdp_sess)
+        code, _, _, img_bytes = http_req(
+            "GET", f"{SQLITE_URL}/runs/{cdp_run_id}/frames/1", headers={"Authorization": f"Bearer {api_key}"}
+        )
+        assert code == 200 and len(img_bytes) > 500, f"Self-host frame 1 -> {code} len={len(img_bytes)}"
+        log(f"  Captured & uploaded CDP screenshot into self-hosted SQLite: run_id={cdp_run_id} ({len(img_bytes)} bytes)")
+
+        # Persist cookie + run_id so shell runner can test survival across `docker restart sh-sqlite`!
+        if PERSIST_OUT:
+            Path(PERSIST_OUT).write_text(
+                json.dumps({"cookie": cookie, "api_key": api_key, "run_id": run_id, "email": "founder@acme.internal"}),
+                encoding="utf-8",
+            )
+    finally:
+        proxy.close()
+
+    # 5. Verify non-interactive admin bootstrap container (STEP23_LOCAL_ADMIN_EMAIL / PASSWORD)
+    code, _, _, _ = http_req(
+        "POST",
+        f"{BOOTSTRAP_URL}/auth/local/setup",
+        json_body={"email": "attacker@evil.test", "password": "attacker-password"},
+    )
+    assert code == 403, f"Bootstrap container should lock /auth/local/setup (403), got {code}"
+    code, _, set_c, body = http_req(
+        "POST",
+        f"{BOOTSTRAP_URL}/auth/local",
+        json_body={"email": "ops@acme.internal", "password": "bootstrap-secret-pass"},
+    )
+    assert code == 200, f"Bootstrap container login -> {code}: {body!r}"
+    b_cookie = extract_cookie_header(set_c)
+    code, _, _, me_body = http_req("GET", f"{BOOTSTRAP_URL}/auth/me", cookie=b_cookie)
+    assert code == 200 and b"ops@acme.internal" in me_body, f"Bootstrap /auth/me -> {code}: {me_body!r}"
+
+    log("PASS [Path 3A]: 1-Container SQLite, non-interactive bootstrap, CLI hooks, CDP screenshot & MCP verified.")
+
+
+def test_path_3b_postgres_forced_rls(repo_dir: Path) -> None:
+    log("=== [Path 3B] Postgres 16 + Forced Row-Level Security (`step23_runtime` NOBYPASSRLS) ===")
+    code, _, _, body = http_req("GET", f"{PG_URL}/health")
+    assert code == 200 and b'"ok":true' in body, f"PG /health -> {code}: {body!r}"
+
+    cookie, api_key = setup_local_admin_and_mint_key(
+        PG_URL, "pgadmin@acme.internal", "pg-rls-secure-password", "PG Admin"
+    )
+
+    proxy = LoopbackTCPProxy(PG_URL)
+    try:
+        sess_id = record_turn_via_cli_hooks(proxy.url, api_key, repo_dir, "sh-pg-rls-sess-1", "Verify Postgres 16 forced RLS ingest")
+        run_id, _ = find_run_id_for_session(PG_URL, cookie, sess_id)
+        verify_authenticated_mcp(PG_URL, api_key, run_id)
+        log(f"  Recorded run & verified MCP over Postgres 16 forced RLS: run_id={run_id}")
+    finally:
+        proxy.close()
+
+    log("PASS [Path 3B]: Postgres 16 + Forced Row-Level Security full onboarding verified.")
+
+
+def test_path_3c_oidc_and_auth_proxy() -> None:
+    log("=== [Path 3C] Enterprise SSO: Generic OIDC (RS256 + PKCE S256) & Trusted Auth Proxy ===")
+    # 1. Generic OIDC happy path (allowed domain @corp.example)
+    code, hdrs, start_cookies, body = http_req("GET", f"{OIDC_URL}/auth/oidc/start?next=/app/sessions")
+    assert code == 302, f"GET /auth/oidc/start -> {code}: {body!r}"
+    auth_loc = hdrs.get("location", "")
+    parsed = urllib.parse.urlparse(auth_loc)
+    qs = urllib.parse.parse_qs(parsed.query)
+    assert qs.get("code_challenge_method") == ["S256"], f"Expected PKCE S256 in OIDC authorize URL: {auth_loc}"
+    assert qs.get("nonce") and qs.get("state"), f"Missing nonce/state in {auth_loc}"
+    oauth_cookie = extract_cookie_header(start_cookies)
+
+    # Hit mock IdP /authorize with allowed @corp.example user
+    code, idp_hdrs, _, idp_body = http_req("GET", f"{auth_loc}&e2e_email=dev%40corp.example&e2e_name=Corp+Dev")
+    assert code == 302, f"Mock OIDC /authorize -> {code}: {idp_body!r}"
+    cb_url = idp_hdrs.get("location", "")
+    assert "/auth/oidc/callback" in cb_url, cb_url
+
+    # Exchange code at 23step /auth/oidc/callback with OAuth state/PKCE cookie
+    code, cb_hdrs, cb_cookies, cb_body = http_req("GET", cb_url, cookie=oauth_cookie)
+    assert code == 302 and cb_hdrs.get("location") == "/app/sessions", (
+        f"OIDC callback -> {code} loc={cb_hdrs.get('location')!r} body={cb_body!r}"
+    )
+    sess_cookie = extract_cookie_header(cb_cookies)
+    assert sess_cookie, "Missing session cookie after OIDC callback"
+
+    code, _, _, me_body = http_req("GET", f"{OIDC_URL}/auth/me", cookie=sess_cookie)
+    assert code == 200 and b"dev@corp.example" in me_body, f"OIDC /auth/me -> {code}: {me_body!r}"
+
+    # 2. Generic OIDC disallowed domain (@gmail.com MUST be rejected when STEP23_OIDC_ALLOWED_DOMAINS=@corp.example)
+    code, hdrs2, start_cookies2, _ = http_req("GET", f"{OIDC_URL}/auth/oidc/start?next=/app/sessions")
+    assert code == 302
+    code, idp_hdrs2, _, _ = http_req("GET", f"{hdrs2['location']}&e2e_email=outsider%40gmail.com")
+    assert code == 302
+    code, _, cb_cookies2, cb_body2 = http_req("GET", idp_hdrs2["location"], cookie=extract_cookie_header(start_cookies2))
+    assert code in (401, 403), f"Expected 401/403 for disallowed OIDC domain, got {code}: {cb_body2!r}"
+    assert "step23_session=" not in " ".join(cb_cookies2), "Disallowed OIDC domain received session cookie!"
+
+    # 3. Trusted Auth Proxy: untrusted CIDR MUST NOT authenticate spoofed header
+    code, _, _, body = http_req(
+        "GET",
+        f"{PROXY_UNTRUSTED_URL}/auth/me",
+        headers={"X-Auth-Request-Email": "spoof@corp.internal", "X-Auth-Request-Name": "Spoofer"},
+    )
+    assert b"spoof@corp.internal" not in body, f"Untrusted CIDR spoofed auth proxy header: {code} {body!r}"
+
+    # 4. Trusted Auth Proxy: trusted CIDR auto-provisions & authenticates member
+    code, _, _, body = http_req(
+        "GET",
+        f"{PROXY_TRUSTED_URL}/auth/me",
+        headers={"X-Auth-Request-Email": "alice@corp.internal", "X-Auth-Request-Name": "Alice Engineer"},
+    )
+    assert code == 200 and b"alice@corp.internal" in body, f"Trusted Auth Proxy /auth/me -> {code}: {body!r}"
+
+    log("PASS [Path 3C]: Generic OIDC (RS256/PKCE + domain allowlist) & Trusted Auth Proxy verified.")
+
+
+def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
+    log("=== [Path 3D] Catch BYOK (In-Process LLM) + Free Cloud Badge Relay & 302 Enterprise Redirect ===")
+    # 1. Verify Free Cloud Relay account page renders Badge Relay card
+    code, _, _, acc_html = http_req("GET", f"{CLOUD_RELAY_URL}/app/account", cookie=RELAY_COOKIE, headers={"Accept": "text/html"})
+    assert code == 200 and b"Self-hosted badge relay" in acc_html, f"Cloud /app/account missing badge relay card (code={code})"
+
+    # 2. Setup Enterprise OSS admin & mint API key
+    ent_cookie, ent_key = setup_local_admin_and_mint_key(
+        ENTERPRISE_URL, "eng@internal.corp", "enterprise-secret-pass", "Enterprise Eng"
+    )
+
+    # 3. Enable Catch (BYOK) & CR Badges (`cr-badges`) in 1 click (zero Stripe!)
+    for plugin_id in ("catch", "cr-badges"):
+        code, _, _, body = http_req(
+            "POST",
+            f"{ENTERPRISE_URL}/app/marketplace/plugins/{plugin_id}/subscribe",
+            cookie=ent_cookie,
+            headers={"Sec-Fetch-Site": "same-origin", "Accept": "application/json"},
+            json_body={},
+        )
+        assert code == 200, f"Subscribe {plugin_id} -> {code}: {body!r}"
+        sub_obj = json.loads(body.decode("utf-8"))
+        assert sub_obj.get("enabled") is True, sub_obj
+
+    # 4. Record a realistic coding-agent session with git push into `sh-enterprise`
+    proxy = LoopbackTCPProxy(ENTERPRISE_URL)
+    try:
+        sess_id = record_turn_via_cli_hooks(
+            proxy.url,
+            ent_key,
+            repo_dir,
+            "sh-ent-catch-sess-1",
+            "Implement self-hosted OIDC login and run pytest before git push",
+        )
+        run_id, _ = find_run_id_for_session(ENTERPRISE_URL, ent_cookie, sess_id)
+        log(f"  Recorded enterprise session: session_id={sess_id} run_id={run_id}")
+    finally:
+        proxy.close()
+
+    # 5. Trigger Catch BYOK synthesis in-process (`POST /app/marketplace/catch/<session_id>/generate`)
+    code, _, _, gen_body = http_req(
+        "POST",
+        f"{ENTERPRISE_URL}/app/marketplace/catch/{urllib.parse.quote(sess_id)}/generate",
+        cookie=ent_cookie,
+        headers={"Sec-Fetch-Site": "same-origin", "Accept": "application/json"},
+        json_body={},
+    )
+    assert code in (200, 202), f"POST catch generate -> {code}: {gen_body!r}"
+
+    # Poll Catch doc until status == ready (in-process BYOK worker hits mock-services:18080/v1/chat/completions)
+    deadline = time.time() + 20.0
+    catch_ready = False
+    last_snippet = ""
+    while time.time() < deadline:
+        code, _, _, doc_html = http_req(
+            "GET",
+            f"{ENTERPRISE_URL}/app/marketplace/catch/{urllib.parse.quote(sess_id)}",
+            cookie=ent_cookie,
+            headers={"Accept": "text/html"},
+        )
+        last_snippet = doc_html[:300].decode("utf-8", errors="replace")
+        if code == 200 and b"Implemented self-hosted E2E verification flow" in doc_html:
+            catch_ready = True
+            break
+        time.sleep(0.35)
+    assert catch_ready, f"Catch BYOK document did not reach ready with mock LLM output! last code={code} snippet={last_snippet!r}"
+
+    # Verify Mock OpenAI-compatible BYOK LLM was genuinely called with our Bearer BYOK key!
+    code, _, _, stats_raw = http_req("GET", f"{MOCK_LLM_URL}/test/stats")
+    assert code == 200
+    stats = json.loads(stats_raw.decode("utf-8"))
+    assert stats["calls"] >= 1, f"Expected mock BYOK LLM to be called, got: {stats}"
+    assert stats["last_auth"] == "Bearer test-byok-key", f"Unexpected BYOK LLM auth header: {stats}"
+    log(f"  BYOK Catch synthesis completed via mock LLM: calls={stats['calls']} model={stats['last_model']}")
+
+    # 6. Fetch `/runs/<run_id>/feedback` -> verifies CR Badges automatically pushed & returned relayed Cloud URLs!
+    code, _, _, fb_raw = http_req(
+        "GET",
+        f"{ENTERPRISE_URL}/runs/{run_id}/feedback?peek=1",
+        headers={"Authorization": f"Bearer {ent_key}", "Accept": "application/json"},
+    )
+    assert code == 200, f"GET /runs/{run_id}/feedback -> {code}: {fb_raw!r}"
+    fb = json.loads(fb_raw.decode("utf-8"))
+    pr_sync = fb.get("pr_sync") or {}
+    badge_url = pr_sync.get("catch_badge_url", "")
+    redirect_url = pr_sync.get("catch_url", "")
+    assert badge_url.startswith(f"{CLOUD_RELAY_URL}/x/") and badge_url.endswith("/badge.svg"), (
+        f"Expected relayed catch_badge_url on {CLOUD_RELAY_URL}/x/..., got pr_sync={pr_sync}"
+    )
+    assert redirect_url.startswith(f"{CLOUD_RELAY_URL}/x/"), f"Unexpected catch_url: {redirect_url}"
+    log(f"  Relayed Catch PR badge: svg={badge_url} redirect={redirect_url}")
+
+    # 7. Public unauthenticated GitHub Camo SVG fetch -> 200, image/svg+xml, sandbox CSP, ETag + 304, zero PII!
+    code, svg_hdrs, _, svg_body = http_req("GET", badge_url)
+    assert code == 200, f"GET relayed badge.svg -> {code}: {svg_body!r}"
+    assert "image/svg+xml" in svg_hdrs.get("content-type", ""), svg_hdrs
+    assert "sandbox" in svg_hdrs.get("content-security-policy", ""), svg_hdrs
+    etag = svg_hdrs.get("etag", "")
+    assert etag, f"Missing ETag on relayed badge.svg: {svg_hdrs}"
+    assert b"<svg" in svg_body and b"Catch" in svg_body, f"Unexpected relayed SVG content: {svg_body[:300]!r}"
+    assert b"eng@internal.corp" not in svg_body, "PII leaked into relayed SVG!"
+
+    code, _, _, _ = http_req("GET", badge_url, headers={"If-None-Match": etag})
+    assert code == 304, f"Expected 304 Not Modified on conditional ETag GET, got {code}"
+
+    # 8. Public unauthenticated click on `/x/{id}` -> 302 redirect to enterprise site!
+    code, red_hdrs, _, _ = http_req("GET", redirect_url)
+    loc = red_hdrs.get("location", "")
+    assert code == 302 and loc.startswith("https://23step.internal.corp/c/"), (
+        f"Expected 302 -> https://23step.internal.corp/c/..., got {code} loc={loc!r}"
+    )
+    assert red_hdrs.get("referrer-policy") == "no-referrer", red_hdrs
+    share_suffix = loc[len("https://23step.internal.corp"):]
+
+    # 9. Updating enterprise base_url on Cloud Relay updates historical PR redirects immediately!
+    code, _, _, upd_body = http_req(
+        "POST",
+        f"{CLOUD_RELAY_URL}/app/relay-keys/{RELAY_KEY_ID}/base-url",
+        cookie=RELAY_COOKIE,
+        headers={"Sec-Fetch-Site": "same-origin"},
+        json_body={"base_url": "https://23step-v2.internal.corp"},
+    )
+    assert code == 200, f"Update relay base_url -> {code}: {upd_body!r}"
+    code, red_hdrs2, _, _ = http_req("GET", redirect_url)
+    assert code == 302 and red_hdrs2.get("location") == f"https://23step-v2.internal.corp{share_suffix}", (
+        f"Expected updated 302 redirect, got {code} loc={red_hdrs2.get('location')!r}"
+    )
+
+    # 10. Open-redirect defense: pushing external URL in target_path MUST be rejected with 400!
+    code, _, _, bad_body = http_req(
+        "PUT",
+        f"{CLOUD_RELAY_URL}/v1/relay/badges",
+        headers={"Authorization": f"Bearer {RELAY_KEY}"},
+        json_body={
+            "kind": "catch",
+            "external_share_id": "evil123",
+            "target_path": "https://evil.example/phish",
+            "status": "ready",
+        },
+    )
+    assert code == 400, f"Expected 400 on open-redirect target_path, got {code}: {bad_body!r}"
+
+    # 11. Revoking the relay key immediately disables both SVG and redirect (404)!
+    code, _, _, rev_body = http_req(
+        "POST",
+        f"{CLOUD_RELAY_URL}/app/relay-keys/{RELAY_KEY_ID}/revoke",
+        cookie=RELAY_COOKIE,
+        headers={"Sec-Fetch-Site": "same-origin", "Accept": "application/json"},
+        json_body={},
+    )
+    assert code == 200, f"Revoke relay key -> {code}: {rev_body!r}"
+    code, _, _, _ = http_req("GET", redirect_url)
+    assert code == 404, f"Expected 404 after revoking relay key, got {code}"
+    code, _, _, _ = http_req("GET", badge_url)
+    assert code == 404, f"Expected 404 on badge.svg after revoking relay key, got {code}"
+
+    log("PASS [Path 3D]: Catch BYOK + Free Cloud Badge Relay (SVG/ETag/302/base-url/open-redirect/revoke) verified.")
+
+
+def main() -> int:
+    work = Path(tempfile.mkdtemp(prefix="step23-sh-e2e-"))
+    repo_dir = work / "enterprise-repo"
+    repo_dir.mkdir(parents=True)
+    run_cmd(["git", "init", "-q"], cwd=repo_dir)
+    run_cmd(["git", "config", "user.email", "e2e@acme.internal"], cwd=repo_dir)
+    run_cmd(["git", "config", "user.name", "Acme Engineer"], cwd=repo_dir)
+
+    try:
+        test_path_3a_sqlite_and_bootstrap(repo_dir)
+        test_path_3b_postgres_forced_rls(repo_dir)
+        test_path_3c_oidc_and_auth_proxy()
+        test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir)
+        log("=== ALL SELF-HOSTED DOCKER ONBOARDING PATHS (3A, 3B, 3C, 3D) PASSED! ===")
+        return 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,146 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/23Step/23step-client/cli/internal/localserver"
+	"github.com/23Step/23step-client/cli/pkg/selfupdate"
+)
+
+func serveCmd(args []string) int {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	addr := fs.String("addr", envOr("STEP23_LOCAL_ADDR", "127.0.0.1:8787"), "listen address (loopback by default)")
+	dataDir := fs.String("data", os.Getenv("STEP23_LOCAL_DIR"), "local data directory (default ~/.local/share/23step/local)")
+	retainRaw := fs.String("retain", os.Getenv("STEP23_LOCAL_RETAIN"), "optional retention window for finalized runs (e.g. 14d, 72h; empty disables)")
+	maxDiskRaw := fs.String("max-disk", os.Getenv("STEP23_LOCAL_MAX_DISK"), "optional max disk cap for runs/ (e.g. 2GB, 500MB; empty disables)")
+	noPII := fs.Bool("no-pii", false, "disable PII redaction (secrets are still redacted)")
+	token := fs.String("token", os.Getenv("STEP23_LOCAL_TOKEN"), "optional bearer token (required when binding non-loopback unless --allow-unauth-lan is set)")
+	allowUnauthLAN := fs.Bool("allow-unauth-lan", false, "allow binding a non-loopback address without a bearer token")
+	openBrowser := fs.Bool("open", false, "open the local replay UI in your default browser")
+	fs.SetOutput(os.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	if !localserver.IsLoopbackAddr(*addr) && strings.TrimSpace(*token) == "" && !*allowUnauthLAN {
+		fmt.Fprintf(os.Stderr, "23step serve: refusing to bind non-loopback address %q without --token (or --allow-unauth-lan)\n", *addr)
+		return 2
+	}
+
+	retain, err := parseRetentionDuration(*retainRaw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "23step serve: %v\n", err)
+		return 2
+	}
+	maxDisk, err := localserver.ParseSizeBytes(*maxDiskRaw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "23step serve: %v\n", err)
+		return 2
+	}
+
+	srv, err := localserver.New(localserver.Config{
+		DataDir:      *dataDir,
+		Token:        strings.TrimSpace(*token),
+		RedactPII:    !*noPII,
+		Retain:       retain,
+		MaxDiskBytes: maxDisk,
+		Version:      selfupdate.Version,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "23step serve: %v\n", err)
+		return 1
+	}
+	defer srv.Close()
+
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "23step serve: listen %s: %v\n", *addr, err)
+		return 1
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	srv.StartPruner(ctx)
+
+	httpSrv := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      0, // SSE stream stays open
+	}
+
+	displayURL := "http://" + ln.Addr().String()
+	fmt.Printf("23step Open (local server) listening on %s\n", displayURL)
+	fmt.Printf("  Replay UI:     %s\n", displayURL)
+	fmt.Printf("  OTLP endpoint: %s/v1/traces\n", displayURL)
+	fmt.Printf("  Data dir:      %s (0700)\n", srv.Store().Root())
+	fmt.Printf("  Quick hooks:   23step hooks install --global --local-server claude cursor codex gemini antigravity\n")
+	if *openBrowser {
+		openLocalBrowser(displayURL)
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- httpSrv.Serve(ln)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "23step serve: %v\n", err)
+			return 1
+		}
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutCtx)
+	}
+	return 0
+}
+
+func parseRetentionDuration(raw string) (time.Duration, error) {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	if s == "" || s == "0" {
+		return 0, nil
+	}
+	if strings.HasSuffix(s, "d") {
+		days, err := strconv.ParseFloat(strings.TrimSuffix(s, "d"), 64)
+		if err != nil || days < 0 {
+			return 0, fmt.Errorf("invalid --retain duration %q", raw)
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("invalid --retain duration %q", raw)
+	}
+	return d, nil
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func openLocalBrowser(url string) {
+	switch runtime.GOOS {
+	case "darwin":
+		_ = exec.Command("open", url).Start()
+	case "linux":
+		_ = exec.Command("xdg-open", url).Start()
+	}
+}

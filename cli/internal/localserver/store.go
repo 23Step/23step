@@ -1,0 +1,1941 @@
+// Package localserver implements a self-contained, single-user local 23step server
+// backed by pure-Go SQLite and local disk files with zero cloud or SaaS dependencies.
+package localserver
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/jpeg"
+	"image/png"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/23Step/23step-client/cli/pkg/contract"
+	otelmap "github.com/23Step/23step-client/cli/pkg/otel"
+)
+
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrFinalized = errors.New("run is finalized")
+)
+
+// RunRecord is one locally recorded agent turn/run stored in index.db.
+type RunRecord struct {
+	ID              string  `json:"run_id"`
+	SessionID       string  `json:"session_id,omitempty"`
+	PreviousRunID   string  `json:"previous_run_id,omitempty"`
+	RunName         string  `json:"run_name,omitempty"`
+	Prompt          string  `json:"prompt,omitempty"`
+	Harness         string  `json:"harness,omitempty"`
+	Model           string  `json:"model,omitempty"`
+	Hostname        string  `json:"hostname,omitempty"`
+	GitRepo         string  `json:"git_repo,omitempty"`
+	GitBranch       string  `json:"git_branch,omitempty"`
+	Workspace       string  `json:"workspace,omitempty"`
+	Source          string  `json:"source,omitempty"`
+	ScreenW         int     `json:"screen_w"`
+	ScreenH         int     `json:"screen_h"`
+	Scale           float64 `json:"scale"`
+	IsBackground    bool    `json:"is_background,omitempty"`
+	BackgroundKind  string  `json:"background_kind,omitempty"`
+	AgentName       string  `json:"agent_name,omitempty"`
+	AgentRole       string  `json:"agent_role,omitempty"`
+	ConversationID  string  `json:"conversation_id,omitempty"`
+	SessionTitle    string  `json:"session_title,omitempty"`
+	Finalized       bool    `json:"finalized"`
+	FinalizedAt     string  `json:"finalized_at,omitempty"`
+	Outcome         string  `json:"outcome,omitempty"`
+	Status          string  `json:"status,omitempty"`
+	OutcomeDetail   string  `json:"outcome_detail,omitempty"`
+	Killed          bool    `json:"killed,omitempty"`
+	InputTokens     int64   `json:"input_tokens"`
+	OutputTokens    int64   `json:"output_tokens"`
+	CacheReadTokens int64   `json:"cache_read_tokens"`
+	TotalTokens     int64   `json:"total_tokens"`
+	FrameCount      int     `json:"frame_count"`
+	EventCount      int     `json:"event_count"`
+	ThoughtCount    int     `json:"thought_count"`
+	CommentCount    int     `json:"comment_count"`
+	CreatedAt       string  `json:"created_at"`
+	CreatedUnix     int64   `json:"created_unix"`
+	UpdatedUnix     int64   `json:"updated_unix"`
+}
+
+// StoredEvent is one OTLP or reconciled trace event stored in index.db.
+type StoredEvent struct {
+	ID              string `json:"id"`
+	RunID           string `json:"run_id"`
+	Kind            string `json:"kind"`
+	Ts              string `json:"ts"`
+	TsUnix          int64  `json:"ts_unix"`
+	DurationMS      int64  `json:"duration_ms,omitempty"`
+	ToolName        string `json:"tool_name,omitempty"`
+	Harness         string `json:"harness,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Hostname        string `json:"hostname,omitempty"`
+	Status          string `json:"status,omitempty"`
+	Text            string `json:"text,omitempty"`
+	Args            string `json:"args,omitempty"`
+	Result          string `json:"result,omitempty"`
+	InputTokens     int64  `json:"input_tokens,omitempty"`
+	OutputTokens    int64  `json:"output_tokens,omitempty"`
+	CacheReadTokens int64  `json:"cache_read_tokens,omitempty"`
+	TotalTokens     int64  `json:"total_tokens,omitempty"`
+	Redacted        bool   `json:"redacted,omitempty"`
+	Truncated       bool   `json:"truncated,omitempty"`
+	SpanID          string `json:"span_id,omitempty"`
+}
+
+// LocalComment is one mid-run human comment or screenshot pin stored in index.db.
+type LocalComment struct {
+	ID          string   `json:"id"`
+	RunID       string   `json:"run_id"`
+	Seq         int      `json:"seq,omitempty"`
+	EventID     string   `json:"event_id,omitempty"`
+	X           *float64 `json:"x,omitempty"`
+	Y           *float64 `json:"y,omitempty"`
+	Author      string   `json:"author"`
+	Text        string   `json:"text"`
+	CreatedAt   string   `json:"created_at"`
+	CreatedUnix int64    `json:"created_unix"`
+}
+
+// ListFilter filters local runs in GET /api/runs.
+type ListFilter struct {
+	Query     string
+	Harness   string
+	Model     string
+	SessionID string
+	Status    string
+	HasShots  bool
+	Limit     int
+}
+
+// Store owns the local SQLite index and private 0700/0600 on-disk run artifacts.
+type Store struct {
+	root        string
+	db          *sql.DB
+	mu          sync.Mutex
+	feedbackSeq atomic.Int64
+}
+
+// DefaultDataDir returns $STEP23_LOCAL_DIR, $XDG_DATA_HOME/23step/local, or ~/.local/share/23step/local.
+func DefaultDataDir() (string, error) {
+	if env := strings.TrimSpace(os.Getenv("STEP23_LOCAL_DIR")); env != "" {
+		return env, nil
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "23step", "local"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", errors.New("could not determine home directory")
+	}
+	return filepath.Join(home, ".local", "share", "23step", "local"), nil
+}
+
+// OpenStore initializes the local directory (0700) and SQLite database (0600).
+func OpenStore(root string) (*Store, error) {
+	if strings.TrimSpace(root) == "" {
+		return nil, errors.New("data directory is required")
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(abs, 0o700); err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(abs, 0o700)
+
+	dbPath := filepath.Join(abs, "index.db")
+	// Pre-create with 0600 so local traces never start world-readable.
+	if f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+		_ = f.Close()
+		_ = os.Chmod(dbPath, 0o600)
+	}
+	dsn := "file:" + filepath.ToSlash(dbPath) + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := initSchema(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	s := &Store{root: abs, db: db}
+	var maxComments int64
+	_ = db.QueryRow(`SELECT COUNT(*) FROM comments`).Scan(&maxComments)
+	s.feedbackSeq.Store(maxComments)
+	return s, nil
+}
+
+// Root returns the absolute local data directory path.
+func (s *Store) Root() string {
+	return s.root
+}
+
+// Close closes the underlying SQLite connection.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// FeedbackSeq returns the monotonic feedback revision for X-Step23-Feedback-Seq.
+func (s *Store) FeedbackSeq() int64 {
+	return s.feedbackSeq.Load()
+}
+
+func initSchema(db *sql.DB) error {
+	const ddl = `
+CREATE TABLE IF NOT EXISTS runs (
+	id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL DEFAULT '',
+	previous_run_id TEXT NOT NULL DEFAULT '',
+	correlation_id TEXT NOT NULL DEFAULT '',
+	run_name TEXT NOT NULL DEFAULT '',
+	prompt TEXT NOT NULL DEFAULT '',
+	harness TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	hostname TEXT NOT NULL DEFAULT '',
+	git_repo TEXT NOT NULL DEFAULT '',
+	git_branch TEXT NOT NULL DEFAULT '',
+	workspace TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	screen_w INTEGER NOT NULL DEFAULT 0,
+	screen_h INTEGER NOT NULL DEFAULT 0,
+	scale REAL NOT NULL DEFAULT 1,
+	is_background INTEGER NOT NULL DEFAULT 0,
+	background_kind TEXT NOT NULL DEFAULT '',
+	agent_name TEXT NOT NULL DEFAULT '',
+	agent_role TEXT NOT NULL DEFAULT '',
+	conversation_id TEXT NOT NULL DEFAULT '',
+	session_title TEXT NOT NULL DEFAULT '',
+	finalized INTEGER NOT NULL DEFAULT 0,
+	finalized_at TEXT NOT NULL DEFAULT '',
+	outcome TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT '',
+	outcome_detail TEXT NOT NULL DEFAULT '',
+	killed INTEGER NOT NULL DEFAULT 0,
+	input_tokens INTEGER NOT NULL DEFAULT 0,
+	output_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	total_tokens INTEGER NOT NULL DEFAULT 0,
+	frame_count INTEGER NOT NULL DEFAULT 0,
+	event_count INTEGER NOT NULL DEFAULT 0,
+	thought_count INTEGER NOT NULL DEFAULT 0,
+	comment_count INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	created_unix INTEGER NOT NULL,
+	updated_unix INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_runs_created ON runs(created_unix DESC);
+CREATE INDEX IF NOT EXISTS idx_runs_session ON runs(session_id, created_unix DESC);
+CREATE INDEX IF NOT EXISTS idx_runs_corr ON runs(correlation_id);
+
+CREATE TABLE IF NOT EXISTS frames (
+	run_id TEXT NOT NULL,
+	branch TEXT NOT NULL DEFAULT '',
+	seq INTEGER NOT NULL,
+	trigger TEXT NOT NULL DEFAULT '',
+	ts TEXT NOT NULL DEFAULT '',
+	ts_unix INTEGER NOT NULL DEFAULT 0,
+	x INTEGER NOT NULL DEFAULT 0,
+	y INTEGER NOT NULL DEFAULT 0,
+	width INTEGER NOT NULL DEFAULT 0,
+	height INTEGER NOT NULL DEFAULT 0,
+	window_title TEXT NOT NULL DEFAULT '',
+	app TEXT NOT NULL DEFAULT '',
+	url TEXT NOT NULL DEFAULT '',
+	description TEXT NOT NULL DEFAULT '',
+	identical_to_seq INTEGER NOT NULL DEFAULT 0,
+	phash TEXT NOT NULL DEFAULT '',
+	sha256 TEXT NOT NULL DEFAULT '',
+	sidecar_json TEXT NOT NULL,
+	object_path TEXT NOT NULL DEFAULT '',
+	thumb_path TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (run_id, branch, seq),
+	FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_frames_run_seq ON frames(run_id, seq);
+
+CREATE TABLE IF NOT EXISTS trace_events (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	ts TEXT NOT NULL,
+	ts_unix INTEGER NOT NULL,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	tool_name TEXT NOT NULL DEFAULT '',
+	harness TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	hostname TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT '',
+	text TEXT NOT NULL DEFAULT '',
+	args TEXT NOT NULL DEFAULT '',
+	result TEXT NOT NULL DEFAULT '',
+	input_tokens INTEGER NOT NULL DEFAULT 0,
+	output_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	total_tokens INTEGER NOT NULL DEFAULT 0,
+	redacted INTEGER NOT NULL DEFAULT 0,
+	truncated INTEGER NOT NULL DEFAULT 0,
+	span_id TEXT NOT NULL DEFAULT '',
+	FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_events_run_ts ON trace_events(run_id, ts_unix ASC);
+
+CREATE TABLE IF NOT EXISTS comments (
+	id TEXT PRIMARY KEY,
+	run_id TEXT NOT NULL,
+	seq INTEGER NOT NULL DEFAULT 0,
+	event_id TEXT NOT NULL DEFAULT '',
+	x REAL,
+	y REAL,
+	author TEXT NOT NULL DEFAULT 'local',
+	text TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	created_unix INTEGER NOT NULL,
+	FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_comments_run_ts ON comments(run_id, created_unix ASC);
+`
+	_, err := db.Exec(ddl)
+	return err
+}
+
+func (s *Store) safePath(rel string) (string, error) {
+	if rel == "" || strings.Contains(rel, "..") || strings.HasPrefix(rel, "/") {
+		return "", errors.New("invalid object path")
+	}
+	full := filepath.Join(s.root, filepath.FromSlash(rel))
+	checked, err := filepath.Rel(s.root, full)
+	if err != nil || checked == ".." || strings.HasPrefix(checked, ".."+string(filepath.Separator)) {
+		return "", errors.New("path escapes root")
+	}
+	return full, nil
+}
+
+func (s *Store) writeFilePrivate(rel string, data []byte, createOnly bool) (existed bool, err error) {
+	full, err := s.safePath(rel)
+	if err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		return false, err
+	}
+	if createOnly {
+		f, err := os.OpenFile(full, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		_, werr := f.Write(data)
+		cerr := f.Close()
+		if werr != nil {
+			return false, werr
+		}
+		return false, cerr
+	}
+	tmp := fmt.Sprintf("%s.tmp.%d", full, time.Now().UnixNano())
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return false, err
+	}
+	return false, os.Rename(tmp, full)
+}
+
+func (s *Store) readFilePrivate(rel string) ([]byte, error) {
+	full, err := s.safePath(rel)
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(full)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	return b, err
+}
+
+func frameKey(runID, branch string, seq int, ext string) string {
+	branch = contract.NormalizeBranch(branch)
+	name := fmt.Sprintf("%06d.%s", seq, ext)
+	if branch == "" {
+		return fmt.Sprintf("runs/%s/frames/%s", runID, name)
+	}
+	return fmt.Sprintf("runs/%s/branches/%s/frames/%s", runID, branch, name)
+}
+
+func (s *Store) CreateOrJoinRun(ctx context.Context, in contract.CreateRunRequest) (RunRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if in.CorrelationID != "" {
+		if existing, err := s.getRunByQueryLocked(ctx, `SELECT `+runSelectCols+` FROM runs WHERE correlation_id = ? ORDER BY created_unix DESC LIMIT 1`, in.CorrelationID); err == nil {
+			s.mergeRunMetaLocked(ctx, &existing, in)
+			return existing, false, nil
+		}
+	}
+	if in.JoinSession && in.RunID != "" {
+		if existing, err := s.getRunLocked(ctx, in.RunID); err == nil && !existing.Finalized {
+			s.mergeRunMetaLocked(ctx, &existing, in)
+			return existing, false, nil
+		}
+	}
+	if in.JoinSession && in.SessionID != "" {
+		if existing, err := s.latestOpenSessionRunLocked(ctx, in.SessionID); err == nil {
+			s.mergeRunMetaLocked(ctx, &existing, in)
+			return existing, false, nil
+		}
+	}
+
+	id := in.RunID
+	if !contract.ValidRunID(id) {
+		var err error
+		id, err = contract.NewRunID()
+		if err != nil {
+			return RunRecord{}, false, err
+		}
+	}
+	now := time.Now().UTC()
+	createdAt := now.Format(time.RFC3339Nano)
+	name := strings.TrimSpace(in.RunName)
+	if name == "" && strings.TrimSpace(in.Prompt) != "" {
+		name = contract.PromptTitle(in.Prompt)
+	}
+	prev := in.PreviousStep
+	if prev == "" {
+		prev = in.ParentRunID
+	}
+	if !contract.ValidRunID(prev) {
+		prev = ""
+	}
+	scale := in.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	rec := RunRecord{
+		ID:             id,
+		SessionID:      in.SessionID,
+		PreviousRunID:  prev,
+		RunName:        name,
+		Prompt:         in.Prompt,
+		Hostname:       in.Hostname,
+		GitRepo:        in.GitRepo,
+		GitBranch:      in.GitBranch,
+		Workspace:      in.Workspace,
+		Source:         in.Source,
+		ScreenW:        in.ScreenW,
+		ScreenH:        in.ScreenH,
+		Scale:          scale,
+		IsBackground:   in.IsBackground,
+		BackgroundKind: in.BackgroundKind,
+		AgentName:      in.AgentName,
+		AgentRole:      in.AgentRole,
+		ConversationID: in.ConversationID,
+		SessionTitle:   in.SessionTitle,
+		Killed:         in.Killed,
+		CreatedAt:      createdAt,
+		CreatedUnix:    now.UnixNano(),
+		UpdatedUnix:    now.UnixNano(),
+	}
+	if err := s.insertRunLocked(ctx, rec, in.CorrelationID); err != nil {
+		return RunRecord{}, false, err
+	}
+	s.writeRunJSON(rec)
+	return rec, true, nil
+}
+
+func (s *Store) mergeRunMetaLocked(ctx context.Context, rec *RunRecord, in contract.CreateRunRequest) {
+	changed := false
+	if rec.ScreenW == 0 && in.ScreenW > 0 {
+		rec.ScreenW = in.ScreenW
+		changed = true
+	}
+	if rec.ScreenH == 0 && in.ScreenH > 0 {
+		rec.ScreenH = in.ScreenH
+		changed = true
+	}
+	if rec.Hostname == "" && in.Hostname != "" {
+		rec.Hostname = in.Hostname
+		changed = true
+	}
+	if rec.Prompt == "" && in.Prompt != "" {
+		rec.Prompt = in.Prompt
+		if rec.RunName == "" {
+			rec.RunName = contract.PromptTitle(in.Prompt)
+		}
+		changed = true
+	}
+	if rec.GitRepo == "" && in.GitRepo != "" {
+		rec.GitRepo = in.GitRepo
+		changed = true
+	}
+	if rec.GitBranch == "" && in.GitBranch != "" {
+		rec.GitBranch = in.GitBranch
+		changed = true
+	}
+	if rec.Workspace == "" && in.Workspace != "" {
+		rec.Workspace = in.Workspace
+		changed = true
+	}
+	if rec.ConversationID == "" && in.ConversationID != "" {
+		rec.ConversationID = in.ConversationID
+		changed = true
+	}
+	if in.SessionTitle != "" && in.SessionTitle != rec.SessionTitle {
+		rec.SessionTitle = in.SessionTitle
+		changed = true
+	}
+	if rec.AgentName == "" && in.AgentName != "" {
+		rec.AgentName = in.AgentName
+		changed = true
+	}
+	if rec.AgentRole == "" && in.AgentRole != "" {
+		rec.AgentRole = in.AgentRole
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	rec.UpdatedUnix = time.Now().UTC().UnixNano()
+	_, _ = s.db.ExecContext(ctx, `
+		UPDATE runs SET
+			screen_w = ?, screen_h = ?, hostname = ?, prompt = ?, run_name = ?,
+			git_repo = ?, git_branch = ?, workspace = ?, conversation_id = ?,
+			session_title = ?, agent_name = ?, agent_role = ?, updated_unix = ?
+		WHERE id = ?`,
+		rec.ScreenW, rec.ScreenH, rec.Hostname, rec.Prompt, rec.RunName,
+		rec.GitRepo, rec.GitBranch, rec.Workspace, rec.ConversationID,
+		rec.SessionTitle, rec.AgentName, rec.AgentRole, rec.UpdatedUnix, rec.ID,
+	)
+	s.writeRunJSON(*rec)
+}
+
+func (s *Store) insertRunLocked(ctx context.Context, rec RunRecord, correlationID string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO runs (
+			id, session_id, previous_run_id, correlation_id, run_name, prompt, harness, model,
+			hostname, git_repo, git_branch, workspace, source, screen_w, screen_h, scale,
+			is_background, background_kind, agent_name, agent_role, conversation_id, session_title,
+			finalized, finalized_at, outcome, status, outcome_detail, killed,
+			input_tokens, output_tokens, cache_read_tokens, total_tokens,
+			frame_count, event_count, thought_count, comment_count,
+			created_at, created_unix, updated_unix
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		rec.ID, rec.SessionID, rec.PreviousRunID, correlationID, rec.RunName, rec.Prompt, rec.Harness, rec.Model,
+		rec.Hostname, rec.GitRepo, rec.GitBranch, rec.Workspace, rec.Source, rec.ScreenW, rec.ScreenH, rec.Scale,
+		boolInt(rec.IsBackground), rec.BackgroundKind, rec.AgentName, rec.AgentRole, rec.ConversationID, rec.SessionTitle,
+		boolInt(rec.Finalized), rec.FinalizedAt, rec.Outcome, rec.Status, rec.OutcomeDetail, boolInt(rec.Killed),
+		rec.InputTokens, rec.OutputTokens, rec.CacheReadTokens, rec.TotalTokens,
+		rec.FrameCount, rec.EventCount, rec.ThoughtCount, rec.CommentCount,
+		rec.CreatedAt, rec.CreatedUnix, rec.UpdatedUnix,
+	)
+	return err
+}
+
+func (s *Store) writeRunJSON(rec RunRecord) {
+	runDoc := contract.Run{
+		RunID:     rec.ID,
+		RunName:   rec.RunName,
+		Hostname:  rec.Hostname,
+		ScreenW:   rec.ScreenW,
+		ScreenH:   rec.ScreenH,
+		Scale:     rec.Scale,
+		CreatedAt: rec.CreatedAt,
+		Source:    rec.Source,
+	}
+	if b, err := json.MarshalIndent(runDoc, "", "  "); err == nil {
+		_, _ = s.writeFilePrivate(fmt.Sprintf("runs/%s/run.json", rec.ID), b, false)
+	}
+}
+
+const runSelectCols = `
+	id, session_id, previous_run_id, run_name, prompt, harness, model, hostname,
+	git_repo, git_branch, workspace, source, screen_w, screen_h, scale,
+	is_background, background_kind, agent_name, agent_role, conversation_id, session_title,
+	finalized, finalized_at, outcome, status, outcome_detail, killed,
+	input_tokens, output_tokens, cache_read_tokens, total_tokens,
+	frame_count, event_count, thought_count, comment_count,
+	created_at, created_unix, updated_unix`
+
+func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
+	var r RunRecord
+	var isBg, fin, killed int
+	err := row.Scan(
+		&r.ID, &r.SessionID, &r.PreviousRunID, &r.RunName, &r.Prompt, &r.Harness, &r.Model, &r.Hostname,
+		&r.GitRepo, &r.GitBranch, &r.Workspace, &r.Source, &r.ScreenW, &r.ScreenH, &r.Scale,
+		&isBg, &r.BackgroundKind, &r.AgentName, &r.AgentRole, &r.ConversationID, &r.SessionTitle,
+		&fin, &r.FinalizedAt, &r.Outcome, &r.Status, &r.OutcomeDetail, &killed,
+		&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.TotalTokens,
+		&r.FrameCount, &r.EventCount, &r.ThoughtCount, &r.CommentCount,
+		&r.CreatedAt, &r.CreatedUnix, &r.UpdatedUnix,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RunRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return RunRecord{}, err
+	}
+	r.IsBackground = isBg != 0
+	r.Finalized = fin != 0
+	r.Killed = killed != 0
+	return r, nil
+}
+
+func (s *Store) getRunLocked(ctx context.Context, runID string) (RunRecord, error) {
+	return s.getRunByQueryLocked(ctx, `SELECT `+runSelectCols+` FROM runs WHERE id = ?`, runID)
+}
+
+func (s *Store) getRunByQueryLocked(ctx context.Context, query string, args ...any) (RunRecord, error) {
+	return scanRun(s.db.QueryRowContext(ctx, query, args...))
+}
+
+func (s *Store) latestOpenSessionRunLocked(ctx context.Context, sessionID string) (RunRecord, error) {
+	return s.getRunByQueryLocked(ctx, `SELECT `+runSelectCols+` FROM runs WHERE session_id = ? AND finalized = 0 ORDER BY created_unix DESC LIMIT 1`, sessionID)
+}
+
+func (s *Store) latestAnySessionRunLocked(ctx context.Context, sessionID string) (RunRecord, error) {
+	return s.getRunByQueryLocked(ctx, `SELECT `+runSelectCols+` FROM runs WHERE session_id = ? ORDER BY created_unix DESC LIMIT 1`, sessionID)
+}
+
+func (s *Store) GetRun(ctx context.Context, runID string) (RunRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.getRunLocked(ctx, runID)
+}
+
+// StoreTraceEvents maps OTLP events into local runs, auto-creating or chaining runs by session_id.
+func (s *Store) StoreTraceEvents(ctx context.Context, events []otelmap.Event, redactPII bool) (stored int, primaryRunID string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().UTC()
+	touched := map[string]struct{}{}
+
+	for _, ev := range events {
+		if isEmptySessionEvent(ev) {
+			if ev.RunID == "" && ev.SessionID != "" {
+				if _, err := s.latestOpenSessionRunLocked(ctx, ev.SessionID); err != nil {
+					continue
+				}
+			}
+		}
+
+		run, err := s.resolveTraceRunLocked(ctx, ev, redactPII, now)
+		if err != nil {
+			continue
+		}
+		if primaryRunID == "" {
+			primaryRunID = run.ID
+		}
+		touched[run.ID] = struct{}{}
+
+		// Update run metadata from the event.
+		promptText, _, _ := contract.PreparePromptPII(ev.Text, redactPII)
+		if ev.Kind == "user_prompt" && promptText != "" && (run.Prompt == "" || len(promptText) > len(run.Prompt)) {
+			run.Prompt = promptText
+			if run.RunName == "" || run.RunName == "Untitled" {
+				run.RunName = contract.PromptTitle(promptText)
+			}
+		}
+		if ev.Harness != "" && run.Harness == "" {
+			run.Harness = ev.Harness
+		}
+		if ev.Model != "" {
+			run.Model = ev.Model
+		}
+		if ev.Hostname != "" && run.Hostname == "" {
+			run.Hostname = ev.Hostname
+		}
+		if ev.GitRepo != "" && run.GitRepo == "" {
+			run.GitRepo = ev.GitRepo
+		}
+		if ev.GitBranch != "" && run.GitBranch == "" {
+			run.GitBranch = ev.GitBranch
+		}
+		if ev.Workspace != "" && run.Workspace == "" {
+			run.Workspace = ev.Workspace
+		}
+		if ev.ConversationID != "" && run.ConversationID == "" {
+			run.ConversationID = ev.ConversationID
+		}
+		if ev.SessionTitle != "" {
+			run.SessionTitle = ev.SessionTitle
+		}
+		if ev.AgentName != "" && run.AgentName == "" {
+			run.AgentName = ev.AgentName
+		}
+		if ev.AgentRole != "" && run.AgentRole == "" {
+			run.AgentRole = ev.AgentRole
+		}
+		if ev.Status != "" && contract.IsWaitingForUserStatus(ev.Status) {
+			run.Status = contract.StepStatusWaitingForUser
+		}
+		run.UpdatedUnix = now.UnixNano()
+
+		evID := otelmap.EventID(run.ID, ev.SpanID, ev.Kind, ev.Ts)
+		res, ierr := s.db.ExecContext(ctx, `
+			INSERT OR IGNORE INTO trace_events (
+				id, run_id, kind, ts, ts_unix, duration_ms, tool_name, harness, model, hostname, status,
+				text, args, result, input_tokens, output_tokens, cache_read_tokens, total_tokens,
+				redacted, truncated, span_id
+			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			evID, run.ID, ev.Kind, ev.Ts, ev.TsUnix, ev.DurationMS, ev.ToolName, ev.Harness, ev.Model, ev.Hostname, ev.Status,
+			ev.Text, ev.Args, ev.Result, ev.InputTokens, ev.OutputTokens, ev.CacheReadTokens, ev.TotalTokens,
+			boolInt(ev.Redacted), boolInt(ev.Truncated), ev.SpanID,
+		)
+		if ierr != nil {
+			return stored, primaryRunID, ierr
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			stored++
+		}
+
+		_, _ = s.db.ExecContext(ctx, `
+			UPDATE runs SET
+				prompt = ?, run_name = ?, harness = ?, model = ?, hostname = ?,
+				git_repo = ?, git_branch = ?, workspace = ?, conversation_id = ?,
+				session_title = ?, agent_name = ?, agent_role = ?, status = ?, updated_unix = ?
+			WHERE id = ?`,
+			run.Prompt, run.RunName, run.Harness, run.Model, run.Hostname,
+			run.GitRepo, run.GitBranch, run.Workspace, run.ConversationID,
+			run.SessionTitle, run.AgentName, run.AgentRole, run.Status, run.UpdatedUnix, run.ID,
+		)
+	}
+
+	for rid := range touched {
+		s.recomputeRunCountersLocked(ctx, rid)
+	}
+	return stored, primaryRunID, nil
+}
+
+func isEmptySessionEvent(ev otelmap.Event) bool {
+	if ev.Kind != "session" {
+		return false
+	}
+	if strings.TrimSpace(ev.Text) != "" || strings.TrimSpace(ev.Args) != "" || strings.TrimSpace(ev.Result) != "" || strings.TrimSpace(ev.ToolName) != "" {
+		return false
+	}
+	if ev.InputTokens > 0 || ev.OutputTokens > 0 || ev.CacheReadTokens > 0 || ev.TotalTokens > 0 {
+		return false
+	}
+	st := strings.ToLower(strings.TrimSpace(ev.Status))
+	return st == "" || st == "ok" || st == "unset" || st == "status_code_unset" || st == "status_code_ok"
+}
+
+func (s *Store) resolveTraceRunLocked(ctx context.Context, ev otelmap.Event, redactPII bool, now time.Time) (RunRecord, error) {
+	if ev.RunID != "" {
+		if run, err := s.getRunLocked(ctx, ev.RunID); err == nil {
+			return run, nil
+		}
+	}
+	if ev.SessionID == "" {
+		return RunRecord{}, ErrNotFound
+	}
+	if run, err := s.latestOpenSessionRunLocked(ctx, ev.SessionID); err == nil {
+		// If a brand-new distinct user prompt arrives on an open run that already has a prompt,
+		// auto-finalize the previous turn and start a chained run.
+		if ev.Kind == "user_prompt" && !ev.IsBackground && !run.IsBackground &&
+			strings.TrimSpace(ev.Text) != "" && strings.TrimSpace(run.Prompt) != "" &&
+			!samePromptText(ev.Text, run.Prompt) {
+			s.finalizeRunLocked(ctx, run.ID, contract.FinalizeRequest{
+				Outcome: "completed",
+				Status:  contract.StepStatusCompleted,
+			})
+			if ev.PreviousRunID == "" {
+				ev.PreviousRunID = run.ID
+			}
+		} else {
+			return run, nil
+		}
+	}
+	// If this is a trailing event right after a finalized run (<30s), attach it instead of creating a ghost run.
+	if ev.Kind == "assistant_response" || ev.Kind == "thought" || ev.Kind == "tool_result" {
+		if prev, err := s.latestAnySessionRunLocked(ctx, ev.SessionID); err == nil && prev.Finalized {
+			if now.UnixNano()-prev.UpdatedUnix <= int64(30*time.Second) {
+				return prev, nil
+			}
+		}
+	}
+
+	id, err := contract.NewRunID()
+	if err != nil {
+		return RunRecord{}, err
+	}
+	pr, _, _ := contract.PreparePromptPII(ev.Text, redactPII)
+	name := ""
+	if ev.Kind == "user_prompt" || (ev.IsBackground && ev.Kind == "subagent") {
+		name = contract.PromptTitle(pr)
+	} else {
+		pr = ""
+	}
+	rec := RunRecord{
+		ID:             id,
+		SessionID:      ev.SessionID,
+		PreviousRunID:  ev.PreviousRunID,
+		RunName:        name,
+		Prompt:         pr,
+		Harness:        ev.Harness,
+		Model:          ev.Model,
+		Hostname:       ev.Hostname,
+		GitRepo:        ev.GitRepo,
+		GitBranch:      ev.GitBranch,
+		Workspace:      ev.Workspace,
+		Source:         "otel",
+		Scale:          1,
+		IsBackground:   ev.IsBackground,
+		BackgroundKind: ev.BackgroundKind,
+		AgentName:      ev.AgentName,
+		AgentRole:      ev.AgentRole,
+		ConversationID: ev.ConversationID,
+		SessionTitle:   ev.SessionTitle,
+		CreatedAt:      now.Format(time.RFC3339Nano),
+		CreatedUnix:    now.UnixNano(),
+		UpdatedUnix:    now.UnixNano(),
+	}
+	if err := s.insertRunLocked(ctx, rec, ""); err != nil {
+		return RunRecord{}, err
+	}
+	s.writeRunJSON(rec)
+	return rec, nil
+}
+
+func samePromptText(a, b string) bool {
+	na := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(a))), " ")
+	nb := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(b))), " ")
+	if na == "" || nb == "" {
+		return na == nb
+	}
+	return na == nb || strings.HasPrefix(na, nb) || strings.HasPrefix(nb, na)
+}
+
+func (s *Store) recomputeRunCountersLocked(ctx context.Context, runID string) {
+	var evCount, thCount int
+	var inTok, outTok, cacheTok, totalTok int64
+	_ = s.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN kind = 'thought' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(input_tokens), 0),
+			COALESCE(SUM(output_tokens), 0),
+			COALESCE(SUM(cache_read_tokens), 0),
+			COALESCE(SUM(total_tokens), 0)
+		FROM trace_events WHERE run_id = ?`, runID,
+	).Scan(&evCount, &thCount, &inTok, &outTok, &cacheTok, &totalTok)
+
+	var frameCount int
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM frames WHERE run_id = ?`, runID).Scan(&frameCount)
+
+	var commentCount int
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM comments WHERE run_id = ?`, runID).Scan(&commentCount)
+
+	_, _ = s.db.ExecContext(ctx, `
+		UPDATE runs SET
+			event_count = ?, thought_count = ?, frame_count = ?, comment_count = ?,
+			input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, total_tokens = ?
+		WHERE id = ?`,
+		evCount, thCount, frameCount, commentCount, inTok, outTok, cacheTok, totalTok, runID,
+	)
+}
+
+// RecordFrames validates and persists sidecars for one or more frames, returning upload URLs.
+func (s *Store) RecordFrames(ctx context.Context, runID string, frames []contract.Frame, baseURL string) ([]contract.FrameUpload, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	run, err := s.getRunLocked(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.Finalized {
+		return nil, ErrFinalized
+	}
+
+	now := time.Now().UTC()
+	out := make([]contract.FrameUpload, 0, len(frames))
+
+	for _, f := range frames {
+		branch := contract.NormalizeBranch(f.Branch)
+		f.Branch = branch
+		objKey := frameKey(runID, branch, f.Seq, "png")
+		thumbKey := frameKey(runID, branch, f.Seq, "jpg")
+		sidecarKey := frameKey(runID, branch, f.Seq, "json")
+
+		// Check dedup by identical_to_seq or sha256 against existing frames in the same run.
+		dedup := f.IdenticalToSeq > 0
+		if !dedup && f.SHA256 != "" {
+			var prevSeq int
+			err := s.db.QueryRowContext(ctx, `SELECT seq FROM frames WHERE run_id = ? AND branch = ? AND sha256 = ? AND seq < ? ORDER BY seq ASC LIMIT 1`, runID, branch, f.SHA256, f.Seq).Scan(&prevSeq)
+			if err == nil && prevSeq > 0 {
+				f.IdenticalToSeq = prevSeq
+				dedup = true
+			}
+		}
+
+		stored := contract.StoredFrame{
+			Frame:       f,
+			Object:      objKey,
+			ThumbObject: thumbKey,
+			ReceivedAt:  now.Format(time.RFC3339Nano),
+		}
+		sidecarBytes, err := json.Marshal(stored)
+		if err != nil {
+			return nil, err
+		}
+		// First metadata write wins for a given (run_id, branch, seq).
+		_, _ = s.writeFilePrivate(sidecarKey, sidecarBytes, true)
+
+		tsUnix := now.UnixNano()
+		if parsed, ok := contract.ParseStepTime(f.Ts); ok {
+			tsUnix = parsed.UnixNano()
+		}
+		_, err = s.db.ExecContext(ctx, `
+			INSERT OR IGNORE INTO frames (
+				run_id, branch, seq, trigger, ts, ts_unix, x, y, width, height,
+				window_title, app, url, description, identical_to_seq, phash, sha256,
+				sidecar_json, object_path, thumb_path
+			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			runID, branch, f.Seq, f.Trigger, f.Ts, tsUnix, f.X, f.Y, f.Width, f.Height,
+			f.WindowTitle, f.App, f.URL, f.Description, f.IdenticalToSeq, f.PHash, f.SHA256,
+			string(sidecarBytes), objKey, thumbKey,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		if run.ScreenW == 0 && f.Width > 0 {
+			run.ScreenW = f.Width
+			run.ScreenH = f.Height
+			_, _ = s.db.ExecContext(ctx, `UPDATE runs SET screen_w = ?, screen_h = ? WHERE id = ?`, run.ScreenW, run.ScreenH, runID)
+		}
+
+		q := ""
+		if branch != "" {
+			q = "?branch=" + branch
+		}
+		up := contract.FrameUpload{
+			Seq:            f.Seq,
+			Object:         objKey,
+			ThumbObject:    thumbKey,
+			Deduplicated:   dedup,
+			UploadURL:      fmt.Sprintf("%s/upload/%s/%d%s", baseURL, runID, f.Seq, q),
+			ThumbUploadURL: fmt.Sprintf("%s/upload-thumb/%s/%d%s", baseURL, runID, f.Seq, q),
+		}
+		if dedup {
+			up.UploadURL = ""
+			up.ThumbUploadURL = ""
+		}
+		out = append(out, up)
+	}
+
+	_, _ = s.db.ExecContext(ctx, `UPDATE runs SET updated_unix = ? WHERE id = ?`, now.UnixNano(), runID)
+	s.recomputeRunCountersLocked(ctx, runID)
+	return out, nil
+}
+
+// SaveFrameBlob writes the uploaded PNG or JPEG thumbnail for a frame.
+func (s *Store) SaveFrameBlob(ctx context.Context, runID, branch string, seq int, isThumb bool, data []byte, ifGenZero bool) (existed bool, err error) {
+	ext := "png"
+	if isThumb {
+		ext = "jpg"
+	}
+	rel := frameKey(runID, branch, seq, ext)
+	existed, err = s.writeFilePrivate(rel, data, ifGenZero)
+	if err != nil || existed {
+		return existed, err
+	}
+	// When storing a full PNG, lazily generate a JPEG thumbnail if one doesn't exist yet.
+	if !isThumb {
+		go s.maybeGenerateThumb(runID, branch, seq, data)
+		// Backfill width/height on the frame row if missing.
+		if cfg, derr := png.DecodeConfig(bytes.NewReader(data)); derr == nil && cfg.Width > 0 && cfg.Height > 0 {
+			s.mu.Lock()
+			_, _ = s.db.ExecContext(ctx, `UPDATE frames SET width = CASE WHEN width = 0 THEN ? ELSE width END, height = CASE WHEN height = 0 THEN ? ELSE height END WHERE run_id = ? AND branch = ? AND seq = ?`,
+				cfg.Width, cfg.Height, runID, contract.NormalizeBranch(branch), seq)
+			_, _ = s.db.ExecContext(ctx, `UPDATE runs SET screen_w = CASE WHEN screen_w = 0 THEN ? ELSE screen_w END, screen_h = CASE WHEN screen_h = 0 THEN ? ELSE screen_h END, updated_unix = ? WHERE id = ?`,
+				cfg.Width, cfg.Height, time.Now().UTC().UnixNano(), runID)
+			s.mu.Unlock()
+		}
+	}
+	return false, nil
+}
+
+func (s *Store) maybeGenerateThumb(runID, branch string, seq int, pngBytes []byte) {
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		return
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: contract.ThumbJPEGQuality}); err != nil {
+		return
+	}
+	_, _ = s.writeFilePrivate(frameKey(runID, branch, seq, "jpg"), buf.Bytes(), true)
+}
+
+// ReadFrameBlob reads the PNG (or JPEG thumbnail) for a frame, following IdenticalToSeq if deduplicated.
+func (s *Store) ReadFrameBlob(ctx context.Context, runID, branch string, seq int, isThumb bool) ([]byte, string, error) {
+	branch = contract.NormalizeBranch(branch)
+	targetSeq := seq
+	s.mu.Lock()
+	var identical int
+	_ = s.db.QueryRowContext(ctx, `SELECT identical_to_seq FROM frames WHERE run_id = ? AND branch = ? AND seq = ?`, runID, branch, seq).Scan(&identical)
+	s.mu.Unlock()
+	if identical > 0 {
+		targetSeq = identical
+	}
+
+	if isThumb {
+		if b, err := s.readFilePrivate(frameKey(runID, branch, targetSeq, "jpg")); err == nil {
+			return b, contract.ThumbContentType, nil
+		}
+	}
+	b, err := s.readFilePrivate(frameKey(runID, branch, targetSeq, "png"))
+	if err != nil {
+		return nil, "", err
+	}
+	return b, contract.ImageContentType, nil
+}
+
+// SetFrameNote attaches a daemon note to a frame (or run-level note when seq == 0).
+func (s *Store) SetFrameNote(ctx context.Context, runID string, seq int, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.getRunLocked(ctx, runID); err != nil {
+		return err
+	}
+	if seq <= 0 {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE frames SET description = ? WHERE run_id = ? AND seq = ?`, text, runID, seq)
+	return err
+}
+
+// RecordArtifact stores an image or markdown artifact in the reserved ArtifactSeqBase range.
+func (s *Store) RecordArtifact(ctx context.Context, runID string, req contract.ArtifactRequest) ([]int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	run, err := s.getRunLocked(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.Finalized {
+		return nil, ErrFinalized
+	}
+
+	var maxSeq int
+	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM frames WHERE run_id = ? AND seq >= ?`, runID, contract.ArtifactSeqBase).Scan(&maxSeq)
+	nextSeq := contract.ArtifactSeqBase
+	if maxSeq >= contract.ArtifactSeqBase {
+		nextSeq = maxSeq + 1
+	}
+	if nextSeq > contract.MaxSeq {
+		return nil, errors.New("artifact seq limit exceeded")
+	}
+
+	now := time.Now().UTC()
+	ts := req.Ts
+	if ts == "" {
+		ts = now.Format(time.RFC3339Nano)
+	}
+	kind := req.Kind
+	if kind != contract.ArtifactMarkdown {
+		kind = contract.ArtifactImage
+	}
+	name := contract.CleanArtifactName(req.Name)
+	if name == "" {
+		name = "artifact"
+	}
+
+	var w, h int
+	if len(req.PNG) > 0 {
+		if cfg, err := png.DecodeConfig(bytes.NewReader(req.PNG)); err == nil {
+			w, h = cfg.Width, cfg.Height
+		}
+		if _, err := s.writeFilePrivate(frameKey(runID, "", nextSeq, "png"), req.PNG, false); err != nil {
+			return nil, err
+		}
+	}
+
+	f := contract.Frame{
+		Seq:         nextSeq,
+		Trigger:     contract.TriggerArtifact,
+		Ts:          ts,
+		WindowTitle: name,
+		App:         "artifact",
+		Hostname:    req.Hostname,
+		Width:       w,
+		Height:      h,
+		Artifact: &contract.Artifact{
+			Name:  name,
+			Kind:  kind,
+			Page:  1,
+			Pages: 1,
+			Text:  req.Text,
+		},
+	}
+	stored := contract.StoredFrame{
+		Frame:      f,
+		Object:     frameKey(runID, "", nextSeq, "png"),
+		ReceivedAt: now.Format(time.RFC3339Nano),
+	}
+	sidecar, _ := json.Marshal(stored)
+	_, _ = s.writeFilePrivate(frameKey(runID, "", nextSeq, "json"), sidecar, false)
+
+	sumHex := ""
+	if len(req.PNG) > 0 {
+		sum := sha256.Sum256(req.PNG)
+		sumHex = hex.EncodeToString(sum[:])
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO frames (
+			run_id, branch, seq, trigger, ts, ts_unix, x, y, width, height,
+			window_title, app, url, description, identical_to_seq, phash, sha256,
+			sidecar_json, object_path, thumb_path
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		runID, "", nextSeq, f.Trigger, f.Ts, now.UnixNano(), 0, 0, w, h,
+		name, "artifact", "", "", 0, "", sumHex, string(sidecar), stored.Object, "",
+	)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE runs SET updated_unix = ? WHERE id = ?`, now.UnixNano(), runID)
+	s.recomputeRunCountersLocked(ctx, runID)
+	return []int{nextSeq}, nil
+}
+
+// Heartbeat touches updated_unix unless the run is already finalized.
+func (s *Store) Heartbeat(ctx context.Context, runID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, err := s.getRunLocked(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Finalized {
+		return ErrFinalized
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE runs SET updated_unix = ? WHERE id = ?`, time.Now().UTC().UnixNano(), runID)
+	return err
+}
+
+// FinalizeRun writes manifest.json and marks the run finalized.
+func (s *Store) FinalizeRun(ctx context.Context, runID string, req contract.FinalizeRequest) (contract.FinalizeResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.finalizeRunLocked(ctx, runID, req)
+}
+
+func (s *Store) finalizeRunLocked(ctx context.Context, runID string, req contract.FinalizeRequest) (contract.FinalizeResponse, error) {
+	run, err := s.getRunLocked(ctx, runID)
+	if err != nil {
+		return contract.FinalizeResponse{}, err
+	}
+	now := time.Now().UTC()
+	finAt := strings.TrimSpace(req.FinalizedAt)
+	if finAt == "" {
+		finAt = now.Format(time.RFC3339Nano)
+	}
+	outcome := strings.TrimSpace(req.Outcome)
+	status := strings.TrimSpace(req.Status)
+	if status == "" {
+		if outcome != "" {
+			status = outcome
+		} else {
+			status = contract.StepStatusCompleted
+		}
+	}
+	if outcome == "" {
+		outcome = status
+	}
+	_, err = s.db.ExecContext(ctx, `
+		UPDATE runs SET
+			finalized = 1, finalized_at = ?, outcome = ?, status = ?, outcome_detail = ?,
+			killed = CASE WHEN ? = 1 THEN 1 ELSE killed END,
+			conversation_id = CASE WHEN ? <> '' THEN ? ELSE conversation_id END,
+			session_title = CASE WHEN ? <> '' THEN ? ELSE session_title END,
+			agent_name = CASE WHEN ? <> '' THEN ? ELSE agent_name END,
+			agent_role = CASE WHEN ? <> '' THEN ? ELSE agent_role END,
+			git_repo = CASE WHEN ? <> '' THEN ? ELSE git_repo END,
+			git_branch = CASE WHEN ? <> '' THEN ? ELSE git_branch END,
+			workspace = CASE WHEN ? <> '' THEN ? ELSE workspace END,
+			updated_unix = ?
+		WHERE id = ?`,
+		finAt, outcome, status, strings.TrimSpace(req.Reason), boolInt(req.Killed),
+		req.ConversationID, req.ConversationID,
+		req.SessionTitle, req.SessionTitle,
+		req.AgentName, req.AgentName,
+		req.AgentRole, req.AgentRole,
+		req.GitRepo, req.GitRepo,
+		req.GitBranch, req.GitBranch,
+		req.Workspace, req.Workspace,
+		now.UnixNano(), runID,
+	)
+	if err != nil {
+		return contract.FinalizeResponse{}, err
+	}
+	frames, _ := s.listFramesLocked(ctx, runID)
+	gaps := computeGaps(frames)
+	run.Finalized = true
+	run.FinalizedAt = finAt
+	run.Outcome = outcome
+	run.OutcomeDetail = strings.TrimSpace(req.Reason)
+	man := contract.Manifest{
+		RunID:         run.ID,
+		RunName:       run.RunName,
+		Hostname:      run.Hostname,
+		ScreenW:       run.ScreenW,
+		ScreenH:       run.ScreenH,
+		Scale:         run.Scale,
+		CreatedAt:     run.CreatedAt,
+		Finalized:     true,
+		FinalizedAt:   finAt,
+		Outcome:       outcome,
+		OutcomeDetail: run.OutcomeDetail,
+		Killed:        run.Killed || req.Killed,
+		Source:        run.Source,
+		FrameCount:    len(frames),
+		Frames:        frames,
+		Gaps:          gaps,
+	}
+	if b, err := json.MarshalIndent(man, "", "  "); err == nil {
+		_, _ = s.writeFilePrivate(fmt.Sprintf("runs/%s/manifest.json", runID), b, false)
+	}
+	return contract.FinalizeResponse{OK: true, FrameCount: len(frames), Gaps: gaps}, nil
+}
+
+// GetManifest builds the run manifest.
+func (s *Store) GetManifest(ctx context.Context, runID string) (contract.Manifest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, err := s.getRunLocked(ctx, runID)
+	if err != nil {
+		return contract.Manifest{}, err
+	}
+	frames, err := s.listFramesLocked(ctx, runID)
+	if err != nil {
+		return contract.Manifest{}, err
+	}
+	return contract.Manifest{
+		RunID:         run.ID,
+		RunName:       run.RunName,
+		Hostname:      run.Hostname,
+		ScreenW:       run.ScreenW,
+		ScreenH:       run.ScreenH,
+		Scale:         run.Scale,
+		CreatedAt:     run.CreatedAt,
+		Finalized:     run.Finalized,
+		FinalizedAt:   run.FinalizedAt,
+		Outcome:       run.Outcome,
+		OutcomeDetail: run.OutcomeDetail,
+		Killed:        run.Killed,
+		Source:        run.Source,
+		FrameCount:    len(frames),
+		Frames:        frames,
+		Gaps:          computeGaps(frames),
+	}, nil
+}
+
+func (s *Store) listFramesLocked(ctx context.Context, runID string) ([]contract.StoredFrame, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT sidecar_json, description, width, height FROM frames WHERE run_id = ? ORDER BY seq ASC, branch ASC`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]contract.StoredFrame, 0)
+	for rows.Next() {
+		var raw, desc string
+		var w, h int
+		if err := rows.Scan(&raw, &desc, &w, &h); err != nil {
+			return nil, err
+		}
+		var sf contract.StoredFrame
+		if json.Unmarshal([]byte(raw), &sf) == nil {
+			if desc != "" {
+				sf.Description = desc
+			}
+			if sf.Width == 0 && w > 0 {
+				sf.Width = w
+			}
+			if sf.Height == 0 && h > 0 {
+				sf.Height = h
+			}
+			out = append(out, sf)
+		}
+	}
+	return out, rows.Err()
+}
+
+func computeGaps(frames []contract.StoredFrame) []contract.Gap {
+	var seqs []int
+	for _, f := range frames {
+		if f.Branch == "" && f.Seq > 0 && f.Seq < contract.ArtifactSeqBase {
+			seqs = append(seqs, f.Seq)
+		}
+	}
+	sort.Ints(seqs)
+	gaps := make([]contract.Gap, 0)
+	prev := 0
+	for _, sq := range seqs {
+		if sq > prev+1 {
+			missing := make([]int, 0, sq-prev-1)
+			for m := prev + 1; m < sq && len(missing) < 64; m++ {
+				missing = append(missing, m)
+			}
+			gaps = append(gaps, contract.Gap{AfterSeq: prev, Missing: missing})
+		}
+		if sq > prev {
+			prev = sq
+		}
+	}
+	return gaps
+}
+
+// ListEvents returns all trace events for runID ordered chronologically.
+func (s *Store) ListEvents(ctx context.Context, runID string) ([]StoredEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listEventsLocked(ctx, runID)
+}
+
+func (s *Store) listEventsLocked(ctx context.Context, runID string) ([]StoredEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, run_id, kind, ts, ts_unix, duration_ms, tool_name, harness, model, hostname, status,
+			text, args, result, input_tokens, output_tokens, cache_read_tokens, total_tokens,
+			redacted, truncated, span_id
+		FROM trace_events WHERE run_id = ? ORDER BY ts_unix ASC, rowid ASC`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]StoredEvent, 0)
+	for rows.Next() {
+		var ev StoredEvent
+		var red, trunc int
+		if err := rows.Scan(
+			&ev.ID, &ev.RunID, &ev.Kind, &ev.Ts, &ev.TsUnix, &ev.DurationMS, &ev.ToolName, &ev.Harness,
+			&ev.Model, &ev.Hostname, &ev.Status, &ev.Text, &ev.Args, &ev.Result,
+			&ev.InputTokens, &ev.OutputTokens, &ev.CacheReadTokens, &ev.TotalTokens,
+			&red, &trunc, &ev.SpanID,
+		); err != nil {
+			return nil, err
+		}
+		ev.Redacted = red != 0
+		ev.Truncated = trunc != 0
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+// AddComment stores a local mid-run human comment or screenshot pin and bumps feedbackSeq.
+func (s *Store) AddComment(ctx context.Context, runID string, seq int, eventID string, x, y *float64, author, text string) (LocalComment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.getRunLocked(ctx, runID); err != nil {
+		return LocalComment{}, err
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return LocalComment{}, errors.New("comment text is required")
+	}
+	if len(text) > 8000 {
+		text = text[:8000]
+	}
+	author = strings.TrimSpace(author)
+	if author == "" {
+		author = "you (local)"
+	}
+	now := time.Now().UTC()
+	var rb [8]byte
+	_, _ = rand.Read(rb[:])
+	c := LocalComment{
+		ID:          "cmt_" + hex.EncodeToString(rb[:]),
+		RunID:       runID,
+		Seq:         seq,
+		EventID:     strings.TrimSpace(eventID),
+		X:           x,
+		Y:           y,
+		Author:      author,
+		Text:        text,
+		CreatedAt:   now.Format(time.RFC3339Nano),
+		CreatedUnix: now.UnixNano(),
+	}
+	var xv, yv any
+	if x != nil {
+		xv = *x
+	}
+	if y != nil {
+		yv = *y
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO comments (id, run_id, seq, event_id, x, y, author, text, created_at, created_unix)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.RunID, c.Seq, c.EventID, xv, yv, c.Author, c.Text, c.CreatedAt, c.CreatedUnix,
+	)
+	if err != nil {
+		return LocalComment{}, err
+	}
+	s.feedbackSeq.Add(1)
+	s.recomputeRunCountersLocked(ctx, runID)
+	return c, nil
+}
+
+// ListComments returns comments for runID (or all runs in the same session when includeSession is true).
+func (s *Store) ListComments(ctx context.Context, runID string, includeSession bool) ([]LocalComment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, err := s.getRunLocked(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	var rows *sql.Rows
+	if includeSession && run.SessionID != "" {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT c.id, c.run_id, c.seq, c.event_id, c.x, c.y, c.author, c.text, c.created_at, c.created_unix
+			FROM comments c
+			JOIN runs r ON r.id = c.run_id
+			WHERE r.session_id = ?
+			ORDER BY c.created_unix ASC`, run.SessionID)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT id, run_id, seq, event_id, x, y, author, text, created_at, created_unix
+			FROM comments WHERE run_id = ? ORDER BY created_unix ASC`, runID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]LocalComment, 0)
+	for rows.Next() {
+		var c LocalComment
+		var nx, ny sql.NullFloat64
+		if err := rows.Scan(&c.ID, &c.RunID, &c.Seq, &c.EventID, &nx, &ny, &c.Author, &c.Text, &c.CreatedAt, &c.CreatedUnix); err != nil {
+			return nil, err
+		}
+		if nx.Valid {
+			v := nx.Float64
+			c.X = &v
+		}
+		if ny.Valid {
+			v := ny.Float64
+			c.Y = &v
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ListRuns returns local runs matching filter, newest first.
+func (s *Store) ListRuns(ctx context.Context, f ListFilter) ([]RunRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	limit := f.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	var conds []string
+	var args []any
+	if f.Harness != "" {
+		conds = append(conds, `LOWER(r.harness) = LOWER(?)`)
+		args = append(args, f.Harness)
+	}
+	if f.Model != "" {
+		conds = append(conds, `LOWER(r.model) LIKE LOWER(?)`)
+		args = append(args, "%"+f.Model+"%")
+	}
+	if f.SessionID != "" {
+		conds = append(conds, `r.session_id = ?`)
+		args = append(args, f.SessionID)
+	}
+	if f.Status == "running" {
+		conds = append(conds, `r.finalized = 0`)
+	} else if f.Status == "completed" {
+		conds = append(conds, `r.finalized = 1`)
+	}
+	if f.HasShots {
+		conds = append(conds, `r.frame_count > 0`)
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		like := "%" + q + "%"
+		conds = append(conds, `(
+			LOWER(r.prompt) LIKE LOWER(?) OR LOWER(r.run_name) LIKE LOWER(?) OR
+			LOWER(r.session_id) LIKE LOWER(?) OR LOWER(r.git_repo) LIKE LOWER(?) OR
+			LOWER(r.git_branch) LIKE LOWER(?) OR LOWER(r.model) LIKE LOWER(?) OR
+			EXISTS (SELECT 1 FROM trace_events e WHERE e.run_id = r.id AND (LOWER(e.text) LIKE LOWER(?) OR LOWER(e.tool_name) LIKE LOWER(?)))
+		)`)
+		args = append(args, like, like, like, like, like, like, like, like)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+	q := `SELECT ` + prefixedRunCols("r.") + ` FROM runs r` + where + ` ORDER BY r.created_unix DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RunRecord, 0)
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func prefixedRunCols(prefix string) string {
+	cols := strings.Split(runSelectCols, ",")
+	for i, c := range cols {
+		cols[i] = prefix + strings.TrimSpace(c)
+	}
+	return strings.Join(cols, ", ")
+}
+
+// GetRunDetail returns full step detail (run, frames, events, comments, session siblings).
+type RunDetail struct {
+	Run      RunRecord              `json:"run"`
+	Frames   []contract.StoredFrame `json:"frames"`
+	Events   []StoredEvent          `json:"events"`
+	Comments []LocalComment         `json:"comments"`
+	Siblings []RunRecord            `json:"siblings,omitempty"`
+}
+
+func (s *Store) GetRunDetail(ctx context.Context, runID string) (RunDetail, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, err := s.getRunLocked(ctx, runID)
+	if err != nil {
+		return RunDetail{}, err
+	}
+	frames, err := s.listFramesLocked(ctx, runID)
+	if err != nil {
+		return RunDetail{}, err
+	}
+	events, err := s.listEventsLocked(ctx, runID)
+	if err != nil {
+		return RunDetail{}, err
+	}
+	comments := make([]LocalComment, 0)
+	crows, err := s.db.QueryContext(ctx, `SELECT id, run_id, seq, event_id, x, y, author, text, created_at, created_unix FROM comments WHERE run_id = ? ORDER BY created_unix ASC`, runID)
+	if err == nil {
+		defer crows.Close()
+		for crows.Next() {
+			var c LocalComment
+			var nx, ny sql.NullFloat64
+			if crows.Scan(&c.ID, &c.RunID, &c.Seq, &c.EventID, &nx, &ny, &c.Author, &c.Text, &c.CreatedAt, &c.CreatedUnix) == nil {
+				if nx.Valid {
+					v := nx.Float64
+					c.X = &v
+				}
+				if ny.Valid {
+					v := ny.Float64
+					c.Y = &v
+				}
+				comments = append(comments, c)
+			}
+		}
+	}
+	var siblings []RunRecord
+	if run.SessionID != "" {
+		srows, err := s.db.QueryContext(ctx, `SELECT `+runSelectCols+` FROM runs WHERE session_id = ? ORDER BY created_unix ASC LIMIT 50`, run.SessionID)
+		if err == nil {
+			defer srows.Close()
+			for srows.Next() {
+				if sr, err := scanRun(srows); err == nil {
+					siblings = append(siblings, sr)
+				}
+			}
+		}
+	}
+	return RunDetail{
+		Run:      run,
+		Frames:   frames,
+		Events:   events,
+		Comments: comments,
+		Siblings: siblings,
+	}, nil
+}
+
+// DeleteRun removes a run from SQLite and deletes its runs/<id> directory on disk.
+func (s *Store) DeleteRun(ctx context.Context, runID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, runID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if dir, err := s.safePath("runs/" + runID); err == nil {
+		_ = os.RemoveAll(dir)
+	}
+	return nil
+}
+
+// DeleteSession removes all runs belonging to sessionID from SQLite and disk.
+func (s *Store) DeleteSession(ctx context.Context, sessionID string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE session_id = ?`, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	_ = rows.Close()
+	if len(ids) == 0 {
+		return 0, ErrNotFound
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM runs WHERE session_id = ?`, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		if dir, err := s.safePath("runs/" + id); err == nil {
+			_ = os.RemoveAll(dir)
+		}
+	}
+	return len(ids), nil
+}
+
+// OpenReconcileRuns returns open (unfinalized) runs for `23step reconcile`.
+func (s *Store) OpenReconcileRuns(ctx context.Context, hostname string) ([]contract.OpenReconcileRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := `SELECT id, session_id, conversation_id, harness, hostname, created_at, is_background FROM runs WHERE finalized = 0`
+	var args []any
+	if strings.TrimSpace(hostname) != "" {
+		q += ` AND (hostname = '' OR LOWER(hostname) = LOWER(?))`
+		args = append(args, strings.TrimSpace(hostname))
+	}
+	q += ` ORDER BY created_unix DESC LIMIT 100`
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]contract.OpenReconcileRun, 0)
+	for rows.Next() {
+		var r contract.OpenReconcileRun
+		var isBg int
+		if err := rows.Scan(&r.RunID, &r.SessionID, &r.ConversationID, &r.Harness, &r.Hostname, &r.CreatedAt, &isBg); err != nil {
+			return nil, err
+		}
+		r.IsBackground = isBg != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ApplyReconcile merges reconciled transcript sessions/runs into the local database.
+func (s *Store) ApplyReconcile(ctx context.Context, req contract.ReconcileRequest, redactPII bool) (contract.ReconcileResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var resp contract.ReconcileResponse
+	resp.OK = true
+	now := time.Now().UTC()
+
+	for _, sess := range req.Sessions {
+		if strings.TrimSpace(sess.SessionID) == "" {
+			continue
+		}
+		sessUpdated := false
+		for _, rr := range sess.Runs {
+			var run RunRecord
+			var found bool
+			if rr.RunID != "" {
+				if r, err := s.getRunLocked(ctx, rr.RunID); err == nil {
+					run = r
+					found = true
+				}
+			}
+			if !found {
+				if r, err := s.latestOpenSessionRunLocked(ctx, sess.SessionID); err == nil {
+					run = r
+					found = true
+				}
+			}
+			if !found && (rr.CreateIfMissing || sess.CreateMissingRuns) {
+				id := rr.RunID
+				if !contract.ValidRunID(id) {
+					var err error
+					id, err = contract.NewRunID()
+					if err != nil {
+						continue
+					}
+				}
+				pr, _, _ := contract.PreparePromptPII(rr.Prompt, redactPII)
+				createdAt := rr.CreatedAt
+				createdUnix := now.UnixNano()
+				if t, ok := contract.ParseStepTime(createdAt); ok {
+					createdUnix = t.UnixNano()
+				} else {
+					createdAt = now.Format(time.RFC3339Nano)
+				}
+				run = RunRecord{
+					ID:             id,
+					SessionID:      sess.SessionID,
+					PreviousRunID:  rr.PreviousRunID,
+					RunName:        contract.PromptTitle(pr),
+					Prompt:         pr,
+					Harness:        sess.Harness,
+					Model:          rr.Model,
+					Hostname:       firstNonEmpty(sess.Hostname, req.Hostname),
+					GitRepo:        sess.GitRepo,
+					GitBranch:      sess.GitBranch,
+					Workspace:      sess.Workspace,
+					Source:         "reconcile",
+					Scale:          1,
+					IsBackground:   rr.IsBackground || sess.IsBackground,
+					BackgroundKind: firstNonEmpty(rr.BackgroundKind, sess.BackgroundKind),
+					AgentName:      sess.AgentName,
+					AgentRole:      sess.AgentRole,
+					ConversationID: sess.ConversationID,
+					SessionTitle:   sess.SessionTitle,
+					CreatedAt:      createdAt,
+					CreatedUnix:    createdUnix,
+					UpdatedUnix:    now.UnixNano(),
+				}
+				if err := s.insertRunLocked(ctx, run, rr.CorrelationID); err == nil {
+					s.writeRunJSON(run)
+					found = true
+					resp.RunsCreated++
+					sessUpdated = true
+				}
+			}
+			if !found {
+				continue
+			}
+
+			for idx, st := range rr.Steps {
+				ts := st.Ts
+				tsUnix := now.UnixNano() + int64(idx)*int64(time.Millisecond)
+				if t, ok := contract.ParseStepTime(ts); ok {
+					tsUnix = t.UnixNano()
+				} else {
+					ts = time.Unix(0, tsUnix).UTC().Format(time.RFC3339Nano)
+				}
+				txt, redT, truncT := contract.RedactTracePII(st.Text, redactPII)
+				args, redA, truncA := contract.RedactTracePII(st.Args, redactPII)
+				resText, redR, truncR := contract.RedactTracePII(st.Result, redactPII)
+				seed := st.Key
+				if seed == "" {
+					seed = fmt.Sprintf("reconcile:%d:%s:%s", idx, st.Kind, st.ToolName)
+				}
+				evID := otelmap.EventID(run.ID, seed, st.Kind, ts)
+				totalTok := contract.ResolveTotalTokens(st.InputTokens, st.CacheReadTokens, st.OutputTokens, st.TotalTokens)
+				r, err := s.db.ExecContext(ctx, `
+					INSERT OR IGNORE INTO trace_events (
+						id, run_id, kind, ts, ts_unix, duration_ms, tool_name, harness, model, hostname, status,
+						text, args, result, input_tokens, output_tokens, cache_read_tokens, total_tokens,
+						redacted, truncated, span_id
+					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+					evID, run.ID, st.Kind, ts, tsUnix, st.DurationMS, st.ToolName, sess.Harness, firstNonEmpty(st.Model, rr.Model),
+					firstNonEmpty(sess.Hostname, req.Hostname), st.Status, txt, args, resText,
+					st.InputTokens, st.OutputTokens, st.CacheReadTokens, totalTok,
+					boolInt(redT || redA || redR), boolInt(truncT || truncA || truncR), seed,
+				)
+				if err == nil {
+					if n, _ := r.RowsAffected(); n > 0 {
+						resp.StepsInserted++
+						sessUpdated = true
+					}
+				}
+			}
+
+			if rr.Finalized && !run.Finalized {
+				_, _ = s.finalizeRunLocked(ctx, run.ID, contract.FinalizeRequest{
+					Outcome:        rr.Outcome,
+					Status:         rr.Status,
+					Reason:         rr.Reason,
+					FinalizedAt:    rr.FinalizedAt,
+					Killed:         rr.Killed || sess.Killed,
+					ConversationID: sess.ConversationID,
+					SessionTitle:   sess.SessionTitle,
+					AgentName:      sess.AgentName,
+					AgentRole:      sess.AgentRole,
+					GitRepo:        sess.GitRepo,
+					GitBranch:      sess.GitBranch,
+					Workspace:      sess.Workspace,
+				})
+				resp.RunsFinalized++
+				sessUpdated = true
+			} else {
+				resp.RunsUpdated++
+			}
+			s.recomputeRunCountersLocked(ctx, run.ID)
+		}
+		if sess.Idle {
+			if openRun, err := s.latestOpenSessionRunLocked(ctx, sess.SessionID); err == nil {
+				_, _ = s.finalizeRunLocked(ctx, openRun.ID, contract.FinalizeRequest{
+					Outcome:     "completed",
+					Status:      contract.StepStatusCompleted,
+					FinalizedAt: sess.IdleAt,
+					Killed:      sess.Killed,
+				})
+				resp.RunsFinalized++
+				sessUpdated = true
+			}
+		}
+		if sessUpdated {
+			resp.SessionsUpdated++
+		}
+	}
+	return resp, nil
+}
+
+// Prune deletes finalized runs older than retain or exceeding maxBytes on disk.
+func (s *Store) Prune(ctx context.Context, retain time.Duration, maxBytes int64) (deleted int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if retain > 0 {
+		cutoff := time.Now().UTC().Add(-retain).UnixNano()
+		rows, qerr := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE finalized = 1 AND updated_unix < ?`, cutoff)
+		if qerr != nil {
+			return 0, qerr
+		}
+		var expired []string
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				expired = append(expired, id)
+			}
+		}
+		_ = rows.Close()
+		for _, id := range expired {
+			if _, derr := s.db.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, id); derr == nil {
+				if dir, perr := s.safePath("runs/" + id); perr == nil {
+					_ = os.RemoveAll(dir)
+				}
+				deleted++
+			}
+		}
+	}
+
+	if maxBytes > 0 {
+		runsRoot := filepath.Join(s.root, "runs")
+		total := dirSize(runsRoot)
+		if total > maxBytes {
+			rows, qerr := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE finalized = 1 ORDER BY updated_unix ASC`)
+			if qerr != nil {
+				return deleted, qerr
+			}
+			var oldest []string
+			for rows.Next() {
+				var id string
+				if rows.Scan(&id) == nil {
+					oldest = append(oldest, id)
+				}
+			}
+			_ = rows.Close()
+			for _, id := range oldest {
+				if total <= maxBytes {
+					break
+				}
+				dir, perr := s.safePath("runs/" + id)
+				if perr != nil {
+					continue
+				}
+				sz := dirSize(dir)
+				if _, derr := s.db.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, id); derr == nil {
+					_ = os.RemoveAll(dir)
+					total -= sz
+					deleted++
+				}
+			}
+		}
+	}
+	return deleted, nil
+}
+
+func dirSize(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, ierr := d.Info(); ierr == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// ParseSizeBytes parses human disk limits such as "500MB", "2GB", or raw bytes.
+func ParseSizeBytes(raw string) (int64, error) {
+	s := strings.TrimSpace(strings.ToUpper(raw))
+	if s == "" || s == "0" {
+		return 0, nil
+	}
+	mult := int64(1)
+	switch {
+	case strings.HasSuffix(s, "TB"):
+		mult = 1 << 40
+		s = strings.TrimSuffix(s, "TB")
+	case strings.HasSuffix(s, "GB"):
+		mult = 1 << 30
+		s = strings.TrimSuffix(s, "GB")
+	case strings.HasSuffix(s, "MB"):
+		mult = 1 << 20
+		s = strings.TrimSuffix(s, "MB")
+	case strings.HasSuffix(s, "KB"):
+		mult = 1 << 10
+		s = strings.TrimSuffix(s, "KB")
+	case strings.HasSuffix(s, "B"):
+		s = strings.TrimSuffix(s, "B")
+	}
+	n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid disk size %q", raw)
+	}
+	return int64(n * float64(mult)), nil
+}

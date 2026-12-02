@@ -20,7 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/23Step/23step-client/cli/internal/capture"
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 	"github.com/23Step/23step-client/cli/internal/urlprobe"
 )
 

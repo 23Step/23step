@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/client"
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/client"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 )
 
 const (

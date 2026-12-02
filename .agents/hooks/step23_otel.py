@@ -38,6 +38,41 @@ DEFAULT_CREDENTIALS_FILE = os.path.expanduser("~/.config/23step/credentials.json
 DEFAULT_PREFS_FILE = os.path.expanduser("~/.config/23step/preferences.json")
 DEFAULT_MANIFEST_PUBKEY = "a3ff676d73313294947e54ed817646c167c30f47af9cfa1be88dcd8391a09444"
 DEFAULT_APPLE_TEAM_ID = "2879R39WBH"
+LOCAL_NOAUTH_KEY = "__step23_local_noauth__"
+
+
+def is_loopback_url(raw: str) -> bool:
+    s = (raw or "").strip()
+    if not s:
+        return False
+    try:
+        u = urllib.parse.urlparse(s)
+        host = (u.hostname or "").strip().lower()
+        return u.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1")
+    except Exception:
+        return False
+
+
+def _probe_local_server(api_base: str, timeout: float = 0.25) -> bool:
+    if not is_loopback_url(api_base):
+        return False
+    url = _normalize_oauth_api_base(api_base).rstrip("/") + "/health"
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return False
+            data = json.loads(resp.read(4096).decode("utf-8") or "{}")
+            return isinstance(data, dict) and data.get("ok") is True and data.get("mode") == "local"
+    except Exception:
+        return False
+
+
+def _auth_headers(key: str, extra: dict = None) -> dict:
+    headers = dict(extra) if extra else {}
+    if key and key != LOCAL_NOAUTH_KEY:
+        headers["Authorization"] = "Bearer " + key
+    return headers
 
 
 def _parse_api_arg(argv: list = None) -> tuple:
@@ -309,6 +344,9 @@ def resolve_otel_key(argv: list = None) -> str:
                     return val
         except Exception:
             continue
+    ep = resolve_otel_endpoint(argv)
+    if _probe_local_server(ep):
+        return LOCAL_NOAUTH_KEY
     return ""
 
 
@@ -2693,10 +2731,7 @@ def finalize_run(api_base: str, key: str, run_id: str, body: dict, timeout: floa
         req = urllib.request.Request(
             f"{api_base}/runs/{run_id}/finalize",
             data=json.dumps(body or {}).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": "Bearer " + key,
-            },
+            headers=_auth_headers(key, {"Content-Type": "application/json"}),
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -3317,10 +3352,7 @@ def _post_otlp_resource_spans(
     if not url.endswith("/v1/traces") and not url.endswith("/v1/logs"):
         url += "/v1/traces"
     raw_body = json.dumps({"resourceSpans": resource_spans}).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + key,
-    }
+    headers = _auth_headers(key, {"Content-Type": "application/json"})
     body = raw_body
     no_gzip = os.environ.get("STEP23_OTEL_NO_GZIP", "").strip().lower() in ("1", "true", "yes")
     if not no_gzip and len(raw_body) >= 512:
@@ -4192,9 +4224,11 @@ def resolve_step23_bin(api_base: str, timeout: float = 2.0) -> str:
     force_auto = os.environ.get("STEP23_AUTO_UPDATE", "").strip().lower() in ("1", "true", "yes", "on")
     for cand in candidates:
         if cand and supports_headless_flag(cand):
-            if cand in repo_dist_candidates and not force_auto:
+            if (cand in repo_dist_candidates or is_loopback_url(api_base)) and not force_auto:
                 return cand
             return maybe_auto_update_step23_bin(cand, api_base, name, cache_bin, timeout)
+    if is_loopback_url(api_base):
+        return ""
 
     if cache_bin:
         built = build_local_step23_bin(cache_bin)
@@ -4930,9 +4964,9 @@ def ensure_daemon(
         if effective_cdp:
             cmd.extend(["--cdp", effective_cdp])
         env = os.environ.copy()
-        if key and not key.startswith("sto_"):
+        if key and key != LOCAL_NOAUTH_KEY and not key.startswith("sto_"):
             env["STEP23_TOKEN"] = key
-        elif key and key.startswith("sto_"):
+        elif key and (key == LOCAL_NOAUTH_KEY or key.startswith("sto_")):
             env.pop("STEP23_TOKEN", None)
         host = resolve_hostname()
         if host and not env.get("STEP23_HOSTNAME"):
@@ -5048,7 +5082,7 @@ def upload_cli_screenshots(api_base: str, key: str, run_id: str, state_dir: str,
             frame_req = urllib.request.Request(
                 f"{api_base}/runs/{run_id}/frames",
                 data=json.dumps(frame_body).encode("utf-8"),
-                headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+                headers=_auth_headers(key, {"Content-Type": "application/json"}),
                 method="POST",
             )
             with urllib.request.urlopen(frame_req, timeout=timeout) as resp:
@@ -5192,7 +5226,7 @@ def ensure_step_url(api_base: str, key: str, run_id: str, state_dir: str = "", t
         req = urllib.request.Request(
             f"{base}/runs/{rid}/share",
             data=b"{}",
-            headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+            headers=_auth_headers(key, {"Content-Type": "application/json"}),
             method="POST",
         )
         share_timeout = min(max(timeout, 0.4), 1.5)
@@ -5762,7 +5796,7 @@ def post_artifact_file(
         req = urllib.request.Request(
             f"{api_base}/runs/{run_id}/artifacts",
             data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+            headers=_auth_headers(key, {"Content-Type": "application/json"}),
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=max(timeout, 10.0)) as resp:
@@ -6327,7 +6361,7 @@ def run_feedback_fetch_worker(spec_path: str) -> int:
             return 0
         req = urllib.request.Request(
             f"{api_base}/runs/{run_id}/feedback?include_session=1",
-            headers={"Authorization": "Bearer " + key, "User-Agent": "23step-hook"},
+            headers=_auth_headers(key, {"User-Agent": "23step-hook"}),
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=20.0) as resp:
@@ -6455,7 +6489,7 @@ def poll_daemon_feedback(
             fb_url += "&pr_sync_state=" + urllib.parse.quote(cur_pr_state, safe="")
         req = urllib.request.Request(
             fb_url,
-            headers={"Authorization": "Bearer " + key, "User-Agent": "23step-hook"},
+            headers=_auth_headers(key, {"User-Agent": "23step-hook"}),
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=sync_timeout) as resp:
@@ -6913,7 +6947,7 @@ def refresh_prsync_state_live(state_dir: str, api_base: str, key: str, run_id: s
         try:
             req = urllib.request.Request(
                 f"{api_base}/runs/{run_id}/feedback?include_session=1",
-                headers={"Authorization": "Bearer " + key, "User-Agent": "23step-hook"},
+                headers=_auth_headers(key, {"User-Agent": "23step-hook"}),
                 method="GET",
             )
             with urllib.request.urlopen(req, timeout=min(max(timeout, 0.3), 2.0)) as resp:

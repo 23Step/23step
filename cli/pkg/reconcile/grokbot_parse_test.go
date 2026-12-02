@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 )
 
 func TestGrokTranscriptAttachesEveryReplyToThePrecedingPrompt(t *testing.T) {

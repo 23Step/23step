@@ -522,6 +522,25 @@
     });
   }
 
+  const useLocalBtn = document.getElementById("btn-use-local-server");
+  if (useLocalBtn) {
+    useLocalBtn.addEventListener("click", async () => {
+      cfgApi.value = "http://127.0.0.1:8787";
+      cfgApp.value = "http://127.0.0.1:8787";
+      cfgToken.value = "";
+      const snap = await bridge.saveConnection({
+        apiUrl: "http://127.0.0.1:8787",
+        appUrl: "http://127.0.0.1:8787",
+        token: "",
+      });
+      populateForm(snap);
+      connSavedNote.textContent = "Switched to local 23step serve (127.0.0.1:8787)";
+      setTimeout(() => {
+        connSavedNote.textContent = "";
+      }, 3000);
+    });
+  }
+
   connForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const snap = await bridge.saveConnection({

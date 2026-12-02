@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/23Step/23step-client/cli/internal/client"
-	"github.com/23Step/23step-client/cli/internal/contract"
-	"github.com/23Step/23step-client/cli/internal/upload"
+	"github.com/23Step/23step-client/cli/pkg/client"
+	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step-client/cli/pkg/upload"
 )
 
 // ErrNoRun is returned when finalize is asked and the daemon has no open run.

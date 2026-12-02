@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 	"github.com/23Step/23step-client/cli/internal/hooksinstall"
-	"github.com/23Step/23step-client/cli/internal/selfupdate"
+	"github.com/23Step/23step-client/cli/pkg/selfupdate"
 )
 
 type doctorCheck struct {

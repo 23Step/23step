@@ -1,6 +1,6 @@
 package x11
 
-import "github.com/23Step/23step-client/cli/internal/contract"
+import "github.com/23Step/23step-client/cli/pkg/contract"
 
 // X11 keysyms. Only the category is ever returned to callers.
 const (

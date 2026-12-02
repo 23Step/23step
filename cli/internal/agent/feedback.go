@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/client"
-	"github.com/23Step/23step-client/cli/internal/contract"
+	"github.com/23Step/23step-client/cli/pkg/client"
+	"github.com/23Step/23step-client/cli/pkg/contract"
 )
 
 // FeedbackTracker polls the API for live review comments and pins on the active

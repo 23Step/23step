@@ -31,7 +31,7 @@ func hooksUsage() {
 	fmt.Fprintf(os.Stderr, `Manage 23step coding-agent hooks directly from the signed 23step binary (no curl|sh required).
 
 Usage:
-  23step hooks install [--global|--repo] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--api URL|--dev] [--dir PATH] [--json] <agent...>
+  23step hooks install [--global|--repo] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--local-server|--api URL|--dev] [--dir PATH] [--json] <agent...>
   23step hooks uninstall [--global|--repo] [--dir PATH] [--json] <agent...>
   23step hooks status [--global|--repo] [--dir PATH] [--json]
 
@@ -70,6 +70,8 @@ func hooksInstallCmd(args []string, uninstall bool) int {
 			progressMode = "off"
 		case arg == "--dev":
 			apiEndpoint = "https://dev.23step.com"
+		case arg == "--local-server" || arg == "--open-local":
+			apiEndpoint = "http://127.0.0.1:8787"
 		case arg == "--json":
 			asJSON = true
 		case arg == "--api":

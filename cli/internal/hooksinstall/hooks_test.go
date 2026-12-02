@@ -30,7 +30,7 @@ func TestEmbeddedHookScriptsMatchRepoSources(t *testing.T) {
 			t.Fatalf("read %s: %v", tc.srcPath, err)
 		}
 		if !bytes.Equal(tc.embedded, want) {
-			t.Fatalf("embedded %s drifted from %s; copy source into web-app/internal/hooksinstall/embedded/", tc.name, tc.srcPath)
+			t.Fatalf("embedded %s drifted from %s; run `make sync-hooks` to sync cli/internal/hooksinstall/embedded/", tc.name, tc.srcPath)
 		}
 	}
 }

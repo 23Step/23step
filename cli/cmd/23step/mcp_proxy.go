@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/23Step/23step-client/cli/internal/authstore"
-	"github.com/23Step/23step-client/cli/internal/selfupdate"
+	"github.com/23Step/23step-client/cli/pkg/selfupdate"
 	"github.com/23Step/23step-client/cli/internal/tokenfile"
 )
 

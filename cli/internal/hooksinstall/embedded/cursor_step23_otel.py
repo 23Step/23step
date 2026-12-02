@@ -125,7 +125,8 @@ def resolve_endpoint_and_key(helper, dev_default: bool = False, cli_api: str = "
                         return (explicit_ep or "https://dev.23step.com").rstrip("/"), val
             except Exception:
                 continue
-    key = helper.resolve_otel_key(["--dev"] if dev_default else []) if helper is not None else ""
+    key_argv = ["--api", resolved_ep] if explicit_ep else (["--dev"] if dev_default else [])
+    key = helper.resolve_otel_key(key_argv) if helper is not None else ""
     return resolved_ep, key
 
 
@@ -752,7 +753,11 @@ def process_hook_event(raw: bytes, argv: list, emit_stdout: bool = True, preload
         endpoint += "/v1/traces"
     env["OTEL_EXPORTER_OTLP_ENDPOINT"] = endpoint
     env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf"
-    env["OTEL_EXPORTER_OTLP_HEADERS"] = "Authorization=Bearer " + key
+    local_sentinel = getattr(helper, "LOCAL_NOAUTH_KEY", "__step23_local_noauth__")
+    if key and key != local_sentinel:
+        env["OTEL_EXPORTER_OTLP_HEADERS"] = "Authorization=Bearer " + key
+    else:
+        env.pop("OTEL_EXPORTER_OTLP_HEADERS", None)
     env["IDE_OTEL_CAPTURE_TEXT"] = "true"
     env["IDE_OTEL_CAPTURE_TOOL_INPUT_CONTENT"] = "true"
     if not env.get("IDE_OTEL_TEXT_MAX_CHARS", "").strip():

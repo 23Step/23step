@@ -30,6 +30,7 @@ func localNavHTML(active string) string {
 		{"dashboard", "/app/dashboard", "Dashboard"},
 		{"sessions", "/app/sessions", "Sessions"},
 		{"runs", "/app/runs", "Runs"},
+		{"settings", "/app/settings", "Settings"},
 	}
 	for _, it := range items {
 		if it.id == active {

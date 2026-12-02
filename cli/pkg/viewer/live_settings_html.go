@@ -1,0 +1,276 @@
+package viewer
+
+import (
+	"bytes"
+	"html/template"
+)
+
+// LiveOverlaySettingsOptions parameterizes the shared Live Agent Overlay & UI
+// Tuning card rendered on both local `23step serve` and 23step Cloud `/app/settings`.
+type LiveOverlaySettingsOptions struct {
+	UIPrefsJSON        string        // serialized JSON UI preferences hydrated from server storage
+	CSRF               string        // optional CSRF token (Cloud POST /app/settings)
+	Endpoint           string        // optional override endpoint (e.g. "/app/live/preferences" on local)
+	DesktopAppHTML     template.HTML // optional desktop overlay install/download block rendered at top of card
+	IncludePluginsNote bool          // mention plugin runs alongside agent runs in start/completion copy
+}
+
+var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings").Parse(`<section class="card overlay-tuning-card" id="live-overlay-settings" data-server-ui-prefs="{{.UIPrefsJSON}}"{{if .CSRF}} data-ui-csrf="{{.CSRF}}"{{end}}{{if .Endpoint}} data-ui-endpoint="{{.Endpoint}}"{{end}}>
+  <div class="subgroup-head">
+    <h2>Live Agent Overlay &amp; UI Tuning</h2>
+    <div class="row">
+      <span id="ui-prefs-status" class="muted" style="font-size:0.78rem"></span>
+      <button type="button" class="ghost btn-xs" id="btn-reset-blink">Reset defaults</button>
+    </div>
+  </div>
+  <p class="muted">Tune the floating right-edge live agent dock, stage blur glow, start/completion flashes, and screenshot previews across 23step web pages.</p>
+{{if .DesktopAppHTML}}
+  {{.DesktopAppHTML}}
+  <div class="overlay-divider"></div>
+{{end}}
+  <div class="overlay-setting-row">
+    <div class="overlay-setting-info">
+      <span class="overlay-setting-title">Show live agent overlay in web UI</span>
+      <span class="overlay-setting-desc">Display the floating right-edge dock across 23step pages. Active step pages still update in real time when turned off. <span id="web-overlay-status" class="muted"></span></span>
+    </div>
+    <label class="overlay-switch">
+      <input id="web-overlay-toggle" type="checkbox" checked aria-label="Show live agent overlay in web UI">
+      <span class="overlay-switch-track"></span>
+    </label>
+  </div>
+
+  <div class="overlay-divider"></div>
+
+  <div class="overlay-setting-row">
+    <div class="overlay-setting-info">
+      <span class="overlay-setting-title">Show logo on overlay</span>
+      <span class="overlay-setting-desc">Display the stepping-stairs mark on the right-edge rail and Live Agents header.</span>
+    </div>
+    <label class="overlay-switch">
+      <input id="pref-show-logo" type="checkbox" checked aria-label="Show logo on overlay">
+      <span class="overlay-switch-track"></span>
+    </label>
+  </div>
+
+  <div class="overlay-divider"></div>
+
+  <div class="overlay-setting-row">
+    <div class="overlay-setting-info">
+      <span class="overlay-setting-title">Show live progress bar (opt-in)</span>
+      <span class="overlay-setting-desc">Display estimated progress bars and step/ETA badges on active runs in live widgets. Off by default because progress calibration uses extra tokens and can slow down agent turns.</span>
+    </div>
+    <label class="overlay-switch">
+      <input id="pref-show-progress" type="checkbox" aria-label="Show live progress bar">
+      <span class="overlay-switch-track"></span>
+    </label>
+  </div>
+
+  <div class="overlay-divider"></div>
+
+  <div class="overlay-preset-box">
+    <div class="overlay-preset-head">
+      <span class="overlay-preset-label">Quick notification presets</span>
+      <span class="overlay-preset-summary" id="notif-preset-summary">All events</span>
+    </div>
+    <div class="overlay-preset-chips" role="group" aria-label="Notification event presets">
+      <button type="button" class="overlay-preset-chip" data-notif-preset="all">All events</button>
+      <button type="button" class="overlay-preset-chip" data-notif-preset="question">Questions only</button>
+      <button type="button" class="overlay-preset-chip" data-notif-preset="done">Completed only</button>
+      <button type="button" class="overlay-preset-chip" data-notif-preset="shot">Screenshots only</button>
+      <button type="button" class="overlay-preset-chip" data-notif-preset="question_done">Questions &amp; Done</button>
+      <button type="button" class="overlay-preset-chip" data-notif-preset="quiet">Quiet</button>
+    </div>
+  </div>
+
+  <div class="overlay-preview-box">
+    <div class="overlay-preview-dot-item">
+      <span class="p-dot" id="preview-dot"></span>
+      <span id="preview-caption">Live dot preview</span>
+    </div>
+    <div class="overlay-preview-btns">
+      <button type="button" class="ghost btn-xs" data-test="start">Test Start</button>
+      <button type="button" class="ghost btn-xs" data-test="question">Test Question</button>
+      <button type="button" class="ghost btn-xs" data-test="stage">Test Blur</button>
+      <button type="button" class="ghost btn-xs" data-test="shot">Test Shot</button>
+      <button type="button" class="ghost btn-xs" data-test="done">Test Done</button>
+    </div>
+  </div>
+
+  <div class="overlay-tuning-grid">
+    <div class="overlay-tuning-col">
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Thinking stage radial-blur pulse</span>
+          <span class="overlay-setting-desc">Smoothly breathe the dot halo color while an agent is working.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-stage-pulse" type="checkbox" checked aria-label="Thinking stage radial-blur pulse">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-slider-row">
+        <div class="overlay-slider-head">
+          <label class="overlay-slider-label" for="pref-pulse-dur">Stage pulse cycle speed</label>
+          <span class="overlay-slider-val" id="val-pulse-dur">2.3s</span>
+        </div>
+        <input id="pref-pulse-dur" type="range" min="0.6" max="6.0" step="0.1" value="2.3">
+      </div>
+
+      <div class="overlay-slider-row">
+        <div class="overlay-slider-head">
+          <label class="overlay-slider-label" for="pref-blur-radius">Blur glow radius</label>
+          <span class="overlay-slider-val" id="val-blur-radius">6px</span>
+        </div>
+        <input id="pref-blur-radius" type="range" min="0" max="16" step="1" value="6">
+      </div>
+
+      <div class="overlay-divider"></div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Screenshot shutter blink over dot</span>
+          <span class="overlay-setting-desc">Ring flash over the agent dot whenever a screenshot is captured.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-shot-blink" type="checkbox" checked aria-label="Screenshot shutter blink over dot">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Expand live preview popup</span>
+          <span class="overlay-setting-desc">Master toggle for live notification &amp; token usage cards above the overlay. Turn off for blinks only.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-shot-popup" type="checkbox" checked aria-label="Expand live preview popup">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Run started preview popups</span>
+          <span class="overlay-setting-desc">Pop open a live notification card when an agent{{if .IncludePluginsNote}} or plugin{{end}} run starts.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-start-popups" type="checkbox" checked aria-label="Run started preview popups">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Ask a question preview popups</span>
+          <span class="overlay-setting-desc">Pop open an amber &ldquo;Answer &rarr;&rdquo; card when an agent asks a question and waits for your input.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-question-popups" type="checkbox" checked aria-label="Ask a question preview popups">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Completion preview popups</span>
+          <span class="overlay-setting-desc">Pop open a live notification card when an agent{{if .IncludePluginsNote}} or plugin{{end}} run finishes.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-done-popups" type="checkbox" checked aria-label="Completion preview popups">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Screenshot preview popups</span>
+          <span class="overlay-setting-desc">Show live screenshot popups and thumbnails when any agent captures a screen. Turn off to disable all screenshot popups.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-screenshot-popups" type="checkbox" checked aria-label="Screenshot preview popups">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Background agent screenshot popups</span>
+          <span class="overlay-setting-desc">Show live screenshot popups from background agents (such as browser subagents) even when background agent notifications are off.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-bg-shot-popup" type="checkbox" checked aria-label="Background agent screenshot popups">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-slider-row">
+        <div class="overlay-slider-head">
+          <label class="overlay-slider-label" for="pref-shot-sec">Popup auto-hide duration</label>
+          <span class="overlay-slider-val" id="val-shot-sec">4.8s</span>
+        </div>
+        <input id="pref-shot-sec" type="range" min="1.5" max="12.0" step="0.1" value="4.8">
+      </div>
+    </div>
+
+    <div class="overlay-tuning-col">
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Yellow blink when agent starts</span>
+          <span class="overlay-setting-desc">Flash bright yellow when a new run starts.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-start-flash" type="checkbox" checked aria-label="Yellow blink when agent starts">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Amber blink when agent asks a question</span>
+          <span class="overlay-setting-desc">Flash bright amber when an agent pauses and waits for your answer.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-question-flash" type="checkbox" checked aria-label="Amber blink when agent asks a question">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Green blink when agent finishes</span>
+          <span class="overlay-setting-desc">Flash emerald green when a run completes.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-done-flash" type="checkbox" checked aria-label="Green blink when agent finishes">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-slider-row">
+        <div class="overlay-slider-head">
+          <label class="overlay-slider-label" for="pref-flash-count">Start, question &amp; done blink count</label>
+          <span class="overlay-slider-val" id="val-flash-count">3×</span>
+        </div>
+        <input id="pref-flash-count" type="range" min="1" max="8" step="1" value="3">
+      </div>
+
+      <div class="overlay-slider-row">
+        <div class="overlay-slider-head">
+          <label class="overlay-slider-label" for="pref-flash-speed">Blink speed (per flash)</label>
+          <span class="overlay-slider-val" id="val-flash-speed">560ms</span>
+        </div>
+        <input id="pref-flash-speed" type="range" min="200" max="1200" step="20" value="560">
+      </div>
+    </div>
+  </div>
+</section>`))
+
+// RenderLiveOverlaySettingsCard renders the shared open-source Live Agent Overlay & UI Tuning section.
+func RenderLiveOverlaySettingsCard(opts LiveOverlaySettingsOptions) template.HTML {
+	var buf bytes.Buffer
+	if err := liveOverlaySettingsTmpl.Execute(&buf, opts); err != nil {
+		return ""
+	}
+	return template.HTML(buf.String())
+}

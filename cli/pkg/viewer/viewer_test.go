@@ -94,4 +94,57 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	if !strings.Contains(string(RunsJS), "var CARD_FULL_DWELL_MS =") {
 		t.Errorf("runs.js missing CARD_FULL_DWELL_MS definition")
 	}
+
+	// Shared Live Overlay settings CSS & nav.js /app/settings support.
+	for _, needle := range []string{".overlay-tuning-card", ".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot"} {
+		if !strings.Contains(string(CoreCSS), needle) {
+			t.Errorf("viewer.css missing live overlay settings rule %q", needle)
+		}
+	}
+	for _, needle := range []string{`"/app/settings#live-overlay-settings"`, `"/app/settings"`} {
+		if !strings.Contains(string(NavJS), needle) {
+			t.Errorf("nav.js missing local/shared settings link %s", needle)
+		}
+	}
+}
+
+func TestRenderLiveOverlaySettingsCard(t *testing.T) {
+	ossHTML := string(RenderLiveOverlaySettingsCard(LiveOverlaySettingsOptions{
+		UIPrefsJSON:        `{"blurRadiusPx":10}`,
+		Endpoint:           "/app/live/preferences",
+		IncludePluginsNote: false,
+	}))
+	for _, want := range []string{
+		`id="live-overlay-settings"`,
+		`data-ui-endpoint="/app/live/preferences"`,
+		`id="web-overlay-toggle"`,
+		`id="pref-show-logo"`,
+		`id="pref-show-progress"`,
+		`id="pref-blur-radius"`,
+		`id="pref-flash-count"`,
+		`id="pref-flash-speed"`,
+		`id="pref-screenshot-popups"`,
+		`id="pref-bg-shot-popup"`,
+		`id="notif-preset-summary"`,
+		`data-notif-preset="question"`,
+		`data-test="shot"`,
+		`id="btn-reset-blink"`,
+		`when an agent run starts.`,
+	} {
+		if !strings.Contains(ossHTML, want) {
+			t.Errorf("OSS live overlay settings card missing %q", want)
+		}
+	}
+	if strings.Contains(ossHTML, "or plugin run") {
+		t.Errorf("OSS live overlay settings card should not mention Cloud plugin runs")
+	}
+
+	cloudHTML := string(RenderLiveOverlaySettingsCard(LiveOverlaySettingsOptions{
+		UIPrefsJSON:        `{"showLogo":false}`,
+		CSRF:               "tok_123",
+		IncludePluginsNote: true,
+	}))
+	if !strings.Contains(cloudHTML, `data-ui-csrf="tok_123"`) || !strings.Contains(cloudHTML, "when an agent or plugin run starts.") {
+		t.Errorf("Cloud live overlay settings card missing CSRF or plugin copy")
+	}
 }

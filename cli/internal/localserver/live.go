@@ -2,7 +2,11 @@ package localserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -10,7 +14,7 @@ import (
 	"github.com/23Step/23step/cli/pkg/contract"
 )
 
-// LiveShot matches desktop/main.js and desktop/renderer.js latest_shot schema.
+// LiveShot matches desktop/main.js, desktop/renderer.js, and nav.js latest_shot schema.
 type LiveShot struct {
 	Seq      int    `json:"seq"`
 	ImageURL string `json:"image_url"`
@@ -21,7 +25,7 @@ type LiveShot struct {
 	Ts       string `json:"ts,omitempty"`
 }
 
-// LiveAgent matches the real-time agent payload consumed by 23step Overlay.
+// LiveAgent matches the real-time agent payload consumed by 23step Overlay and the Web Live Widget.
 type LiveAgent struct {
 	RunID           string    `json:"run_id"`
 	ShareID         string    `json:"share_id,omitempty"`
@@ -68,6 +72,7 @@ type LiveAgent struct {
 	EventCount      int       `json:"event_count"`
 	ThoughtCount    int       `json:"thought_count"`
 	CommentCount    int       `json:"comment_count"`
+	ErrorCount      int       `json:"error_count,omitempty"`
 	InputTokens     int64     `json:"input_tokens"`
 	CacheReadTokens int64     `json:"cache_read_tokens"`
 	OutputTokens    int64     `json:"output_tokens"`
@@ -78,10 +83,15 @@ type LiveAgent struct {
 
 // LiveSnapshot is returned by GET /app/live/snapshot and SSE event: snapshot.
 type LiveSnapshot struct {
-	Mode         string      `json:"mode"`
-	GeneratedAt  string      `json:"generated_at"`
-	ServerTimeMS int64       `json:"server_time_ms"`
-	Agents       []LiveAgent `json:"agents"`
+	Reason           string         `json:"reason,omitempty"`
+	Mode             string         `json:"mode"`
+	Ts               string         `json:"ts,omitempty"`
+	GeneratedAt      string         `json:"generated_at"`
+	ServerTimeMS     int64          `json:"server_time_ms"`
+	NotifyBackground *bool          `json:"notify_background,omitempty"`
+	ShowProgressBar  *bool          `json:"show_progress_bar,omitempty"`
+	UIPrefs          map[string]any `json:"ui_prefs,omitempty"`
+	Agents           []LiveAgent    `json:"agents"`
 }
 
 type liveHub struct {
@@ -116,6 +126,98 @@ func (h *liveHub) notify() {
 	h.mu.Unlock()
 }
 
+const livePrefsKVKey = "live_ui_prefs"
+
+func (s *Server) loadLocalLivePrefs(ctx context.Context) map[string]any {
+	raw, ok, err := s.store.GetPref(ctx, livePrefsKVKey)
+	if err != nil || !ok || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var m map[string]any
+	if json.Unmarshal([]byte(raw), &m) != nil || len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
+func (s *Server) handleGetLivePreferences(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	prefs := s.loadLocalLivePrefs(r.Context())
+	if prefs == nil {
+		prefs = map[string]any{}
+	}
+	spb, _ := prefs["showProgressBar"].(bool)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                true,
+		"show_progress_bar": spb,
+		"ui_prefs":          prefs,
+	})
+}
+
+func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	var body struct {
+		ShowProgressBar      *bool           `json:"show_progress_bar"`
+		ShowProgressBarCamel *bool           `json:"showProgressBar"`
+		UIPrefs              json.RawMessage `json:"ui_prefs"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&body); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	valPtr := body.ShowProgressBar
+	if valPtr == nil {
+		valPtr = body.ShowProgressBarCamel
+	}
+	trimmedPrefs := strings.TrimSpace(string(body.UIPrefs))
+	hasUIPrefs := trimmedPrefs != "" && trimmedPrefs != "null"
+	if valPtr == nil && !hasUIPrefs {
+		writeJSONErr(w, http.StatusBadRequest, "show_progress_bar or ui_prefs is required")
+		return
+	}
+	merged := s.loadLocalLivePrefs(r.Context())
+	if merged == nil {
+		merged = map[string]any{}
+	}
+	if hasUIPrefs {
+		var patch map[string]any
+		if err := json.Unmarshal(body.UIPrefs, &patch); err != nil {
+			writeJSONErr(w, http.StatusBadRequest, "invalid ui_prefs json")
+			return
+		}
+		for k, v := range patch {
+			if len(k) > 64 {
+				continue
+			}
+			merged[k] = v
+		}
+	}
+	if valPtr != nil {
+		merged["showProgressBar"] = *valPtr
+	}
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.store.SetPref(r.Context(), livePrefsKVKey, string(encoded)); err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.hub.notify()
+	spb, _ := merged["showProgressBar"].(bool)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                true,
+		"show_progress_bar": spb,
+		"ui_prefs":          merged,
+	})
+}
+
 func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSnapshot, error) {
 	runs, err := s.store.ListRuns(ctx, ListFilter{Limit: 30})
 	if err != nil {
@@ -129,29 +231,20 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			continue
 		}
 		evs, _ := s.store.ListEvents(ctx, r.ID)
-		man, _ := s.store.GetManifest(ctx, r.ID)
+		frames, _ := s.store.ListFrames(ctx, r.ID)
 
+		st := computeLocalRunStats(r, frames, evs, now)
 		running := !r.Finalized
 		createdMS := r.CreatedUnix / int64(time.Millisecond)
-		endMS := now.UnixMilli()
-		if r.Finalized && r.UpdatedUnix > 0 {
-			endMS = r.UpdatedUnix / int64(time.Millisecond)
+		if t, ok := contract.ParseStepTime(r.CreatedAt); ok {
+			createdMS = t.UnixMilli()
 		}
-		durMS := endMS - createdMS
-		if durMS < 0 {
-			durMS = 0
+		liveStart := st.LiveStartMS
+		if liveStart == 0 {
+			liveStart = createdMS
 		}
 
-		stage, stageLabel, stageColor, activity := inferStage(r, evs, man.Frames)
-		status := r.Status
-		if status == "" {
-			if running {
-				status = "running"
-			} else {
-				status = contract.StepStatusCompleted
-			}
-		}
-		statusLabel := humanStatus(status, running)
+		stage, stageLabel, stageColor, activity := inferStage(r, evs, frames, st.StepStatus)
 		thinkLevel, thinkLabel := inferThinkingLevel(r.Model, r.ThoughtCount, r.OutputTokens)
 		prog := 100
 		if running {
@@ -170,37 +263,54 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			label = "Local run " + r.ID[:8]
 		}
 
-		stepURL := baseURL + "/s/" + r.ID
-		sessURL := baseURL + "/?session=" + r.SessionID
+		relStepURL := "/s/" + r.ID
+		absStepURL := baseURL + relStepURL
+		relSessURL := ""
+		absSessURL := ""
+		if r.SessionID != "" {
+			relSessURL = "/app/sessions/" + url.PathEscape(r.SessionID)
+			absSessURL = baseURL + relSessURL
+		}
 
 		var latest *LiveShot
-		if len(man.Frames) > 0 {
-			lf := man.Frames[len(man.Frames)-1]
-			capText := lf.Description
-			if capText == "" && lf.Element != nil && lf.Element.Name != "" {
-				capText = fmt.Sprintf("%s %s", lf.Trigger, lf.Element.Name)
-			}
-			if capText == "" {
-				capText = firstNonEmpty(lf.URL, lf.WindowTitle, lf.Trigger)
-			}
-			latest = &LiveShot{
-				Seq:      lf.Seq,
-				ThumbURL: fmt.Sprintf("/runs/%s/thumb/%d", r.ID, lf.Seq),
-				ImageURL: fmt.Sprintf("/runs/%s/frames/%d", r.ID, lf.Seq),
-				FullURL:  fmt.Sprintf("/runs/%s/frames/%d", r.ID, lf.Seq),
-				Caption:  capText,
-				Trigger:  lf.Trigger,
-				Ts:       lf.Ts,
+		if len(frames) > 0 {
+			for i := len(frames) - 1; i >= 0; i-- {
+				lf := frames[i]
+				if !s.store.HasFrameBlob(ctx, r.ID, lf.Branch, lf.Seq) {
+					continue
+				}
+				capText := lf.Description
+				if capText == "" && lf.Element != nil && lf.Element.Name != "" {
+					capText = fmt.Sprintf("%s %s", lf.Trigger, lf.Element.Name)
+				}
+				if capText == "" {
+					capText = firstNonEmpty(lf.URL, lf.WindowTitle, lf.Trigger)
+				}
+				q := ""
+				if b := contract.NormalizeBranch(lf.Branch); b != "" && b != "main" {
+					q = "?branch=" + url.QueryEscape(b)
+				}
+				latest = &LiveShot{
+					Seq:      lf.Seq,
+					ThumbURL: fmt.Sprintf("/s/%s/thumb/%d%s", r.ID, lf.Seq, q),
+					ImageURL: fmt.Sprintf("/s/%s/frames/%d%s", r.ID, lf.Seq, q),
+					FullURL:  fmt.Sprintf("/s/%s/frames/%d%s", r.ID, lf.Seq, q),
+					Caption:  capText,
+					Trigger:  lf.Trigger,
+					Ts:       lf.Ts,
+				}
+				break
 			}
 		}
 
+		totTok := contract.ResolveTotalTokens(r.InputTokens, r.CacheReadTokens, r.OutputTokens, r.TotalTokens)
 		agents = append(agents, LiveAgent{
 			RunID:           r.ID,
 			ShareID:         r.ID,
 			SessionID:       r.SessionID,
 			SessionTitle:    r.SessionTitle,
-			SessionURL:      sessURL,
-			SessionWebURL:   sessURL,
+			SessionURL:      relSessURL,
+			SessionWebURL:   absSessURL,
 			PreviousRunID:   r.PreviousRunID,
 			PreviousStepID:  r.PreviousRunID,
 			IsBackground:    r.IsBackground,
@@ -208,27 +318,27 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			AgentName:       r.AgentName,
 			AgentRole:       r.AgentRole,
 			Killed:          r.Killed,
-			RunURL:          stepURL,
-			StepURL:         stepURL,
-			WebURL:          stepURL,
+			RunURL:          relStepURL,
+			StepURL:         relStepURL,
+			WebURL:          absStepURL,
 			Label:           label,
 			Prompt:          r.Prompt,
-			Visibility:      "local",
+			Visibility:      contract.VisPrivate,
 			IsMine:          true,
 			OwnerEmail:      "local",
-			Hostname:        r.Hostname,
-			Model:           r.Model,
-			Harness:         r.Harness,
+			Hostname:        firstNonEmpty(r.Hostname, st.Hostname),
+			Model:           firstNonEmpty(r.Model, st.Model),
+			Harness:         firstNonEmpty(r.Harness, st.Harness),
 			CreatedAt:       r.CreatedAt,
 			CreatedUnixMS:   createdMS,
-			LiveStartMS:     createdMS,
-			DurationMS:      durMS,
-			DurationLabel:   formatDurationMS(durMS),
+			LiveStartMS:     liveStart,
+			DurationMS:      st.DurationMS,
+			DurationLabel:   contract.FormatStepDuration(st.DurationMS, running),
 			Running:         running,
 			Finalized:       r.Finalized,
-			Status:          status,
-			StatusLabel:     statusLabel,
-			StatusDetail:    r.OutcomeDetail,
+			Status:          st.StepStatus,
+			StatusLabel:     st.StepStatusLabel,
+			StatusDetail:    st.StepStatusDetail,
 			Stage:           stage,
 			StageLabel:      stageLabel,
 			StageColor:      stageColor,
@@ -240,33 +350,50 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			EventCount:      r.EventCount,
 			ThoughtCount:    r.ThoughtCount,
 			CommentCount:    r.CommentCount,
+			ErrorCount:      st.ErrorCount,
 			InputTokens:     r.InputTokens,
 			CacheReadTokens: r.CacheReadTokens,
 			OutputTokens:    r.OutputTokens,
-			TotalTokens:     r.TotalTokens,
-			TokenSummary:    formatTokens(r.TotalTokens),
+			TotalTokens:     totTok,
+			TokenSummary:    formatTokens(totTok),
 			LatestShot:      latest,
 		})
 	}
+
+	prefs := s.loadLocalLivePrefs(ctx)
+	var spbPtr *bool
+	if prefs != nil {
+		if v, ok := prefs["showProgressBar"].(bool); ok {
+			spb := v
+			spbPtr = &spb
+		}
+	}
+	notifyBg := true
+	tsNow := now.Format(time.RFC3339Nano)
 	return LiveSnapshot{
-		Mode:         "local",
-		GeneratedAt:  now.Format(time.RFC3339Nano),
-		ServerTimeMS: now.UnixMilli(),
-		Agents:       agents,
+		Reason:           "snapshot",
+		Mode:             "local",
+		Ts:               tsNow,
+		GeneratedAt:      tsNow,
+		ServerTimeMS:     now.UnixMilli(),
+		NotifyBackground: &notifyBg,
+		ShowProgressBar:  spbPtr,
+		UIPrefs:          prefs,
+		Agents:           agents,
 	}, nil
 }
 
-func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame) (stage, label, color, activity string) {
+func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, stepStatus string) (stage, label, color, activity string) {
 	if r.Finalized {
 		if r.Killed {
 			return "stopped", "Stopped", "#f59e0b", ""
 		}
-		if strings.Contains(strings.ToLower(r.Status), "fail") || strings.Contains(strings.ToLower(r.Outcome), "error") {
+		if stepStatus == contract.StepStatusError || strings.Contains(strings.ToLower(r.Status), "fail") || strings.Contains(strings.ToLower(r.Outcome), "error") {
 			return "failed", "Failed", "#ef4444", r.OutcomeDetail
 		}
 		return "completed", "Done", "#34d399", ""
 	}
-	if contract.IsWaitingForUserStatus(r.Status) {
+	if stepStatus == contract.StepStatusWaitingForUser || contract.IsWaitingForUserStatus(r.Status) {
 		return "waiting_for_user", "Waiting for you", "#f59e0b", "Awaiting input"
 	}
 	var lastEv *StoredEvent
@@ -313,39 +440,6 @@ func inferThinkingLevel(model string, thoughts int, outTok int64) (string, strin
 	default:
 		return "standard", "Standard"
 	}
-}
-
-func humanStatus(status string, running bool) string {
-	if running {
-		if contract.IsWaitingForUserStatus(status) {
-			return "Waiting"
-		}
-		return "Live"
-	}
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "failed", "error":
-		return "Failed"
-	case "stopped", "canceled", "user_canceled":
-		return "Stopped"
-	default:
-		return "Completed"
-	}
-}
-
-func formatDurationMS(ms int64) string {
-	if ms < 1000 {
-		return fmt.Sprintf("%dms", ms)
-	}
-	secs := ms / 1000
-	if secs < 60 {
-		return fmt.Sprintf("%ds", secs)
-	}
-	mins := secs / 60
-	rem := secs % 60
-	if mins < 60 {
-		return fmt.Sprintf("%dm %ds", mins, rem)
-	}
-	return fmt.Sprintf("%dh %dm", mins/60, mins%60)
 }
 
 func formatTokens(n int64) string {

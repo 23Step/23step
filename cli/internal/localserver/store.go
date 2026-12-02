@@ -32,6 +32,7 @@ import (
 var (
 	ErrNotFound  = errors.New("not found")
 	ErrFinalized = errors.New("run is finalized")
+	ErrConflict  = errors.New("version conflict")
 )
 
 // RunRecord is one locally recorded agent turn/run stored in index.db.
@@ -180,9 +181,10 @@ func OpenStore(root string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{root: abs, db: db}
-	var maxComments int64
+	var maxComments, maxAnns int64
 	_ = db.QueryRow(`SELECT COUNT(*) FROM comments`).Scan(&maxComments)
-	s.feedbackSeq.Store(maxComments)
+	_ = db.QueryRow(`SELECT COALESCE(SUM(version), 0) FROM annotations`).Scan(&maxAnns)
+	s.feedbackSeq.Store(maxComments + maxAnns)
 	return s, nil
 }
 
@@ -317,6 +319,22 @@ CREATE TABLE IF NOT EXISTS comments (
 	FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_comments_run_ts ON comments(run_id, created_unix ASC);
+
+CREATE TABLE IF NOT EXISTS annotations (
+	run_id TEXT NOT NULL,
+	ann_key TEXT NOT NULL,
+	payload_json TEXT NOT NULL,
+	version INTEGER NOT NULL DEFAULT 1,
+	updated_unix INTEGER NOT NULL,
+	PRIMARY KEY (run_id, ann_key),
+	FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_annotations_run ON annotations(run_id);
+
+CREATE TABLE IF NOT EXISTS kv_prefs (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `
 	_, err := db.Exec(ddl)
 	return err
@@ -1599,6 +1617,15 @@ func (s *Store) DeleteRun(ctx context.Context, runID string) error {
 
 // DeleteSession removes all runs belonging to sessionID from SQLite and disk.
 func (s *Store) DeleteSession(ctx context.Context, sessionID string) (int, error) {
+	if strings.HasPrefix(sessionID, "run:") {
+		rid := strings.TrimPrefix(sessionID, "run:")
+		if contract.ValidRunID(rid) {
+			if err := s.DeleteRun(ctx, rid); err != nil {
+				return 0, err
+			}
+			return 1, nil
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE session_id = ?`, sessionID)
@@ -1938,4 +1965,362 @@ func ParseSizeBytes(raw string) (int64, error) {
 		return 0, fmt.Errorf("invalid disk size %q", raw)
 	}
 	return int64(n * float64(mult)), nil
+}
+
+// ListRunsBySession returns all runs belonging to sessionID ordered chronologically.
+func (s *Store) ListRunsBySession(ctx context.Context, sessionID string) ([]RunRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(sessionID, "run:") {
+		rid := strings.TrimPrefix(sessionID, "run:")
+		if contract.ValidRunID(rid) {
+			r, err := s.getRunLocked(ctx, rid)
+			if err != nil {
+				return nil, err
+			}
+			return []RunRecord{r}, nil
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runSelectCols+` FROM runs WHERE session_id = ? ORDER BY created_unix ASC, id ASC LIMIT 200`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RunRecord, 0)
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// DeleteComment removes a comment by id from runID, bumps feedbackSeq, and returns remaining run comments.
+func (s *Store) DeleteComment(ctx context.Context, runID, commentID string) ([]LocalComment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.getRunLocked(ctx, runID); err != nil {
+		return nil, err
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM comments WHERE run_id = ? AND id = ?`, runID, commentID)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	s.feedbackSeq.Add(1)
+	s.recomputeRunCountersLocked(ctx, runID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, run_id, seq, event_id, x, y, author, text, created_at, created_unix FROM comments WHERE run_id = ? ORDER BY created_unix ASC`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]LocalComment, 0)
+	for rows.Next() {
+		var c LocalComment
+		var nx, ny sql.NullFloat64
+		if err := rows.Scan(&c.ID, &c.RunID, &c.Seq, &c.EventID, &nx, &ny, &c.Author, &c.Text, &c.CreatedAt, &c.CreatedUnix); err != nil {
+			return nil, err
+		}
+		if nx.Valid {
+			v := nx.Float64
+			c.X = &v
+		}
+		if ny.Valid {
+			v := ny.Float64
+			c.Y = &v
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// GetEvent returns one trace event for runID by event ID.
+func (s *Store) GetEvent(ctx context.Context, runID, eventID string) (StoredEvent, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ev StoredEvent
+	var red, trunc int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, run_id, kind, ts, ts_unix, duration_ms, tool_name, harness, model, hostname, status,
+			text, args, result, input_tokens, output_tokens, cache_read_tokens, total_tokens,
+			redacted, truncated, span_id
+		FROM trace_events WHERE run_id = ? AND id = ?`, runID, eventID).Scan(
+		&ev.ID, &ev.RunID, &ev.Kind, &ev.Ts, &ev.TsUnix, &ev.DurationMS, &ev.ToolName, &ev.Harness,
+		&ev.Model, &ev.Hostname, &ev.Status, &ev.Text, &ev.Args, &ev.Result,
+		&ev.InputTokens, &ev.OutputTokens, &ev.CacheReadTokens, &ev.TotalTokens,
+		&red, &trunc, &ev.SpanID,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return StoredEvent{}, false, nil
+	}
+	if err != nil {
+		return StoredEvent{}, false, err
+	}
+	ev.Redacted = red != 0
+	ev.Truncated = trunc != 0
+	return ev, true, nil
+}
+
+// HasFrame reports whether a frame with seq exists in runID.
+func (s *Store) HasFrame(ctx context.Context, runID string, seq int) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var cnt int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM frames WHERE run_id = ? AND seq = ?`, runID, seq).Scan(&cnt); err != nil {
+		return false, err
+	}
+	return cnt > 0, nil
+}
+
+// HasFrameBlob reports whether an uploaded PNG (or deduplicated target PNG) exists on disk.
+func (s *Store) HasFrameBlob(ctx context.Context, runID, branch string, seq int) bool {
+	branch = contract.NormalizeBranch(branch)
+	targetSeq := seq
+	s.mu.Lock()
+	var identical int
+	_ = s.db.QueryRowContext(ctx, `SELECT identical_to_seq FROM frames WHERE run_id = ? AND branch = ? AND seq = ?`, runID, branch, seq).Scan(&identical)
+	s.mu.Unlock()
+	if identical > 0 {
+		targetSeq = identical
+	}
+	full, err := s.safePath(frameKey(runID, branch, targetSeq, "png"))
+	if err != nil {
+		return false
+	}
+	st, err := os.Stat(full)
+	return err == nil && !st.IsDir() && st.Size() > 0
+}
+
+// StoredAnnotationRecord associates a persisted annotation with its run and key.
+type StoredAnnotationRecord struct {
+	RunID string
+	Key   string
+	Ann   contract.Annotation
+}
+
+func (s *Store) getAnnotationLocked(ctx context.Context, runID, key string) (contract.Annotation, bool, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT payload_json FROM annotations WHERE run_id = ? AND ann_key = ?`, runID, key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return contract.Annotation{}, false, nil
+	}
+	if err != nil {
+		return contract.Annotation{}, false, err
+	}
+	var ann contract.Annotation
+	if err := json.Unmarshal([]byte(raw), &ann); err != nil {
+		return contract.Annotation{}, false, err
+	}
+	if ann.Strokes == nil {
+		ann.Strokes = []contract.Stroke{}
+	}
+	if ann.Notes == nil {
+		ann.Notes = []contract.Pin{}
+	}
+	return ann, true, nil
+}
+
+// ListAnnotations returns all stored annotations for runID keyed by ann_key
+// ("frame:<seq>", "cmd:<seq>", "event:<id>", "prompt").
+func (s *Store) ListAnnotations(ctx context.Context, runID string) (map[string]contract.Annotation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.QueryContext(ctx, `SELECT ann_key, payload_json FROM annotations WHERE run_id = ?`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]contract.Annotation)
+	for rows.Next() {
+		var key, raw string
+		if err := rows.Scan(&key, &raw); err != nil {
+			return nil, err
+		}
+		var ann contract.Annotation
+		if json.Unmarshal([]byte(raw), &ann) == nil {
+			if ann.Strokes == nil {
+				ann.Strokes = []contract.Stroke{}
+			}
+			if ann.Notes == nil {
+				ann.Notes = []contract.Pin{}
+			}
+			out[key] = ann
+		}
+	}
+	return out, rows.Err()
+}
+
+// ListSessionAnnotations returns all annotations for runID (or the whole session when includeSession is true).
+func (s *Store) ListSessionAnnotations(ctx context.Context, runID string, includeSession bool) ([]StoredAnnotationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, err := s.getRunLocked(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	var rows *sql.Rows
+	if includeSession && run.SessionID != "" {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT a.run_id, a.ann_key, a.payload_json
+			FROM annotations a
+			JOIN runs r ON r.id = a.run_id
+			WHERE r.session_id = ?
+			ORDER BY a.updated_unix ASC`, run.SessionID)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT run_id, ann_key, payload_json
+			FROM annotations WHERE run_id = ?
+			ORDER BY updated_unix ASC`, runID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]StoredAnnotationRecord, 0)
+	for rows.Next() {
+		var rec StoredAnnotationRecord
+		var raw string
+		if err := rows.Scan(&rec.RunID, &rec.Key, &raw); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(raw), &rec.Ann) == nil {
+			out = append(out, rec)
+		}
+	}
+	return out, rows.Err()
+}
+
+// PutAnnotation validates optimistic concurrency (If-Match version), reconciles pin metadata,
+// stores the annotation, and bumps feedbackSeq. On version mismatch it returns (current, ErrConflict).
+func (s *Store) PutAnnotation(ctx context.Context, runID, key string, ann contract.Annotation, matchVersion int, author string, validateTextPins bool) (contract.Annotation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.getRunLocked(ctx, runID); err != nil {
+		return contract.Annotation{}, err
+	}
+	current, found, err := s.getAnnotationLocked(ctx, runID, key)
+	if err != nil {
+		return contract.Annotation{}, err
+	}
+	have := 0
+	if found {
+		have = current.Version
+	}
+	if matchVersion != have {
+		if !found {
+			current = contract.Annotation{Seq: ann.Seq, Strokes: []contract.Stroke{}, Notes: []contract.Pin{}}
+		}
+		return current, ErrConflict
+	}
+	if strings.TrimSpace(author) == "" {
+		author = "local"
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	pins, err := contract.ReconcilePins(current.Notes, ann.Notes, author, nowStr)
+	if err != nil {
+		return contract.Annotation{}, err
+	}
+	if validateTextPins {
+		if err := contract.ValidateTextFramePins(pins); err != nil {
+			return contract.Annotation{}, err
+		}
+	}
+	ann.Notes = pins
+	if ann.Strokes == nil {
+		ann.Strokes = []contract.Stroke{}
+	}
+	for i := range ann.Strokes {
+		if !contract.ValidObjectID(ann.Strokes[i].ID) {
+			id, err := contract.NewObjectID()
+			if err != nil {
+				return contract.Annotation{}, err
+			}
+			ann.Strokes[i].ID = id
+		}
+	}
+	ann.Version = have + 1
+	raw, err := json.Marshal(ann)
+	if err != nil {
+		return contract.Annotation{}, err
+	}
+	nowUnix := time.Now().UTC().UnixNano()
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO annotations (run_id, ann_key, payload_json, version, updated_unix)
+		VALUES (?,?,?,?,?)
+		ON CONFLICT(run_id, ann_key) DO UPDATE SET
+			payload_json = excluded.payload_json,
+			version = excluded.version,
+			updated_unix = excluded.updated_unix`,
+		runID, key, string(raw), ann.Version, nowUnix,
+	)
+	if err != nil {
+		return contract.Annotation{}, err
+	}
+	s.feedbackSeq.Add(1)
+	return ann, nil
+}
+
+// GetPref reads a persisted local UI preference value from kv_prefs.
+func (s *Store) GetPref(ctx context.Context, key string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var val string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM kv_prefs WHERE key = ?`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return val, true, nil
+}
+
+// SetPref stores a local UI preference value in kv_prefs.
+func (s *Store) SetPref(ctx context.Context, key, val string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO kv_prefs (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, val)
+	return err
+}
+
+// ListFrames returns all stored frames for runID ordered by seq.
+func (s *Store) ListFrames(ctx context.Context, runID string) ([]contract.StoredFrame, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listFramesLocked(ctx, runID)
+}
+
+// ListDistinctFilterOptions returns distinct harnesses, models, and hostnames recorded locally.
+func (s *Store) ListDistinctFilterOptions(ctx context.Context) (harnesses, models, hostnames []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	readCol := func(q string) []string {
+		rows, err := s.db.QueryContext(ctx, q)
+		if err != nil {
+			return nil
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var v string
+			if rows.Scan(&v) == nil && strings.TrimSpace(v) != "" {
+				out = append(out, strings.TrimSpace(v))
+			}
+		}
+		return out
+	}
+	harnesses = readCol(`SELECT DISTINCT harness FROM runs WHERE harness <> '' ORDER BY LOWER(harness) ASC LIMIT 100`)
+	models = readCol(`SELECT DISTINCT model FROM runs WHERE model <> '' ORDER BY LOWER(model) ASC LIMIT 100`)
+	hostnames = readCol(`SELECT DISTINCT hostname FROM runs WHERE hostname <> '' ORDER BY LOWER(hostname) ASC LIMIT 100`)
+	return harnesses, models, hostnames
 }

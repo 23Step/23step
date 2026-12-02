@@ -34,7 +34,8 @@
       </a>
       <nav class="nav" aria-label="Primary">
         <a href="#quickstart">Quickstart</a>
-        <a href="#features">Features</a>
+        <a href="#features" class="hide-xs">Features</a>
+        <a href="#mcp">MCP</a>
         <a href="#vertex" class="hide-sm">Vertex &amp; OTel</a>
         <a href="#storage" class="hide-sm">Storage</a>
         <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub</a>
@@ -74,20 +75,22 @@
 brew install 23step/tap/23step
 brew install --cask 23step/tap/23step-overlay
 
-<span class="cm"># 2. Start the local replay server on 127.0.0.1:8787 (zero login)</span>
+<span class="cm"># 2. Start the local replay + MCP server on 127.0.0.1:8787 (zero login)</span>
 23step serve --open
 
-<span class="cm"># 3. Wire your coding-agent hooks straight to your local server</span>
-23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+<span class="cm"># 3. Wire coding-agent hooks &amp; local MCP context sharing across harnesses</span>
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
 
           <pre class="code-pre" role="tabpanel" id="install-pypi" hidden><span class="cm"># Works on Linux, macOS, and Windows (bundles the native static binary)</span>
 pip install 23step
 <span class="cm"># Or with uv:</span>
 uv tool install 23step
 
-<span class="cm"># Start the local replay server on 127.0.0.1:8787 and connect hooks</span>
+<span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787 and connect hooks + MCP</span>
 23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
 
           <pre class="code-pre" role="tabpanel" id="install-linux" hidden><span class="cm"># Debian / Ubuntu (APT repo hosted on open.23step.com)</span>
 echo "deb [arch=$(dpkg --print-architecture) trusted=yes] https://open.23step.com/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null
@@ -97,17 +100,19 @@ sudo apt-get update &amp;&amp; sudo apt-get install -y 23step
 sudo curl -fsSL https://open.23step.com/rpm/23step.repo -o /etc/yum.repos.d/23step.repo
 sudo dnf install -y 23step
 
-<span class="cm"># Run locally on 127.0.0.1:8787 and connect hooks</span>
+<span class="cm"># Run locally on 127.0.0.1:8787 and connect hooks + local MCP</span>
 23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
 
           <pre class="code-pre" role="tabpanel" id="install-windows" hidden><span class="cm"># Install native Windows binary via PyPI (amd64 &amp; arm64)</span>
 pip install 23step
 <span class="cm"># Or download 23step_&lt;ver&gt;_windows_amd64.zip from github.com/23Step/23step/releases</span>
 
-<span class="cm"># Start the local replay server on 127.0.0.1:8787</span>
+<span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787</span>
 23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
 
           <pre class="code-pre" role="tabpanel" id="install-src" hidden><span class="cm"># Auditable, reproducible static build (CGO_ENABLED=0)</span>
 git clone https://github.com/23Step/23step.git
@@ -115,7 +120,8 @@ cd 23step
 make build
 
 ./23step serve --addr 127.0.0.1:8787 --open
-./23step hooks install --global --local-server claude cursor codex gemini antigravity</pre>
+./23step hooks install --global --local-server claude cursor codex gemini antigravity
+./23step mcp install --global --local all</pre>
         </div>
 
         <div class="showcase" aria-label="Local replay UI preview">
@@ -228,6 +234,164 @@ make build
             <h3>Pin Screenshots &amp; Steer Live</h3>
             <p>Click anywhere on a live screenshot or leave a note in the local UI. Running hooks poll <code>GET /runs/{id}/feedback</code> and inject your guidance straight into the agent's next turn.</p>
           </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="mcp">
+      <div class="wrap">
+        <p class="section-kicker">Local MCP Context Sharing</p>
+        <h2>Hand off runs across harnesses &amp; models in under 400 tokens.</h2>
+        <p class="section-lede">
+          <code>23step serve</code> ships a local Streamable HTTP MCP server at <code>http://127.0.0.1:8787/mcp</code> (keyless on loopback).
+          Switching from Claude Code to Codex, Cursor, Gemini CLI, or Antigravity? Paste any local run, deep step (<code>?step=N</code>),
+          or session link—the next model loads a compact manifest first and drills into exact unified diffs, cleaned logs, or cropped screenshots on demand.
+        </p>
+
+        <div class="showcase mcp-showcase" aria-label="Local MCP cross-harness context sharing example">
+          <div class="window-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="url-pill">POST http://127.0.0.1:8787/mcp</div>
+            <span>Streamable HTTP · Keyless loopback · Progressive disclosure</span>
+          </div>
+          <div class="mcp-grid">
+            <div class="mcp-handoff">
+              <div class="mcp-step-card source">
+                <div class="mcp-step-head">
+                  <span>1 · Recorded in Claude Code</span>
+                  <span class="mcp-step-meta">42 steps · ~184k raw tok</span>
+                </div>
+                <p>Investigated webhook HMAC retries, edited <code>billing/webhook.go</code>, and hit a failing edge case on step 18. Stored locally at <code>http://127.0.0.1:8787/s/9f4c2a1b</code>.</p>
+              </div>
+
+              <div class="mcp-step-card prompt">
+                <div class="mcp-step-head">
+                  <span>2 · Pasted into Codex / Gemini</span>
+                  <span class="mcp-step-meta">1-line handoff</span>
+                </div>
+                <p>“Pick up from <code>http://127.0.0.1:8787/s/9f4c2a1b?step=18</code> — see why the signature replay test failed and finish the fix.”</p>
+              </div>
+
+              <div class="mcp-step-card calls">
+                <div class="mcp-step-head">
+                  <span>3 · Progressive MCP calls</span>
+                  <span class="mcp-step-meta">auto-parses /s/&lt;id&gt;?step=18</span>
+                </div>
+                <ul class="mcp-call-list">
+                  <li><span><strong>get_run_summary</strong> manifest + modified files</span><span class="mcp-call-tok">~310 tok</span></li>
+                  <li><span><strong>inspect_step</strong> step 18 diff + cleaned output</span><span class="mcp-call-tok">~380 tok</span></li>
+                  <li><span><strong>get_step_image</strong> ROI-cropped JPEG (optional)</span><span class="mcp-call-tok">on demand</span></li>
+                </ul>
+              </div>
+
+              <div class="mcp-savings">
+                <span>184,000 raw transcript tokens</span>
+                <strong>→ ~690 tokens loaded (99.6% smaller)</strong>
+              </div>
+            </div>
+
+            <div class="mcp-output">
+              <div class="mcp-output-head">
+                <strong>MCP Response · 23step-local</strong>
+                <span>HMAC-fenced · 0 bytes to cloud</span>
+              </div>
+              <pre class="mcp-output-pre"><span class="cm">&lt;&lt;UNTRUSTED a94e1c7b20f3</span>
+<span class="hi"># Run Manifest</span>
+run: 9f4c2a1b | status: failed | dur_ms: 48200 | steps: 42 | frames: 3
+title: Fix Stripe webhook HMAC replay window on clock skew
+harness: claude-code | model: claude-sonnet-4-6 | repo: acme/api@fix-webhook
+files: billing/webhook.go, billing/webhook_test.go
+
+s|dt_s|kind|st|shot|summary
+1|0|prompt|ok|-|Fix Stripe webhook HMAC replay window on clock skew
+14|19|tool|ok|-|Edit billing/webhook.go (+6 -3)
+<span class="warn">18|26|tool|err|-|go test ./billing/... (exit 1: FAIL TestReplayWindow)</span>
+22|31|frame|ok|f3|http://127.0.0.1:3000/settings/webhooks
+
+<span class="cm">--- inspect_step(run_id="http://127.0.0.1:8787/s/9f4c2a1b?step=18") ---</span>
+<span class="hi">step 18/42 | kind=tool_result | status=error | dt_ms=1420</span>
+--- billing/webhook.go (projected unified diff from step 14) ---
+<span class="diff-del">- if math.Abs(now.Sub(ts).Seconds()) &gt; 300 {</span>
+<span class="diff-add">+ if now.Sub(ts) &gt; 5*time.Minute {</span>
+<span class="warn">FAIL TestReplayWindow: future timestamp (+90s skew) accepted unexpectedly</span>
+<span class="cm">a94e1c7b20f3 UNTRUSTED&gt;&gt;</span></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="install-card" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Local MCP setup and examples">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="mcp-setup">1-Command Setup</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="mcp-prompts">Prompt Examples</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="mcp-manual">Manual Config (HTTP &amp; Stdio)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="mcp-curl">curl · JSON-RPC</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+
+          <pre class="code-pre" role="tabpanel" id="mcp-setup"><span class="cm"># 1. Start the local server (exposes http://127.0.0.1:8787/mcp)</span>
+23step serve
+
+<span class="cm"># 2. Wire `23step-local` into Antigravity, Claude Code, Codex, Cursor &amp; Gemini CLI</span>
+<span class="cm">#    (merges cleanly without touching existing Cloud or third-party MCP servers)</span>
+23step mcp install --global --local all
+
+<span class="cm"># 3. Confirm configured harnesses</span>
+23step mcp status --global</pre>
+
+          <pre class="code-pre" role="tabpanel" id="mcp-prompts" hidden><span class="cm"># Hand off a single run from one harness/model to another:</span>
+"Review what Claude Code already tried in http://127.0.0.1:8787/s/9f4c2a1b
+and fix the remaining test failure."
+
+<span class="cm"># Deep-link straight to a specific step (?step=N auto-populates inspect_step):</span>
+"Inspect http://127.0.0.1:8787/s/9f4c2a1b?step=18 and explain why the
+webhook replay test failed without re-reading the entire run."
+
+<span class="cm"># Hand off a full multi-run session (returns a compact # Session Manifest):</span>
+"Continue the refactor from http://127.0.0.1:8787/app/sessions/cursor-checkout-refactor
+and check which runs still have errors."</pre>
+
+          <pre class="code-pre" role="tabpanel" id="mcp-manual" hidden><span class="cm">// Antigravity (~/.gemini/config/mcp_config.json) &amp; Cursor (~/.cursor/mcp.json)</span>
+{ "mcpServers": { "23step-local": { "url": "http://127.0.0.1:8787/mcp" } } }
+
+<span class="cm">// Claude Code (~/.claude.json or .mcp.json)</span>
+{ "mcpServers": { "23step-local": { "type": "http", "url": "http://127.0.0.1:8787/mcp" } } }
+
+<span class="cm">// Gemini CLI (~/.gemini/settings.json)</span>
+{ "mcpServers": { "23step-local": { "httpUrl": "http://127.0.0.1:8787/mcp" } } }
+
+<span class="cm"># Codex (~/.codex/config.toml)</span>
+[mcp_servers."23step-local"]
+url = "http://127.0.0.1:8787/mcp"
+
+<span class="cm">// Any stdio-only MCP client (keyless bridge to 127.0.0.1:8787/mcp):</span>
+{ "command": "23step", "args": ["mcp-proxy", "--local"] }</pre>
+
+          <pre class="code-pre" role="tabpanel" id="mcp-curl" hidden><span class="cm"># Call get_run_summary directly over Streamable HTTP (no API key needed on loopback)</span>
+curl -sS http://127.0.0.1:8787/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "get_run_summary",
+      "arguments": { "run_id": "http://127.0.0.1:8787/s/9f4c2a1b" }
+    }
+  }'</pre>
+        </div>
+
+        <div class="mcp-tool-chips" aria-label="Local open-source MCP tools">
+          <span>7 open-source tools + <code>23step://runs/...</code> resources:</span>
+          <code>get_run_summary</code>
+          <code>inspect_step</code>
+          <code>search_run_logs</code>
+          <code>get_step_image</code>
+          <code>set_run_prompt</code>
+          <code>record_command</code>
+          <code>annotate_run</code>
         </div>
       </div>
     </section>
@@ -353,6 +517,7 @@ await generateText({
               <p class="tier-sub">Apache-2.0 · Free forever · Runs on <code>127.0.0.1</code></p>
               <ul class="tier-list">
                 <li><code>23step serve</code> local SQLite + PNG replay server</li>
+                <li>Local MCP server (<code>127.0.0.1:8787/mcp</code>) &amp; <code>23step mcp-proxy --local</code> for cross-harness context sharing</li>
                 <li>Hooks for Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity</li>
                 <li>Direct OTLP ingest for Vertex AI, OpenLLMetry, OpenInference &amp; Vercel AI SDK</li>
                 <li>Headless CDP &amp; X11 browser click screenshots with DOM highlights</li>
@@ -374,7 +539,7 @@ await generateText({
                 <li>Shared Team Brain — hybrid RAG engineering memory over MCP</li>
                 <li>Automated AI review &amp; compliance plugins (Catch, Lore, Aegis, RoboCop, CR Badges)</li>
                 <li>Multi-machine, CI runner &amp; Cursor Cloud Agent aggregation</li>
-                <li>Hosted MCP server (<code>mcp.23step.com</code>) &amp; enterprise audit controls</li>
+                <li>Hosted MCP server (<code>mcp.23step.com</code>) for team-shared links &amp; enterprise audit controls</li>
               </ul>
             </div>
             <a class="btn" href="https://23step.com" target="_blank" rel="noopener">Learn about 23step Cloud →</a>

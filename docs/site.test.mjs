@@ -41,3 +41,20 @@ test("open-site configures separate Smartlook EU tracking and links to privacy p
   assert.doesNotMatch(html, /85e640d51e65bfa257ac06ca8556708456a9d8f4/);
   assert.match(html, /href="https:\/\/23step\.com\/privacy#session-recording"/);
 });
+
+test("open-site documents local MCP context sharing with valid interactive tabs", () => {
+  assert.match(html, /id="mcp"/);
+  assert.match(html, /http:\/\/127\.0\.0\.1:8787\/mcp/);
+  assert.match(html, /23step mcp install --global --local all/);
+  assert.match(html, /23step mcp-proxy --local/);
+  assert.match(html, /get_run_summary/);
+  assert.match(html, /inspect_step/);
+  assert.match(html, /search_run_logs/);
+  assert.match(html, /get_step_image/);
+
+  const controls = [...html.matchAll(/aria-controls="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(controls.length >= 10, `expected tab controls, got ${controls.length}`);
+  for (const id of controls) {
+    assert.ok(html.includes(`id="${id}"`), `missing tabpanel id="${id}"`);
+  }
+});

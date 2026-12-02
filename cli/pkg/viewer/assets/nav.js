@@ -932,8 +932,9 @@
   }
 
   function safeImgSrc(u) {
-    if (typeof u !== "string") return "";
-    if (u === "/app/mark.png" || /^\/(s|runs|media)\//.test(u)) return u;
+    if (typeof u !== "string" || !u) return "";
+    if (u === "/app/mark.png") return "/app/mark.png";
+    if (/^\/(?:s|runs|media|app)\/[A-Za-z0-9._~/?&=%+-]+$/.test(u) && u.indexOf("..") === -1) return u;
     return "";
   }
 

@@ -41,31 +41,38 @@
   }
   function localStepURL(raw) {
     if (typeof raw !== "string" || !raw) return "";
-    try {
-      var u = new URL(raw, location.origin);
-      if (u.origin === location.origin && (u.pathname.indexOf("/s/") === 0 || u.pathname.indexOf("/runs/") === 0)) {
-        return u.pathname + u.search;
-      }
-    } catch (e) {}
+    var cand = raw;
+    if (/^https?:\/\//i.test(raw)) {
+      try {
+        var u = new URL(raw, location.origin);
+        if (u.origin !== location.origin) return "";
+        cand = u.pathname + u.search;
+      } catch (e) { return ""; }
+    }
+    if (/^\/(?:s|runs)\/[A-Za-z0-9._~/?&=%+-]+$/.test(cand) && cand.indexOf("..") === -1) {
+      return cand;
+    }
     return "";
   }
   function safeSameOriginImgURL(raw) {
     if (typeof raw !== "string" || !raw) return "";
-    try {
-      var u = new URL(raw, location.origin);
-      if (u.origin === location.origin && /^\/(?:s|runs|media|app)\//.test(u.pathname) && u.pathname.indexOf("..") === -1) {
-        return u.pathname + u.search;
-      }
-    } catch (e) {}
+    var cand = raw;
+    if (/^https?:\/\//i.test(raw)) {
+      try {
+        var u = new URL(raw, location.origin);
+        if (u.origin !== location.origin) return "";
+        cand = u.pathname + u.search;
+      } catch (e) { return ""; }
+    }
+    if (/^\/(?:s|runs|media|app)\/[A-Za-z0-9._~/?&=%+-]+$/.test(cand) && cand.indexOf("..") === -1) {
+      return cand;
+    }
     return "";
   }
   function safeUpgradeHref(raw) {
     if (typeof raw !== "string" || !raw) return "";
-    if (/^\/[^/\\]/.test(raw)) return raw;
-    try {
-      var u = new URL(raw);
-      if (u.protocol === "https:") return u.href;
-    } catch (e) {}
+    if (/^\/[A-Za-z0-9._~/?&=%+-]+$/.test(raw) && raw.indexOf("..") === -1) return raw;
+    if (/^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9._~/?&=%+#-]*)?$/.test(raw)) return raw;
     return "";
   }
   function trimStr(s) { return String(s || "").replace(/^\s+|\s+$/g, ""); }
@@ -1155,17 +1162,22 @@
           li++;
         }
         var alertType = "";
+        var alertLbl = "";
         if (qLines.length > 0) {
           var alertM = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i.exec(qLines[0]);
           if (alertM) {
-            alertType = alertM[1].toLowerCase();
+            var alertMap = {note: "Note", tip: "Tip", important: "Important", warning: "Warning", caution: "Caution"};
+            var kAlert = alertM[1].toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(alertMap, kAlert)) {
+              alertType = kAlert === "note" ? "note" : (kAlert === "tip" ? "tip" : (kAlert === "important" ? "important" : (kAlert === "warning" ? "warning" : "caution")));
+              alertLbl = alertMap[alertType];
+            }
             if (alertM[2]) qLines[0] = alertM[2];
             else qLines.shift();
           }
         }
         var innerQuote = markdownToSafeHTML(qLines.join("\n"), depth + 1);
         if (alertType) {
-          var alertLbl = alertType.charAt(0).toUpperCase() + alertType.slice(1);
           blocks.push("<blockquote class=\"md-alert md-alert-" + alertType + "\"><div class=\"md-alert-title\">" + escapeText(alertLbl) + "</div>" + innerQuote + "</blockquote>");
         } else {
           blocks.push("<blockquote>" + innerQuote + "</blockquote>");

@@ -67,4 +67,12 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	if !strings.Contains(string(StepJS), "if (vis && disc)") {
 		t.Errorf("step.js must guard optional #visibility/#discoverability elements for local mode")
 	}
+
+	// SoftNav in nav.js must wire GET-form submit, popstate, and pageshow handlers
+	// inside its own IIFE so filter submits, back/forward, and bfcache restore work.
+	for _, needle := range []string{`window.addEventListener("popstate"`, `window.addEventListener("pageshow"`, `document.addEventListener("submit"`} {
+		if !strings.Contains(string(NavJS), needle) {
+			t.Errorf("nav.js missing required SoftNav listener %s", needle)
+		}
+	}
 }

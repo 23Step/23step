@@ -3040,25 +3040,82 @@ def _session_meta_res_attrs(session_meta: dict = None) -> dict:
 _EXPORTED_STEP_URLS = {}
 _LAST_EXPORT_FEEDBACK_SEQ = {}
 _LAST_EXPORT_PRSYNC_STATE = {}
+_ACTIVE_API_BASE = ""
 
 
-def prsync_cache_path(state_dir: str) -> str:
-    return os.path.join(state_dir, "prsync.json") if state_dir else ""
+def _norm_api_base(api_base: str = "") -> str:
+    raw = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
+    return raw.lower() if raw else ""
 
 
-def prsync_attached_path(state_dir: str) -> str:
-    return os.path.join(state_dir, "prsync_attached.json") if state_dir else ""
+def set_active_api_base(api_base: str) -> None:
+    global _ACTIVE_API_BASE
+    _ACTIVE_API_BASE = (api_base or "").strip().rstrip("/")
+
+
+def _endpoint_state_dir(state_dir: str, api_base: str = "") -> str:
+    """Returns an endpoint-isolated subdirectory inside state_dir so dual-configured
+    hooks (e.g., workspace Cloud + global local server) never clobber each other's
+    run IDs, turn markers, OTLP batch queues, or feedback caches."""
+    if not state_dir:
+        return ""
+    norm = _norm_api_base(api_base)
+    if not norm:
+        return state_dir
+    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
+    return os.path.join(state_dir, "ep", digest)
+
+
+def _top_level_api_matches(state_dir: str, norm_api: str) -> bool:
+    if not state_dir or not norm_api:
+        return True
+    try:
+        api_path = os.path.join(state_dir, "last_api_base")
+        if os.path.isfile(api_path):
+            with open(api_path, "r", encoding="utf-8") as af:
+                saved_api = af.read().strip().rstrip("/").lower()
+            if saved_api and saved_api != norm_api:
+                return False
+    except Exception:
+        return True
+    return True
+
+
+def _url_origin(url: str) -> str:
+    s = (url or "").strip()
+    if not s:
+        return ""
+    try:
+        p = urllib.parse.urlparse(s)
+        if p.scheme and p.netloc:
+            return f"{p.scheme.lower()}://{p.netloc.lower()}"
+    except Exception:
+        pass
+    return ""
+
+
+def prsync_cache_path(state_dir: str, api_base: str = "") -> str:
+    base = _endpoint_state_dir(state_dir, api_base)
+    return os.path.join(base, "prsync.json") if base else ""
+
+
+def prsync_attached_path(state_dir: str, api_base: str = "") -> str:
+    base = _endpoint_state_dir(state_dir, api_base)
+    return os.path.join(base, "prsync_attached.json") if base else ""
 
 
 def load_prsync_state(state_dir: str, api_base: str = "") -> dict:
-    path = prsync_cache_path(state_dir)
+    path = prsync_cache_path(state_dir, api_base)
     if not path or not os.path.isfile(path):
-        return {}
+        legacy = os.path.join(state_dir, "prsync.json") if state_dir else ""
+        if not legacy or legacy == path or not os.path.isfile(legacy):
+            return {}
+        path = legacy
     st = read_json_file(path)
     if not isinstance(st, dict):
         return {}
-    norm_api = (api_base or "").strip().rstrip("/")
-    saved_api = str(st.get("api_base") or "").strip().rstrip("/")
+    norm_api = _norm_api_base(api_base)
+    saved_api = str(st.get("api_base") or "").strip().rstrip("/").lower()
     if norm_api and saved_api and norm_api != saved_api:
         return {}
     return st
@@ -3070,14 +3127,15 @@ def record_server_prsync_state(state_dir: str, api_base: str, raw_header) -> str
     st = str(raw_header).strip().lower()
     if not st:
         return ""
-    norm_api = (api_base or "").strip().rstrip("/")
+    norm_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
     _LAST_EXPORT_PRSYNC_STATE[(state_dir, norm_api)] = st
     now = time.time()
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        cache_path = prsync_cache_path(state_dir, norm_api)
+        os.makedirs(os.path.dirname(cache_path), mode=0o700, exist_ok=True)
         if st == "off":
             write_json_file_atomic(
-                prsync_cache_path(state_dir),
+                cache_path,
                 {
                     "api_base": norm_api,
                     "enabled": False,
@@ -3097,7 +3155,7 @@ def record_server_prsync_state(state_dir: str, api_base: str, raw_header) -> str
         out["server_state"] = st
         out["server_state_at"] = now
         out["needs_refresh"] = needs_refresh
-        write_json_file_atomic(prsync_cache_path(state_dir), out)
+        write_json_file_atomic(cache_path, out)
     except Exception:
         pass
     return st
@@ -3106,7 +3164,7 @@ def record_server_prsync_state(state_dir: str, api_base: str, raw_header) -> str
 def sync_prsync_cache_from_feedback_body(state_dir: str, api_base: str, body: dict, prsync_header: str = "") -> dict:
     if not state_dir or not isinstance(body, dict):
         return {}
-    norm_api = (api_base or "").strip().rstrip("/")
+    norm_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
     hdr = str(prsync_header or "").strip().lower()
     now = time.time()
     ps = body.get("pr_sync")
@@ -3133,8 +3191,9 @@ def sync_prsync_cache_from_feedback_body(state_dir: str, api_base: str, body: di
             "updated_at": now,
         }
         try:
-            os.makedirs(state_dir, mode=0o700, exist_ok=True)
-            write_json_file_atomic(prsync_cache_path(state_dir), rec)
+            cache_path = prsync_cache_path(state_dir, norm_api)
+            os.makedirs(os.path.dirname(cache_path), mode=0o700, exist_ok=True)
+            write_json_file_atomic(cache_path, rec)
         except Exception:
             pass
         return rec
@@ -3155,8 +3214,9 @@ def sync_prsync_cache_from_feedback_body(state_dir: str, api_base: str, body: di
             "updated_at": now,
         }
         try:
-            os.makedirs(state_dir, mode=0o700, exist_ok=True)
-            write_json_file_atomic(prsync_cache_path(state_dir), rec)
+            cache_path = prsync_cache_path(state_dir, norm_api)
+            os.makedirs(os.path.dirname(cache_path), mode=0o700, exist_ok=True)
+            write_json_file_atomic(cache_path, rec)
         except Exception:
             pass
         return rec
@@ -3179,8 +3239,9 @@ def prsync_needs_refresh(state_dir: str, api_base: str) -> bool:
     return False
 
 
-def feedback_seq_path(state_dir: str) -> str:
-    return os.path.join(state_dir, "feedback_seq.json") if state_dir else ""
+def feedback_seq_path(state_dir: str, api_base: str = "") -> str:
+    base = _endpoint_state_dir(state_dir, api_base)
+    return os.path.join(base, "feedback_seq.json") if base else ""
 
 
 def _parse_nonneg_int(raw) -> int:
@@ -3192,16 +3253,19 @@ def _parse_nonneg_int(raw) -> int:
 
 
 def load_feedback_seq_state(state_dir: str, api_base: str, run_id: str) -> dict:
-    path = feedback_seq_path(state_dir)
+    path = feedback_seq_path(state_dir, api_base)
     if not path or not os.path.isfile(path):
-        return {"server_seq": -1, "server_seq_at": 0.0, "fetched_seq": -1}
+        legacy = os.path.join(state_dir, "feedback_seq.json") if state_dir else ""
+        if not legacy or legacy == path or not os.path.isfile(legacy):
+            return {"server_seq": -1, "server_seq_at": 0.0, "fetched_seq": -1}
+        path = legacy
     st = read_json_file(path)
     if not isinstance(st, dict):
         return {"server_seq": -1, "server_seq_at": 0.0, "fetched_seq": -1}
     if run_id and str(st.get("run_id") or "") != run_id:
         return {"server_seq": -1, "server_seq_at": 0.0, "fetched_seq": -1}
-    norm_api = (api_base or "").strip().rstrip("/")
-    saved_api = str(st.get("api_base") or "").strip().rstrip("/")
+    norm_api = _norm_api_base(api_base)
+    saved_api = str(st.get("api_base") or "").strip().rstrip("/").lower()
     if norm_api and saved_api and norm_api != saved_api:
         return {"server_seq": -1, "server_seq_at": 0.0, "fetched_seq": -1}
     return {
@@ -3216,16 +3280,17 @@ def record_server_feedback_seq(state_dir: str, api_base: str, run_id: str, raw_h
     if seq < 0 or not state_dir or not run_id:
         return -1
     _LAST_EXPORT_FEEDBACK_SEQ[(state_dir, run_id)] = seq
-    norm_api = (api_base or "").strip().rstrip("/")
+    norm_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
     cur = load_feedback_seq_state(state_dir, norm_api, run_id)
     fetched = cur["fetched_seq"]
     if fetched < 0 and seq == 0:
         # Brand new run/session with 0 feedback on the server: already caught up to 0.
         fetched = 0
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        seq_path = feedback_seq_path(state_dir, norm_api)
+        os.makedirs(os.path.dirname(seq_path), mode=0o700, exist_ok=True)
         write_json_file_atomic(
-            feedback_seq_path(state_dir),
+            seq_path,
             {
                 "run_id": run_id,
                 "api_base": norm_api,
@@ -3242,14 +3307,15 @@ def record_server_feedback_seq(state_dir: str, api_base: str, run_id: str, raw_h
 def record_fetched_feedback_seq(state_dir: str, api_base: str, run_id: str, seq: int) -> None:
     if seq < 0 or not state_dir or not run_id:
         return
-    norm_api = (api_base or "").strip().rstrip("/")
+    norm_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
     cur = load_feedback_seq_state(state_dir, norm_api, run_id)
     srv_seq = max(cur["server_seq"], seq)
     fetched = max(cur["fetched_seq"], seq)
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        seq_path = feedback_seq_path(state_dir, norm_api)
+        os.makedirs(os.path.dirname(seq_path), mode=0o700, exist_ok=True)
         write_json_file_atomic(
-            feedback_seq_path(state_dir),
+            seq_path,
             {
                 "run_id": run_id,
                 "api_base": norm_api,
@@ -3262,8 +3328,9 @@ def record_fetched_feedback_seq(state_dir: str, api_base: str, run_id: str, seq:
         pass
 
 
-def otel_batch_dir(state_dir: str) -> str:
-    return os.path.join(state_dir, "otel_batch_q") if state_dir else ""
+def otel_batch_dir(state_dir: str, api_base: str = "") -> str:
+    base = _endpoint_state_dir(state_dir, api_base)
+    return os.path.join(base, "otel_batch_q") if base else ""
 
 
 def otel_batch_window_sec() -> float:
@@ -3466,7 +3533,11 @@ def _spawn_otel_batch_flusher_if_needed(state_dir: str) -> None:
     if need_spawn:
         try:
             cmd = [sys.executable or "python3", os.path.abspath(__file__), "--flush-otel-batch", state_dir]
-            _, is_dev_flag = _parse_api_arg(sys.argv[1:])
+            explicit_api, is_dev_flag = _parse_api_arg(sys.argv[1:])
+            if explicit_api:
+                cmd.extend(["--api", explicit_api])
+            elif _ACTIVE_API_BASE:
+                cmd.extend(["--api", _ACTIVE_API_BASE])
             if is_dev_flag:
                 cmd.append("--dev")
             subprocess.Popen(
@@ -3622,6 +3693,7 @@ def flush_otel_batch(
 
 
 def run_otel_batch_flusher(state_dir: str) -> int:
+    set_active_api_base(api_base_url(resolve_otel_endpoint(sys.argv[1:])))
     qdir = otel_batch_dir(state_dir)
     if not qdir or not os.path.isdir(qdir):
         return 0
@@ -4267,7 +4339,7 @@ def pid_alive(pid: int) -> bool:
         return False
 
 
-def read_daemon_run_id(state_dir: str) -> str:
+def read_daemon_run_id(state_dir: str, api_base: str = "") -> str:
     status_path = os.path.join(state_dir, "status.json")
     try:
         with open(status_path, "r", encoding="utf-8") as f:
@@ -4279,8 +4351,14 @@ def read_daemon_run_id(state_dir: str) -> str:
             return ""
         step_url = str(st.get("step_url") or "").strip()
         rid = str(st.get("run_id") or "").strip()
+        eff_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
+        if eff_api and step_url:
+            want_origin = _url_origin(eff_api)
+            got_origin = _url_origin(step_url)
+            if want_origin and got_origin and want_origin != got_origin:
+                return ""
         if step_url:
-            save_last_step_url(state_dir, step_url, run_id=rid)
+            save_last_step_url(state_dir, step_url, run_id=rid, api_base=eff_api)
         return rid
     except Exception:
         return ""
@@ -5141,13 +5219,21 @@ def artifact_dir_for(payload: dict, raw_session: str) -> str:
 def save_last_run_id(state_dir: str, run_id: str, api_base: str = "") -> None:
     if not run_id:
         return
+    eff_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
     try:
+        if eff_api:
+            ep_dir = _endpoint_state_dir(state_dir, eff_api)
+            os.makedirs(ep_dir, mode=0o700, exist_ok=True)
+            with open(os.path.join(ep_dir, "last_run_id"), "w", encoding="utf-8") as f:
+                f.write(run_id)
+            with open(os.path.join(ep_dir, "last_api_base"), "w", encoding="utf-8") as f:
+                f.write(eff_api)
         os.makedirs(state_dir, mode=0o700, exist_ok=True)
         with open(os.path.join(state_dir, "last_run_id"), "w", encoding="utf-8") as f:
             f.write(run_id)
-        if api_base:
+        if eff_api:
             with open(os.path.join(state_dir, "last_api_base"), "w", encoding="utf-8") as f:
-                f.write(api_base.strip().rstrip("/"))
+                f.write(eff_api)
     except Exception:
         pass
 
@@ -5155,15 +5241,22 @@ def save_last_run_id(state_dir: str, run_id: str, api_base: str = "") -> None:
 def save_last_step_url(state_dir: str, step_url: str, run_id: str = "", api_base: str = "") -> None:
     if not state_dir or not step_url:
         return
+    eff_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
-        with open(os.path.join(state_dir, "last_step_url"), "w", encoding="utf-8") as f:
-            f.write(step_url.strip())
         meta = {"step_url": step_url.strip()}
         if run_id:
             meta["run_id"] = run_id.strip()
-        if api_base:
-            meta["api_base"] = api_base.strip().rstrip("/")
+        if eff_api:
+            meta["api_base"] = eff_api
+            ep_dir = _endpoint_state_dir(state_dir, eff_api)
+            os.makedirs(ep_dir, mode=0o700, exist_ok=True)
+            with open(os.path.join(ep_dir, "last_step_url"), "w", encoding="utf-8") as f:
+                f.write(step_url.strip())
+            with open(os.path.join(ep_dir, "last_step_url_meta.json"), "w", encoding="utf-8") as mf:
+                json.dump(meta, mf)
+        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        with open(os.path.join(state_dir, "last_step_url"), "w", encoding="utf-8") as f:
+            f.write(step_url.strip())
         with open(os.path.join(state_dir, "last_step_url_meta.json"), "w", encoding="utf-8") as mf:
             json.dump(meta, mf)
     except Exception:
@@ -5173,16 +5266,39 @@ def save_last_step_url(state_dir: str, step_url: str, run_id: str = "", api_base
 def read_last_step_url(state_dir: str, run_id: str = "", api_base: str = "") -> str:
     if not state_dir:
         return ""
-    norm_api = (api_base or "").strip().rstrip("/")
+    norm_api = _norm_api_base(api_base)
     norm_rid = (run_id or "").strip()
     try:
+        if norm_api:
+            ep_dir = _endpoint_state_dir(state_dir, norm_api)
+            if os.path.isdir(ep_dir):
+                ep_meta = os.path.join(ep_dir, "last_step_url_meta.json")
+                if os.path.isfile(ep_meta):
+                    with open(ep_meta, "r", encoding="utf-8") as mf:
+                        meta = json.load(mf)
+                    if isinstance(meta, dict):
+                        saved_rid = str(meta.get("run_id") or "").strip()
+                        saved_url = str(meta.get("step_url") or "").strip()
+                        if saved_rid and norm_rid and saved_rid != norm_rid:
+                            return ""
+                        if saved_url:
+                            return saved_url
+                if norm_rid:
+                    saved_rid = read_last_run_id(state_dir, api_base=norm_api)
+                    if saved_rid and saved_rid != norm_rid:
+                        return ""
+                ep_url = os.path.join(ep_dir, "last_step_url")
+                if os.path.isfile(ep_url):
+                    with open(ep_url, "r", encoding="utf-8") as f:
+                        return f.read().strip()
+                return ""
         meta_path = os.path.join(state_dir, "last_step_url_meta.json")
         if os.path.isfile(meta_path):
             with open(meta_path, "r", encoding="utf-8") as mf:
                 meta = json.load(mf)
             if isinstance(meta, dict):
                 saved_rid = str(meta.get("run_id") or "").strip()
-                saved_api = str(meta.get("api_base") or "").strip().rstrip("/")
+                saved_api = str(meta.get("api_base") or "").strip().rstrip("/").lower()
                 saved_url = str(meta.get("step_url") or "").strip()
                 if saved_rid and norm_rid and saved_rid != norm_rid:
                     return ""
@@ -5190,13 +5306,8 @@ def read_last_step_url(state_dir: str, run_id: str = "", api_base: str = "") -> 
                     return ""
                 if saved_url:
                     return saved_url
-        if norm_api:
-            api_path = os.path.join(state_dir, "last_api_base")
-            if os.path.isfile(api_path):
-                with open(api_path, "r", encoding="utf-8") as af:
-                    saved_api = af.read().strip().rstrip("/")
-                if saved_api and saved_api != norm_api:
-                    return ""
+        if norm_api and not _top_level_api_matches(state_dir, norm_api):
+            return ""
         if norm_rid:
             saved_rid = read_last_run_id(state_dir, api_base=api_base)
             if saved_rid and saved_rid != norm_rid:
@@ -5250,19 +5361,26 @@ def claim_step_link_injection(state_dir: str, run_id: str, scope: str = "preturn
     if not state_dir or not rid:
         return True
     sc = sanitize_id(scope, 24) or "preturn"
-    marker = os.path.join(state_dir, "step_link_sent", f"{sc}-{rid}")
+    base = _endpoint_state_dir(state_dir)
+    marker = os.path.join(base, "step_link_sent", f"{sc}-{rid}")
     return _touch_atomic_marker(marker, rid)
 
 
 def read_last_run_id(state_dir: str, api_base: str = "") -> str:
+    if not state_dir:
+        return ""
+    norm_api = _norm_api_base(api_base)
     try:
-        if api_base:
-            api_path = os.path.join(state_dir, "last_api_base")
-            if os.path.isfile(api_path):
-                with open(api_path, "r", encoding="utf-8") as af:
-                    saved_api = af.read().strip().rstrip("/")
-                if saved_api and saved_api != api_base.strip().rstrip("/"):
-                    return ""
+        if norm_api:
+            ep_dir = _endpoint_state_dir(state_dir, norm_api)
+            if os.path.isdir(ep_dir):
+                ep_path = os.path.join(ep_dir, "last_run_id")
+                if os.path.isfile(ep_path):
+                    with open(ep_path, "r", encoding="utf-8") as f:
+                        return f.read().strip()
+                return ""
+            if not _top_level_api_matches(state_dir, norm_api):
+                return ""
         with open(os.path.join(state_dir, "last_run_id"), "r", encoding="utf-8") as f:
             return f.read().strip()
     except Exception:
@@ -5272,13 +5390,21 @@ def read_last_run_id(state_dir: str, api_base: str = "") -> str:
 def save_active_run_id(state_dir: str, run_id: str, api_base: str = "") -> None:
     if not state_dir or not run_id:
         return
+    eff_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
     try:
+        if eff_api:
+            ep_dir = _endpoint_state_dir(state_dir, eff_api)
+            os.makedirs(ep_dir, mode=0o700, exist_ok=True)
+            with open(os.path.join(ep_dir, "active_run_id"), "w", encoding="utf-8") as f:
+                f.write(run_id)
+            with open(os.path.join(ep_dir, "last_api_base"), "w", encoding="utf-8") as f:
+                f.write(eff_api)
         os.makedirs(state_dir, mode=0o700, exist_ok=True)
         with open(os.path.join(state_dir, "active_run_id"), "w", encoding="utf-8") as f:
             f.write(run_id)
-        if api_base:
+        if eff_api:
             with open(os.path.join(state_dir, "last_api_base"), "w", encoding="utf-8") as f:
-                f.write(api_base.strip().rstrip("/"))
+                f.write(eff_api)
     except Exception:
         pass
 
@@ -5286,27 +5412,43 @@ def save_active_run_id(state_dir: str, run_id: str, api_base: str = "") -> None:
 def read_active_run_id(state_dir: str, api_base: str = "") -> str:
     if not state_dir:
         return ""
+    norm_api = _norm_api_base(api_base)
     try:
-        if api_base:
-            api_path = os.path.join(state_dir, "last_api_base")
-            if os.path.isfile(api_path):
-                with open(api_path, "r", encoding="utf-8") as af:
-                    saved_api = af.read().strip().rstrip("/")
-                if saved_api and saved_api != api_base.strip().rstrip("/"):
-                    return ""
+        if norm_api:
+            ep_dir = _endpoint_state_dir(state_dir, norm_api)
+            if os.path.isdir(ep_dir):
+                ep_path = os.path.join(ep_dir, "active_run_id")
+                if os.path.isfile(ep_path):
+                    with open(ep_path, "r", encoding="utf-8") as f:
+                        return f.read().strip()
+                return ""
+            if not _top_level_api_matches(state_dir, norm_api):
+                return ""
         with open(os.path.join(state_dir, "active_run_id"), "r", encoding="utf-8") as f:
             return f.read().strip()
     except Exception:
         return ""
 
 
-def clear_active_run_id(state_dir: str) -> None:
+def clear_active_run_id(state_dir: str, api_base: str = "") -> None:
     if not state_dir:
         return
-    try:
-        os.remove(os.path.join(state_dir, "active_run_id"))
-    except Exception:
-        pass
+    norm_api = _norm_api_base(api_base)
+    if norm_api:
+        try:
+            ep_dir = _endpoint_state_dir(state_dir, norm_api)
+            os.makedirs(ep_dir, mode=0o700, exist_ok=True)
+            try:
+                os.remove(os.path.join(ep_dir, "active_run_id"))
+            except Exception:
+                pass
+        except Exception:
+            pass
+    if not norm_api or _top_level_api_matches(state_dir, norm_api):
+        try:
+            os.remove(os.path.join(state_dir, "active_run_id"))
+        except Exception:
+            pass
 
 
 def mark_turn_start(
@@ -5315,8 +5457,10 @@ def mark_turn_start(
     user_step_idx: int = -1,
     previous_run_id: str = "",
     turn_prompt: str = "",
+    api_base: str = "",
 ) -> None:
     now = time.time()
+    norm_api = _norm_api_base(api_base)
     try:
         os.makedirs(state_dir, mode=0o700, exist_ok=True)
         with open(os.path.join(state_dir, "turn_start"), "w", encoding="utf-8") as f:
@@ -5327,15 +5471,32 @@ def mark_turn_start(
                 f.write(str(now))
     except Exception:
         pass
-    for stale_file in ("last_run_id", "active_run_id", "last_api_base", "turn_prompt_sent", "turn_prompt_ts", "last_step_url", "last_step_url_meta.json"):
+    stale_files = ("last_run_id", "active_run_id", "last_api_base", "turn_prompt_sent", "turn_prompt_ts", "last_step_url", "last_step_url_meta.json")
+    if norm_api:
+        ep_dir = _endpoint_state_dir(state_dir, norm_api)
         try:
-            os.remove(os.path.join(state_dir, stale_file))
+            os.makedirs(ep_dir, mode=0o700, exist_ok=True)
         except Exception:
             pass
-    try:
-        shutil.rmtree(os.path.join(state_dir, "turn_markers"), ignore_errors=True)
-    except Exception:
-        pass
+        for stale_file in stale_files:
+            try:
+                os.remove(os.path.join(ep_dir, stale_file))
+            except Exception:
+                pass
+        try:
+            shutil.rmtree(os.path.join(ep_dir, "turn_markers"), ignore_errors=True)
+        except Exception:
+            pass
+    if not norm_api or _top_level_api_matches(state_dir, norm_api):
+        for stale_file in stale_files:
+            try:
+                os.remove(os.path.join(state_dir, stale_file))
+            except Exception:
+                pass
+        try:
+            shutil.rmtree(os.path.join(state_dir, "turn_markers"), ignore_errors=True)
+        except Exception:
+            pass
     if first_inv_num is not None or user_step_idx >= 0 or previous_run_id or turn_prompt:
         save_turn_meta(
             state_dir,
@@ -5347,7 +5508,7 @@ def mark_turn_start(
 
 
 def _turn_markers_dir(state_dir: str) -> str:
-    return os.path.join(state_dir, "turn_markers")
+    return os.path.join(_endpoint_state_dir(state_dir), "turn_markers")
 
 
 def _touch_atomic_marker(path: str, content: str = "1") -> bool:
@@ -5596,8 +5757,9 @@ def read_turn_start_exact(state_dir: str) -> float:
 def read_turn_prompt_ts_exact(state_dir: str) -> float:
     if not state_dir:
         return 0.0
+    base = _endpoint_state_dir(state_dir)
     try:
-        with open(os.path.join(state_dir, "turn_prompt_ts"), "r", encoding="utf-8") as f:
+        with open(os.path.join(base, "turn_prompt_ts"), "r", encoding="utf-8") as f:
             return float(f.read().strip() or 0.0)
     except Exception:
         return 0.0
@@ -5606,14 +5768,14 @@ def read_turn_prompt_ts_exact(state_dir: str) -> float:
 def has_turn_prompt_sent(state_dir: str) -> bool:
     if not state_dir:
         return False
-    return os.path.isfile(os.path.join(state_dir, "turn_prompt_sent"))
+    return os.path.isfile(os.path.join(_endpoint_state_dir(state_dir), "turn_prompt_sent"))
 
 
 def read_turn_prompt_sent(state_dir: str) -> str:
     if not state_dir:
         return ""
     try:
-        with open(os.path.join(state_dir, "turn_prompt_sent"), "r", encoding="utf-8") as f:
+        with open(os.path.join(_endpoint_state_dir(state_dir), "turn_prompt_sent"), "r", encoding="utf-8") as f:
             val = f.read().strip()
             return "" if val == "1" else val
     except Exception:
@@ -5623,11 +5785,12 @@ def read_turn_prompt_sent(state_dir: str) -> str:
 def mark_turn_prompt_sent(state_dir: str, prompt: str = "") -> None:
     if not state_dir:
         return
+    base = _endpoint_state_dir(state_dir)
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
-        with open(os.path.join(state_dir, "turn_prompt_sent"), "w", encoding="utf-8") as f:
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        with open(os.path.join(base, "turn_prompt_sent"), "w", encoding="utf-8") as f:
             f.write(prompt or "1")
-        with open(os.path.join(state_dir, "turn_prompt_ts"), "w", encoding="utf-8") as f:
+        with open(os.path.join(base, "turn_prompt_ts"), "w", encoding="utf-8") as f:
             f.write(str(time.time()))
     except Exception:
         pass
@@ -5716,7 +5879,7 @@ def artifact_png_bytes(path: str) -> bytes:
 def load_seen_artifacts(state_dir: str) -> dict:
     if not state_dir:
         return {}
-    seen_path = os.path.join(state_dir, "artifacts.json")
+    seen_path = os.path.join(_endpoint_state_dir(state_dir), "artifacts.json")
     try:
         if os.path.isfile(seen_path):
             with open(seen_path, "r", encoding="utf-8") as f:
@@ -5732,8 +5895,9 @@ def save_seen_artifacts(state_dir: str, seen: dict) -> None:
     if not state_dir:
         return
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
-        seen_path = os.path.join(state_dir, "artifacts.json")
+        base = _endpoint_state_dir(state_dir)
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        seen_path = os.path.join(base, "artifacts.json")
         tmp = f"{seen_path}.tmp.{os.getpid()}"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(seen, f)
@@ -6179,7 +6343,7 @@ def upload_artifacts(
 def load_seen_feedback_ids(state_dir: str) -> list:
     if not state_dir:
         return []
-    path = os.path.join(state_dir, "feedback_seen.json")
+    path = os.path.join(_endpoint_state_dir(state_dir), "feedback_seen.json")
     try:
         if os.path.isfile(path):
             with open(path, "r", encoding="utf-8") as f:
@@ -6195,9 +6359,10 @@ def save_seen_feedback_ids(state_dir: str, seen_list: list) -> None:
     if not state_dir:
         return
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
+        base = _endpoint_state_dir(state_dir)
+        os.makedirs(base, mode=0o700, exist_ok=True)
         trimmed = seen_list[-1500:] if len(seen_list) > 2000 else seen_list
-        path = os.path.join(state_dir, "feedback_seen.json")
+        path = os.path.join(base, "feedback_seen.json")
         tmp = f"{path}.tmp.{os.getpid()}"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"seen": trimmed}, f)
@@ -6284,16 +6449,18 @@ def consume_unseen_feedback_body(state_dir: str, body: dict, skip_plugin_instruc
     return unseen
 
 
-def feedback_cache_path(state_dir: str) -> str:
-    return os.path.join(state_dir, "feedback_cache.json") if state_dir else ""
+def feedback_cache_path(state_dir: str, api_base: str = "") -> str:
+    base = _endpoint_state_dir(state_dir, api_base)
+    return os.path.join(base, "feedback_cache.json") if base else ""
 
 
-def feedback_fetch_spec_path(state_dir: str) -> str:
-    return os.path.join(state_dir, "feedback_fetch.json") if state_dir else ""
+def feedback_fetch_spec_path(state_dir: str, api_base: str = "") -> str:
+    base = _endpoint_state_dir(state_dir, api_base)
+    return os.path.join(base, "feedback_fetch.json") if base else ""
 
 
-def is_feedback_fetch_running(state_dir: str) -> bool:
-    spec_path = feedback_fetch_spec_path(state_dir)
+def is_feedback_fetch_running(state_dir: str, api_base: str = "") -> bool:
+    spec_path = feedback_fetch_spec_path(state_dir, api_base)
     if not spec_path or not os.path.isfile(spec_path):
         return False
     try:
@@ -6313,11 +6480,11 @@ def is_feedback_fetch_running(state_dir: str) -> bool:
 def spawn_background_feedback_fetch(state_dir: str, api_base: str, run_id: str) -> None:
     if not state_dir or not api_base or not run_id:
         return
-    if is_feedback_fetch_running(state_dir):
+    if is_feedback_fetch_running(state_dir, api_base):
         return
     try:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
-        spec_path = feedback_fetch_spec_path(state_dir)
+        spec_path = feedback_fetch_spec_path(state_dir, api_base)
+        os.makedirs(os.path.dirname(spec_path), mode=0o700, exist_ok=True)
         write_json_file_atomic(
             spec_path,
             {
@@ -6353,10 +6520,11 @@ def run_feedback_fetch_worker(spec_path: str) -> int:
         run_id = first_str(spec, ("run_id",))
         if not state_dir or not api_base or not run_id:
             return 0
+        set_active_api_base(api_base)
         spec["pid"] = my_pid
         spec["started_at"] = time.time()
         write_json_file_atomic(spec_path, spec)
-        key = resolve_otel_key()
+        key = resolve_otel_key(["--api", api_base])
         if not key:
             return 0
         req = urllib.request.Request(
@@ -7256,20 +7424,25 @@ def format_feedback_for_agent(items: list) -> str:
     return "\n\n".join(sections)
 
 
-def conv_info_path(raw_conv: str) -> str:
+def conv_info_path(raw_conv: str, api_base: str = "") -> str:
     uid = os.getuid() if hasattr(os, "getuid") else 0
-    digest = hashlib.sha256((raw_conv or "unknown").encode("utf-8")).hexdigest()[:16]
+    key = raw_conv or "unknown"
+    norm_api = _norm_api_base(api_base)
+    if norm_api:
+        key = f"{key}|{norm_api}"
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
     return os.path.join(state_root_dir(), f"s23-{uid}-conv-{digest}.json")
 
 
 def save_conv_info(raw_conv: str, info: dict, api_base: str = "") -> None:
     if not raw_conv or raw_conv == "unknown" or not isinstance(info, dict):
         return
-    path = conv_info_path(raw_conv)
-    merged = load_conv_info(raw_conv, api_base=api_base)
+    eff_api = (api_base or _ACTIVE_API_BASE or "").strip().rstrip("/")
+    path = conv_info_path(raw_conv, api_base=eff_api)
+    merged = load_conv_info(raw_conv, api_base=eff_api)
     merged["conversation_id"] = raw_conv
-    if api_base:
-        merged["api_base"] = api_base.strip().rstrip("/")
+    if eff_api:
+        merged["api_base"] = eff_api
     for k, v in info.items():
         if k == "harness_pid" and (not isinstance(v, int) or isinstance(v, bool) or v <= 1):
             continue
@@ -8488,7 +8661,9 @@ def spawn_turn_watcher(
         return
     if not state_dir or not session_id:
         return
-    spec_path = os.path.join(state_dir, "turn_watch.json")
+    watch_base = _endpoint_state_dir(state_dir, api_base)
+    os.makedirs(watch_base, mode=0o700, exist_ok=True)
+    spec_path = os.path.join(watch_base, "turn_watch.json")
     write_json_file_atomic(
         spec_path,
         {
@@ -8510,7 +8685,7 @@ def spawn_turn_watcher(
         # Watcher already holds the lock and will pick up the refreshed turn_watch.json.
         return
     _release_spec_lock(lock_fh)
-    maybe_spawn_reconciler_daemon(api_base, resolve_otel_key())
+    maybe_spawn_reconciler_daemon(api_base, resolve_otel_key(["--api", api_base] if api_base else None))
     try:
         subprocess.Popen(
             [sys.executable or "python3", os.path.abspath(__file__), "--watch-turn", spec_path],
@@ -8526,8 +8701,14 @@ def spawn_turn_watcher(
 
 
 def watch_turn_loop(spec_path: str) -> int:
-    key = resolve_otel_key()
-    if not key or not spec_path or not os.path.isfile(spec_path):
+    if not spec_path or not os.path.isfile(spec_path):
+        return 0
+    init_spec = read_json_file(spec_path)
+    init_api = first_str(init_spec, ("api_base",)) or api_base_url(first_str(init_spec, ("endpoint",)))
+    if init_api:
+        set_active_api_base(init_api)
+    key = resolve_otel_key(["--api", init_api] if init_api else None)
+    if not key:
         return 0
     lock_fh = _try_acquire_spec_lock(spec_path + ".lock")
     if lock_fh is None and os.name != "nt":
@@ -8924,19 +9105,28 @@ def sweep_idle_conversations(
 def load_conv_info(raw_conv: str, api_base: str = "") -> dict:
     if not raw_conv or raw_conv == "unknown":
         return {}
-    path = conv_info_path(raw_conv)
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if not isinstance(data, dict):
-                return {}
-            if api_base:
-                saved_api = str(data.get("api_base") or "").strip().rstrip("/")
-                if saved_api and saved_api != api_base.strip().rstrip("/"):
-                    return {}
-            return data
-    except Exception:
-        return {}
+    norm_api = _norm_api_base(api_base)
+    candidates = [conv_info_path(raw_conv, api_base=norm_api)]
+    if norm_api:
+        uid = os.getuid() if hasattr(os, "getuid") else 0
+        legacy_digest = hashlib.sha256((raw_conv or "unknown").encode("utf-8")).hexdigest()[:16]
+        legacy_path = os.path.join(state_root_dir(), f"s23-{uid}-conv-{legacy_digest}.json")
+        if legacy_path != candidates[0]:
+            candidates.append(legacy_path)
+    for path in candidates:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if not isinstance(data, dict):
+                    continue
+                if norm_api:
+                    saved_api = str(data.get("api_base") or "").strip().rstrip("/").lower()
+                    if saved_api and saved_api != norm_api:
+                        continue
+                return data
+        except Exception:
+            continue
+    return {}
 
 
 def uri_to_local_path(raw_uri: str) -> str:
@@ -10977,8 +11167,14 @@ def reconcile_parent_background_tasks(state_dir: str, key: str, steps: list) -> 
 
 
 def watch_bg_loop(mode: str, spec_path: str) -> int:
-    key = resolve_otel_key()
-    if not key or not os.path.isfile(spec_path):
+    if not spec_path or not os.path.isfile(spec_path):
+        return 0
+    init_spec = read_json_file(spec_path)
+    init_api = first_str(init_spec, ("api_base",)) or api_base_url(first_str(init_spec, ("endpoint",)))
+    if init_api:
+        set_active_api_base(init_api)
+    key = resolve_otel_key(["--api", init_api] if init_api else None)
+    if not key:
         return 0
     try:
         max_sec = float(os.environ.get("STEP23_BG_MAX_SECONDS", "1800"))
@@ -11507,6 +11703,7 @@ def main() -> int:
     feedback_text = ""
     endpoint = resolve_otel_endpoint(sys.argv[1:])
     api_base = api_base_url(endpoint)
+    set_active_api_base(api_base)
     base_state_dir = daemon_state_dir(session_id)
     state_dir = base_state_dir
     ev_lower = (event_name or "").strip().lower()

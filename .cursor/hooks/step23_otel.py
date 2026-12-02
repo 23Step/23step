@@ -420,6 +420,8 @@ def main() -> int:
         env_session = helper.sanitize_id(os.environ.get("STEP23_SESSION", ""), 128) if helper is not None else ""
         session_id = env_session or ("cursor-agent-" + clean_sess)
         api_base = helper.api_base_url(raw_endpoint) if helper is not None else raw_endpoint
+        if helper is not None and hasattr(helper, "set_active_api_base"):
+            helper.set_active_api_base(api_base)
         qdir = _cursor_queue_dir(helper, session_id, api_base)
 
         want_link = helper.step_link_injection_enabled(argv) if helper is not None else False
@@ -620,6 +622,8 @@ def process_hook_event(raw: bytes, argv: list, emit_stdout: bool = True, preload
     if helper is not None:
         try:
             api_base = helper.api_base_url(raw_endpoint)
+            if hasattr(helper, "set_active_api_base"):
+                helper.set_active_api_base(api_base)
             state_dir = helper.daemon_state_dir(session_id)
             if not helper.claim_cross_hook_event(state_dir, api_base, event_name, raw, eff_script_path):
                 return False

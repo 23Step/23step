@@ -35,11 +35,15 @@ make test
 - **Binary size note:** Avoid importing `go.opentelemetry.io/proto/otlp/collector/*` (it drags in gRPC and adds ~5 MB to the static CLI binary). `decode.go` decodes `tracepb.TracesData` / `logspb.LogsData` directly (wire-identical).
 
 ### 3. Coding-Agent Hooks
-- Source scripts live in:
-  - `.agents/hooks/step23_otel.py`
-  - `.cursor/hooks/step23_otel.py`
+- Source scripts live in a modular, zero-dependency Python 3.9+ package with thin entry shims:
+  - `.agents/hooks/step23_otel.py` — thin executable shim re-exporting `step23`
+  - `.agents/hooks/step23/core/` — shared auth, Ed25519 manifest verification, OTLP export/batching, transcript parsing, daemon/CDP, artifacts, feedback, PR sync, and watchers
+  - `.agents/hooks/step23/cli/` — CLI router, turn lifecycle, post-export actions, and detached background workers
+  - `.agents/hooks/step23/harnesses/` — per-harness directories: `gemini/` (Antigravity + Gemini CLI), `claude/`, `codex/`, `cursor/`, and `cline/`
+  - `.cursor/hooks/step23_otel.py` — thin Cursor shim delegating to `step23.harnesses.cursor`
   - `integrations/grokbot/23step-grokbot-turn`
-- Because `23step hooks install` embeds these scripts inside the binary, **always run `make sync-hooks`** after editing any hook script! CI verifies zero drift via `TestEmbeddedHookScriptsMatchRepoSources`.
+- Because `23step hooks install` embeds the entry shims and the entire `step23/` package inside the binary, **always run `make sync-hooks`** after editing any hook file! CI verifies zero drift via `scripts/sync-hooks.py --check` and `TestEmbeddedHookScriptsMatchRepoSources`.
+- For standalone single-file or tarball distribution, `scripts/sync-hooks.py` also supports `--bundle-out <path>` and `--tar-out <path>`.
 
 ### 4. Desktop Overlay (`desktop/`)
 - Source: `desktop/` (`main.js`, `preload.js`, `settings.html`, `settings.js`, `overlay.html`, `renderer.js`)

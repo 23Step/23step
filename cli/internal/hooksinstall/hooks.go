@@ -2,10 +2,11 @@ package hooksinstall
 
 import (
 	"bytes"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,9 @@ import (
 
 //go:embed embedded/step23_otel.py
 var Step23OtelPy []byte
+
+//go:embed all:embedded/step23
+var Step23PkgFS embed.FS
 
 //go:embed embedded/cursor_step23_otel.py
 var CursorStep23OtelPy []byte
@@ -161,11 +165,11 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 	}
 
 	if needsOtelPy {
-		dest := filepath.Join(root, ".agents", "hooks", "step23_otel.py")
-		if err := writeFileAtomic(dest, Step23OtelPy, 0o755); err != nil {
-			return nil, fmt.Errorf("write %s: %w", dest, err)
+		written, err := writeStep23Package(filepath.Join(root, ".agents", "hooks"), 0o755)
+		if err != nil {
+			return nil, err
 		}
-		res.WrittenFiles = append(res.WrittenFiles, dest)
+		res.WrittenFiles = append(res.WrittenFiles, written...)
 	}
 	if needsCursorPy {
 		dest := filepath.Join(root, ".cursor", "hooks", "step23_otel.py")
@@ -630,6 +634,72 @@ func writeFileAtomic(dest string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp, dest)
 }
 
+// writeStep23Package writes step23_otel.py alongside the embedded modular step23/
+// Python package in hooksDir and removes stale files from older hook versions.
+func writeStep23Package(hooksDir string, entryMode os.FileMode) ([]string, error) {
+	entryPath := filepath.Join(hooksDir, "step23_otel.py")
+	if err := writeFileAtomic(entryPath, Step23OtelPy, entryMode); err != nil {
+		return nil, fmt.Errorf("write %s: %w", entryPath, err)
+	}
+
+	pkgDir := filepath.Join(hooksDir, "step23")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		return nil, fmt.Errorf("mkdir %s: %w", pkgDir, err)
+	}
+
+	expected := map[string]struct{}{}
+	const embedPrefix = "embedded/step23"
+	err := fs.WalkDir(Step23PkgFS, embedPrefix, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel := strings.TrimPrefix(p, embedPrefix+"/")
+		if rel == "" || rel == p {
+			return nil
+		}
+		data, err := Step23PkgFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(pkgDir, filepath.FromSlash(rel))
+		if err := writeFileAtomic(dest, data, 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", dest, err)
+		}
+		expected[filepath.Clean(dest)] = struct{}{}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Prune stale files and empty directories left behind by previous versions.
+	var dirs []string
+	_ = filepath.WalkDir(pkgDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if filepath.Clean(p) != filepath.Clean(pkgDir) {
+				dirs = append(dirs, p)
+			}
+			return nil
+		}
+		if _, ok := expected[filepath.Clean(p)]; !ok {
+			_ = os.Remove(p)
+		}
+		return nil
+	})
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, d := range dirs {
+		_ = os.Remove(d) // succeeds only for empty directories
+	}
+
+	return []string{entryPath, pkgDir}, nil
+}
+
 func loadJSONMap(path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -905,8 +975,8 @@ func installGrokbot(home, apiEndpoint string) ([]string, error) {
 	if err := writeFileAtomic(adapterPath, GrokbotTurnScript, 0o755); err != nil {
 		return nil, err
 	}
-	helperPath := filepath.Join(hookDir, "step23_otel.py")
-	if err := writeFileAtomic(helperPath, Step23OtelPy, 0o644); err != nil {
+	hookWritten, err := writeStep23Package(hookDir, 0o644)
+	if err != nil {
 		return nil, err
 	}
 	wrapperPath := filepath.Join(binDir, "23step-grokbot-turn")
@@ -920,7 +990,9 @@ exec python3 "$HOME/.local/share/23step/23step-grokbot-turn" "$@"
 	if err := writeFileAtomic(wrapperPath, []byte(wrapper), 0o755); err != nil {
 		return nil, err
 	}
-	return []string{adapterPath, helperPath, wrapperPath}, nil
+	written := append([]string{adapterPath}, hookWritten...)
+	written = append(written, wrapperPath)
+	return written, nil
 }
 
 func updatePreferences(prefsPath, stepLinkMode, progressMode, apiEndpoint string) error {

@@ -1,0 +1,530 @@
+"""Detached turn watcher and cross-conversation idle sweeper."""
+
+import glob
+import os
+import subprocess
+import sys
+import time
+
+from step23.core.auth import api_base_url, resolve_otel_key
+from step23.core.daemon import maybe_spawn_reconciler_daemon
+from step23.core.finalize import finalize_unfinalized_turn
+from step23.core.markers import (
+    _turn_markers_dir,
+    read_active_run_id,
+    read_turn_start,
+    read_turn_start_exact,
+)
+from step23.core.otlp import export_spans
+from step23.core.paths import entrypoint_script_path
+from step23.core.session import (
+    _db_meta_is_running,
+    _infer_conv_id_from_session,
+    resolve_session_meta,
+)
+from step23.core.state import (
+    _endpoint_state_dir,
+    _release_spec_lock,
+    _same_dir_path,
+    _try_acquire_spec_lock,
+    daemon_state_dir,
+    load_conv_info,
+    pid_alive,
+    read_json_file,
+    set_active_api_base,
+    state_root_dir,
+    turn_idle_seconds,
+    write_json_file_atomic,
+)
+from step23.core.transcript import (
+    collect_pending_posttool_spans,
+    extract_prev_turn_steps,
+    read_transcript_tail,
+)
+from step23.core.utils import first_str, sanitize_id
+from step23.harnesses import read_harness_conv_summary
+from step23.harnesses.gemini.background import flush_hydrated_posttool_backgrounds
+
+
+def spawn_turn_watcher(
+    state_dir: str,
+    raw_session: str,
+    session_id: str,
+    transcript_path: str,
+    endpoint: str,
+    api_base: str,
+    harness: str,
+    harness_pid: int,
+    db_path: str = "",
+) -> None:
+    turn_dis = os.environ.get("STEP23_DISABLE_TURN_WATCHER", "").strip().lower()
+    if turn_dis in ("1", "true", "yes"):
+        return
+    if turn_dis not in ("0", "false", "no") and os.environ.get("STEP23_DISABLE_BG_WATCHER", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ):
+        return
+    if not state_dir or not session_id:
+        return
+    watch_base = _endpoint_state_dir(state_dir, api_base)
+    os.makedirs(watch_base, mode=0o700, exist_ok=True)
+    spec_path = os.path.join(watch_base, "turn_watch.json")
+    write_json_file_atomic(
+        spec_path,
+        {
+            "raw_session": raw_session,
+            "session_id": session_id,
+            "state_dir": state_dir,
+            "transcript_path": transcript_path,
+            "endpoint": endpoint,
+            "api_base": api_base,
+            "harness": harness,
+            "harness_pid": int(harness_pid or 0),
+            "db_path": db_path,
+            "started_at": time.time(),
+        },
+    )
+    lock_path = spec_path + ".lock"
+    lock_fh = _try_acquire_spec_lock(lock_path)
+    if lock_fh is None and os.name != "nt":
+        # Watcher already holds the lock and will pick up the refreshed turn_watch.json.
+        return
+    _release_spec_lock(lock_fh)
+    maybe_spawn_reconciler_daemon(api_base, resolve_otel_key(["--api", api_base] if api_base else None))
+    try:
+        subprocess.Popen(
+            [sys.executable or "python3", entrypoint_script_path(), "--watch-turn", spec_path],
+            env=os.environ.copy(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            start_new_session=True,
+        )
+    except Exception:
+        pass
+
+
+def _wait_for_cursor_queue_drain(state_dir: str) -> bool:
+    """Return True if the Cursor hook queue is still active after waiting."""
+    cur_qdir = os.path.join(state_dir, "cursor_hook_q")
+    wait_q_until = time.time() + 30.0
+    q_still_active = False
+    while time.time() < wait_q_until:
+        has_q_items = False
+        try:
+            has_q_items = os.path.isdir(cur_qdir) and any(
+                f.endswith(".json") for f in os.listdir(cur_qdir)
+            )
+        except Exception:
+            has_q_items = False
+        q_lock_busy = False
+        q_lock_path = os.path.join(cur_qdir, "drain.lock")
+        if os.path.isfile(q_lock_path) and os.name != "nt":
+            try:
+                import fcntl as _q_fcntl
+
+                with open(q_lock_path, "a+", encoding="utf-8") as q_fh:
+                    try:
+                        _q_fcntl.flock(q_fh.fileno(), _q_fcntl.LOCK_EX | _q_fcntl.LOCK_NB)
+                        _q_fcntl.flock(q_fh.fileno(), _q_fcntl.LOCK_UN)
+                    except (BlockingIOError, OSError):
+                        q_lock_busy = True
+            except Exception:
+                q_lock_busy = False
+        q_still_active = has_q_items or q_lock_busy
+        if not q_still_active:
+            break
+        time.sleep(0.15)
+    return q_still_active
+
+
+def _hydrate_live_pending_posttools(
+    tp: str,
+    state_dir: str,
+    base_dir_for_conv: str,
+    raw_session: str,
+    session_id: str,
+    active_rid: str,
+    endpoint: str,
+    api_base: str,
+    key: str,
+    harness: str,
+) -> None:
+    if not tp or not os.path.isfile(tp) or not base_dir_for_conv:
+        return
+    try:
+        t_markers = _turn_markers_dir(state_dir)
+        pdir_live = os.path.join(t_markers, "pending_posttool")
+        bgdir_live = os.path.join(t_markers, "hydrated_posttool_bg")
+        now_live = time.time()
+        has_ripe_pending = os.path.isdir(pdir_live) and any(
+            (now_live - os.path.getmtime(pf)) >= 0.5
+            for pf in glob.glob(os.path.join(pdir_live, "*.json"))
+        )
+        has_hydrated_bg = os.path.isdir(bgdir_live) and bool(
+            glob.glob(os.path.join(bgdir_live, "*.json"))
+        )
+        if not has_ripe_pending and not has_hydrated_bg:
+            return
+        live_steps = read_transcript_tail(tp)
+        safe_live_sess = sanitize_id(raw_session, 100) or "unknown"
+        if has_ripe_pending and endpoint:
+            live_pt_spans = collect_pending_posttool_spans(
+                live_steps, state_dir, session_id, safe_live_sess, active_rid, harness, ""
+            )
+            if live_pt_spans:
+                export_spans(endpoint, key, session_id, active_rid, live_pt_spans, 2.5, harness)
+        flush_hydrated_posttool_backgrounds(
+            state_dir,
+            live_steps,
+            endpoint,
+            api_base,
+            key,
+            session_id,
+            safe_live_sess,
+            active_rid,
+            base_dir_for_conv,
+            harness,
+            2.5,
+        )
+    except Exception:
+        pass
+
+
+def watch_turn_loop(spec_path: str) -> int:
+    if not spec_path or not os.path.isfile(spec_path):
+        return 0
+    init_spec = read_json_file(spec_path)
+    init_api = first_str(init_spec, ("api_base",)) or api_base_url(first_str(init_spec, ("endpoint",)))
+    if init_api:
+        set_active_api_base(init_api)
+    key = resolve_otel_key(["--api", init_api] if init_api else None)
+    if not key:
+        return 0
+    lock_fh = _try_acquire_spec_lock(spec_path + ".lock")
+    if lock_fh is None and os.name != "nt":
+        return 0
+    try:
+        try:
+            poll_sec = float(os.environ.get("STEP23_TURN_POLL_SECONDS", "1.0"))
+        except ValueError:
+            poll_sec = 1.0
+        poll_sec = max(0.05, min(poll_sec, 5.0))
+        try:
+            max_sec = float(os.environ.get("STEP23_TURN_MAX_SECONDS", "3600"))
+        except ValueError:
+            max_sec = 3600.0
+
+        deadline = time.time() + max(5.0, max_sec)
+        while time.time() < deadline:
+            spec = read_json_file(spec_path)
+            state_dir = first_str(spec, ("state_dir",))
+            if not state_dir or not os.path.isdir(state_dir):
+                return 0
+            raw_session = first_str(spec, ("raw_session",))
+            session_id = first_str(spec, ("session_id",))
+            endpoint = first_str(spec, ("endpoint",))
+            api_base = first_str(spec, ("api_base",)) or api_base_url(endpoint)
+            harness = first_str(spec, ("harness",)) or "gemini"
+            tp = first_str(spec, ("transcript_path",))
+            db_path = first_str(spec, ("db_path",))
+            h_pid = int(spec.get("harness_pid") or 0)
+            started_at = float(spec.get("started_at") or 0.0)
+
+            cinfo = load_conv_info(raw_session, api_base=api_base) if raw_session and raw_session != "unknown" else {}
+            cinfo_rid = first_str(cinfo, ("run_id",))
+            base_dir_for_conv = (
+                daemon_state_dir(f"{harness}-agent-{sanitize_id(raw_session, 100)}")
+                if raw_session and raw_session != "unknown"
+                else ""
+            )
+            is_fg_state = bool(base_dir_for_conv and _same_dir_path(state_dir, base_dir_for_conv))
+            active_rid = read_active_run_id(state_dir, api_base=api_base)
+            if not active_rid and is_fg_state and cinfo.get("finalized") is False:
+                active_rid = cinfo_rid
+
+            already_finalized = bool(active_rid and cinfo_rid == active_rid and cinfo.get("finalized") is True)
+            if not active_rid or already_finalized:
+                if (time.time() - started_at) >= max(2.5, poll_sec * 3):
+                    return 0
+                time.sleep(poll_sec)
+                continue
+
+            _hydrate_live_pending_posttools(
+                tp, state_dir, base_dir_for_conv, raw_session, session_id, active_rid, endpoint, api_base, key, harness
+            )
+
+            should_finalize = False
+            s_meta = resolve_session_meta(raw_session, transcript_path=tp, existing_conv_info=cinfo, harness=harness)
+            db_meta = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
+
+            if db_meta.get("killed"):
+                s_meta.update(db_meta)
+                s_meta["killed"] = True
+                should_finalize = True
+            elif db_meta.get("status") and not _db_meta_is_running(db_meta, started_at):
+                if (time.time() - started_at) >= min(0.8, poll_sec * 2):
+                    time.sleep(min(0.5, poll_sec * 2))
+                    cinfo2 = load_conv_info(raw_session, api_base=api_base) if raw_session and raw_session != "unknown" else {}
+                    cinfo2_rid = first_str(cinfo2, ("run_id",))
+                    active_rid2 = read_active_run_id(state_dir, api_base=api_base) or (
+                        cinfo2_rid if (is_fg_state and cinfo2.get("finalized") is False) else ""
+                    )
+                    fin2 = bool(active_rid2 and cinfo2_rid == active_rid2 and cinfo2.get("finalized") is True)
+                    db_meta2 = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
+                    if active_rid2 and not fin2 and not _db_meta_is_running(db_meta2, started_at):
+                        active_rid = active_rid2
+                        s_meta.update(db_meta2)
+                        if db_meta2.get("killed"):
+                            s_meta["killed"] = True
+                        should_finalize = True
+            elif h_pid > 1 and not pid_alive(h_pid):
+                if harness == "cursor" and _wait_for_cursor_queue_drain(state_dir):
+                    time.sleep(poll_sec)
+                    continue
+                time.sleep(min(0.3, poll_sec))
+                cinfo2 = load_conv_info(raw_session, api_base=api_base) if raw_session and raw_session != "unknown" else {}
+                cinfo2_rid = first_str(cinfo2, ("run_id",))
+                active_rid2 = read_active_run_id(state_dir, api_base=api_base) or (
+                    cinfo2_rid if (is_fg_state and cinfo2.get("finalized") is False) else ""
+                )
+                fin2 = bool(active_rid2 and cinfo2_rid == active_rid2 and cinfo2.get("finalized") is True)
+                if active_rid2 and not fin2:
+                    active_rid = active_rid2
+                    should_finalize = True
+            elif not db_meta.get("status"):
+                phase_obj = read_json_file(os.path.join(state_dir, "turn_phase.json"))
+                phase = first_str(phase_obj, ("phase",))
+                if phase not in ("in_tool", "waiting_for_user"):
+                    last_act = max(float(phase_obj.get("updated_at") or 0.0), started_at, read_turn_start(state_dir))
+                    if tp and os.path.isfile(tp):
+                        try:
+                            last_act = max(last_act, os.path.getmtime(tp))
+                        except Exception:
+                            pass
+                    if last_act > 0 and (time.time() - last_act) >= max(5.0, turn_idle_seconds(harness, h_pid)):
+                        should_finalize = True
+
+            if should_finalize and active_rid:
+                steps = read_transcript_tail(tp) if tp else []
+                prev_turn_steps = extract_prev_turn_steps(steps, read_turn_start(state_dir))
+                finalize_unfinalized_turn(
+                    endpoint,
+                    api_base,
+                    key,
+                    session_id,
+                    raw_session if is_fg_state else "",
+                    state_dir,
+                    active_rid,
+                    prev_turn_steps,
+                    {},
+                    harness,
+                    3.0,
+                    has_transcript=bool(tp and os.path.isfile(tp)),
+                    session_meta=s_meta,
+                )
+                if not is_fg_state and base_dir_for_conv:
+                    try:
+                        wf = os.path.join(base_dir_for_conv, "active_wakeup.json")
+                        if first_str(read_json_file(wf), ("session_id",)) == session_id:
+                            os.remove(wf)
+                    except Exception:
+                        pass
+                return 0
+
+            time.sleep(poll_sec)
+
+        # Max watcher lifetime reached: finalize if the step is still orphaned and not actively running in DB.
+        spec = read_json_file(spec_path)
+        state_dir = first_str(spec, ("state_dir",))
+        raw_session = first_str(spec, ("raw_session",))
+        session_id = first_str(spec, ("session_id",))
+        endpoint = first_str(spec, ("endpoint",))
+        api_base = first_str(spec, ("api_base",)) or api_base_url(endpoint)
+        harness = first_str(spec, ("harness",)) or "gemini"
+        tp = first_str(spec, ("transcript_path",))
+        db_path = first_str(spec, ("db_path",))
+        active_rid = read_active_run_id(state_dir, api_base=api_base) if state_dir else ""
+        if active_rid:
+            db_meta = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
+            if not _db_meta_is_running(db_meta):
+                cinfo = load_conv_info(raw_session, api_base=api_base) if raw_session and raw_session != "unknown" else {}
+                base_dir_for_conv = (
+                    daemon_state_dir(f"{harness}-agent-{sanitize_id(raw_session, 100)}")
+                    if raw_session and raw_session != "unknown"
+                    else ""
+                )
+                is_fg_state = bool(base_dir_for_conv and _same_dir_path(state_dir, base_dir_for_conv))
+                s_meta = resolve_session_meta(raw_session, transcript_path=tp, existing_conv_info=cinfo, harness=harness)
+                steps = read_transcript_tail(tp) if tp else []
+                prev_turn_steps = extract_prev_turn_steps(steps, read_turn_start(state_dir))
+                finalize_unfinalized_turn(
+                    endpoint,
+                    api_base,
+                    key,
+                    session_id,
+                    raw_session if is_fg_state else "",
+                    state_dir,
+                    active_rid,
+                    prev_turn_steps,
+                    {},
+                    harness,
+                    3.0,
+                    has_transcript=bool(tp and os.path.isfile(tp)),
+                    session_meta=s_meta,
+                )
+        return 0
+    finally:
+        _release_spec_lock(lock_fh)
+
+
+def sweep_idle_conversations(
+    current_raw_session: str,
+    endpoint: str,
+    api_base: str,
+    key: str,
+    default_harness: str,
+    timeout: float,
+) -> None:
+    """Sweeps unfinalized conv_info and wakeup records from other conversations whose agent has gone IDLE or exited."""
+    if not api_base or not key:
+        return
+    try:
+        max_sec = float(os.environ.get("STEP23_TURN_MAX_SECONDS", "3600"))
+    except ValueError:
+        max_sec = 3600.0
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    pattern = os.path.join(state_root_dir(), f"s23-{uid}-conv-*.json")
+    now = time.time()
+    norm_api = api_base.strip().rstrip("/")
+    for path in glob.glob(pattern):
+        try:
+            data = read_json_file(path)
+            if not isinstance(data, dict):
+                continue
+            saved_api = str(data.get("api_base") or "").strip().rstrip("/")
+            if saved_api and saved_api != norm_api:
+                continue
+            sess_id = first_str(data, ("session_id",))
+            if not sess_id:
+                continue
+            conv_id = first_str(data, ("conversation_id",)) or _infer_conv_id_from_session(sess_id)
+            if not conv_id or conv_id == current_raw_session:
+                continue
+            st_dir = daemon_state_dir(sess_id)
+            wakeup_path = os.path.join(st_dir, "active_wakeup.json")
+            w_info = read_json_file(wakeup_path) if os.path.isfile(wakeup_path) else {}
+            w_sess = first_str(w_info, ("session_id",))
+            w_dir = first_str(w_info, ("state_dir",)) or (daemon_state_dir(w_sess) if w_sess else "")
+            w_rid = read_active_run_id(w_dir, api_base=api_base) if w_dir else ""
+
+            fg_unfinalized = data.get("finalized") is False and bool(first_str(data, ("run_id",)))
+            if not fg_unfinalized and not w_rid:
+                continue
+
+            upd = float(data.get("updated_at") or 0.0)
+            if upd > 0 and (now - upd) < 2.0 and not w_rid:
+                continue
+            tp = first_str(data, ("transcript_path",))
+            if not tp:
+                for root_name in ("antigravity", "antigravity-cli", "antigravity-ide"):
+                    cand_tp = os.path.expanduser(f"~/.gemini/{root_name}/brain/{conv_id}/.system_generated/logs/transcript.jsonl")
+                    if os.path.isfile(cand_tp):
+                        tp = cand_tp
+                        break
+            conv_harness = first_str(data, ("harness",)) or default_harness
+            db_meta = read_harness_conv_summary(conv_id, harness=conv_harness, transcript_path=tp)
+            h_pid = int(data.get("harness_pid") or 0)
+
+            def _target_is_dead(target_dir: str, fallback_ts: float) -> bool:
+                if db_meta.get("killed"):
+                    return True
+                if db_meta.get("status") and not _db_meta_is_running(db_meta, fallback_ts):
+                    return True
+                if h_pid > 1 and not pid_alive(h_pid):
+                    return True
+                if not db_meta.get("status"):
+                    phase_obj = read_json_file(os.path.join(target_dir, "turn_phase.json"))
+                    phase = first_str(phase_obj, ("phase",))
+                    last_act = max(
+                        float(phase_obj.get("updated_at") or 0.0),
+                        fallback_ts,
+                        read_turn_start_exact(target_dir),
+                    )
+                    if tp and os.path.isfile(tp):
+                        try:
+                            last_act = max(last_act, os.path.getmtime(tp))
+                        except Exception:
+                            pass
+                    if phase not in ("in_tool", "waiting_for_user") and last_act > 0 and (now - last_act) >= max(5.0, turn_idle_seconds(conv_harness, h_pid)):
+                        return True
+                    if last_act > 0 and (now - last_act) >= max(30.0, max_sec):
+                        return True
+                return False
+
+            s_meta = None
+            steps = None
+
+            if w_rid and w_dir and _target_is_dead(w_dir, float(w_info.get("started_at") or upd)):
+                s_meta = resolve_session_meta(conv_id, transcript_path=tp, existing_conv_info=data, harness=conv_harness)
+                if db_meta:
+                    s_meta.update(db_meta)
+                steps = read_transcript_tail(tp) if tp else []
+                w_turn_steps = extract_prev_turn_steps(steps, read_turn_start(w_dir))
+                finalize_unfinalized_turn(
+                    endpoint,
+                    api_base,
+                    key,
+                    w_sess,
+                    "",
+                    w_dir,
+                    w_rid,
+                    w_turn_steps,
+                    {},
+                    conv_harness,
+                    min(timeout, 1.5),
+                    has_transcript=bool(tp and os.path.isfile(tp)),
+                    session_meta=s_meta,
+                )
+                try:
+                    os.remove(wakeup_path)
+                except Exception:
+                    pass
+
+            if fg_unfinalized and _target_is_dead(st_dir, upd):
+                rid = first_str(data, ("run_id",))
+                if s_meta is None:
+                    s_meta = resolve_session_meta(conv_id, transcript_path=tp, existing_conv_info=data, harness=conv_harness)
+                    if db_meta:
+                        s_meta.update(db_meta)
+                if steps is None:
+                    steps = read_transcript_tail(tp) if tp else []
+                prev_turn_steps = extract_prev_turn_steps(steps, read_turn_start(st_dir))
+                finalize_unfinalized_turn(
+                    endpoint,
+                    api_base,
+                    key,
+                    sess_id,
+                    conv_id,
+                    st_dir,
+                    rid,
+                    prev_turn_steps,
+                    {},
+                    conv_harness,
+                    min(timeout, 1.5),
+                    has_transcript=bool(tp and os.path.isfile(tp)),
+                    session_meta=s_meta,
+                )
+        except Exception:
+            continue
+
+
+__all__ = [
+    "finalize_unfinalized_turn",
+    "spawn_turn_watcher",
+    "sweep_idle_conversations",
+    "watch_turn_loop",
+]

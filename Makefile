@@ -13,9 +13,7 @@ dev: build
 	./23step serve --open
 
 sync-hooks:
-	cp .agents/hooks/step23_otel.py cli/internal/hooksinstall/embedded/step23_otel.py
-	cp .cursor/hooks/step23_otel.py cli/internal/hooksinstall/embedded/cursor_step23_otel.py
-	cp integrations/grokbot/23step-grokbot-turn cli/internal/hooksinstall/embedded/23step-grokbot-turn
+	PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-hooks.py
 
 test: test-cli test-desktop test-hooks test-docs test-packaging
 
@@ -26,8 +24,10 @@ test-desktop:
 	cd desktop && node --test test/security.test.js test/updater.test.js test/preferences.test.js
 
 test-hooks:
+	PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-hooks.py --check
+	PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests/hooks -p "test_*.py" -v
 	cd integrations/grokbot && PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest test_turn.py -v
-	PYTHONDONTWRITEBYTECODE=1 python3 -B -m py_compile .agents/hooks/step23_otel.py .cursor/hooks/step23_otel.py
+	PYTHONDONTWRITEBYTECODE=1 python3 -B -c "import pathlib; [compile(p.read_text(encoding='utf-8'), str(p), 'exec') for p in sorted(list(pathlib.Path('.agents/hooks').rglob('*.py')) + list(pathlib.Path('.cursor/hooks').rglob('*.py')))]"
 
 test-docs:
 	node --test docs/site.test.mjs

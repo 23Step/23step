@@ -235,6 +235,10 @@ func StartContext(parent context.Context, opt Options) error {
 		return err
 	}
 	defer noteLn.Close()
+	noteLn.SetStop(func() {
+		log.Printf("stopping")
+		cancel()
+	})
 	fbTracker := NewFeedbackTracker(cl, opt.StateDir, info.ID, info.StepURL, strings.TrimSpace(opt.SessionID) != "")
 	noteLn.SetFeedback(fbTracker)
 	flushCh := make(chan chan struct{})
@@ -680,7 +684,7 @@ func Stop(dir string) error {
 		printSavedStep(dir)
 		return nil
 	}
-	if err := signalStop(pid); err != nil {
+	if err := signalStop(dir, pid); err != nil {
 		if processGone(pid) || lockReleased(dir) {
 			fmt.Println("stopped")
 			printSavedStep(dir)

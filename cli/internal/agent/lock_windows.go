@@ -49,7 +49,10 @@ func lockReleased(dir string) bool {
 	return true
 }
 
-func signalStop(pid int) error {
+func signalStop(dir string, pid int) error {
+	if err := requestStop(dir); err == nil {
+		return nil
+	}
 	p, err := os.FindProcess(pid)
 	if err != nil {
 		return err

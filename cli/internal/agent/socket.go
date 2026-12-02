@@ -35,6 +35,7 @@ type NoteListener struct {
 	mu         sync.RWMutex
 	fb         *FeedbackTracker
 	onFinalize func(prompt string) error
+	onStop     func()
 }
 
 // SetFeedback attaches a live feedback tracker to the socket listener.
@@ -56,6 +57,26 @@ func (l *NoteListener) SetFinalize(fn func(prompt string) error) {
 	l.mu.Lock()
 	l.onFinalize = fn
 	l.mu.Unlock()
+}
+
+// SetStop registers the handler for a graceful `23step stop` control request
+// (used on platforms like Windows that lack POSIX SIGTERM).
+func (l *NoteListener) SetStop(fn func()) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.onStop = fn
+	l.mu.Unlock()
+}
+
+func (l *NoteListener) stopFn() func() {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.onStop
 }
 
 func (l *NoteListener) finalize() func(prompt string) error {
@@ -130,6 +151,16 @@ func (l *NoteListener) serveConn(conn *net.UnixConn, q *NoteQueue) {
 	}
 	if err := json.NewDecoder(bufio.NewReaderSize(conn, 8192)).Decode(&req); err != nil {
 		writeNoteResult(conn, false, "invalid json")
+		return
+	}
+	if req.Action == "stop" {
+		fn := l.stopFn()
+		if fn == nil {
+			writeNoteResult(conn, false, "stop unavailable")
+			return
+		}
+		writeNoteResult(conn, true, "")
+		go fn()
 		return
 	}
 	if req.Action == "finalize" {
@@ -258,6 +289,32 @@ func RequestFinalize(stateDir, prompt string) (idle bool, err error) {
 		return false, errors.New(resp.Error)
 	}
 	return resp.Idle, nil
+}
+
+func requestStop(stateDir string) error {
+	conn, err := net.DialTimeout("unix", SocketPath(stateDir), 1500*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if err := json.NewEncoder(conn).Encode(map[string]string{"action": "stop"}); err != nil {
+		return err
+	}
+	var resp struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		return err
+	}
+	if !resp.OK {
+		if resp.Error == "" {
+			resp.Error = "rejected"
+		}
+		return errors.New(resp.Error)
+	}
+	return nil
 }
 
 // SendNote dials the daemon socket and queues text. It does not talk to the API.

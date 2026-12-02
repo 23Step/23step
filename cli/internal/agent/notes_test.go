@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -78,15 +79,17 @@ func TestNoteSocketIsPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode %o", fi.Mode().Perm())
-	}
-	dirInfo, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dirInfo.Mode().Perm() != 0o700 {
-		t.Fatalf("state dir mode %o", dirInfo.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("socket mode %o", fi.Mode().Perm())
+		}
+		dirInfo, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dirInfo.Mode().Perm() != 0o700 {
+			t.Fatalf("state dir mode %o", dirInfo.Mode().Perm())
+		}
 	}
 	if err := SendNote(dir, "from cli"); err != nil {
 		t.Fatal(err)
@@ -144,7 +147,7 @@ func TestFeedbackTrackerAndDaemonSocket(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	stateDir, err := os.MkdirTemp("/tmp", "s23fb-")
+	stateDir, err := os.MkdirTemp(socketFallbackDir(), "s23fb-")
 	if err != nil {
 		t.Fatal(err)
 	}

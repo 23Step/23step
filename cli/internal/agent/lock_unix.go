@@ -40,7 +40,7 @@ func lockReleased(dir string) bool {
 	return true
 }
 
-func signalStop(pid int) error {
+func signalStop(_ string, pid int) error {
 	return syscall.Kill(pid, syscall.SIGTERM)
 }
 

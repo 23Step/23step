@@ -102,6 +102,154 @@
           <a class="hero-inline-link" href="#self-host">Docker self-host →</a>
         </div>
 
+        <div class="hero-showcase hero-video-wrap" aria-label="23step Open live product walkthrough video">
+          <div class="hero-video-slot" data-hero-video-slot>
+            <div
+              class="hero-video-shell is-glow"
+              data-hero-video-shell
+              data-playing="false"
+              data-muted="true"
+            >
+              <div class="hero-video-frame">
+                <video
+                  class="hero-video-el"
+                  data-hero-video
+                  src="./23step-open-demo.mp4"
+                  data-poster="./23step-open-demo-poster.webp"
+                  preload="none"
+                  playsinline
+                  muted
+                  width="1920"
+                  height="1080"
+                >
+                  <track kind="captions" src="./23step-open-demo.vtt" srclang="en" label="English" />
+                  Your browser does not support HTML5 video.
+                </video>
+
+                <img
+                  class="hero-video-poster"
+                  data-video-poster
+                  src="./23step-open-demo-poster.webp"
+                  srcset="./23step-open-demo-poster-640.webp 640w, ./23step-open-demo-poster-960.webp 960w, ./23step-open-demo-poster.webp 1280w"
+                  sizes="(min-width: 1200px) 70rem, (min-width: 640px) calc(100vw - 4rem), calc(100vw - 2.5rem)"
+                  width="1280"
+                  height="720"
+                  alt="23step Open local replay interface preview"
+                  fetchpriority="high"
+                  decoding="async"
+                />
+
+                <button
+                  type="button"
+                  class="hero-video-play-cover"
+                  data-video-play-cover
+                  aria-label="Play 23step Open live demo video"
+                >
+                  <span class="hero-video-play-badge">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor"></path>
+                    </svg>
+                    <span>Watch live demo</span>
+                    <span class="hero-video-duration">2:45</span>
+                  </span>
+                </button>
+
+                <div class="hero-video-controls" data-video-controls>
+                  <button
+                    type="button"
+                    class="hero-video-ctrl-btn"
+                    data-video-toggle
+                    aria-label="Play or pause video"
+                  >
+                    <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M4.5 3.2v9.6L12.6 8 4.5 3.2z" fill="currentColor"></path>
+                    </svg>
+                    <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="4" y="3.2" width="2.8" height="9.6" rx="0.7" fill="currentColor"></rect>
+                      <rect x="9.2" y="3.2" width="2.8" height="9.6" rx="0.7" fill="currentColor"></rect>
+                    </svg>
+                  </button>
+
+                  <input
+                    type="range"
+                    class="hero-video-scrub"
+                    data-video-scrub
+                    min="0"
+                    max="1000"
+                    value="0"
+                    aria-label="Seek video timeline"
+                  />
+
+                  <span class="hero-video-time" data-video-time>0:00 / 2:45</span>
+
+                  <div class="hero-video-volume" data-video-volume-group>
+                    <button
+                      type="button"
+                      class="hero-video-ctrl-btn"
+                      data-video-mute
+                      aria-label="Unmute video"
+                    >
+                      <svg class="icon-vol-off" viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                          d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5zM11 6.2l3 3.6M14 6.2l-3 3.6"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.4"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        ></path>
+                      </svg>
+                      <svg class="icon-vol-on" viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                          d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5zM10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.4"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        ></path>
+                      </svg>
+                    </button>
+
+                    <input
+                      type="range"
+                      class="hero-video-volume-slider"
+                      data-video-volume
+                      min="0"
+                      max="100"
+                      step="1"
+                      value="0"
+                      aria-label="Video volume"
+                      aria-valuetext="Muted"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    class="hero-video-ctrl-btn"
+                    data-video-fs
+                    aria-label="Fullscreen video"
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path
+                        d="M2.8 6V2.8H6M10 2.8h3.2V6M13.2 10v3.2H10M6 13.2H2.8V10"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.45"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      ></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p class="hero-video-caption">
+            2:45 live demo — floating Live Widget progress, Search, Sessions, Runs, Screenshot Viewer with local MCP pins, Tool Results, Errors, and Connection Graph.
+          </p>
+        </div>
+
         <div class="hero-prompt" role="region" aria-labelledby="hero-prompt-title" data-hero-prompt>
           <div class="hero-prompt-head">
             <div class="hero-prompt-picker">
@@ -215,139 +363,6 @@
           <a href="./getting-started.md">Markdown guide</a> ·
           <a href="#quickstart">Manual CLI install ↓</a>
         </p>
-
-        <div class="hero-showcase hero-video-wrap" aria-label="23step Open live product walkthrough video">
-          <div class="hero-video-slot" data-hero-video-slot>
-            <div
-              class="hero-video-shell is-glow"
-              data-hero-video-shell
-              data-playing="false"
-              data-muted="false"
-            >
-              <div class="hero-video-frame">
-                <video
-                  class="hero-video-el"
-                  data-hero-video
-                  src="./23step-open-demo.mp4"
-                  data-poster="./23step-open-demo-poster.webp"
-                  preload="none"
-                  playsinline
-                  width="1920"
-                  height="1080"
-                >
-                  <track kind="captions" src="./23step-open-demo.vtt" srclang="en" label="English" />
-                  Your browser does not support HTML5 video.
-                </video>
-
-                <img
-                  class="hero-video-poster"
-                  data-video-poster
-                  src="./23step-open-demo-poster.webp"
-                  srcset="./23step-open-demo-poster-640.webp 640w, ./23step-open-demo-poster-960.webp 960w, ./23step-open-demo-poster.webp 1280w"
-                  sizes="(min-width: 1200px) 70rem, (min-width: 640px) calc(100vw - 4rem), calc(100vw - 2.5rem)"
-                  width="1280"
-                  height="720"
-                  alt="23step Open local replay interface preview"
-                  fetchpriority="high"
-                  decoding="async"
-                />
-
-                <button
-                  type="button"
-                  class="hero-video-play-cover"
-                  data-video-play-cover
-                  aria-label="Play 23step Open live demo video"
-                >
-                  <span class="hero-video-play-badge">
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor"></path>
-                    </svg>
-                    <span>Watch live demo</span>
-                    <span class="hero-video-duration">2:45</span>
-                  </span>
-                </button>
-
-                <div class="hero-video-controls" data-video-controls>
-                  <button
-                    type="button"
-                    class="hero-video-ctrl-btn"
-                    data-video-toggle
-                    aria-label="Play or pause video"
-                  >
-                    <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M4.5 3.2v9.6L12.6 8 4.5 3.2z" fill="currentColor"></path>
-                    </svg>
-                    <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true">
-                      <rect x="4" y="3.2" width="2.8" height="9.6" rx="0.7" fill="currentColor"></rect>
-                      <rect x="9.2" y="3.2" width="2.8" height="9.6" rx="0.7" fill="currentColor"></rect>
-                    </svg>
-                  </button>
-
-                  <input
-                    type="range"
-                    class="hero-video-scrub"
-                    data-video-scrub
-                    min="0"
-                    max="1000"
-                    value="0"
-                    aria-label="Seek video timeline"
-                  />
-
-                  <span class="hero-video-time" data-video-time>0:00 / 2:45</span>
-
-                  <button
-                    type="button"
-                    class="hero-video-ctrl-btn"
-                    data-video-mute
-                    aria-label="Mute video"
-                  >
-                    <svg class="icon-vol-off" viewBox="0 0 16 16" aria-hidden="true">
-                      <path
-                        d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5zM11 6.2l3 3.6M14 6.2l-3 3.6"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.4"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      ></path>
-                    </svg>
-                    <svg class="icon-vol-on" viewBox="0 0 16 16" aria-hidden="true">
-                      <path
-                        d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5zM10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.4"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      ></path>
-                    </svg>
-                  </button>
-
-                  <button
-                    type="button"
-                    class="hero-video-ctrl-btn"
-                    data-video-fs
-                    aria-label="Fullscreen video"
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path
-                        d="M2.8 6V2.8H6M10 2.8h3.2V6M13.2 10v3.2H10M6 13.2H2.8V10"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.45"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      ></path>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <p class="hero-video-caption">
-            2:45 live demo — floating Live Widget progress, Search, Sessions, Runs, Screenshot Viewer with local MCP pins, Tool Results, Errors, and Connection Graph.
-          </p>
-        </div>
       </div>
     </section>
 

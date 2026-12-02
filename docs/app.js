@@ -150,6 +150,7 @@
     const coverBtn = shell.querySelector('[data-video-play-cover]');
     const toggleBtn = shell.querySelector('[data-video-toggle]');
     const muteBtn = shell.querySelector('[data-video-mute]');
+    const volumeSlider = shell.querySelector('[data-video-volume]');
     const scrub = shell.querySelector('[data-video-scrub]');
     const timeEl = shell.querySelector('[data-video-time]');
     const fsBtn = shell.querySelector('[data-video-fs]');
@@ -158,6 +159,7 @@
     const FALLBACK_DUR = 165;
     let scrubbing = false;
     let pendingSeekSec = null;
+    let lastVolume = video.volume > 0 ? video.volume : 1;
 
     function fmt(sec) {
       if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -175,6 +177,12 @@
       }
       if (muteBtn) {
         muteBtn.setAttribute('aria-label', muted ? 'Unmute video' : 'Mute video');
+      }
+      const volPct = muted ? 0 : Math.round(video.volume * 100);
+      if (volumeSlider) {
+        volumeSlider.value = String(volPct);
+        volumeSlider.style.setProperty('--vol-pct', `${volPct}%`);
+        volumeSlider.setAttribute('aria-valuetext', muted ? 'Muted' : `${volPct}%`);
       }
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : FALLBACK_DUR;
       if (timeEl) timeEl.textContent = `${fmt(video.currentTime)} / ${fmt(dur)}`;
@@ -198,8 +206,6 @@
 
     if (coverBtn) {
       coverBtn.addEventListener('click', () => {
-        video.muted = false;
-        if (video.volume === 0) video.volume = 1;
         safePlay();
       });
     }
@@ -217,8 +223,36 @@
 
     if (muteBtn) {
       muteBtn.addEventListener('click', () => {
-        video.muted = !video.muted;
-        if (!video.muted && video.volume === 0) video.volume = 1;
+        const currentlyMuted = video.muted || video.volume === 0;
+        if (currentlyMuted) {
+          video.volume = lastVolume > 0 ? lastVolume : 1;
+          video.muted = false;
+        } else {
+          if (video.volume > 0) lastVolume = video.volume;
+          video.muted = true;
+        }
+        syncUI();
+      });
+    }
+
+    if (volumeSlider) {
+      volumeSlider.addEventListener('input', () => {
+        const pct = Math.max(0, Math.min(100, Number(volumeSlider.value)));
+        const nextVol = pct / 100;
+        if (nextVol <= 0) {
+          video.muted = true;
+          video.volume = 0;
+        } else {
+          video.volume = nextVol;
+          video.muted = false;
+        }
+        syncUI();
+      });
+      volumeSlider.addEventListener('change', () => {
+        const pct = Math.max(0, Math.min(100, Number(volumeSlider.value)));
+        if (pct > 0) {
+          lastVolume = pct / 100;
+        }
         syncUI();
       });
     }

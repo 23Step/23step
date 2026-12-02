@@ -132,6 +132,7 @@ button { font-family: inherit; cursor: pointer; }
     0 18px 44px rgba(0, 0, 0, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
   overflow: hidden;
+  margin-top: 20px;
   margin-bottom: 10px;
 }
 .hero-prompt-head {
@@ -271,7 +272,7 @@ button { font-family: inherit; cursor: pointer; }
 .hero-prompt-footnote {
   position: relative;
   z-index: 2;
-  margin: 0 0 22px;
+  margin: 0;
   font-size: 13px;
   color: var(--muted);
 }
@@ -312,6 +313,7 @@ button { font-family: inherit; cursor: pointer; }
     padding: 4px 0;
   }
   .hero-prompt {
+    margin-top: 14px;
     margin-bottom: 8px;
   }
   .hero-prompt-head {
@@ -364,7 +366,6 @@ button { font-family: inherit; cursor: pointer; }
     line-height: 1.48;
   }
   .hero-prompt-footnote {
-    margin-bottom: 16px;
     font-size: 12.2px;
     line-height: 1.5;
   }
@@ -597,11 +598,102 @@ button { font-family: inherit; cursor: pointer; }
   accent-color: var(--accent);
   cursor: pointer;
 }
+.hero-video-scrub:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
 .hero-video-time {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--text);
   white-space: nowrap;
+}
+.hero-video-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding-right: 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.09);
+  transition: background 0.15s ease;
+}
+.hero-video-volume:hover,
+.hero-video-volume:focus-within {
+  background: rgba(255, 255, 255, 0.14);
+}
+.hero-video-volume .hero-video-ctrl-btn {
+  background: transparent;
+}
+.hero-video-volume .hero-video-ctrl-btn:hover {
+  background: rgba(52, 211, 153, 0.26);
+}
+.hero-video-volume-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 72px;
+  height: 4px;
+  margin: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--vol-pct, 0%),
+    rgba(255, 255, 255, 0.24) var(--vol-pct, 0%),
+    rgba(255, 255, 255, 0.24) 100%
+  );
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.hero-video-volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.hero-video-volume-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.hero-video-shell[data-muted="true"] .hero-video-volume-slider:not(:hover):not(:focus-visible)::-webkit-slider-thumb {
+  background: var(--muted);
+  border-color: rgba(255, 255, 255, 0.38);
+}
+.hero-video-shell[data-muted="true"] .hero-video-volume-slider:not(:hover):not(:focus-visible)::-moz-range-thumb {
+  background: var(--muted);
+  border-color: rgba(255, 255, 255, 0.38);
+}
+.hero-video-volume-slider:hover::-webkit-slider-thumb,
+.hero-video-volume-slider:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.15);
+  background: var(--accent-hi);
+  border-color: var(--accent);
+}
+.hero-video-volume-slider:hover::-moz-range-thumb,
+.hero-video-volume-slider:focus-visible::-moz-range-thumb {
+  transform: scale(1.15);
+  background: var(--accent-hi);
+  border-color: var(--accent);
+}
+.hero-video-volume-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: transparent;
+}
+.hero-video-volume-slider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 .hero-video-caption {
   margin: 10px 0 0;
@@ -616,7 +708,22 @@ button { font-family: inherit; cursor: pointer; }
   }
   .hero-video-controls {
     padding: 7px 9px;
-    gap: 7px;
+    gap: 6px;
+  }
+  .hero-video-ctrl-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .hero-video-volume {
+    height: 28px;
+    gap: 4px;
+    padding-right: 7px;
+  }
+  .hero-video-volume-slider {
+    width: 48px;
+  }
+  .hero-video-time {
+    font-size: 11px;
   }
   .hero-video-shell[data-playing="false"] .hero-video-controls {
     opacity: 0;
@@ -625,6 +732,14 @@ button { font-family: inherit; cursor: pointer; }
   .hero-video-caption {
     font-size: 12px;
     line-height: 1.5;
+  }
+}
+@media (max-width: 380px) {
+  .hero-video-volume-slider {
+    width: 38px;
+  }
+  .hero-video-time {
+    font-size: 10.5px;
   }
 }
 @media (hover: none) {

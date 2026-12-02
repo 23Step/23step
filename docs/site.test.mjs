@@ -259,3 +259,17 @@ test("open-site hero leads with live demo video player before prompt and dedicat
   assert.match(css, /\.hero-video-slot\s*\{/);
   assert.match(css, /\.hero-video-controls\s*\{/);
 });
+
+test("open-site navbar renders logo-only brand link while preserving 23step Cloud link", () => {
+  const headerMatch = html.match(/<header class="site-header">([\s\S]*?)<\/header>/);
+  assert.ok(headerMatch, "missing <header class=\"site-header\">");
+  const headerHtml = headerMatch[1];
+
+  const brandMatch = headerHtml.match(/<a class="brand"[^>]*>([\s\S]*?)<\/a>/);
+  assert.ok(brandMatch, "missing <a class=\"brand\"> in navbar");
+  const brandHtml = brandMatch[1];
+  assert.match(brandHtml, /<img src="\.\/23step-open-mark-ui\.png" width="28" height="28" alt="" \/>/);
+  assert.doesNotMatch(brandHtml, /<span>23step<\/span>/, "navbar brand should not show 23step wordmark text");
+  assert.doesNotMatch(brandHtml, /brand-badge|>Open</, "navbar brand should not show Open badge text");
+  assert.match(headerHtml, /href="https:\/\/23step\.com"[^>]*class="cloud-subtle"[^>]*>23step Cloud ↗<\/a>/);
+});

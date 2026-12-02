@@ -6478,6 +6478,87 @@
     if (a) prefetchSoftURL(a.href, "pointerdown");
   });
 
+  document.addEventListener("submit", function (ev) {
+    if (ev.defaultPrevented) return;
+    var form = ev.target;
+    if (!form || !form.tagName || form.tagName.toLowerCase() !== "form") return;
+    var method = (form.getAttribute("method") || "get").toLowerCase();
+    if (method !== "get") {
+      clearSoftCache();
+      var postTarget = form.getAttribute("target");
+      if (!postTarget || postTarget === "_self") {
+        var postAct = form.getAttribute("action") || location.pathname;
+        var postPath = location.pathname;
+        try { postPath = new URL(postAct, location.origin).pathname; } catch (e) {}
+        Promise.resolve().then(function () {
+          if (ev.defaultPrevented) return;
+          markNavTransfer();
+          pageLoader.start(postPath, {hard: true});
+        });
+      }
+      return;
+    }
+    if (!isSoftNavPath(location.pathname)) return;
+    var actionRaw = form.getAttribute("action") || location.pathname;
+    var actionURL = null;
+    try { actionURL = new URL(actionRaw, location.origin); } catch (e) {}
+    if (!actionURL || actionURL.origin !== location.origin || !isSoftNavPath(actionURL.pathname)) return;
+
+    var fd = null;
+    try {
+      fd = ev.submitter ? new FormData(form, ev.submitter) : new FormData(form);
+    } catch (e) {
+      fd = new FormData(form);
+      if (ev.submitter && ev.submitter.name) {
+        fd.append(ev.submitter.name, ev.submitter.value || "");
+      }
+    }
+    var params = new URLSearchParams();
+    fd.forEach(function (val, key) {
+      if (typeof val === "string") params.append(key, val);
+    });
+    if ((params.get("format") || "").toLowerCase() === "csv") return;
+
+    actionURL.search = params.toString();
+    ev.preventDefault();
+    var sameTarget = (actionURL.pathname === location.pathname && actionURL.search === location.search);
+    softNavigate(actionURL.href, {push: !sameTarget, bypassCache: true, scrollTop: true});
+  });
+
+  window.addEventListener("popstate", function (ev) {
+    if (!isSoftNavPath(location.pathname)) return;
+    if (isStepViewerPath(location.pathname) && window.__step && window.__step.shareID === location.pathname.slice(3) && typeof window.__step.syncFromURL === "function") {
+      renderedKey = normalizeCacheKey(location.href);
+      window.__step.syncFromURL();
+      return;
+    }
+    var st = (ev && ev.state && typeof ev.state === "object") ? ev.state : null;
+    softNavigate(location.href, {
+      push: false,
+      fromPopState: true,
+      restoreScroll: !!st,
+      scrollX: st ? (st.scrollX || 0) : 0,
+      scrollY: st ? (st.scrollY || 0) : 0
+    });
+  });
+
+  window.addEventListener("step23:live", function (ev) {
+    var d = ev && ev.detail;
+    if (d && d.reason && d.reason !== "snapshot") {
+      markDynamicSoftCacheStale();
+    }
+  });
+
+  window.addEventListener("pageshow", function (ev) {
+    if (ev && ev.persisted) {
+      pageLoader.cancel();
+      var m = document.querySelector("main");
+      if (m) {
+        m.removeAttribute("data-soft-loading");
+        m.removeAttribute("aria-busy");
+      }
+    }
+  });
 
   if (isSoftNavPath(location.pathname)) {
     renderedKey = normalizeCacheKey(location.href);

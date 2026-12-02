@@ -21,6 +21,7 @@
     return Math.floor(sec / 86400) + "d " + Math.floor((sec % 86400) / 3600) + "h";
   }
 
+  var CARD_FULL_DWELL_MS = 950;
   var fullDecodedUrls = Object.create(null);
   var fullKeepAlive = [];
   function rememberDecodedProbe(url, probe) {

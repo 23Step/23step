@@ -697,7 +697,9 @@ async function buildLinuxBundle({
   const outName = `23step-overlay-linux-${distArch}.tar.gz`;
   const outPath = path.join(outDir, outName);
   fs.rmSync(outPath, { force: true });
-  execFileSync("tar", ["-czf", outPath, "-C", stageDir, "23step-overlay"]);
+  execFileSync("tar", ["-czf", outPath, "-C", stageDir, "23step-overlay"], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
   const sha = writeSha256Sidecar(outPath);
   console.log(
     `Packaged ${outName} (asar:${asarInfo.headerHash.slice(0, 12)}, sha256:${sha.slice(0, 12)})`
@@ -766,7 +768,9 @@ async function main() {
 
     const appTarPath = path.join(outDir, "23step-overlay-app.tar.gz");
     fs.rmSync(appTarPath, { force: true });
-    execFileSync("tar", ["-czf", appTarPath, "-C", appPayloadStage, "app", "app.asar"]);
+    execFileSync("tar", ["-czf", appTarPath, "-C", appPayloadStage, "app", "app.asar"], {
+      env: { ...process.env, COPYFILE_DISABLE: "1" },
+    });
     const appSha = writeSha256Sidecar(appTarPath);
     console.log(`Packaged 23step-overlay-app.tar.gz (sha256:${appSha.slice(0, 12)})`);
 

@@ -82,4 +82,4 @@ jobs:
       - name: Packaging script tests
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest packaging/test_packaging.py -v
-          bash -n packaging/build-linux-packages.sh packaging/build-linux-repos.sh
+          bash -n packaging/build-linux-packages.sh packaging/build-overlay-linux-packages.sh packaging/build-linux-repos.sh

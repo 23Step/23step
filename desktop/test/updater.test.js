@@ -13,6 +13,7 @@ const {
   createOverlayUpdater,
   detectPackagedBundle,
   APP_PAYLOAD_ASSET,
+  compareSemver,
   cleanHostname,
   resolveLocalHostname,
   withNoAsar,
@@ -664,4 +665,82 @@ test("withNoAsar restores prior process.noAsar value on return and throw", () =>
     if (prev === undefined) delete process.noAsar;
     else process.noAsar = prev;
   }
+});
+
+test("compareSemver orders stable, prerelease, and build-metadata versions", () => {
+  assert.equal(compareSemver("0.3.2", "0.2.0"), 1);
+  assert.equal(compareSemver("v0.3.2", "0.2.0+c0c4d90"), 1);
+  assert.equal(compareSemver("0.2.0", "0.2.0+c0c4d90"), 0);
+  assert.equal(compareSemver("0.3.2", "0.3.2-rc.1"), 1);
+  assert.equal(compareSemver("0.3.2-rc.1", "0.3.2-rc.2"), -1);
+  assert.equal(compareSemver("0.2.0", "0.3.2"), -1);
+  assert.equal(compareSemver("dev", "0.3.2"), null);
+});
+
+test("updater does not downgrade a newer tagged release to an older manifest version", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "step23-nodowngrade-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const appDir = path.join(tmp, "installed", "resources", "app");
+  fs.mkdirSync(appDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(appDir, "package.json"),
+    JSON.stringify({ name: "23step-desktop-overlay", version: "0.3.2" })
+  );
+  fs.writeFileSync(
+    path.join(appDir, "build-info.json"),
+    JSON.stringify({
+      version: "0.3.2",
+      commit: "abcdef1",
+      electron_version: "45.5.0",
+      app_sha256: "a".repeat(64),
+    })
+  );
+
+  let downloadRequests = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/dist/manifest.json") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          version: "0.2.0+c0c4d90",
+          commit: "c0c4d90",
+          electron_version: "45.5.0",
+          assets: {
+            [APP_PAYLOAD_ASSET]: {
+              version: "0.2.0",
+              commit: "c0c4d90",
+              electron_version: "45.5.0",
+              sha256: "b".repeat(64),
+              url: `/dist/${APP_PAYLOAD_ASSET}`,
+            },
+          },
+        })
+      );
+      return;
+    }
+    downloadRequests++;
+    res.statusCode = 404;
+    res.end("unexpected download");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const apiUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const updater = createOverlayUpdater({
+    appDir,
+    resourcesPath: path.dirname(appDir),
+    execPath: path.join(tmp, "installed", "23step-overlay"),
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "linux",
+    arch: "x64",
+    getApiUrl: () => apiUrl,
+    isAutoUpdateEnabled: () => true,
+  });
+
+  const snap = await updater.checkForUpdates({ download: true, applyNow: true });
+  assert.equal(snap.state, "up_to_date");
+  assert.equal(downloadRequests, 0);
 });

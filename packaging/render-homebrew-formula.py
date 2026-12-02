@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render Homebrew Formula/step23.rb (aliased via Aliases/23step) for 23Step/homebrew-tap."""
+"""Render Homebrew Formula/step23.rb (+ Aliases/23step) and Casks/23step-overlay.rb for 23Step/homebrew-tap."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 REQUIRED_TARGETS = ("darwin_arm64", "darwin_amd64", "linux_arm64", "linux_amd64")
+OVERLAY_REQUIRED_TARGETS = ("darwin_arm64", "darwin_amd64")
 
 
 def parse_checksums(path: Path) -> dict[str, str]:
@@ -83,14 +84,55 @@ def render_formula(*, version: str, tag: str, repo: str, sha_by_target: dict[str
     )
 
 
+def render_cask(*, version: str, tag: str, repo: str, sha_by_target: dict[str, str]) -> str:
+    clean_ver = version.lstrip("v")
+    missing = [t for t in OVERLAY_REQUIRED_TARGETS if not sha_by_target.get(t)]
+    if missing:
+        raise ValueError(f"missing sha256 for Homebrew Cask targets: {', '.join(missing)}")
+
+    tag_expr = "v#{version}" if tag == f"v{clean_ver}" else tag
+    url = (
+        f"https://github.com/{repo}/releases/download/{tag_expr}/"
+        "23step-overlay_#{version}_darwin_#{arch}.zip"
+    )
+
+    return (
+        'cask "23step-overlay" do\n'
+        '  arch arm: "arm64", intel: "amd64"\n\n'
+        f'  version "{clean_ver}"\n'
+        f'  sha256 arm:   "{sha_by_target["darwin_arm64"]}",\n'
+        f'         intel: "{sha_by_target["darwin_amd64"]}"\n\n'
+        f'  url "{url}",\n'
+        f'      verified: "github.com/{repo}/"\n'
+        '  name "23step Overlay"\n'
+        '  desc "Floating desktop HUD for live 23step cloud and local AI coding agents"\n'
+        '  homepage "https://open.23step.com/"\n\n'
+        '  livecheck do\n'
+        '    url :url\n'
+        '    strategy :github_latest\n'
+        '  end\n\n'
+        '  depends_on macos: :ventura\n\n'
+        '  app "23step Overlay.app"\n\n'
+        '  zap trash: [\n'
+        '    "~/Library/Application Support/23step-desktop-overlay",\n'
+        '    "~/Library/Preferences/com.23step.overlay.plist",\n'
+        '    "~/Library/Saved Application State/com.23step.overlay.savedState",\n'
+        '  ]\n'
+        'end\n'
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Render Homebrew Formula/step23.rb + Aliases/23step")
+    parser = argparse.ArgumentParser(
+        description="Render Homebrew Formula/step23.rb (+ Aliases/23step) and optional Casks/23step-overlay.rb"
+    )
     parser.add_argument("--version", required=True, help="Release semver version (e.g. 0.3.0)")
     parser.add_argument("--tag", help="GitHub release tag (default: v<version>)")
     parser.add_argument("--repo", default="23Step/23step", help="GitHub repository slug")
     parser.add_argument("--checksums", type=Path, help="Path to SHA256SUMS file")
-    parser.add_argument("--dist-dir", type=Path, help="Directory containing release tarballs (fallback if no SHA256SUMS)")
-    parser.add_argument("--out-dir", required=True, type=Path, help="Output root directory (writes Formula/step23.rb and Aliases/23step)")
+    parser.add_argument("--dist-dir", type=Path, help="Directory containing release archives (fallback if no SHA256SUMS)")
+    parser.add_argument("--out-dir", required=True, type=Path, help="Output root directory (writes Formula/step23.rb, Aliases/23step, and Casks/23step-overlay.rb)")
+    parser.add_argument("--require-cask", action="store_true", help="Fail if macOS 23step-overlay zip checksums are missing")
     args = parser.parse_args(argv)
 
     clean_ver = args.version.lstrip("v")
@@ -125,6 +167,27 @@ def main(argv: list[str] | None = None) -> int:
     os.symlink("../Formula/step23.rb", alias_path)
 
     print(f"Wrote {formula_path} and symlink {alias_path} -> ../Formula/step23.rb")
+
+    overlay_sha_by_target: dict[str, str] = {}
+    for target in OVERLAY_REQUIRED_TARGETS:
+        filename = f"23step-overlay_{clean_ver}_{target}.zip"
+        if filename in checksums:
+            overlay_sha_by_target[target] = checksums[filename]
+        elif args.dist_dir and (args.dist_dir / filename).is_file():
+            overlay_sha_by_target[target] = sha256_file(args.dist_dir / filename)
+
+    if args.require_cask or all(overlay_sha_by_target.get(t) for t in OVERLAY_REQUIRED_TARGETS):
+        cask = render_cask(
+            version=clean_ver,
+            tag=tag,
+            repo=args.repo,
+            sha_by_target=overlay_sha_by_target,
+        )
+        cask_path = args.out_dir / "Casks" / "23step-overlay.rb"
+        cask_path.parent.mkdir(parents=True, exist_ok=True)
+        cask_path.write_text(cask, encoding="utf-8")
+        print(f"Wrote {cask_path}")
+
     return 0
 
 

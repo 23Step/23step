@@ -14156,184 +14156,188 @@
     var vis = document.getElementById("visibility");
     var disc = document.getElementById("discoverability");
     var visCtrlWrap = document.getElementById("vis-ctrl-wrap");
-    vis.value = doc.visibility || "private";
-    disc.value = doc.discoverability || "hidden";
-    vis.disabled = !doc.can_manage;
-    disc.disabled = !doc.can_manage;
-    if (!doc.can_manage) {
-      if (disc.parentElement) disc.parentElement.hidden = true;
-      if (vis.parentElement) vis.parentElement.classList.add("is-readonly");
-      if (!doc.viewer && visCtrlWrap) visCtrlWrap.hidden = true;
-    }
-    var visRanks = {private: 0, squad: 1, team: 2, org: 3, public: 4};
-    var discRanks = {hidden: 0, squad: 1, team: 2, org: 3};
-    function clampDiscValue(v, d) {
-      var vr = visRanks[v] || 0;
-      var dr = discRanks[d] || 0;
-      if (dr <= vr) return d;
-      if (vr >= 2) return "team";
-      if (vr === 1) return "squad";
-      return "hidden";
-    }
-    function syncDisc() {
-      var vr = visRanks[vis.value] || 0;
-      var opts = disc.querySelectorAll("option");
-      for (var i = 0; i < opts.length; i++) {
-        var o = opts[i];
-        o.disabled = (discRanks[o.value] || 0) > vr;
+    if (vis && disc) {
+      vis.value = doc.visibility || "private";
+      disc.value = doc.discoverability || "hidden";
+      vis.disabled = !doc.can_manage;
+      disc.disabled = !doc.can_manage;
+      if (!doc.can_manage) {
+        if (disc.parentElement) disc.parentElement.hidden = true;
+        if (vis.parentElement) vis.parentElement.classList.add("is-readonly");
+        if (!doc.viewer && visCtrlWrap) visCtrlWrap.hidden = true;
       }
-      disc.value = clampDiscValue(vis.value, disc.value);
-    }
-    syncDisc();
-    var visLabels = {private: "Private", squad: "Squad only", team: "Team only", org: "Org only", public: "Public"};
-    var sessVisWrap = document.getElementById("vis-ctrl-wrap");
-    var sessVisPop = document.getElementById("session-vis-pop");
-    var sessVisMsg = document.getElementById("session-vis-pop-msg");
-    var sessVisApply = document.getElementById("session-vis-apply");
-    var sessVisSkip = document.getElementById("session-vis-skip");
-    function recomputeLocalSessionAccess() {
-      var arr = doc.session || [];
-      if (!arr.length) {
-        doc.session_visibility = doc.visibility || "private";
-        doc.session_discoverability = doc.discoverability || "hidden";
-        doc.session_mixed_visibility = false;
-        return;
+      var visRanks = {private: 0, squad: 1, team: 2, org: 3, public: 4};
+      var discRanks = {hidden: 0, squad: 1, team: 2, org: 3};
+      function clampDiscValue(v, d) {
+        var vr = visRanks[v] || 0;
+        var dr = discRanks[d] || 0;
+        if (dr <= vr) return d;
+        if (vr >= 2) return "team";
+        if (vr === 1) return "squad";
+        return "hidden";
       }
-      var seen = {};
-      var seenCount = 0;
-      var latestVis = doc.visibility || "private";
-      var latestDisc = doc.discoverability || "hidden";
-      for (var i = 0; i < arr.length; i++) {
-        if (arr[i].current) {
-          arr[i].visibility = doc.visibility || "private";
-          arr[i].discoverability = doc.discoverability || "hidden";
+      function syncDisc() {
+        var vr = visRanks[vis.value] || 0;
+        var opts = disc.querySelectorAll("option");
+        for (var i = 0; i < opts.length; i++) {
+          var o = opts[i];
+          o.disabled = (discRanks[o.value] || 0) > vr;
         }
-        var rv = arr[i].visibility || "private";
-        var rd = arr[i].discoverability || "hidden";
-        if (!seen[rv]) { seen[rv] = true; seenCount++; }
-        if (!arr[i].is_background || i === 0) {
-          latestVis = rv;
-          latestDisc = rd;
-        }
+        disc.value = clampDiscValue(vis.value, disc.value);
       }
-      doc.session_visibility = latestVis;
-      doc.session_discoverability = latestDisc;
-      doc.session_mixed_visibility = seenCount > 1;
-    }
-    function closeSessVisPop() {
-      if (sessVisPop) sessVisPop.hidden = true;
-    }
-    function promptApplyVisToSession(nextVis) {
-      if (!sessVisPop || !sessVisMsg) return;
-      var arr = doc.session || [];
-      var hasSession = !!(doc.session_id || arr.length > 1);
-      if (!hasSession) return;
-      var totalRuns = Math.max(doc.session_run_count || 0, arr.length);
-      var lbl = visLabels[nextVis] || nextVis;
-      if (totalRuns > 1) {
-        var sName = doc.session_title ? ('"' + doc.session_title + '"') : "this session";
-        sessVisMsg.textContent = 'Apply "' + lbl + '" visibility to all ' + totalRuns + ' runs in ' + sName + '?';
-      } else {
-        sessVisMsg.textContent = 'Apply "' + lbl + '" visibility to this entire session (including future runs)?';
+      syncDisc();
+      var visLabels = {private: "Private", squad: "Squad only", team: "Team only", org: "Org only", public: "Public"};
+      var sessVisWrap = document.getElementById("vis-ctrl-wrap");
+      var sessVisPop = document.getElementById("session-vis-pop");
+      var sessVisMsg = document.getElementById("session-vis-pop-msg");
+      var sessVisApply = document.getElementById("session-vis-apply");
+      var sessVisSkip = document.getElementById("session-vis-skip");
+      function recomputeLocalSessionAccess() {
+        var arr = doc.session || [];
+        if (!arr.length) {
+          doc.session_visibility = doc.visibility || "private";
+          doc.session_discoverability = doc.discoverability || "hidden";
+          doc.session_mixed_visibility = false;
+          return;
+        }
+        var seen = {};
+        var seenCount = 0;
+        var latestVis = doc.visibility || "private";
+        var latestDisc = doc.discoverability || "hidden";
+        for (var i = 0; i < arr.length; i++) {
+          if (arr[i].current) {
+            arr[i].visibility = doc.visibility || "private";
+            arr[i].discoverability = doc.discoverability || "hidden";
+          }
+          var rv = arr[i].visibility || "private";
+          var rd = arr[i].discoverability || "hidden";
+          if (!seen[rv]) { seen[rv] = true; seenCount++; }
+          if (!arr[i].is_background || i === 0) {
+            latestVis = rv;
+            latestDisc = rd;
+          }
+        }
+        doc.session_visibility = latestVis;
+        doc.session_discoverability = latestDisc;
+        doc.session_mixed_visibility = seenCount > 1;
+      }
+      function closeSessVisPop() {
+        if (sessVisPop) sessVisPop.hidden = true;
+      }
+      function promptApplyVisToSession(nextVis) {
+        if (!sessVisPop || !sessVisMsg) return;
+        var arr = doc.session || [];
+        var hasSession = !!(doc.session_id || arr.length > 1);
+        if (!hasSession) return;
+        var totalRuns = Math.max(doc.session_run_count || 0, arr.length);
+        var lbl = visLabels[nextVis] || nextVis;
+        if (totalRuns > 1) {
+          var sName = doc.session_title ? ('"' + doc.session_title + '"') : "this session";
+          sessVisMsg.textContent = 'Apply "' + lbl + '" visibility to all ' + totalRuns + ' runs in ' + sName + '?';
+        } else {
+          sessVisMsg.textContent = 'Apply "' + lbl + '" visibility to this entire session (including future runs)?';
+        }
+        if (sessVisApply) {
+          sessVisApply.disabled = false;
+          sessVisApply.textContent = "Apply to session";
+        }
+        if (sessVisSkip) sessVisSkip.disabled = false;
+        sessVisPop.removeAttribute("data-applied");
+        sessVisPop.hidden = false;
+      }
+      if (sessVisSkip) {
+        sessVisSkip.addEventListener("click", closeSessVisPop);
       }
       if (sessVisApply) {
-        sessVisApply.disabled = false;
-        sessVisApply.textContent = "Apply to session";
-      }
-      if (sessVisSkip) sessVisSkip.disabled = false;
-      sessVisPop.removeAttribute("data-applied");
-      sessVisPop.hidden = false;
-    }
-    if (sessVisSkip) {
-      sessVisSkip.addEventListener("click", closeSessVisPop);
-    }
-    if (sessVisApply) {
-      sessVisApply.addEventListener("click", function () {
-        if (!doc.can_manage) return;
-        var targetVis = doc.visibility || vis.value || "private";
-        var targetDisc = doc.discoverability || disc.value || "hidden";
-        sessVisApply.disabled = true;
-        sessVisApply.textContent = "Applying…";
-        if (sessVisSkip) sessVisSkip.disabled = true;
-        fetch("/s/" + doc.share_id, {
-          method: "PATCH",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({visibility: targetVis, discoverability: targetDisc, apply_to_session: true})
-        }).then(function (r) {
-          if (!r.ok) {
+        sessVisApply.addEventListener("click", function () {
+          if (!doc.can_manage) return;
+          var targetVis = doc.visibility || vis.value || "private";
+          var targetDisc = doc.discoverability || disc.value || "hidden";
+          sessVisApply.disabled = true;
+          sessVisApply.textContent = "Applying…";
+          if (sessVisSkip) sessVisSkip.disabled = true;
+          fetch("/s/" + doc.share_id, {
+            method: "PATCH",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({visibility: targetVis, discoverability: targetDisc, apply_to_session: true})
+          }).then(function (r) {
+            if (!r.ok) {
+              sessVisApply.disabled = false;
+              sessVisApply.textContent = "Apply to session";
+              if (sessVisSkip) sessVisSkip.disabled = false;
+              return;
+            }
+            notifyStepMutation();
+            var arr = doc.session || [];
+            for (var i = 0; i < arr.length; i++) {
+              arr[i].visibility = targetVis;
+              arr[i].discoverability = targetDisc;
+            }
+            doc.session_visibility = targetVis;
+            doc.session_discoverability = targetDisc;
+            doc.session_mixed_visibility = false;
+            if (sessVisPop) sessVisPop.setAttribute("data-applied", "true");
+            sessVisMsg.textContent = "Applied \"" + (visLabels[targetVis] || targetVis) + "\" to session.";
+            sessVisApply.textContent = "Applied";
+            setTimeout(closeSessVisPop, 650);
+          }).catch(function () {
             sessVisApply.disabled = false;
             sessVisApply.textContent = "Apply to session";
             if (sessVisSkip) sessVisSkip.disabled = false;
-            return;
-          }
+          });
+        });
+      }
+      listenGlobal(document, "mousedown", function (ev) {
+        if (!sessVisPop || sessVisPop.hidden) return;
+        if (sessVisWrap && sessVisWrap.contains(ev.target)) return;
+        closeSessVisPop();
+      });
+      listenGlobal(document, "keydown", function (ev) {
+        if (ev.key === "Escape" && sessVisPop && !sessVisPop.hidden) {
+          closeSessVisPop();
+        }
+      });
+      vis.addEventListener("change", function () {
+        if (!doc.can_manage) return;
+        var next = vis.value;
+        syncDisc();
+        fetch("/s/" + doc.share_id, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({visibility: next})}).then(function (r) {
+          if (!r.ok) { vis.value = doc.visibility || "private"; disc.value = doc.discoverability || "hidden"; syncDisc(); return; }
           notifyStepMutation();
-          var arr = doc.session || [];
-          for (var i = 0; i < arr.length; i++) {
-            arr[i].visibility = targetVis;
-            arr[i].discoverability = targetDisc;
-          }
-          doc.session_visibility = targetVis;
-          doc.session_discoverability = targetDisc;
-          doc.session_mixed_visibility = false;
-          if (sessVisPop) sessVisPop.setAttribute("data-applied", "true");
-          sessVisMsg.textContent = "Applied \"" + (visLabels[targetVis] || targetVis) + "\" to session.";
-          sessVisApply.textContent = "Applied";
-          setTimeout(closeSessVisPop, 650);
-        }).catch(function () {
-          sessVisApply.disabled = false;
-          sessVisApply.textContent = "Apply to session";
-          if (sessVisSkip) sessVisSkip.disabled = false;
+          doc.visibility = next;
+          doc.discoverability = clampDiscValue(next, doc.discoverability || "hidden");
+          disc.value = doc.discoverability;
+          syncDisc();
+          recomputeLocalSessionAccess();
+          promptApplyVisToSession(next);
+        });
+      });
+      disc.addEventListener("change", function () {
+        if (!doc.can_manage) return;
+        var next = disc.value;
+        fetch("/s/" + doc.share_id, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({discoverability: next})}).then(function (r) {
+          if (!r.ok) { disc.value = doc.discoverability || "hidden"; return; }
+          notifyStepMutation();
+          doc.discoverability = next;
+          recomputeLocalSessionAccess();
         });
       });
     }
-    listenGlobal(document, "mousedown", function (ev) {
-      if (!sessVisPop || sessVisPop.hidden) return;
-      if (sessVisWrap && sessVisWrap.contains(ev.target)) return;
-      closeSessVisPop();
-    });
-    listenGlobal(document, "keydown", function (ev) {
-      if (ev.key === "Escape" && sessVisPop && !sessVisPop.hidden) {
-        closeSessVisPop();
-      }
-    });
-    vis.addEventListener("change", function () {
-      if (!doc.can_manage) return;
-      var next = vis.value;
-      syncDisc();
-      fetch("/s/" + doc.share_id, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({visibility: next})}).then(function (r) {
-        if (!r.ok) { vis.value = doc.visibility || "private"; disc.value = doc.discoverability || "hidden"; syncDisc(); return; }
-        notifyStepMutation();
-        doc.visibility = next;
-        doc.discoverability = clampDiscValue(next, doc.discoverability || "hidden");
-        disc.value = doc.discoverability;
-        syncDisc();
-        recomputeLocalSessionAccess();
-        promptApplyVisToSession(next);
-      });
-    });
-    disc.addEventListener("change", function () {
-      if (!doc.can_manage) return;
-      var next = disc.value;
-      fetch("/s/" + doc.share_id, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({discoverability: next})}).then(function (r) {
-        if (!r.ok) { disc.value = doc.discoverability || "hidden"; return; }
-        notifyStepMutation();
-        doc.discoverability = next;
-        recomputeLocalSessionAccess();
-      });
-    });
     if (!doc.can_write) {
       document.querySelectorAll(".write-control").forEach(function (el) { el.hidden = true; });
     }
     syncLiveCommentUI();
     function submitStepComment() {
       if (!doc.can_write) return;
-      var text = document.getElementById("threadtext").value.replace(/^\s+|\s+$/g, "");
+      var threadTextEl = document.getElementById("threadtext");
+      if (!threadTextEl) return;
+      var text = threadTextEl.value.replace(/^\s+|\s+$/g, "");
       if (!text) return;
       fetch("/s/" + doc.share_id + "/comments", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: text})}).then(function (r) { return r.json(); }).then(function (body) {
         if (body && body.comments) {
           notifyStepMutation();
           doc.comments = body.comments;
-          document.getElementById("threadtext").value = "";
+          threadTextEl.value = "";
           syncViewVisibility();
           updateModeSummary();
           renderEventFilters();
@@ -14343,13 +14347,17 @@
         }
       });
     }
-    document.getElementById("threadadd").addEventListener("click", submitStepComment);
-    document.getElementById("threadtext").addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
-        ev.preventDefault();
-        submitStepComment();
-      }
-    });
+    var threadAddBtn = document.getElementById("threadadd");
+    var threadTextInput = document.getElementById("threadtext");
+    if (threadAddBtn) threadAddBtn.addEventListener("click", submitStepComment);
+    if (threadTextInput) {
+      threadTextInput.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+          ev.preventDefault();
+          submitStepComment();
+        }
+      });
+    }
   })();
   renderThread();
   if (frames.length) {

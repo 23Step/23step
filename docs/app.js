@@ -157,6 +157,7 @@
 
     const FALLBACK_DUR = 165;
     let scrubbing = false;
+    let pendingSeekSec = null;
 
     function fmt(sec) {
       if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -169,6 +170,9 @@
       const muted = video.muted || video.volume === 0;
       shell.dataset.playing = playing ? 'true' : 'false';
       shell.dataset.muted = muted ? 'true' : 'false';
+      if (playing && video.readyState >= 2) {
+        shell.dataset.started = 'true';
+      }
       if (muteBtn) {
         muteBtn.setAttribute('aria-label', muted ? 'Unmute video' : 'Mute video');
       }
@@ -180,6 +184,7 @@
     }
 
     function safePlay() {
+      if (video.preload === 'none') video.preload = 'auto';
       const p = video.play();
       if (p && typeof p.catch === 'function') {
         p.catch(() => {
@@ -222,7 +227,14 @@
       scrub.addEventListener('input', () => {
         scrubbing = true;
         const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : FALLBACK_DUR;
-        video.currentTime = (Number(scrub.value) / 1000) * dur;
+        const targetSec = (Number(scrub.value) / 1000) * dur;
+        if (video.readyState === 0) {
+          pendingSeekSec = targetSec;
+          video.preload = 'auto';
+          video.load();
+        } else {
+          video.currentTime = targetSec;
+        }
         syncUI();
       });
       scrub.addEventListener('change', () => {
@@ -243,7 +255,18 @@
       });
     }
 
-    ['play', 'pause', 'ended', 'volumechange', 'timeupdate', 'loadedmetadata'].forEach((ev) => {
+    video.addEventListener('playing', () => {
+      shell.dataset.started = 'true';
+      syncUI();
+    });
+    video.addEventListener('loadedmetadata', () => {
+      if (pendingSeekSec !== null) {
+        video.currentTime = Math.min(pendingSeekSec, Number.isFinite(video.duration) ? video.duration : pendingSeekSec);
+        pendingSeekSec = null;
+      }
+      syncUI();
+    });
+    ['play', 'pause', 'ended', 'volumechange', 'timeupdate'].forEach((ev) => {
       video.addEventListener(ev, syncUI);
     });
 

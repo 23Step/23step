@@ -25,14 +25,46 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://open.23step.com/og-image.png" />
   <meta name="twitter:image:alt" content="23step Open — Replay every AI agent locally on 127.0.0.1" />
+  <link
+    rel="preload"
+    as="image"
+    href="./23step-open-demo-poster.webp"
+    imagesrcset="./23step-open-demo-poster-640.webp 640w, ./23step-open-demo-poster-960.webp 960w, ./23step-open-demo-poster.webp 1280w"
+    imagesizes="(min-width: 1200px) 70rem, (min-width: 640px) calc(100vw - 4rem), calc(100vw - 2.5rem)"
+    fetchpriority="high"
+  />
   <link rel="stylesheet" href="./styles.css" />
-  <script type='text/javascript'>
-    window.smartlook||(function(d) {
-      var o=smartlook=function(){ o.api.push(arguments)},h=d.getElementsByTagName('head')[0];
-      var c=d.createElement('script');o.api=new Array();c.async=true;c.type='text/javascript';
-      c.charset='utf-8';c.src='https://web-sdk.smartlook.com/recorder.js';h.appendChild(c);
-      })(document);
-      smartlook('init', '1a6d6e9dc93e9f042857e3f38d333ef210bbd49a', { region: 'eu' });
+  <script type="text/javascript">
+    (function (w, d) {
+      var started = false;
+      function loadRecorder() {
+        if (started) return;
+        started = true;
+        if (!w.smartlook) {
+          var o = (w.smartlook = function () { o.api.push(arguments); });
+          var h = d.getElementsByTagName('head')[0];
+          var c = d.createElement('script');
+          o.api = [];
+          c.async = true;
+          c.type = 'text/javascript';
+          c.charset = 'utf-8';
+          c.src = 'https://web-sdk.smartlook.com/recorder.js';
+          h.appendChild(c);
+          w.smartlook('init', '1a6d6e9dc93e9f042857e3f38d333ef210bbd49a', { region: 'eu' });
+        }
+      }
+      function onLoad() {
+        if (typeof w.requestIdleCallback === 'function') {
+          w.requestIdleCallback(loadRecorder, { timeout: 2500 });
+        } else {
+          w.setTimeout(loadRecorder, 1200);
+        }
+      }
+      if (d.readyState === 'complete') onLoad();
+      else w.addEventListener('load', onLoad, { once: true });
+      w.addEventListener('pointerdown', loadRecorder, { once: true, passive: true });
+      w.addEventListener('keydown', loadRecorder, { once: true, passive: true });
+    })(window, document);
   </script>
 </head>
 <body>
@@ -83,8 +115,8 @@
                   class="hero-video-el"
                   data-hero-video
                   src="./23step-open-demo.mp4"
-                  poster="./23step-open-demo-poster.webp"
-                  preload="metadata"
+                  data-poster="./23step-open-demo-poster.webp"
+                  preload="none"
                   playsinline
                   width="1920"
                   height="1080"
@@ -92,6 +124,19 @@
                   <track kind="captions" src="./23step-open-demo.vtt" srclang="en" label="English" />
                   Your browser does not support HTML5 video.
                 </video>
+
+                <img
+                  class="hero-video-poster"
+                  data-video-poster
+                  src="./23step-open-demo-poster.webp"
+                  srcset="./23step-open-demo-poster-640.webp 640w, ./23step-open-demo-poster-960.webp 960w, ./23step-open-demo-poster.webp 1280w"
+                  sizes="(min-width: 1200px) 70rem, (min-width: 640px) calc(100vw - 4rem), calc(100vw - 2.5rem)"
+                  width="1280"
+                  height="720"
+                  alt="23step Open local replay interface preview"
+                  fetchpriority="high"
+                  decoding="async"
+                />
 
                 <button
                   type="button"
@@ -1211,6 +1256,6 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
     </div>
   </footer>
 
-  <script src="./app.js"></script>
+  <script src="./app.js" defer></script>
 </body>
 </html>

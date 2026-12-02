@@ -142,3 +142,21 @@ test("open-site highlights accurate opt-in prompt progress bars and calibration 
   assert.match(html, /id="prog-cli"/);
   assert.match(html, /id="prog-ui"/);
 });
+
+test("open-site documents AGPLv3 Docker self-hosted server, auth modes, BYOK Catch, and Cloud Badge Relay without RoboCop", () => {
+  assert.match(html, /href="#self-host"/);
+  assert.match(html, /id="self-host"/);
+  assert.match(html, /https:\/\/github\.com\/23Step\/23step-server/);
+  assert.match(html, /ghcr\.io\/23step\/23step-server:latest/);
+  assert.match(html, /AGPLv3/);
+  assert.match(html, /docker-compose\.postgres\.yml/);
+  assert.match(html, /STEP23_LOCAL_AUTH=1/);
+  assert.match(html, /STEP23_OIDC_ISSUER=/);
+  assert.match(html, /STEP23_AUTH_PROXY_HEADER=/);
+  assert.match(html, /STEP23_AUTH_PROXY_TRUSTED_CIDRS=/);
+  assert.match(html, /GEMINI_API_KEY=/);
+  assert.match(html, /STEP23_BADGE_RELAY_KEY=sr_/);
+  assert.match(html, /https:\/\/app\.23step\.com\/app\/account#badge-relay/);
+  assert.match(html, /23step Self-Hosted/);
+  assert.doesNotMatch(html, /robocop/i);
+});

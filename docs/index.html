@@ -37,8 +37,8 @@
         <a href="#search">Search</a>
         <a href="#progress" class="hide-xs">Progress</a>
         <a href="#mcp" class="hide-xxs">MCP</a>
+        <a href="#self-host" class="hide-sm">Self-Host</a>
         <a href="#vertex" class="hide-sm">Vertex &amp; OTel</a>
-        <a href="#storage" class="hide-sm">Storage</a>
         <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub</a>
         <a href="https://23step.com" class="cloud-subtle" target="_blank" rel="noopener">23step Cloud ↗</a>
       </nav>
@@ -59,6 +59,7 @@
 
         <div class="hero-actions">
           <a class="btn btn-primary" href="#quickstart">Install &amp; run locally</a>
+          <a class="btn" href="#self-host">Self-host with Docker (AGPLv3)</a>
           <a class="btn" href="https://github.com/23Step/23step" target="_blank" rel="noopener">Inspect source on GitHub ↗</a>
         </div>
 
@@ -954,32 +955,136 @@ await generateText({
       </div>
     </section>
 
-    <section class="section" id="cloud" style="border-bottom:none">
+    <section class="section" id="self-host">
       <div class="wrap">
-        <p class="section-kicker">Open Core</p>
-        <h2>Free forever on your laptop. Cloud only when your team needs it.</h2>
+        <p class="section-kicker">Self-Hosted Team Server · AGPLv3 · Docker</p>
+        <h2>Need a shared server in your VPC? Deploy 23step Server in one container.</h2>
         <p class="section-lede">
-          23step Open is not a crippled trial—it is the complete single-player local replay stack under Apache-2.0.
-          If your engineering org later wants shared workspaces, Team Brain, or automated PR review plugins, 23step Cloud uses the exact same CLI and hooks.
+          When your team wants shared links, team auth, and pre-merge PR badges inside your own Docker host or VPN, run
+          <a href="https://github.com/23Step/23step-server" target="_blank" rel="noopener"><code>23Step/23step-server</code> (AGPLv3) ↗</a>.
+          Start with a single zero-config SQLite container or scale to Postgres 16 with forced Row-Level Security—using the exact same <code>23step</code> CLI and hooks.
         </p>
 
-        <div class="compare-grid">
+        <div class="grid-2" style="margin-bottom:24px">
+          <article class="card card-selfhost">
+            <span class="card-tag tag-selfhost">SQLite or Postgres 16 RLS</span>
+            <h3>One Container to Start, Postgres When You Scale</h3>
+            <p>Boots immediately with zero required env vars—auto-persisting <code>meta.db</code>, media, and generated secrets in <code>/data</code>. Add <code>docker-compose.postgres.yml</code> anytime for least-privilege Postgres 16 roles and forced Row-Level Security.</p>
+          </article>
+          <article class="card card-selfhost">
+            <span class="card-tag tag-selfhost">Local · OIDC · Auth Proxy</span>
+            <h3>Built-In Self-Host Authentication</h3>
+            <p>Includes a one-time first-run local admin setup (<code>/auth/local</code>, PBKDF2-HMAC-SHA256), Generic OIDC with PKCE &amp; RS256/ES256 JWKS (Okta, Keycloak, Authentik, Dex), Google / Microsoft Entra, or fail-closed Trusted Auth Proxy headers (<code>STEP23_AUTH_PROXY_TRUSTED_CIDRS</code>).</p>
+          </article>
+          <article class="card card-selfhost">
+            <span class="card-tag tag-selfhost">Catch · BYOK</span>
+            <h3>In-Process Catch Code Reviews with Your Own LLM Key</h3>
+            <p>Run the Catch pre-merge review plugin directly inside your server using your own Gemini AI Studio, OpenAI, Anthropic, or local Ollama/vLLM key—no Temporal cluster and no Cloud AI credit limits.</p>
+          </article>
+          <article class="card card-selfhost">
+            <span class="card-tag tag-selfhost">Free Cloud Badge Relay</span>
+            <h3>Live GitHub &amp; GitLab PR Badges Behind Firewalls</h3>
+            <p>Mint a free <code>sr_</code> relay key at <a href="https://app.23step.com/app/account#badge-relay" target="_blank" rel="noopener"><code>app.23step.com/app/account</code></a> pinned to your internal URL. Only zero-PII verdict metadata (<code>Safe to merge · 94</code>) leaves your VPC; 23step Cloud serves the canonical SVG and <code>302</code> redirects clicks straight to your internal server.</p>
+          </article>
+        </div>
+
+        <div class="install-card" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Self-hosted Docker deployment options">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="sh-docker">1-Container SQLite</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="sh-pg">Postgres 16 + RLS</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="sh-auth">Auth (Local / OIDC / Proxy)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="sh-catch">Catch BYOK + Badge Relay</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+
+          <pre class="code-pre" role="tabpanel" id="sh-docker"><span class="cm"># 1. Start the AGPLv3 self-hosted server (embedded SQLite + auto-generated secrets in /data)</span>
+docker run -d --name 23step \
+  -p 8080:8080 \
+  -v step23_data:/data \
+  ghcr.io/23step/23step-server:latest
+
+<span class="cm"># 2. Open http://localhost:8080 to create your first local admin account, then point the CLI at it:</span>
+23step login --api http://localhost:8080
+23step hooks install --global claude cursor codex gemini antigravity</pre>
+
+          <pre class="code-pre" role="tabpanel" id="sh-pg" hidden><span class="cm"># Clone the standalone AGPLv3 server repo (zero proprietary code)</span>
+git clone https://github.com/23Step/23step-server.git
+cd 23step-server
+cp .env.example .env
+
+<span class="cm"># Run with Postgres 16, least-privilege roles, forced RLS, and automatic /migrate init container</span>
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d</pre>
+
+          <pre class="code-pre" role="tabpanel" id="sh-auth" hidden><span class="cm"># Option A: Local email/password (enabled automatically when no SSO provider is set)</span>
+STEP23_LOCAL_AUTH=1
+
+<span class="cm"># Option B: Generic OIDC (Keycloak, Authentik, Okta OIDC, PocketID, Dex)</span>
+STEP23_OIDC_ISSUER=https://auth.corp.example.com/realms/eng
+STEP23_OIDC_CLIENT_ID=23step
+STEP23_OIDC_CLIENT_SECRET=your-oidc-secret
+STEP23_OIDC_NAME="Corp SSO"
+
+<span class="cm"># Option C: Fail-closed Trusted Auth Proxy (Tailscale Serve, Cloudflare Access, Pomerium, oauth2-proxy)</span>
+STEP23_AUTH_PROXY_HEADER=X-Forwarded-Email
+STEP23_AUTH_PROXY_TRUSTED_CIDRS=127.0.0.1/32,10.0.0.0/8,100.64.0.0/10</pre>
+
+          <pre class="code-pre" role="tabpanel" id="sh-catch" hidden><span class="cm"># Enable Catch pre-merge reviews in-process with your own LLM key (no Temporal needed)</span>
+GEMINI_API_KEY=AIza...
+<span class="cm"># Or OpenAI / Anthropic / local Ollama:</span>
+<span class="cm"># STEP23_LLM_PROVIDER=openai            OPENAI_API_KEY=sk-...</span>
+<span class="cm"># STEP23_LLM_PROVIDER=anthropic         ANTHROPIC_API_KEY=sk-ant-...</span>
+<span class="cm"># STEP23_LLM_PROVIDER=openai_compatible STEP23_LLM_BASE_URL=http://host.docker.internal:11434/v1</span>
+
+<span class="cm"># Optional: Firewall-friendly GitHub/GitLab PR badges via Free Cloud Badge Relay</span>
+<span class="cm"># Mint an sr_ key for free at https://app.23step.com/app/account#badge-relay</span>
+STEP23_BADGE_RELAY_URL=https://api.23step.com
+STEP23_BADGE_RELAY_KEY=sr_...</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="cloud" style="border-bottom:none">
+      <div class="wrap">
+        <p class="section-kicker">Open Core · Pick Your Deployment Model</p>
+        <h2>Solo on your laptop, self-hosted in Docker, or managed on 23step Cloud.</h2>
+        <p class="section-lede">
+          Every edition speaks the exact same <code>23step</code> CLI, hooks, and OTLP format—start locally under Apache-2.0,
+          move to a self-hosted AGPLv3 Docker server inside your VPC, or adopt 23step Cloud with zero lock-in.
+        </p>
+
+        <div class="compare-grid-3">
           <div class="tier-card open">
             <div>
-              <h3>23step Open</h3>
+              <h3>23step Open (Local)</h3>
               <p class="tier-sub">Apache-2.0 · Free forever · Runs on <code>127.0.0.1</code></p>
               <ul class="tier-list">
-                <li><code>23step serve</code> local SQLite + PNG replay server</li>
-                <li>Semantic search over multiple harnesses via local MCP + unified SQLite UI search (<code>harness:</code>, <code>thought:</code>, <code>tool:</code>, <code>has:errors</code>)</li>
-                <li>Opt-in accurate prompt progress bars with plan-checklist ticks, ETAs &amp; waiting-for-you pause in Overlay HUD and web Live Widget</li>
-                <li>Local MCP server (<code>127.0.0.1:8787/mcp</code>) &amp; <code>23step mcp-proxy --local</code> for cross-harness context sharing</li>
-                <li>Hooks for Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity</li>
-                <li>Direct OTLP ingest for Vertex AI, OpenLLMetry, OpenInference &amp; Vercel AI SDK</li>
-                <li>Headless CDP &amp; X11 browser click screenshots with DOM highlights</li>
-                <li>Live mid-run screenshot pins, steering comments, Markdown/JSON export &amp; retention pruning</li>
+                <li><code>23step serve</code> 15 MB binary (embedded SQLite + PNGs, zero Docker)</li>
+                <li>Semantic search over multiple harnesses via local MCP + UI search (<code>harness:</code>, <code>thought:</code>, <code>has:errors</code>)</li>
+                <li>Opt-in accurate prompt progress bars with plan ticks &amp; ETAs in Overlay HUD</li>
+                <li>Local keyless MCP server (<code>127.0.0.1:8787/mcp</code>) &amp; <code>23step mcp-proxy --local</code></li>
+                <li>Hooks for Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity + Vertex AI OTLP</li>
+                <li>Headless CDP &amp; X11 screenshots, mid-run pins, Markdown/JSON export &amp; pruning</li>
               </ul>
             </div>
             <a class="btn btn-primary" href="#quickstart">Get started locally</a>
+          </div>
+
+          <div class="tier-card selfhost">
+            <div>
+              <h3>23step Self-Hosted</h3>
+              <p class="tier-sub">AGPLv3 · Free forever · Docker in your VPC</p>
+              <ul class="tier-list">
+                <li>1-container SQLite default (<code>ghcr.io/23step/23step-server</code>) or Postgres 16 with forced RLS</li>
+                <li>Local first-run admin auth, Generic OIDC (PKCE + JWKS), Google / Entra, or Trusted Auth Proxy</li>
+                <li>Team shareable step &amp; session links across laptops, VMs, and CI runners</li>
+                <li>OAuth 2.1 MCP server &amp; scoped API keys with per-org isolation</li>
+                <li>In-process <strong>Catch (BYOK)</strong> reviews with Gemini, OpenAI, Anthropic, or Ollama</li>
+                <li>CR Badges / CodeStamp + optional <strong>Free Cloud Badge Relay</strong> for firewalled PRs</li>
+              </ul>
+            </div>
+            <a class="btn" href="https://github.com/23Step/23step-server" target="_blank" rel="noopener">Inspect 23step-server on GitHub ↗</a>
           </div>
 
           <div class="tier-card cloud">
@@ -987,12 +1092,12 @@ await generateText({
               <h3>23step Cloud</h3>
               <p class="tier-sub">Managed team platform at <code>app.23step.com</code></p>
               <ul class="tier-list">
-                <li>Team, squad &amp; org workspaces with Google / Microsoft Entra SSO &amp; RBAC</li>
-                <li>Shareable private or public replay links with cloud retention</li>
-                <li>Shared Team Brain — hybrid RAG engineering memory over MCP</li>
-                <li>Automated AI review &amp; compliance plugins (Catch, Lore, Aegis, RoboCop, CR Badges)</li>
-                <li>Multi-machine, CI runner &amp; Cursor Cloud Agent aggregation</li>
-                <li>Hosted MCP server (<code>mcp.23step.com</code>) for team-shared links &amp; enterprise audit controls</li>
+                <li>Managed multi-tenant org/team/squad workspaces, SSO, RBAC &amp; encrypted media</li>
+                <li>Shared Team Brain — hybrid semantic + keyword engineering RAG over MCP</li>
+                <li>All 11 Marketplace AI plugins (Catch, DebtRadar, SchemaWatch, Stride, TestForge, Aegis, ShipLog, GuideCraft, Lore, TechRadar)</li>
+                <li>Free CodeStamp PR badges &amp; free Cloud Badge Relay key minting on every plan</li>
+                <li>Hosted OAuth 2.1 MCP (<code>mcp.23step.com</code>) with org read audit logs</li>
+                <li>Team AI spend &amp; prompt-cache FinOps analytics + Enterprise Attest custody packages</li>
               </ul>
             </div>
             <a class="btn" href="https://23step.com" target="_blank" rel="noopener">Learn about 23step Cloud →</a>
@@ -1004,9 +1109,10 @@ await generateText({
 
   <footer class="site-footer">
     <div class="wrap footer-row">
-      <span>23step Open · Apache-2.0 · Built for local-first AI agent observability.</span>
+      <span>23step Open · Apache-2.0 client &amp; local server · AGPLv3 self-hosted server.</span>
       <nav class="footer-links" aria-label="Footer">
-        <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub (Client)</a>
+        <a href="https://github.com/23Step/23step-server" target="_blank" rel="noopener">GitHub (Server)</a>
         <a href="https://23step.com/security" target="_blank" rel="noopener">Security &amp; Signatures</a>
         <a href="https://23step.com/privacy#session-recording" target="_blank" rel="noopener">Privacy</a>
         <a href="https://23step.com/docs" target="_blank" rel="noopener">Docs</a>

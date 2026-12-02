@@ -227,7 +227,7 @@ test("open-site ships dedicated open.23step.com emerald brand logo, favicons, ma
   }
 });
 
-test("open-site hero stays streamlined with showcase before prompt and dedicated #quickstart section", () => {
+test("open-site hero leads with live demo video player before prompt and dedicated #quickstart section", () => {
   const heroMatch = html.match(/<section class="hero">([\s\S]*?)<\/section>/);
   assert.ok(heroMatch, "missing <section class=\"hero\">");
   const heroHtml = heroMatch[1];
@@ -237,12 +237,25 @@ test("open-site hero stays streamlined with showcase before prompt and dedicated
   assert.doesNotMatch(heroHtml, /class="install-card"/);
   assert.match(html, /<section class="section" id="quickstart">/);
 
-  // Lead with the local replay UI preview before the AI setup prompt.
+  // Lead with the real 23step Open live demo video before the AI setup prompt.
   const showcaseIdx = heroHtml.indexOf("hero-showcase");
   const promptIdx = heroHtml.indexOf("data-hero-prompt");
-  assert.ok(showcaseIdx > 0 && promptIdx > showcaseIdx, "expected hero showcase before AI setup prompt");
+  assert.ok(showcaseIdx > 0 && promptIdx > showcaseIdx, "expected hero video showcase before AI setup prompt");
+
+  assert.match(heroHtml, /data-hero-video/);
+  assert.match(heroHtml, /src="\.\/23step-open-demo\.mp4"/);
+  assert.match(heroHtml, /poster="\.\/23step-open-demo-poster\.webp"/);
+  assert.match(heroHtml, /src="\.\/23step-open-demo\.vtt"/);
+  assert.ok(fs.existsSync(path.join(root, "23step-open-demo.mp4")), "missing 23step-open-demo.mp4");
+  assert.ok(fs.existsSync(path.join(root, "23step-open-demo-poster.webp")), "missing 23step-open-demo-poster.webp");
+  assert.ok(fs.existsSync(path.join(root, "23step-open-demo.vtt")), "missing 23step-open-demo.vtt");
+
+  const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(appJs, /\[data-hero-video-shell\]/);
+  assert.match(appJs, /\[data-video-play-cover\]/);
 
   const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
   assert.match(css, /@media\s*\(max-width:\s*639px\)/);
-  assert.match(css, /\.hero-showcase\s+\.window-bar-meta\s*\{\s*display:\s*none;/);
+  assert.match(css, /\.hero-video-slot\s*\{/);
+  assert.match(css, /\.hero-video-controls\s*\{/);
 });

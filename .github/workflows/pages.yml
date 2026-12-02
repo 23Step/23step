@@ -11,17 +11,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build open.23step.com + APT/RPM repos
+  deploy:
+    name: Build & publish open.23step.com + APT/RPM repos
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -91,20 +89,17 @@ jobs:
             echo "Verified RPM repository metadata"
           fi
 
-      - uses: actions/configure-pages@v6
-
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: _site
-
-  deploy:
-    name: Deploy open.23step.com
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5
+      - name: Publish single-commit orphan gh-pages branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SRC_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd _site
+          git init -b gh-pages
+          git config user.name "23step-release-bot"
+          git config user.email "release-bot@23step.com"
+          git add -A
+          git commit -m "chore(pages): publish open.23step.com + APT/RPM repos (${REF_NAME} @ ${SRC_SHA:0:7})"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages

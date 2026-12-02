@@ -109,6 +109,43 @@
     }
   }
 
+  function initSearchDemo(demoEl) {
+    const buttons = Array.from(demoEl.querySelectorAll('[data-search-filter]'));
+    const cards = Array.from(demoEl.querySelectorAll('[data-harness]'));
+    const countEl = demoEl.querySelector('[data-search-count]');
+    if (!buttons.length || !cards.length) return;
+
+    function applyFilter(harness) {
+      let visible = 0;
+      const seen = new Set();
+      cards.forEach((card) => {
+        const match = harness === 'all' || card.dataset.harness === harness;
+        card.hidden = !match;
+        if (match) {
+          visible += 1;
+          if (card.dataset.harness) seen.add(card.dataset.harness);
+        }
+      });
+      buttons.forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.searchFilter === harness ? 'true' : 'false');
+      });
+      if (countEl) {
+        if (harness === 'all') {
+          countEl.textContent = `${visible} matches across ${seen.size} harnesses`;
+        } else {
+          const activeBtn = buttons.find((b) => b.dataset.searchFilter === harness);
+          const label = activeBtn ? activeBtn.textContent.replace(/\s+\d+\s*$/, '').trim() : harness;
+          countEl.textContent = `${visible} ${visible === 1 ? 'match' : 'matches'} in ${label}`;
+        }
+      }
+    }
+
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => applyFilter(btn.dataset.searchFilter || 'all'));
+    });
+  }
+
   document.querySelectorAll('[data-tab-group]').forEach(initTabGroup);
   document.querySelectorAll('[data-hero-prompt]').forEach(initHeroPrompt);
+  document.querySelectorAll('[data-search-demo]').forEach(initSearchDemo);
 })();

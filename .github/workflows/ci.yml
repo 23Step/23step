@@ -68,8 +68,12 @@ jobs:
       - name: Desktop Overlay security, updater & preferences tests
         working-directory: desktop
         run: node --test test/security.test.js test/updater.test.js test/preferences.test.js
-      - name: Python hook syntax check
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m py_compile .agents/hooks/step23_otel.py .cursor/hooks/step23_otel.py
+      - name: Python hook syntax & sync check
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-hooks.py --check
+          PYTHONDONTWRITEBYTECODE=1 python3 -B -c "import pathlib; [compile(p.read_text(encoding='utf-8'), str(p), 'exec') for p in sorted(list(pathlib.Path('.agents/hooks').rglob('*.py')) + list(pathlib.Path('.cursor/hooks').rglob('*.py')))]"
+      - name: Modular hook unit tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests/hooks -p "test_*.py" -v
       - name: Grok Bot hook tests
         working-directory: integrations/grokbot
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest test_turn.py -v

@@ -14,11 +14,11 @@ import (
 
 	"github.com/jezek/xgb"
 
-	"github.com/23Step/23step-client/cli/internal/agent"
-	"github.com/23Step/23step-client/cli/internal/authstore"
-	"github.com/23Step/23step-client/cli/internal/hooksinstall"
-	"github.com/23Step/23step-client/cli/pkg/reconcile"
-	"github.com/23Step/23step-client/cli/pkg/selfupdate"
+	"github.com/23Step/23step/cli/internal/agent"
+	"github.com/23Step/23step/cli/internal/authstore"
+	"github.com/23Step/23step/cli/internal/hooksinstall"
+	"github.com/23Step/23step/cli/pkg/reconcile"
+	"github.com/23Step/23step/cli/pkg/selfupdate"
 )
 
 func main() {

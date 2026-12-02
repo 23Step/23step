@@ -3,7 +3,7 @@ package x11
 import (
 	"testing"
 
-	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 func TestCategory(t *testing.T) {

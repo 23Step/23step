@@ -25,8 +25,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/23Step/23step-client/cli/pkg/contract"
-	otelmap "github.com/23Step/23step-client/cli/pkg/otel"
+	"github.com/23Step/23step/cli/pkg/contract"
+	otelmap "github.com/23Step/23step/cli/pkg/otel"
 )
 
 var (

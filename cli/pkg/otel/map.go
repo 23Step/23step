@@ -14,7 +14,7 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
-	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 // Event is one mapped agent event before it is stored.

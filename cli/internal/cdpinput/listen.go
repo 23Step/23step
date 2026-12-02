@@ -19,9 +19,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/23Step/23step-client/cli/internal/capture"
-	"github.com/23Step/23step-client/cli/pkg/contract"
-	"github.com/23Step/23step-client/cli/internal/urlprobe"
+	"github.com/23Step/23step/cli/internal/capture"
+	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/internal/urlprobe"
 )
 
 const bindingName = "step23Input"

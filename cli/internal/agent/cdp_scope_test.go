@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/urlprobe"
+	"github.com/23Step/23step/cli/internal/urlprobe"
 )
 
 func TestCDPScopeDynamicURLAndPortOwnership(t *testing.T) {

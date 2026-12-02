@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 // ErrUnauthorized is returned when the API rejects the bearer token.

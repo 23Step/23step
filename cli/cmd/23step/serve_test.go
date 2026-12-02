@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/23Step/23step-client/cli/internal/authstore"
-	"github.com/23Step/23step-client/cli/internal/localserver"
+	"github.com/23Step/23step/cli/internal/authstore"
+	"github.com/23Step/23step/cli/internal/localserver"
 )
 
 func TestAuthStoreResolvesKeylessLocalServer(t *testing.T) {

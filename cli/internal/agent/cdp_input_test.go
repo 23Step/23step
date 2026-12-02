@@ -24,8 +24,8 @@ import (
 	"github.com/jezek/xgb/xproto"
 	"github.com/jezek/xgb/xtest"
 
-	"github.com/23Step/23step-client/cli/internal/localserver"
-	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step/cli/internal/localserver"
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 func TestCDPInputProducesFramesWithoutXEvents(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/authstore"
+	"github.com/23Step/23step/cli/internal/authstore"
 )
 
 func TestRunBrowserLoginWritesKeyFile0600(t *testing.T) {

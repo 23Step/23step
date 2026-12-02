@@ -1,4 +1,4 @@
-module github.com/23Step/23step-client/cli
+module github.com/23Step/23step/cli
 
 go 1.26.0
 

@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/23Step/23step-client/cli/internal/tokenfile"
+	"github.com/23Step/23step/cli/internal/tokenfile"
 )
 
 const (

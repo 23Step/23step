@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/23Step/23step-client/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 // LiveShot matches desktop/main.js and desktop/renderer.js latest_shot schema.

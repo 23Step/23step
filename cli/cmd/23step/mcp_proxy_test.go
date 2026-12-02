@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/23Step/23step-client/cli/internal/authstore"
+	"github.com/23Step/23step/cli/internal/authstore"
 )
 
 type stubRefreshSource struct {

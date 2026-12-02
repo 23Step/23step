@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-SELFUPDATE_PKG := github.com/23Step/23step-client/cli/pkg/selfupdate
+SELFUPDATE_PKG := github.com/23Step/23step/cli/pkg/selfupdate
 LDFLAGS := -s -w -X $(SELFUPDATE_PKG).Version=$(VERSION) -X $(SELFUPDATE_PKG).Commit=$(COMMIT) -X $(SELFUPDATE_PKG).BuildDate=$(DATE)
 
 .PHONY: build dev sync-hooks test test-cli test-desktop test-hooks test-docs

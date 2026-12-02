@@ -1,0 +1,6520 @@
+(function () {
+  var curNav = document.querySelector('.site-nav a[aria-current="page"]');
+  if (curNav && curNav.parentElement) {
+    var navEl = curNav.parentElement;
+    if (navEl.scrollWidth > navEl.clientWidth + 2) {
+      var relRight = (curNav.offsetLeft - navEl.offsetLeft) + curNav.offsetWidth;
+      if (relRight > navEl.clientWidth) {
+        navEl.scrollLeft = relRight - navEl.clientWidth + 8;
+      }
+    }
+  }
+})();
+
+(function () {
+  if (typeof document === "undefined" || window.__step23PluginTipReady) return;
+  window.__step23PluginTipReady = true;
+
+  var tipEl = null;
+  var activeAnchor = null;
+  var lastTipText = "";
+
+  function ensureTipEl() {
+    if (tipEl && tipEl.isConnected) return tipEl;
+    if (!document.body) return null;
+    tipEl = document.getElementById("plugin-btn-tooltip");
+    if (!tipEl) {
+      tipEl = document.createElement("div");
+      tipEl.id = "plugin-btn-tooltip";
+      tipEl.className = "plugin-btn-tooltip";
+      tipEl.setAttribute("data-plugin-tooltip", "");
+      tipEl.setAttribute("role", "tooltip");
+      tipEl.hidden = true;
+      document.body.appendChild(tipEl);
+    }
+    return tipEl;
+  }
+
+  function renderTipContent(el, text) {
+    if (lastTipText === text && el.childNodes.length > 0) return;
+    lastTipText = text;
+    while (el.firstChild) el.removeChild(el.firstChild);
+    var sepIdx = text.indexOf(" \u2014 ");
+    if (sepIdx > 0) {
+      var head = document.createElement("strong");
+      head.className = "plugin-tip-head";
+      head.textContent = text.slice(0, sepIdx);
+      var sep = document.createElement("span");
+      sep.className = "plugin-tip-sep";
+      sep.textContent = " \u2014 ";
+      var body = document.createElement("span");
+      body.className = "plugin-tip-body";
+      body.textContent = text.slice(sepIdx + 3);
+      el.appendChild(head);
+      el.appendChild(sep);
+      el.appendChild(body);
+    } else {
+      el.textContent = text;
+    }
+  }
+
+  function restoreAnchorTitle(anchor) {
+    if (!anchor) return;
+    if (anchor.getAttribute("aria-describedby") === "plugin-btn-tooltip") {
+      anchor.removeAttribute("aria-describedby");
+    }
+    var saved = anchor.getAttribute("data-saved-title");
+    if (saved !== null) {
+      if (!anchor.hasAttribute("title")) {
+        anchor.setAttribute("title", saved);
+      }
+      anchor.removeAttribute("data-saved-title");
+    }
+  }
+
+  function positionTip(anchor) {
+    if (!tipEl || tipEl.hidden || !anchor || !anchor.isConnected) {
+      hideTip();
+      return;
+    }
+    var rect = anchor.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      hideTip();
+      return;
+    }
+    var vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 600;
+    var margin = 8;
+    tipEl.style.left = margin + "px";
+    tipEl.style.top = margin + "px";
+    var w = tipEl.offsetWidth || 220;
+    var h = tipEl.offsetHeight || 40;
+    var left = Math.round(rect.left + (rect.width - w) / 2);
+    if (left + w > vw - margin) left = Math.max(margin, vw - w - margin);
+    if (left < margin) left = margin;
+    var gap = 7;
+    var aboveTop = Math.round(rect.top - h - gap);
+    var belowTop = Math.round(rect.bottom + gap);
+    var top = aboveTop >= margin ? aboveTop : belowTop;
+    if (top + h > vh - margin && aboveTop >= 0) {
+      top = Math.max(margin, aboveTop);
+    }
+    tipEl.style.left = left + "px";
+    tipEl.style.top = top + "px";
+  }
+
+  function showTipFor(anchor) {
+    if (!anchor || !anchor.isConnected) return;
+    var text = String(anchor.getAttribute("data-plugin-tip") || "").trim();
+    if (!text) {
+      hideTip();
+      return;
+    }
+    var el = ensureTipEl();
+    if (!el) return;
+    if (activeAnchor && activeAnchor !== anchor) {
+      restoreAnchorTitle(activeAnchor);
+    }
+    activeAnchor = anchor;
+    if (anchor.hasAttribute("title")) {
+      anchor.setAttribute("data-saved-title", anchor.getAttribute("title") || "");
+      anchor.removeAttribute("title");
+    }
+    anchor.setAttribute("aria-describedby", "plugin-btn-tooltip");
+    renderTipContent(el, text);
+    el.hidden = false;
+    positionTip(anchor);
+  }
+
+  function hideTip() {
+    if (activeAnchor) {
+      restoreAnchorTitle(activeAnchor);
+      activeAnchor = null;
+    }
+    if (tipEl) {
+      tipEl.hidden = true;
+    }
+  }
+
+  function findTipAnchor(target) {
+    if (!target || typeof target.closest !== "function") return null;
+    return target.closest("[data-plugin-tip]");
+  }
+
+  document.addEventListener("mouseover", function (ev) {
+    var anchor = findTipAnchor(ev.target);
+    if (!anchor) {
+      if (activeAnchor) hideTip();
+      return;
+    }
+    showTipFor(anchor);
+  });
+
+  document.addEventListener("mouseout", function (ev) {
+    if (!activeAnchor) return;
+    var rel = ev.relatedTarget;
+    if (rel && activeAnchor.contains(rel)) return;
+    var nextAnchor = findTipAnchor(rel);
+    if (nextAnchor) {
+      showTipFor(nextAnchor);
+      return;
+    }
+    hideTip();
+  });
+
+  document.addEventListener("focusin", function (ev) {
+    var anchor = findTipAnchor(ev.target);
+    if (anchor) showTipFor(anchor);
+  });
+
+  document.addEventListener("focusout", function (ev) {
+    if (!activeAnchor) return;
+    if (ev.relatedTarget && activeAnchor.contains(ev.relatedTarget)) return;
+    hideTip();
+  });
+
+  document.addEventListener("pointerdown", function () {
+    if (activeAnchor) hideTip();
+  }, { passive: true });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && activeAnchor) hideTip();
+  });
+
+  window.addEventListener("scroll", function () {
+    if (!activeAnchor) return;
+    if (!activeAnchor.isConnected) {
+      hideTip();
+      return;
+    }
+    positionTip(activeAnchor);
+  }, { capture: true, passive: true });
+
+  window.addEventListener("resize", function () {
+    if (activeAnchor) positionTip(activeAnchor);
+  }, { passive: true });
+
+  window.addEventListener("step23:live", function () {
+    if (!activeAnchor) return;
+    if (!activeAnchor.isConnected) {
+      hideTip();
+      return;
+    }
+    showTipFor(activeAnchor);
+  });
+})();
+
+
+(function () {
+  var STORAGE_OVERLAY_OFF = "step23_web_overlay_off_v1";
+  var STORAGE_UI_PREFS = "step23_web_ui_prefs_v1";
+  var STORAGE_EXPANDED = "step23_dock_expanded_v1";
+  var STORAGE_DONE = "step23_done_agents_v1";
+  var STORAGE_DONE_PLUGINS = "step23_done_plugins_v1";
+  var STORAGE_EXPANDED_SESSIONS = "step23_expanded_sessions_v1";
+
+  var DEFAULT_UI_PREFS = {
+    showLogo: true,
+    showProgressBar: false,
+    stagePulseEnabled: true,
+    stagePulseDurationSec: 2.3,
+    blurRadiusPx: 6,
+    startFlashEnabled: true,
+    questionFlashEnabled: true,
+    doneFlashEnabled: true,
+    flashCount: 3,
+    flashSpeedMs: 560,
+    shotBlinkEnabled: true,
+    shotPopupEnabled: true,
+    startPopupsEnabled: true,
+    questionPopupsEnabled: true,
+    donePopupsEnabled: true,
+    screenshotPopupsEnabled: true,
+    backgroundShotPopupEnabled: true,
+    shotPopupSec: 4.8
+  };
+
+  var NOTIFICATION_PRESETS = {
+    all: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: true,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: true,
+      startFlashEnabled: true,
+      questionFlashEnabled: true,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: true
+    },
+    question: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: true,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: false
+    },
+    done: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: false
+    },
+    shot: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: true,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: true
+    },
+    question_done: {
+      shotPopupEnabled: true,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: true,
+      donePopupsEnabled: true,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: true,
+      doneFlashEnabled: true,
+      shotBlinkEnabled: false
+    },
+    quiet: {
+      shotPopupEnabled: false,
+      startPopupsEnabled: false,
+      questionPopupsEnabled: false,
+      donePopupsEnabled: false,
+      screenshotPopupsEnabled: false,
+      startFlashEnabled: false,
+      questionFlashEnabled: false,
+      doneFlashEnabled: false,
+      shotBlinkEnabled: false
+    }
+  };
+
+  function detectNotificationPreset(p) {
+    var src = p || DEFAULT_UI_PREFS;
+    var popMaster = src.shotPopupEnabled !== false;
+    var sp = popMaster && src.startPopupsEnabled !== false;
+    var qp = popMaster && src.questionPopupsEnabled !== false;
+    var dp = popMaster && src.donePopupsEnabled !== false;
+    var shp = popMaster && src.screenshotPopupsEnabled !== false;
+    var sf = src.startFlashEnabled !== false;
+    var qf = src.questionFlashEnabled !== false;
+    var df = src.doneFlashEnabled !== false;
+    var shf = src.shotBlinkEnabled !== false;
+    if (!sp && !qp && !dp && !shp && !sf && !qf && !df && !shf) return "quiet";
+    if (sp && qp && dp && shp && sf && qf && df && shf) return "all";
+    if (!sp && qp && !dp && !shp && !sf && qf && !df && !shf) return "question";
+    if (!sp && !qp && dp && !shp && !sf && !qf && df && !shf) return "done";
+    if (!sp && !qp && !dp && shp && !sf && !qf && !df && shf) return "shot";
+    if (!sp && qp && dp && !shp && !sf && qf && df && !shf) return "question_done";
+    return "custom";
+  }
+
+  function formatNotificationSummary(p) {
+    var src = p || DEFAULT_UI_PREFS;
+    var preset = detectNotificationPreset(src);
+    if (preset === "all") return "All events";
+    if (preset === "question") return "Questions only";
+    if (preset === "done") return "Completed only";
+    if (preset === "shot") return "Screenshots only";
+    if (preset === "question_done") return "Questions & Done";
+    if (preset === "quiet") return "Quiet";
+    var popMaster = src.shotPopupEnabled !== false;
+    var anyPop = popMaster && (src.startPopupsEnabled !== false || src.questionPopupsEnabled !== false || src.donePopupsEnabled !== false || src.screenshotPopupsEnabled !== false);
+    var anyFlash = src.startFlashEnabled !== false || src.questionFlashEnabled !== false || src.doneFlashEnabled !== false || src.shotBlinkEnabled !== false;
+    if (!anyPop && anyFlash) return "Blinks only";
+    if (anyPop && !anyFlash) return "Popups only";
+    var active = [];
+    if ((popMaster && src.startPopupsEnabled !== false) || src.startFlashEnabled !== false) active.push("Start");
+    if ((popMaster && src.questionPopupsEnabled !== false) || src.questionFlashEnabled !== false) active.push("Questions");
+    if ((popMaster && src.donePopupsEnabled !== false) || src.doneFlashEnabled !== false) active.push("Done");
+    if ((popMaster && src.screenshotPopupsEnabled !== false) || src.shotBlinkEnabled !== false) active.push("Shots");
+    return active.length > 0 ? active.join(", ") : "Quiet";
+  }
+
+  var hasLocalShowProgressBar = false;
+
+  function clampNum(val, min, max, fallback) {
+    var n = Number(val);
+    if (!isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function sanitizeUIPrefs(raw) {
+    var src = (raw && typeof raw === "object") ? raw : {};
+    return {
+      showLogo: typeof src.showLogo === "boolean" ? src.showLogo : DEFAULT_UI_PREFS.showLogo,
+      showProgressBar: typeof src.showProgressBar === "boolean" ? src.showProgressBar : DEFAULT_UI_PREFS.showProgressBar,
+      stagePulseEnabled: typeof src.stagePulseEnabled === "boolean" ? src.stagePulseEnabled : DEFAULT_UI_PREFS.stagePulseEnabled,
+      stagePulseDurationSec: Math.round(clampNum(src.stagePulseDurationSec, 0.6, 6.0, DEFAULT_UI_PREFS.stagePulseDurationSec) * 10) / 10,
+      blurRadiusPx: Math.round(clampNum(src.blurRadiusPx, 0, 16, DEFAULT_UI_PREFS.blurRadiusPx)),
+      startFlashEnabled: typeof src.startFlashEnabled === "boolean" ? src.startFlashEnabled : DEFAULT_UI_PREFS.startFlashEnabled,
+      questionFlashEnabled: typeof src.questionFlashEnabled === "boolean" ? src.questionFlashEnabled : DEFAULT_UI_PREFS.questionFlashEnabled,
+      doneFlashEnabled: typeof src.doneFlashEnabled === "boolean" ? src.doneFlashEnabled : DEFAULT_UI_PREFS.doneFlashEnabled,
+      flashCount: Math.round(clampNum(src.flashCount, 1, 8, DEFAULT_UI_PREFS.flashCount)),
+      flashSpeedMs: Math.round(clampNum(src.flashSpeedMs, 200, 1200, DEFAULT_UI_PREFS.flashSpeedMs)),
+      shotBlinkEnabled: typeof src.shotBlinkEnabled === "boolean" ? src.shotBlinkEnabled : DEFAULT_UI_PREFS.shotBlinkEnabled,
+      shotPopupEnabled: typeof src.shotPopupEnabled === "boolean" ? src.shotPopupEnabled : DEFAULT_UI_PREFS.shotPopupEnabled,
+      startPopupsEnabled: typeof src.startPopupsEnabled === "boolean" ? src.startPopupsEnabled : DEFAULT_UI_PREFS.startPopupsEnabled,
+      questionPopupsEnabled: typeof src.questionPopupsEnabled === "boolean" ? src.questionPopupsEnabled : DEFAULT_UI_PREFS.questionPopupsEnabled,
+      donePopupsEnabled: typeof src.donePopupsEnabled === "boolean" ? src.donePopupsEnabled : DEFAULT_UI_PREFS.donePopupsEnabled,
+      screenshotPopupsEnabled: typeof src.screenshotPopupsEnabled === "boolean" ? src.screenshotPopupsEnabled : DEFAULT_UI_PREFS.screenshotPopupsEnabled,
+      backgroundShotPopupEnabled: typeof src.backgroundShotPopupEnabled === "boolean" ? src.backgroundShotPopupEnabled : DEFAULT_UI_PREFS.backgroundShotPopupEnabled,
+      shotPopupSec: Math.round(clampNum(src.shotPopupSec, 1.5, 12.0, DEFAULT_UI_PREFS.shotPopupSec) * 10) / 10
+    };
+  }
+
+  function loadStoredUIPrefs() {
+    try {
+      var raw = localStorage.getItem(STORAGE_UI_PREFS);
+      if (raw) {
+        var parsedLocal = JSON.parse(raw);
+        if (parsedLocal && typeof parsedLocal.showProgressBar === "boolean") {
+          hasLocalShowProgressBar = true;
+        }
+        return sanitizeUIPrefs(parsedLocal);
+      }
+    } catch (e) {}
+    var serverCard = typeof document !== "undefined" ? document.getElementById("live-overlay-settings") : null;
+    var serverRaw = serverCard ? serverCard.getAttribute("data-server-ui-prefs") : "";
+    if (serverRaw) {
+      try {
+        var parsedServer = JSON.parse(serverRaw);
+        if (parsedServer && typeof parsedServer.showProgressBar === "boolean") {
+          hasLocalShowProgressBar = true;
+        }
+        var parsed = sanitizeUIPrefs(parsedServer);
+        localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(parsed));
+        return parsed;
+      } catch (e) {}
+    }
+    return sanitizeUIPrefs(DEFAULT_UI_PREFS);
+  }
+
+  function isOverlayEnabled() {
+    try {
+      return localStorage.getItem(STORAGE_OVERLAY_OFF) !== "1";
+    } catch (e) {
+      return true;
+    }
+  }
+
+  // Shared active-tab live snapshot bus used by BOTH the Web UI Overlay and the Step Viewer (/s/...).
+  // Browser tabs never hold open SSE EventSource connections and only poll while visible/active.
+  var streamSubs = [];
+  var lastLivePayload = null;
+  var lastSnapshotFP = "";
+  var streamPollTimer = null;
+  var streamAbort = null;
+  var streamInflight = false;
+  var streamConnected = false;
+  var streamUnauthed = false;
+  var hasRunningInSnap = false;
+  var lastUserActAt = Date.now();
+  var lastLiveFetchDoneAt = 0;
+  var onStreamStateChange = null;
+
+  function isBrowserTabActive() {
+    return typeof document !== "undefined" && document.visibilityState !== "hidden";
+  }
+
+  function computeLivePayloadFP(body) {
+    if (!body || typeof body !== "object") return "";
+    var q = body.quota || {};
+    var parts = [
+      String(!!body.notify_squads),
+      String(!!body.notify_teams),
+      String(!!body.notify_background),
+      String(!!body.notify_plugins),
+      typeof body.show_progress_bar === "boolean" ? String(body.show_progress_bar) : "",
+      [q.plan_id || "", q.monthly_runs || 0, q.monthly_limit || 0, q.blocked_at || "", q.blocked_label || ""].join(":")
+    ];
+    var ags = Array.isArray(body.agents) ? body.agents : [];
+    for (var i = 0; i < ags.length; i++) {
+      var a = ags[i];
+      if (!a) continue;
+      var shotSeq = (a.latest_shot && a.latest_shot.seq) ? a.latest_shot.seq : 0;
+      parts.push([
+        a.run_id || "", a.share_id || "", a.session_id || "", a.session_title || "",
+        a.previous_run_id || "", a.visibility || "", a.is_mine ? 1 : 0, a.hostname || "",
+        a.is_background ? 1 : 0, a.background_kind || "",
+        a.finalized ? 1 : 0, a.running ? 1 : 0,
+        a.status || "", a.stage || "", a.progress || 0,
+        a.progress_source || "", a.plan_done || 0, a.plan_total || 0, a.progress_label || "",
+        a.total_tokens || 0, a.frame_count || 0, a.event_count || 0, a.command_count || 0, a.error_count || 0,
+        shotSeq, a.activity || "", a.label || "", a.prompt || "", a.catch_status || "", a.catch_verdict || "",
+        a.harness_id || "", a.harness_url || "", a.harness_web_url || "", a.harness_cli || ""
+      ].join("|"));
+    }
+    var pls = Array.isArray(body.plugins) ? body.plugins : [];
+    for (var pi = 0; pi < pls.length; pi++) {
+      var p = pls[pi];
+      if (!p) continue;
+      parts.push(["P", p.id || "", p.plugin_id || "", p.session_id || "", p.status || "", p.score || 0, p.verdict || "", p.summary || "", p.updated_unix_ms || 0].join("|"));
+    }
+    var cts = Array.isArray(body.catches) ? body.catches : [];
+    for (var ci = 0; ci < cts.length; ci++) {
+      var c = cts[ci];
+      if (!c) continue;
+      parts.push(["C", c.session_id || "", c.status || "", c.verdict || "", c.updated_unix_ms || 0].join("|"));
+    }
+    return parts.join("\n");
+  }
+
+  function nextLivePollDelayMs() {
+    if (hasRunningInSnap) return 1500;
+    if (Date.now() - lastUserActAt < 20000) return 3500;
+    return 8000;
+  }
+
+  function clearStreamTimerAndAbort() {
+    if (streamPollTimer) {
+      clearTimeout(streamPollTimer);
+      streamPollTimer = null;
+    }
+    if (streamAbort) {
+      try { streamAbort.abort(); } catch (e) {}
+      streamAbort = null;
+    }
+    streamInflight = false;
+  }
+
+  function notifyStreamSubs(payload) {
+    lastLivePayload = payload;
+    for (var i = 0; i < streamSubs.length; i++) {
+      try { streamSubs[i](payload); } catch (e) {}
+    }
+    try {
+      window.dispatchEvent(new CustomEvent("step23:live", {detail: payload}));
+    } catch (e) {}
+  }
+
+  function scheduleNextLivePoll(delayMs) {
+    if (streamPollTimer) {
+      clearTimeout(streamPollTimer);
+      streamPollTimer = null;
+    }
+    if (!streamConnected || streamSubs.length === 0 || streamUnauthed || !isBrowserTabActive()) {
+      return;
+    }
+    streamPollTimer = setTimeout(function () {
+      streamPollTimer = null;
+      fetchSharedSnapshotOnce(false);
+    }, delayMs);
+  }
+
+  function fetchSharedSnapshotOnce(forceDeliver) {
+    if (!streamConnected || streamSubs.length === 0 || streamUnauthed || !isBrowserTabActive()) {
+      return;
+    }
+    if (streamInflight) return;
+    if (!forceDeliver && window.__step23NavInflight) {
+      scheduleNextLivePoll(400);
+      return;
+    }
+    streamInflight = true;
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    streamAbort = controller;
+    fetch("/app/live/snapshot", {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller ? controller.signal : undefined
+    })
+      .then(function (r) {
+        if (r.status === 401 || r.status === 403) {
+          streamUnauthed = true;
+          return null;
+        }
+        if (!r.ok) {
+          if (onStreamStateChange) onStreamStateChange("reconnecting");
+          return null;
+        }
+        return r.json();
+      })
+      .then(function (body) {
+        streamInflight = false;
+        streamAbort = null;
+        lastLiveFetchDoneAt = Date.now();
+        if (!streamConnected || streamSubs.length === 0 || !isBrowserTabActive()) {
+          return;
+        }
+        if (body && typeof body === "object") {
+          var ags = Array.isArray(body.agents) ? body.agents : [];
+          var pls = Array.isArray(body.plugins) ? body.plugins : [];
+          var cts = Array.isArray(body.catches) ? body.catches : [];
+          var runningAny = false;
+          for (var i = 0; i < ags.length; i++) {
+            if (ags[i] && ags[i].running) {
+              runningAny = true;
+              break;
+            }
+          }
+          if (!runningAny) {
+            for (var pi = 0; pi < pls.length; pi++) {
+              if (pls[pi] && (pls[pi].status === "queued" || pls[pi].status === "processing")) {
+                runningAny = true;
+                break;
+              }
+            }
+          }
+          if (!runningAny) {
+            for (var ci = 0; ci < cts.length; ci++) {
+              if (cts[ci] && (cts[ci].status === "queued" || cts[ci].status === "processing")) {
+                runningAny = true;
+                break;
+              }
+            }
+          }
+          hasRunningInSnap = runningAny;
+          var fp = computeLivePayloadFP(body);
+          if (onStreamStateChange) onStreamStateChange("live");
+          if (lastSnapshotFP === "") {
+            lastSnapshotFP = fp;
+            body.reason = body.reason || "snapshot";
+            notifyStreamSubs(body);
+          } else if (fp !== lastSnapshotFP || forceDeliver) {
+            var changed = fp !== lastSnapshotFP;
+            lastSnapshotFP = fp;
+            if (changed && (!body.reason || body.reason === "snapshot")) {
+              body.reason = "run_updated";
+            }
+            notifyStreamSubs(body);
+          }
+        }
+        if (!streamUnauthed) {
+          scheduleNextLivePoll(nextLivePollDelayMs());
+        }
+      })
+      .catch(function (err) {
+        streamInflight = false;
+        streamAbort = null;
+        if (err && err.name === "AbortError") return;
+        if (onStreamStateChange) onStreamStateChange("reconnecting");
+        if (streamConnected && streamSubs.length > 0 && isBrowserTabActive() && !streamUnauthed) {
+          scheduleNextLivePoll(3500);
+        }
+      });
+  }
+
+  function stopSharedStream() {
+    streamConnected = false;
+    clearStreamTimerAndAbort();
+  }
+
+  function ensureSharedStream() {
+    if (streamSubs.length === 0) return;
+    streamConnected = true;
+    streamUnauthed = false;
+    if (!isBrowserTabActive()) return;
+    if (!streamInflight && !streamPollTimer) {
+      fetchSharedSnapshotOnce(false);
+    }
+  }
+
+  function markTabActiveAndSync(fromFocus) {
+    lastUserActAt = Date.now();
+    if (!streamConnected || streamSubs.length === 0 || streamUnauthed) return;
+    if (!isBrowserTabActive()) {
+      clearStreamTimerAndAbort();
+      return;
+    }
+    if (fromFocus && lastLiveFetchDoneAt > 0 && (Date.now() - lastLiveFetchDoneAt) < 1500) {
+      return;
+    }
+    if (streamPollTimer) {
+      clearTimeout(streamPollTimer);
+      streamPollTimer = null;
+    }
+    fetchSharedSnapshotOnce(false);
+  }
+
+  if (!window.__step23Live) {
+    window.__step23Live = {
+      subscribe: function (fn) {
+        if (typeof fn !== "function") return function () {};
+        streamSubs.push(fn);
+        if (lastLivePayload) {
+          try { fn(lastLivePayload); } catch (e) {}
+        }
+        ensureSharedStream();
+        return function () {
+          var idx = streamSubs.indexOf(fn);
+          if (idx >= 0) streamSubs.splice(idx, 1);
+          if (streamSubs.length === 0) stopSharedStream();
+        };
+      },
+      refresh: function () {
+        lastUserActAt = Date.now();
+        if (!streamConnected || streamSubs.length === 0 || !isBrowserTabActive()) return;
+        if (streamPollTimer) {
+          clearTimeout(streamPollTimer);
+          streamPollTimer = null;
+        }
+        fetchSharedSnapshotOnce(true);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", function () {
+        if (!isBrowserTabActive()) {
+          clearStreamTimerAndAbort();
+        } else {
+          markTabActiveAndSync(false);
+        }
+      });
+      document.addEventListener("pointerdown", function () { lastUserActAt = Date.now(); }, {passive: true});
+      document.addEventListener("keydown", function () { lastUserActAt = Date.now(); }, {passive: true});
+    }
+    window.addEventListener("focus", function () { markTabActiveAndSync(true); });
+    window.addEventListener("pageshow", function () { markTabActiveAndSync(false); });
+    window.addEventListener("pagehide", stopSharedStream);
+  }
+
+  function bootLiveDock() {
+  if (typeof document === "undefined" || !document.body) return;
+  if (document.querySelector("[data-agent-dock]")) return;
+
+  var prefs = loadStoredUIPrefs();
+
+  function flashYellowMs() {
+    return prefs.startFlashEnabled ? (prefs.flashCount * prefs.flashSpeedMs + 160) : 0;
+  }
+  function flashAmberMs() {
+    return prefs.questionFlashEnabled !== false ? Math.max(1800, prefs.flashCount * prefs.flashSpeedMs + 160) : 0;
+  }
+  function flashGreenMs() {
+    return prefs.doneFlashEnabled ? (prefs.flashCount * prefs.flashSpeedMs + 200) : 0;
+  }
+  function shotBlinkMs() {
+    return prefs.shotBlinkEnabled ? 980 : 0;
+  }
+  function shotPopMs() {
+    return Math.max(1500, Math.round((prefs.shotPopupSec || 4.8) * 1000));
+  }
+  function canShowStartPopup() {
+    return !!prefs.shotPopupEnabled && prefs.startPopupsEnabled !== false;
+  }
+  function canShowQuestionPopup() {
+    return !!prefs.shotPopupEnabled && prefs.questionPopupsEnabled !== false;
+  }
+  function canShowDonePopup() {
+    return !!prefs.shotPopupEnabled && prefs.donePopupsEnabled !== false;
+  }
+
+  function safeHref(u) {
+    if (typeof u !== "string") return "/app/runs";
+    if (/^\/(s|app|runs)\//.test(u)) return u;
+    return "/app/runs";
+  }
+
+  var ALLOWED_HARNESS_SCHEMES = {
+    "cursor:": true,
+    "codex:": true,
+    "claude:": true,
+    "claude-cli:": true,
+    "antigravity:": true,
+    "antigravity-ide:": true,
+    "vscode:": true,
+    "vscode-insiders:": true,
+    "vscodium:": true,
+    "windsurf:": true,
+    "zed:": true,
+    "grokbot:": true
+  };
+
+  function safeHarnessHref(u) {
+    if (typeof u !== "string") return "";
+    var s = u.trim();
+    if (!s || s.length > 2048 || /[\u0000-\u001f\u007f]/.test(s)) return "";
+    var parsed;
+    try {
+      parsed = new URL(s);
+    } catch (e) {
+      return "";
+    }
+    var proto = String(parsed.protocol || "").toLowerCase();
+    if (ALLOWED_HARNESS_SCHEMES[proto]) return s;
+    if (proto === "https:") {
+      var host = String(parsed.hostname || "").toLowerCase();
+      if (host === "cursor.com" && parsed.pathname.indexOf("/agents/") === 0) return parsed.toString();
+      if (host === "claude.ai" && parsed.pathname.indexOf("/code/") === 0) return parsed.toString();
+    }
+    return "";
+  }
+
+  function compactHarnessLabel(label) {
+    var s = String(label || "").trim();
+    if (!s) return "Harness";
+    if (s === "Claude Code") return "Claude";
+    if (s === "VS Code Insiders") return "VS Code";
+    if (s === "Antigravity IDE") return "Antigravity";
+    return s;
+  }
+
+  function resolveWebHarnessAction(agent) {
+    if (!agent || agent.is_preview) return null;
+    var id = String(agent.harness_id || "").trim().toLowerCase();
+    var label = String(agent.harness_label || "").trim();
+    var webHref = safeHarnessHref(agent.harness_web_url);
+    var uriHref = safeHarnessHref(agent.harness_url);
+    var cli = String(agent.harness_cli || "").trim();
+    if (!webHref && !uriHref && !cli) return null;
+
+    var displayLabel = label || (id ? (id.charAt(0).toUpperCase() + id.slice(1)) : "Harness");
+    var shortLabel = compactHarnessLabel(displayLabel);
+    var scope = String(agent.harness_scope || "local").trim().toLowerCase();
+
+    if (webHref || uriHref) {
+      var useWeb = !!webHref;
+      var href = useWeb ? webHref : uriHref;
+      var detail = agent.workspace || (scope === "cloud" ? agent.conversation_id : "") || "";
+      var title = "Open in " + displayLabel + (detail ? (" \u00b7 " + detail) : "");
+      return {
+        id: id,
+        label: displayLabel,
+        shortText: shortLabel + " \u2197",
+        buttonText: shortLabel + " \u2197",
+        title: title,
+        mode: "open",
+        href: href,
+        newTab: useWeb,
+        cli: cli
+      };
+    }
+
+    return {
+      id: id,
+      label: displayLabel,
+      shortText: shortLabel + " \u29c9",
+      buttonText: "Copy " + shortLabel,
+      title: "Copy resume command for " + displayLabel + ": " + cli,
+      mode: "copy",
+      href: "",
+      newTab: false,
+      cli: cli
+    };
+  }
+
+  function harnessActionSignature(action) {
+    if (!action) return "";
+    return [action.id, action.mode, action.href, action.cli].join("|");
+  }
+
+  function copyHarnessCliText(text) {
+    if (!text) return;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).catch(function () {});
+      return;
+    }
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) {}
+  }
+
+  function flashHarnessCopied(el, origText) {
+    if (!el) return;
+    var orig = origText || el.getAttribute("data-orig-label") || el.textContent || "";
+    el.setAttribute("data-orig-label", orig);
+    el.classList.add("is-copied");
+    el.textContent = "Copied cmd \u2713";
+    if (el._copyTimer) clearTimeout(el._copyTimer);
+    el._copyTimer = setTimeout(function () {
+      el.classList.remove("is-copied");
+      el.textContent = orig;
+      el._copyTimer = null;
+    }, 1800);
+  }
+
+  function applyWebHarnessAnchor(el, action, useButtonText) {
+    if (!el) return;
+    if (!action) {
+      el.hidden = true;
+      el.removeAttribute("href");
+      el.removeAttribute("target");
+      el.removeAttribute("rel");
+      el.removeAttribute("data-harness-id");
+      el.removeAttribute("data-harness-mode");
+      el.removeAttribute("data-harness-cli");
+      return;
+    }
+    var txt = useButtonText ? action.buttonText : action.shortText;
+    el.setAttribute("data-orig-label", txt);
+    if (!el.classList.contains("is-copied")) {
+      el.textContent = txt;
+    }
+    el.title = action.title;
+    el.setAttribute("aria-label", action.title);
+    el.setAttribute("data-harness-id", action.id || "");
+    el.setAttribute("data-harness-mode", action.mode || "open");
+    if (action.mode === "copy") {
+      el.href = "#";
+      el.setAttribute("data-harness-cli", action.cli || "");
+      el.removeAttribute("target");
+      el.removeAttribute("rel");
+    } else {
+      el.href = action.href;
+      el.removeAttribute("data-harness-cli");
+      if (action.newTab) {
+        el.target = "_blank";
+        el.rel = "noopener noreferrer";
+      } else {
+        el.removeAttribute("target");
+        el.removeAttribute("rel");
+      }
+    }
+    el.hidden = false;
+  }
+
+  function bindWebHarnessAnchorClick(el) {
+    if (!el) return;
+    el.addEventListener("click", function (ev) {
+      if (el.getAttribute("data-harness-mode") === "copy") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var cmd = el.getAttribute("data-harness-cli") || "";
+        if (cmd) {
+          copyHarnessCliText(cmd);
+          flashHarnessCopied(el, el.getAttribute("data-orig-label") || "");
+        }
+      }
+    });
+  }
+
+  function createWebHarnessControl(action, clsName) {
+    if (!action) return null;
+    if (action.mode === "copy") {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = clsName;
+      btn.setAttribute("data-harness-link", "");
+      btn.setAttribute("data-harness-id", action.id || "");
+      btn.setAttribute("data-harness-mode", "copy");
+      btn.setAttribute("data-orig-label", action.shortText);
+      btn.textContent = action.shortText;
+      btn.title = action.title;
+      btn.setAttribute("aria-label", action.title);
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        copyHarnessCliText(action.cli);
+        flashHarnessCopied(btn, action.shortText);
+      });
+      return btn;
+    }
+    var a = document.createElement("a");
+    a.className = clsName;
+    a.setAttribute("data-harness-link", "");
+    applyWebHarnessAnchor(a, action, false);
+    a.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+    });
+    return a;
+  }
+
+  function safeImgSrc(u) {
+    if (typeof u !== "string" || !u) return "";
+    if (u === "/app/mark.png") return "/app/mark.png";
+    if (/^\/(?:s|runs|media|app)\/[A-Za-z0-9._~/?&=%+-]+$/.test(u) && u.indexOf("..") === -1) return u;
+    return "";
+  }
+
+  function pad2(n) { return n < 10 ? "0" + n : String(n); }
+  function formatLiveDuration(ms, running) {
+    if (!(ms > 0)) ms = 0;
+    if (!running && ms > 0 && ms < 1000) return "<1s";
+    var sec = Math.floor(ms / 1000);
+    if (sec < 60) return sec + "s";
+    if (sec < 3600) return Math.floor(sec / 60) + "m " + pad2(sec % 60) + "s";
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    return running ? (h + "h " + pad2(m) + "m " + pad2(sec % 60) + "s") : (h + "h " + pad2(m) + "m");
+  }
+
+  function loadSessionJSON(key, fallback) {
+    try {
+      var raw = sessionStorage.getItem(key);
+      if (!raw) return fallback;
+      var parsed = JSON.parse(raw);
+      return parsed || fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function saveSessionJSON(key, val) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(val));
+    } catch (e) {}
+  }
+
+  var expanded = false;
+  try {
+    if ((window.innerWidth || 1024) > 640) {
+      expanded = sessionStorage.getItem(STORAGE_EXPANDED) === "1";
+    }
+  } catch (e) {}
+
+  var dock = document.createElement("div");
+  dock.className = "agent-dock";
+  dock.setAttribute("role", "region");
+  dock.setAttribute("aria-label", "Live agents");
+  dock.setAttribute("data-agent-dock", "1");
+  dock.setAttribute("data-expanded", expanded ? "true" : "false");
+  dock.setAttribute("data-show-logo", prefs.showLogo ? "true" : "false");
+  dock.setAttribute("data-stage-pulse", prefs.stagePulseEnabled ? "true" : "false");
+
+  dock.innerHTML =
+    '<div class="agent-shot-pop" data-shot-pop hidden>' +
+      '<div class="agent-shot-head">' +
+        '<span class="agent-dot" data-shot-dot></span>' +
+        '<span class="agent-shot-title" data-shot-title></span>' +
+        '<a class="agent-harness-link agent-shot-harness" data-shot-harness hidden></a>' +
+        '<a class="agent-shot-open" data-shot-link href="/app/runs">Run \u2192</a>' +
+        '<button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss notification">\u00d7</button>' +
+      '</div>' +
+      '<a class="agent-shot-thumb-wrap" data-shot-thumb-link href="/app/runs" hidden>' +
+        '<img class="agent-shot-img" data-shot-img alt="" decoding="async">' +
+        '<span class="agent-shot-seq" data-shot-seq></span>' +
+      '</a>' +
+      '<div class="agent-shot-foot">' +
+        '<span class="agent-shot-caption" data-shot-caption></span>' +
+        '<span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>' +
+      '</div>' +
+    '</div>' +
+    '<div class="agent-dot-popover" data-dot-popover hidden>' +
+      '<div class="agent-pop-top">' +
+        '<span class="agent-dot" data-pop-dot></span>' +
+        '<strong class="agent-pop-title" data-pop-title></strong>' +
+      '</div>' +
+      '<div class="agent-pop-stage-row">' +
+        '<span class="agent-pop-stage" data-pop-stage></span>' +
+        '<span class="agent-thinking-pill" data-pop-thinking></span>' +
+      '</div>' +
+      '<p class="agent-pop-activity" data-pop-activity hidden></p>' +
+      '<div class="agent-pop-meta">' +
+        '<span data-pop-duration>0s</span>' +
+        '<span class="dot-sep" aria-hidden="true">\u00b7</span>' +
+        '<span class="agent-token-badge" data-pop-tokens>0 tokens</span>' +
+      '</div>' +
+      '<div class="agent-pop-actions">' +
+        '<a class="agent-open-btn" data-pop-open href="/app/runs">Open run \u2192</a>' +
+        '<a class="agent-harness-btn" data-pop-harness hidden></a>' +
+      '</div>' +
+    '</div>' +
+    '<div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>' +
+    '<div class="agent-dock-main">' +
+      '<section class="agent-dock-panel" id="agent-dock-panel" data-dock-panel' + (expanded ? '' : ' hidden') + '>' +
+        '<header class="agent-panel-head">' +
+          '<div class="agent-panel-title-wrap">' +
+            '<img class="agent-brand-mark" src="/app/mark.png" width="20" height="20" alt="">' +
+            '<span class="agent-live-pip" data-live-pip></span>' +
+            '<h2 class="agent-panel-title">Live Agents</h2>' +
+            '<span class="agent-panel-counts" data-panel-counts></span>' +
+          '</div>' +
+          '<div class="agent-panel-actions">' +
+            '<button type="button" class="agent-icon-btn agent-notif-btn" data-notif-toggle aria-expanded="false" aria-controls="agent-notif-drawer" title="Tune live notifications" aria-label="Tune live notifications">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2a3.5 3.5 0 0 0-3.5 3.5v2.2c0 .6-.22 1.18-.62 1.63L3 10.3h10l-.88-.97a2.4 2.4 0 0 1-.62-1.63V5.5A3.5 3.5 0 0 0 8 2Zm-1.4 9.6a1.55 1.55 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+              '<span class="agent-notif-badge" data-notif-badge hidden></span>' +
+            '</button>' +
+            ((window.__step23CloudNav && window.__step23CloudNav.settingsHref) ? ('<a class="agent-icon-btn" data-open-settings href="' + window.__step23CloudNav.settingsHref + '" title="Live widget settings" aria-label="Live widget settings">\u2699</a>') : '') +
+            '<button type="button" class="agent-clear-btn" data-dock-disable title="Turn off web overlay (re-enable in Settings)">Turn off</button>' +
+            '<button type="button" class="agent-panel-collapse" data-dock-collapse aria-label="Collapse live agents">\u203a</button>' +
+          '</div>' +
+        '</header>' +
+        '<div class="agent-panel-tabs" data-dock-tabs role="tablist" aria-label="Live agent tabs">' +
+          '<button type="button" class="agent-tab-btn is-active" role="tab" aria-selected="true" data-dock-tab="live" title="Live \u2014 Foreground user-prompted agent runs"><span>Live</span><span class="agent-tab-count" data-tab-live-count>0</span></button>' +
+          '<button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="background" title="Background \u2014 Subagents, background commands, schedules, and workflows"><span>Background</span><span class="agent-tab-count" data-tab-bg-count>0</span></button>' +
+          ((window.__step23CloudNav && window.__step23CloudNav.enablePluginsTab) ? ('<button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="plugins" title="' + (window.__step23CloudNav.pluginsTabTitle || "Plugins") + '" data-plugin-tip="' + (window.__step23CloudNav.pluginsTabTitle || "Plugins") + '"><span>Plugins</span><span class="agent-tab-count" data-tab-plugins-count>0</span></button>') : '') +
+          ((window.__step23CloudNav && window.__step23CloudNav.enableMutedTab) ? '<button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="muted" title="Muted \u2014 Shared runs with live notifications muted" hidden><span>Muted</span><span class="agent-tab-count" data-tab-muted-count>0</span></button>' : '') +
+        '</div>' +
+        '<div class="agent-notif-drawer" id="agent-notif-drawer" data-notif-drawer hidden>' +
+          '<div class="agent-notif-head">' +
+            '<span class="agent-notif-heading">Notify on</span>' +
+            '<span class="agent-notif-summary" data-notif-summary>All events</span>' +
+          '</div>' +
+          '<div class="agent-notif-presets" role="group" aria-label="Notification presets">' +
+            '<button type="button" class="agent-notif-preset" data-notif-preset="all">All</button>' +
+            '<button type="button" class="agent-notif-preset" data-notif-preset="question">Questions</button>' +
+            '<button type="button" class="agent-notif-preset" data-notif-preset="done">Completed</button>' +
+            '<button type="button" class="agent-notif-preset" data-notif-preset="shot">Screenshots</button>' +
+            '<button type="button" class="agent-notif-preset" data-notif-preset="question_done">Questions &amp; Done</button>' +
+            '<button type="button" class="agent-notif-preset" data-notif-preset="quiet">Quiet</button>' +
+          '</div>' +
+          '<div class="agent-notif-stages">' +
+            '<label class="agent-notif-stage">' +
+              '<span class="agent-notif-stage-label"><span class="agent-notif-dot is-start"></span>Run started</span>' +
+              '<input type="checkbox" data-notif-stage="start" checked>' +
+            '</label>' +
+            '<label class="agent-notif-stage">' +
+              '<span class="agent-notif-stage-label"><span class="agent-notif-dot is-question"></span>Ask a question</span>' +
+              '<input type="checkbox" data-notif-stage="question" checked>' +
+            '</label>' +
+            '<label class="agent-notif-stage">' +
+              '<span class="agent-notif-stage-label"><span class="agent-notif-dot is-done"></span>Completed</span>' +
+              '<input type="checkbox" data-notif-stage="done" checked>' +
+            '</label>' +
+            '<label class="agent-notif-stage">' +
+              '<span class="agent-notif-stage-label"><span class="agent-notif-dot is-shot"></span>Screenshots</span>' +
+              '<input type="checkbox" data-notif-stage="shot" checked>' +
+            '</label>' +
+          '</div>' +
+          ((window.__step23CloudNav && window.__step23CloudNav.settingsHref) ? ('<div class="agent-notif-foot"><a class="agent-notif-more" href="' + window.__step23CloudNav.settingsHref + '">Fine-tune popups &amp; blinks in Settings \u2192</a></div>') : '') +
+        '</div>' +
+        '<div class="agent-panel-body" data-panel-body>' +
+          ((window.__step23CloudNav && window.__step23CloudNav.billingUrl) ? ('<div class="agent-quota-banner" data-quota-banner hidden><div class="agent-quota-banner-copy"><strong data-quota-banner-title>Plan limit reached</strong><span data-quota-banner-detail></span></div><a class="agent-quota-upgrade" data-quota-banner-cta href="' + window.__step23CloudNav.billingUrl + '">Upgrade \u2192</a></div>') : '') +
+          '<div class="agent-section" data-running-section hidden>' +
+            '<div class="agent-section-label">Running</div>' +
+            '<ul class="agent-list" data-running-list></ul>' +
+          '</div>' +
+          '<div class="agent-section" data-done-section hidden>' +
+            '<div class="agent-section-head">' +
+              '<span class="agent-section-label">Completed</span>' +
+              '<button type="button" class="agent-clear-btn" data-clear-done hidden>Clear</button>' +
+            '</div>' +
+            '<ul class="agent-list" data-done-list></ul>' +
+          '</div>' +
+          '<p class="agent-empty" data-dock-empty>No active agents right now. New runs flash here in real time.</p>' +
+        '</div>' +
+        ((window.__step23CloudNav && window.__step23CloudNav.billingUrl) ? ('<footer class="agent-quota-bar" data-dock-quota hidden><div class="agent-quota-row"><span class="agent-quota-plan" data-quota-plan></span><span class="agent-quota-nums" data-quota-nums></span><a class="agent-quota-link" data-quota-link href="' + window.__step23CloudNav.billingUrl + '">Upgrade \u2192</a></div><div class="agent-quota-track" data-quota-track><div class="agent-quota-fill" data-quota-fill></div></div></footer>') : '') +
+      '</section>' +
+      '<div class="agent-dock-rail" data-dock-rail>' +
+        '<img class="agent-rail-logo" src="/app/mark.png" width="20" height="20" alt="">' +
+        '<button type="button" class="agent-dock-arrow" data-dock-toggle aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="agent-dock-panel" aria-label="Toggle live agents" title="Live agents">' +
+          '<svg class="agent-arrow-svg" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
+            '<path d="M10.25 3.5L5.75 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+          '</svg>' +
+          '<span class="agent-done-count" data-rail-done-count hidden></span>' +
+        '</button>' +
+        ((window.__step23CloudNav && window.__step23CloudNav.billingUrl) ? '<button type="button" class="agent-rail-quota" data-rail-quota hidden aria-label="Plan quota warning">!</button>' : '') +
+        '<div class="agent-rail-dots" data-rail-dots role="list" aria-label="Running agents"></div>' +
+      '</div>' +
+    '</div>';
+
+  document.body.appendChild(dock);
+
+  var shotPop = dock.querySelector("[data-shot-pop]");
+  var shotDot = dock.querySelector("[data-shot-dot]");
+  var shotTitle = dock.querySelector("[data-shot-title]");
+  var shotHarness = dock.querySelector("[data-shot-harness]");
+  var shotLink = dock.querySelector("[data-shot-link]");
+  var shotClose = dock.querySelector("[data-shot-close]");
+  var shotThumbLink = dock.querySelector("[data-shot-thumb-link]");
+  var shotImg = dock.querySelector("[data-shot-img]");
+  var shotSeq = dock.querySelector("[data-shot-seq]");
+  var shotCaption = dock.querySelector("[data-shot-caption]");
+  var shotTokens = dock.querySelector("[data-shot-tokens]");
+
+  var dotPopover = dock.querySelector("[data-dot-popover]");
+  var popDot = dock.querySelector("[data-pop-dot]");
+  var popTitle = dock.querySelector("[data-pop-title]");
+  var popStageRow = dock.querySelector(".agent-pop-stage-row");
+  var popStage = dock.querySelector("[data-pop-stage]");
+  var popThinking = dock.querySelector("[data-pop-thinking]");
+  var popTrack = document.createElement("div");
+  popTrack.className = "agent-progress-track agent-progress-sm";
+  popTrack.setAttribute("data-pop-track", "");
+  var popBar = document.createElement("div");
+  popBar.className = "agent-progress-fill is-running";
+  popBar.setAttribute("data-pop-bar", "");
+  popTrack.appendChild(popBar);
+  var popProgMeta = document.createElement("div");
+  popProgMeta.className = "agent-progress-meta agent-pop-progress-meta";
+  popProgMeta.setAttribute("data-pop-prog-meta", "");
+  var popProgSource = document.createElement("span");
+  popProgSource.className = "agent-progress-source";
+  popProgSource.setAttribute("data-pop-prog-source", "");
+  var popProgLabel = document.createElement("span");
+  popProgLabel.className = "agent-progress-label";
+  popProgLabel.setAttribute("data-pop-prog-label", "");
+  popProgMeta.appendChild(popProgSource);
+  popProgMeta.appendChild(popProgLabel);
+  var popActivity = dock.querySelector("[data-pop-activity]");
+
+  function isProgressBarEnabled() {
+    return prefs.showProgressBar === true;
+  }
+  var popDuration = dock.querySelector("[data-pop-duration]");
+  var popTokens = dock.querySelector("[data-pop-tokens]");
+  var popOpen = dock.querySelector("[data-pop-open]");
+  var popHarness = dock.querySelector("[data-pop-harness]");
+  var promptTooltip = dock.querySelector("[data-prompt-tooltip]");
+  bindWebHarnessAnchorClick(shotHarness);
+  bindWebHarnessAnchorClick(popHarness);
+
+  var panel = dock.querySelector("[data-dock-panel]");
+  var panelBody = dock.querySelector("[data-panel-body]");
+  var dockTabs = dock.querySelector("[data-dock-tabs]");
+  var tabLiveBtn = dock.querySelector('[data-dock-tab="live"]');
+  var tabBgBtn = dock.querySelector('[data-dock-tab="background"]');
+  var tabPluginsBtn = dock.querySelector('[data-dock-tab="plugins"]');
+  var tabMutedBtn = dock.querySelector('[data-dock-tab="muted"]');
+  var tabLiveCount = dock.querySelector("[data-tab-live-count]");
+  var tabBgCount = dock.querySelector("[data-tab-bg-count]");
+  var tabPluginsCount = dock.querySelector("[data-tab-plugins-count]");
+  var tabMutedCount = dock.querySelector("[data-tab-muted-count]");
+  var livePip = dock.querySelector("[data-live-pip]");
+  var panelCounts = dock.querySelector("[data-panel-counts]");
+  var notifToggleBtn = dock.querySelector("[data-notif-toggle]");
+  var notifBadge = dock.querySelector("[data-notif-badge]");
+  var notifDrawer = dock.querySelector("[data-notif-drawer]");
+  var notifSummaryEl = dock.querySelector("[data-notif-summary]");
+  var notifPresetBtns = Array.prototype.slice.call(dock.querySelectorAll("[data-notif-preset]"));
+  var notifStageInputs = Array.prototype.slice.call(dock.querySelectorAll("[data-notif-stage]"));
+  var notifDrawerOpen = false;
+  var disableBtn = dock.querySelector("[data-dock-disable]");
+  var collapseBtn = dock.querySelector("[data-dock-collapse]");
+  var runningSection = dock.querySelector("[data-running-section]");
+  var runningList = dock.querySelector("[data-running-list]");
+  var doneSection = dock.querySelector("[data-done-section]");
+  var doneList = dock.querySelector("[data-done-list]");
+  var clearDoneBtn = dock.querySelector("[data-clear-done]");
+  var emptyEl = dock.querySelector("[data-dock-empty]");
+  var toggleBtn = dock.querySelector("[data-dock-toggle]");
+  var railDoneCount = dock.querySelector("[data-rail-done-count]");
+  var railQuota = dock.querySelector("[data-rail-quota]");
+  var railDots = dock.querySelector("[data-rail-dots]");
+  var quotaBanner = dock.querySelector("[data-quota-banner]");
+  var quotaBannerTitle = dock.querySelector("[data-quota-banner-title]");
+  var quotaBannerDetail = dock.querySelector("[data-quota-banner-detail]");
+  var quotaBannerCTA = dock.querySelector("[data-quota-banner-cta]");
+  var dockQuota = dock.querySelector("[data-dock-quota]");
+  var quotaPlan = dock.querySelector("[data-quota-plan]");
+  var quotaNums = dock.querySelector("[data-quota-nums]");
+  var quotaLink = dock.querySelector("[data-quota-link]");
+  var quotaTrack = dock.querySelector("[data-quota-track]");
+  var quotaFill = dock.querySelector("[data-quota-fill]");
+
+  function setNotifDrawerOpen(next) {
+    notifDrawerOpen = !!next;
+    if (notifDrawer) notifDrawer.hidden = !notifDrawerOpen;
+    if (notifToggleBtn) {
+      notifToggleBtn.classList.toggle("is-open", notifDrawerOpen);
+      notifToggleBtn.setAttribute("aria-expanded", notifDrawerOpen ? "true" : "false");
+    }
+  }
+
+  function syncNotifDrawerUi() {
+    var preset = detectNotificationPreset(prefs);
+    var summary = formatNotificationSummary(prefs);
+    var filtered = preset !== "all";
+    if (notifSummaryEl) notifSummaryEl.textContent = summary;
+    if (notifBadge) notifBadge.hidden = !filtered;
+    if (notifToggleBtn) {
+      notifToggleBtn.classList.toggle("is-filtered", filtered);
+      notifToggleBtn.title = filtered ? ("Tune live notifications (" + summary + ")") : "Tune live notifications";
+    }
+    for (var pb = 0; pb < notifPresetBtns.length; pb++) {
+      var btn = notifPresetBtns[pb];
+      var isAct = btn.getAttribute("data-notif-preset") === preset;
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    }
+    var popMaster = prefs.shotPopupEnabled !== false;
+    var stageState = {
+      start: (popMaster && prefs.startPopupsEnabled !== false) || prefs.startFlashEnabled !== false,
+      question: (popMaster && prefs.questionPopupsEnabled !== false) || prefs.questionFlashEnabled !== false,
+      done: (popMaster && prefs.donePopupsEnabled !== false) || prefs.doneFlashEnabled !== false,
+      shot: (popMaster && prefs.screenshotPopupsEnabled !== false) || prefs.shotBlinkEnabled !== false
+    };
+    for (var si = 0; si < notifStageInputs.length; si++) {
+      var inp = notifStageInputs[si];
+      var st = inp.getAttribute("data-notif-stage");
+      if (st && Object.prototype.hasOwnProperty.call(stageState, st)) {
+        inp.checked = !!stageState[st];
+      }
+    }
+  }
+
+  if (notifToggleBtn) {
+    notifToggleBtn.addEventListener("click", function () {
+      setNotifDrawerOpen(!notifDrawerOpen);
+    });
+  }
+  for (var npIdx = 0; npIdx < notifPresetBtns.length; npIdx++) {
+    (function (btn) {
+      btn.addEventListener("click", function () {
+        var name = btn.getAttribute("data-notif-preset");
+        var preset = NOTIFICATION_PRESETS[name];
+        if (!preset) return;
+        updateUIPrefs(preset, true);
+      });
+    })(notifPresetBtns[npIdx]);
+  }
+  for (var nsIdx = 0; nsIdx < notifStageInputs.length; nsIdx++) {
+    (function (inp) {
+      inp.addEventListener("change", function () {
+        var stage = inp.getAttribute("data-notif-stage");
+        var on = !!inp.checked;
+        var patch = {};
+        if (stage === "start") {
+          patch.startPopupsEnabled = on;
+          patch.startFlashEnabled = on;
+        } else if (stage === "question") {
+          patch.questionPopupsEnabled = on;
+          patch.questionFlashEnabled = on;
+        } else if (stage === "done") {
+          patch.donePopupsEnabled = on;
+          patch.doneFlashEnabled = on;
+        } else if (stage === "shot") {
+          patch.screenshotPopupsEnabled = on;
+          patch.shotBlinkEnabled = on;
+        } else {
+          return;
+        }
+        if (on && !prefs.shotPopupEnabled) {
+          patch.shotPopupEnabled = true;
+        }
+        updateUIPrefs(patch, true);
+      });
+    })(notifStageInputs[nsIdx]);
+  }
+
+  function applyPreferencesToDom(next) {
+    if (next && typeof next === "object") {
+      prefs = sanitizeUIPrefs(next);
+    }
+    var root = document.documentElement;
+    var radius = Number(prefs.blurRadiusPx) || 0;
+    var scale = (1.15 + (radius / 16) * 0.65).toFixed(2);
+    root.style.setProperty("--dot-blur-radius", radius + "px");
+    root.style.setProperty("--dot-blur-scale", scale);
+    root.style.setProperty("--stage-pulse-duration", (Number(prefs.stagePulseDurationSec) || 2.3) + "s");
+    root.style.setProperty("--flash-step-duration", (Number(prefs.flashSpeedMs) || 560) + "ms");
+    root.style.setProperty("--flash-iterations", String(Math.max(1, Math.round(Number(prefs.flashCount) || 3))));
+    dock.setAttribute("data-show-logo", prefs.showLogo ? "true" : "false");
+    dock.setAttribute("data-stage-pulse", prefs.stagePulseEnabled ? "true" : "false");
+    syncNotifDrawerUi();
+    reconcileOpenShotPopWithPrefs();
+  }
+  applyPreferencesToDom(prefs);
+
+  var initialized = false;
+  var bootTimeMs = Date.now();
+  var lastQuotaBlockedAt = "";
+  var notifySquads = true;
+  var notifyTeams = true;
+  var notifyBackground = false;
+  var notifyPlugins = false;
+  var activeTab = "live";
+  var currentQuota = null;
+  var quotaPulseUntil = 0;
+  var agentsByID = {};
+  var runningOrder = [];
+  var animByID = {};
+  var clearedDoneIDs = {};
+  var clearedDonePluginIDs = {};
+  var previewAgent = null;
+  var previewExpireTimer = null;
+
+  var initSquadChk = document.getElementById("pref-notify-squads");
+  var initTeamChk = document.getElementById("pref-notify-teams");
+  var initBgChk = document.getElementById("pref-notify-background");
+  var initPluginsChk = document.getElementById("pref-notify-plugins");
+  if (initSquadChk) notifySquads = !!initSquadChk.checked;
+  if (initTeamChk) notifyTeams = !!initTeamChk.checked;
+  if (initBgChk) notifyBackground = !!initBgChk.checked;
+  if (initPluginsChk) notifyPlugins = !!initPluginsChk.checked;
+
+  function isScopeMuted(agent) {
+    if (!agent || agent.is_preview || agent.is_mine) return false;
+    var vis = agent.visibility || "private";
+    if (vis === "squad" && !notifySquads) return true;
+    if (vis === "team" && !notifyTeams) return true;
+    return false;
+  }
+
+  function agentTabFor(agent) {
+    if (!agent || agent.is_preview) return "live";
+    if (isScopeMuted(agent)) return "muted";
+    if (agent.is_background) return "background";
+    return "live";
+  }
+
+  function isAgentQuiet(agent) {
+    if (!agent || agent.is_preview) return false;
+    if (isScopeMuted(agent)) return true;
+    if (agent.is_background && !notifyBackground) return true;
+    return false;
+  }
+
+  function canShowShotPopupForAgent(agent) {
+    if (!agent) return false;
+    if (!prefs.shotPopupEnabled) return false;
+    if (prefs.screenshotPopupsEnabled === false) return false;
+    if (agent.is_preview) return true;
+    if (isScopeMuted(agent)) return false;
+    if (agent.is_background && prefs.backgroundShotPopupEnabled === false) return false;
+    return true;
+  }
+
+  function reconcileOpenShotPopWithPrefs() {
+    if (animByID && !canShowStartPopup()) {
+      for (var aid in animByID) {
+        if (Object.prototype.hasOwnProperty.call(animByID, aid) && animByID[aid]) {
+          animByID[aid].pendingStartPopUntil = 0;
+        }
+      }
+    }
+    if (!shotPop || shotPop.hidden) return;
+    if (!prefs.shotPopupEnabled) {
+      hideShotPop();
+      return;
+    }
+    var curKind = shotPop.getAttribute("data-flash-kind");
+    var curAgent = flashRunID ? lookupAgent(flashRunID) : null;
+    if (curKind === "start" && !canShowStartPopup()) {
+      hideShotPop();
+      return;
+    }
+    if (curKind === "question" && !canShowQuestionPopup()) {
+      hideShotPop();
+      return;
+    }
+    if (curKind === "done" && !canShowDonePopup()) {
+      hideShotPop();
+      return;
+    }
+    if (curKind === "shot") {
+      if (prefs.screenshotPopupsEnabled === false || (curAgent && !canShowShotPopupForAgent(curAgent))) {
+        hideShotPop();
+      }
+      return;
+    }
+    if (curAgent && shotThumbLink && !shotThumbLink.hidden && !canShowShotPopupForAgent(curAgent)) {
+      cancelShotFullUpgrade();
+      shotThumbLink.hidden = true;
+    }
+  }
+
+  function formatBackgroundBadge(agent) {
+    if (!agent || !agent.is_background) return "";
+    var k = String(agent.background_kind || "").toLowerCase();
+    if (k === "subagent") return "Subagent";
+    if (k === "command") return "Bg cmd";
+    if (k === "schedule") return "Scheduled";
+    if (k === "workflow") return "Workflow";
+    if (k === "swarm") return "Swarm";
+    if (k === "wakeup") return "Wakeup";
+    return "Background";
+  }
+
+  function setActiveTab(tab) {
+    var nextTab = (tab === "background" || tab === "plugins" || tab === "muted") ? tab : "live";
+    if (nextTab !== activeTab && !promptTooltip.hidden &&
+        (tipSlot === "item-title" || tipSlot === "item-activity" || tipSlot === "session-title")) {
+      hidePromptTooltip(true);
+    }
+    activeTab = nextTab;
+    renderAll();
+  }
+
+  if (tabLiveBtn) {
+    tabLiveBtn.addEventListener("click", function () { setActiveTab("live"); });
+  }
+  if (tabBgBtn) {
+    tabBgBtn.addEventListener("click", function () { setActiveTab("background"); });
+  }
+  if (tabPluginsBtn) {
+    tabPluginsBtn.addEventListener("click", function () { setActiveTab("plugins"); });
+  }
+  if (tabMutedBtn) {
+    tabMutedBtn.addEventListener("click", function () { setActiveTab("muted"); });
+  }
+
+  var savedDone = loadSessionJSON(STORAGE_DONE, []);
+  var doneOrder = [];
+  var doneByID = {};
+  if (Array.isArray(savedDone)) {
+    for (var s = 0; s < savedDone.length; s++) {
+      var dItem = savedDone[s];
+      if (dItem && dItem.run_id && !doneByID[dItem.run_id]) {
+        doneByID[dItem.run_id] = dItem;
+        doneOrder.push(dItem.run_id);
+      }
+    }
+  }
+
+  var pluginsRunningByID = {};
+  var pluginsRunningOrder = [];
+  var savedDonePlugins = loadSessionJSON(STORAGE_DONE_PLUGINS, []);
+  var pluginsDoneOrder = [];
+  var pluginsDoneByID = {};
+  if (Array.isArray(savedDonePlugins)) {
+    for (var spIdx = 0; spIdx < savedDonePlugins.length; spIdx++) {
+      var dpItem = savedDonePlugins[spIdx];
+      var dpKey = dpItem && (dpItem.id || ((dpItem.plugin_id || "catch") + ":" + dpItem.session_id));
+      if (dpItem && dpItem.session_id && dpKey && !pluginsDoneByID[dpKey]) {
+        dpItem.id = dpKey;
+        pluginsDoneByID[dpKey] = dpItem;
+        pluginsDoneOrder.push(dpKey);
+      }
+    }
+  }
+
+  function persistDonePlugins() {
+    var list = [];
+    for (var i = 0; i < pluginsDoneOrder.length && list.length < 48; i++) {
+      var pItem = pluginsDoneByID[pluginsDoneOrder[i]];
+      if (pItem) list.push(pItem);
+    }
+    saveSessionJSON(STORAGE_DONE_PLUGINS, list);
+  }
+
+  var savedExpandedSessions = loadSessionJSON(STORAGE_EXPANDED_SESSIONS, {});
+  var expandedSessions = (savedExpandedSessions && typeof savedExpandedSessions === "object" && !Array.isArray(savedExpandedSessions))
+    ? savedExpandedSessions
+    : {};
+
+  function sessionStateKey(sessionKey, tab) {
+    return (tab || activeTab) + ":" + String(sessionKey || "");
+  }
+
+  function persistExpandedSessions() {
+    saveSessionJSON(STORAGE_EXPANDED_SESSIONS, expandedSessions);
+  }
+
+  function isSessionExpanded(sessionKey, tab) {
+    return !!expandedSessions[sessionStateKey(sessionKey, tab)];
+  }
+
+  function setSessionExpandedState(sessionKey, on, tab) {
+    if (!sessionKey) return;
+    var k = sessionStateKey(sessionKey, tab);
+    if (on) expandedSessions[k] = true;
+    else delete expandedSessions[k];
+    persistExpandedSessions();
+    renderAll();
+  }
+
+  function toggleSessionExpandedState(sessionKey, tab) {
+    if (!sessionKey) return;
+    setSessionExpandedState(sessionKey, !isSessionExpanded(sessionKey, tab), tab);
+  }
+
+  var activeHoverRunID = "";
+  var activeAnchorEl = null;
+  var hoverCloseTimer = null;
+
+  var flashRunID = "";
+  var flashHideTimer = null;
+  var flashHovered = false;
+
+  var tipRunID = "";
+  var tipSlot = "";
+  var tipAnchorEl = null;
+  var tipCloseTimer = null;
+
+  function setExpanded(next) {
+    expanded = !!next;
+    dock.setAttribute("data-expanded", expanded ? "true" : "false");
+    toggleBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    toggleBtn.setAttribute("aria-label", expanded ? "Collapse live agents" : "Expand live agents");
+    panel.hidden = !expanded;
+    if (expanded) {
+      hideDotPopover(true);
+    } else if (tipSlot === "item-title" || tipSlot === "item-activity" || tipSlot === "session-title") {
+      hidePromptTooltip(true);
+    }
+    try {
+      sessionStorage.setItem(STORAGE_EXPANDED, expanded ? "1" : "0");
+    } catch (e) {}
+  }
+
+  toggleBtn.addEventListener("click", function () {
+    setExpanded(!expanded);
+  });
+  collapseBtn.addEventListener("click", function () {
+    setExpanded(false);
+  });
+
+  clearDoneBtn.addEventListener("click", function () {
+    if (activeTab === "plugins" || activeTab === "muted") {
+      var runningPlugSessions = {};
+      for (var pr = 0; pr < pluginsRunningOrder.length; pr++) {
+        var rpItem = pluginsRunningByID[pluginsRunningOrder[pr]];
+        if (rpItem && pluginTabFor(rpItem) === activeTab) {
+          runningPlugSessions[rpItem.session_id] = true;
+        }
+      }
+      var nextPlugDoneOrd = [];
+      for (var pd = 0; pd < pluginsDoneOrder.length; pd++) {
+        var pKey = pluginsDoneOrder[pd];
+        var dpObj = pluginsDoneByID[pKey];
+        if (!dpObj) continue;
+        if (pluginTabFor(dpObj) === activeTab && !runningPlugSessions[dpObj.session_id]) {
+          clearedDonePluginIDs[pKey] = Number(dpObj.updated_unix_ms) || Date.now();
+          delete pluginsDoneByID[pKey];
+          delete expandedSessions[sessionStateKey(dpObj.session_id)];
+        } else {
+          nextPlugDoneOrd.push(pKey);
+        }
+      }
+      pluginsDoneOrder = nextPlugDoneOrd;
+      persistDonePlugins();
+      if (activeTab === "plugins") {
+        persistExpandedSessions();
+        renderAll();
+        return;
+      }
+    }
+    var allByID = buildAllKnownAgentsMap();
+    var runningSessionKeys = {};
+    for (var r = 0; r < runningOrder.length; r++) {
+      var rAgent = agentsByID[runningOrder[r]];
+      if (rAgent && agentTabFor(rAgent) === activeTab) {
+        runningSessionKeys[effectiveSessionKey(rAgent, allByID)] = true;
+      }
+    }
+    var nextOrder = [];
+    for (var i = 0; i < doneOrder.length; i++) {
+      var id = doneOrder[i];
+      var dAgent = doneByID[id];
+      if (!dAgent) continue;
+      var sk = effectiveSessionKey(dAgent, allByID);
+      if (agentTabFor(dAgent) === activeTab && !runningSessionKeys[sk]) {
+        clearedDoneIDs[id] = true;
+        delete doneByID[id];
+        delete expandedSessions[sessionStateKey(sk)];
+      } else {
+        nextOrder.push(id);
+      }
+    }
+    doneOrder = nextOrder;
+    persistDone();
+    persistExpandedSessions();
+    renderAll();
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    var acctMenu = document.querySelector("[role='menu']");
+    if (acctMenu && !acctMenu.hidden) return;
+    if (!promptTooltip.hidden) {
+      hidePromptTooltip(true);
+      return;
+    }
+    if (!dotPopover.hidden) {
+      hideDotPopover(true);
+      return;
+    }
+    if (!shotPop.hidden) {
+      hideShotPop();
+      return;
+    }
+    if (expanded) {
+      setExpanded(false);
+    }
+  });
+
+  document.addEventListener("pointerdown", function (e) {
+    if (!e || !e.target || dock.contains(e.target)) return;
+    if (!promptTooltip.hidden) hidePromptTooltip(true);
+    if (!dotPopover.hidden) hideDotPopover(true);
+    if (expanded && (window.innerWidth || 1024) <= 640) {
+      setExpanded(false);
+    }
+  });
+
+  var START_POP_WAIT_MS = 3500;
+
+  function ensureAnim(id) {
+    if (!animByID[id]) {
+      animByID[id] = {
+        flashYellowUntil: 0,
+        flashAmberUntil: 0,
+        flashGreenUntil: 0,
+        shotBlinkUntil: 0,
+        pendingStartPopUntil: 0,
+        startUpgraded: false,
+        maxProgress: 0,
+        anchorProgress: 0,
+        anchorCeiling: 0,
+        anchorAtMs: 0,
+        lastShotSeq: 0
+      };
+    }
+    return animByID[id];
+  }
+
+  function isAgentWaitingForUser(agent) {
+    return !!(agent && (agent.status === "waiting_for_user" || agent.stage === "waiting_for_user"));
+  }
+
+  function computeLiveProgressPct(agent, anim, now) {
+    if (!agent) return 0;
+    if (!agent.running || agent.finalized) return 100;
+    var base = (anim && anim.anchorProgress > 0) ? anim.anchorProgress : (Number(agent.progress) || 8);
+    if (isAgentWaitingForUser(agent)) {
+      var paused = anim ? Math.max(base, anim.maxProgress || 0) : base;
+      if (anim) anim.maxProgress = paused;
+      return Math.min(96, paused);
+    }
+    var ceil = (anim && anim.anchorCeiling > 0) ? anim.anchorCeiling : (Number(agent.progress_ceiling) || Math.min(95, base + 6));
+    if (ceil < base) ceil = base;
+    var extraMs = (anim && anim.anchorAtMs > 0) ? Math.max(0, now - anim.anchorAtMs) : 0;
+    var expMs = Math.max(20000, Number(agent.expected_ms) || 65000);
+    var tau = Math.max(9000, expMs * 0.24);
+    var glide = (ceil - base) * (1 - Math.exp(-extraMs / tau)) * 0.88;
+    var val = Math.min(96, base + glide);
+    if (anim) {
+      if (val < anim.maxProgress) val = anim.maxProgress;
+      else anim.maxProgress = val;
+    }
+    return val;
+  }
+
+  function progressSourceBadgeText(src) {
+    if (src === "ai_plan") return "AI plan";
+    if (src === "ai_estimate") return "AI est";
+    if (src === "dashboard") return "Dashboard";
+    return "Live est";
+  }
+
+  function formatLiveETACompact(secs) {
+    if (!(secs >= 8)) return "";
+    if (secs < 60) {
+      var r5 = Math.round(secs / 5) * 5;
+      if (r5 < 10) r5 = 10;
+      return "~" + r5 + "s left";
+    }
+    var mins = Math.floor(secs / 60);
+    var rem = Math.floor((secs % 60) / 15) * 15;
+    if (mins >= 5 || rem === 0) return "~" + mins + "m left";
+    return "~" + mins + "m " + rem + "s left";
+  }
+
+  function formatLiveProgressLabel(agent, now) {
+    if (!agent) return "";
+    var raw = String(agent.progress_label || "").trim();
+    if (!agent.running || agent.finalized) return raw;
+    if (isAgentWaitingForUser(agent)) return raw || "Waiting for your answer";
+    if (!(agent.expected_ms > 0) || !(agent.live_start_ms > 0) || agent.stage === "responding") {
+      return raw;
+    }
+    var basePart = raw.replace(/\s*\u00b7\s*~[0-9msh\s]+left$/i, "");
+    var elapsedMs = Math.max(Number(agent.duration_ms) || 0, now - agent.live_start_ms);
+    var remSec = Math.round((Number(agent.expected_ms) - elapsedMs) / 1000);
+    var etaStr = formatLiveETACompact(remSec);
+    if (etaStr) {
+      return basePart ? (basePart + " \u00b7 " + etaStr) : etaStr;
+    }
+    return basePart;
+  }
+
+  function syncProgressTicks(trackEl, planTotal) {
+    if (!trackEl) return;
+    var count = Number(planTotal) || 0;
+    var existing = trackEl.querySelector(".agent-progress-ticks");
+    if (count < 2 || count > 12) {
+      trackEl.removeAttribute("data-plan-steps");
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+    if (trackEl.getAttribute("data-plan-steps") === String(count) && existing) {
+      return;
+    }
+    trackEl.setAttribute("data-plan-steps", String(count));
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    var wrap = document.createElement("span");
+    wrap.className = "agent-progress-ticks";
+    wrap.setAttribute("aria-hidden", "true");
+    for (var k = 1; k < count; k++) {
+      var tick = document.createElement("span");
+      tick.className = "agent-progress-tick";
+      tick.style.left = ((k * 100) / count).toFixed(2) + "%";
+      wrap.appendChild(tick);
+    }
+    trackEl.appendChild(wrap);
+  }
+
+  function hasStartContext(agent) {
+    if (!agent) return false;
+    if (agent.latest_shot && (agent.latest_shot.thumb_url || agent.latest_shot.image_url)) return true;
+    var label = String(agent.label || "").trim();
+    if (label && label !== "Agent run" && label !== "Agent step") return true;
+    var activity = String(agent.activity || "").trim();
+    if (activity) return true;
+    var stage = String(agent.stage || "").trim();
+    if (stage && stage !== "starting") return true;
+    if ((Number(agent.total_tokens) || 0) > 0) return true;
+    if ((Number(agent.command_count) || 0) > 0) return true;
+    if ((Number(agent.frame_count) || 0) > 0) return true;
+    return false;
+  }
+
+  function normalizeCompareText(s) {
+    return String(s || "").replace(/\u2026|\.\.\.$/g, "").trim().toLowerCase();
+  }
+
+  function formatStartCaption(agent) {
+    var stageLabel = (agent && agent.stage_label) || "Starting";
+    var activity = String((agent && agent.activity) || "").trim();
+    var label = String((agent && agent.label) || "").trim();
+    var normAct = normalizeCompareText(activity);
+    var normLbl = normalizeCompareText(label);
+    var distinctActivity = activity && (
+      !normLbl ||
+      (normAct !== normLbl && normAct.indexOf(normLbl) !== 0 && normLbl.indexOf(normAct) !== 0)
+    );
+
+    if (distinctActivity) {
+      if (stageLabel && stageLabel !== "Starting" && activity.indexOf(stageLabel) !== 0) {
+        return stageLabel + " \u00b7 " + activity;
+      }
+      return activity;
+    }
+    if (agent && agent.model) {
+      return stageLabel + " \u00b7 " + agent.model;
+    }
+    if (activity && normAct.length > normLbl.length + 6) {
+      return activity;
+    }
+    if (stageLabel && stageLabel !== "Starting") {
+      return "Agent started \u00b7 " + stageLabel;
+    }
+    return "Agent started \u00b7 Waiting for first action\u2026";
+  }
+
+  function scheduleShotPopHide() {
+    if (flashHideTimer) clearTimeout(flashHideTimer);
+    if (flashHovered) return;
+    flashHideTimer = setTimeout(function () {
+      if (!flashHovered) hideShotPop();
+    }, shotPopMs());
+  }
+
+  var shotUpgradeTimer = null;
+  var shotFullProbe = null;
+  var shotWatchSeq = 0;
+  var SHOT_FULL_DWELL_MS = 500;
+
+  function cancelShotFullUpgrade() {
+    shotWatchSeq++;
+    if (shotUpgradeTimer) {
+      clearTimeout(shotUpgradeTimer);
+      shotUpgradeTimer = null;
+    }
+    if (shotFullProbe) {
+      shotFullProbe.onload = null;
+      shotFullProbe.onerror = null;
+      shotFullProbe.src = "";
+      shotFullProbe = null;
+    }
+  }
+
+  function scheduleShotFullUpgrade(runID, fullSrc) {
+    cancelShotFullUpgrade();
+    if (!fullSrc) return;
+    var token = shotWatchSeq;
+    function beginDwell() {
+      if (token !== shotWatchSeq) return;
+      if (shotPop.hidden || shotThumbLink.hidden || flashRunID !== runID || document.visibilityState === "hidden") return;
+      if (shotImg.getAttribute("src") === fullSrc) return;
+      shotUpgradeTimer = setTimeout(function () {
+        shotUpgradeTimer = null;
+        if (token !== shotWatchSeq) return;
+        if (shotPop.hidden || shotThumbLink.hidden || flashRunID !== runID || document.visibilityState === "hidden") return;
+        var probe = new Image();
+        probe.decoding = "async";
+        shotFullProbe = probe;
+        var applyFull = function () {
+          if (token !== shotWatchSeq || shotFullProbe !== probe) return;
+          shotFullProbe = null;
+          if (shotPop.hidden || shotThumbLink.hidden || flashRunID !== runID || document.visibilityState === "hidden") return;
+          shotImg.setAttribute("data-upgraded", "1");
+          shotImg.src = fullSrc;
+        };
+        probe.onload = function () {
+          if (probe.decode) probe.decode().then(applyFull, applyFull);
+          else applyFull();
+        };
+        probe.onerror = function () {
+          if (shotFullProbe === probe) shotFullProbe = null;
+        };
+        probe.src = fullSrc;
+      }, SHOT_FULL_DWELL_MS);
+    }
+    if (shotImg.complete && shotImg.naturalWidth > 0) {
+      beginDwell();
+    } else {
+      shotImg.addEventListener("load", function onThumbReady() {
+        shotImg.removeEventListener("load", onThumbReady);
+        beginDwell();
+      });
+    }
+  }
+
+  function hideShotPop() {
+    cancelShotFullUpgrade();
+    if (flashHideTimer) {
+      clearTimeout(flashHideTimer);
+      flashHideTimer = null;
+    }
+    if (tipSlot === "shot-title") {
+      hidePromptTooltip(true);
+    }
+    flashHovered = false;
+    flashRunID = "";
+    applyWebHarnessAnchor(shotHarness, null, false);
+    shotPop.hidden = true;
+  }
+
+  shotClose.addEventListener("click", hideShotPop);
+  shotPop.addEventListener("mouseenter", function () {
+    flashHovered = true;
+    if (flashHideTimer) {
+      clearTimeout(flashHideTimer);
+      flashHideTimer = null;
+    }
+  });
+  shotPop.addEventListener("mouseleave", function () {
+    flashHovered = false;
+    if (!shotPop.hidden) scheduleShotPopHide();
+  });
+
+  shotImg.addEventListener("error", function () {
+    var fallback = safeImgSrc(shotImg.getAttribute("data-fallback-src"));
+    if (fallback && shotImg.src.indexOf(fallback) === -1) {
+      shotImg.src = fallback;
+    }
+  });
+
+  function showFlashPop(agent, kind, shot) {
+    if (!agent || !prefs.shotPopupEnabled) return;
+    if (kind === "shot" && !canShowShotPopupForAgent(agent)) return;
+    if (kind === "start" && !canShowStartPopup()) return;
+    if (kind === "question" && !canShowQuestionPopup()) return;
+    if (kind === "done" && !canShowDonePopup()) return;
+    flashRunID = agent.run_id;
+    shotPop.setAttribute("data-flash-kind", kind || "shot");
+    var href = safeHref(agent.run_url || agent.step_url);
+    shotTitle.textContent = agent.label || "Agent run";
+    var shotPromptTxt = agentPromptTooltipText(agent);
+    if (shotPromptTxt) shotTitle.setAttribute("data-full-prompt", shotPromptTxt);
+    else shotTitle.removeAttribute("data-full-prompt");
+    shotLink.textContent = kind === "question" ? "Answer \u2192" : "Run \u2192";
+    shotLink.href = href;
+    shotLink.hidden = !!agent.is_preview;
+    applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(agent), false);
+
+    var dotColor = agent.stage_color || "#a78bfa";
+    shotDot.className = "agent-dot";
+    if (kind === "question") {
+      shotDot.classList.add("is-waiting");
+      if (prefs.questionFlashEnabled !== false) shotDot.classList.add("is-flash-amber");
+      dotColor = "#f59e0b";
+    } else if (kind === "start" && prefs.startFlashEnabled) {
+      shotDot.classList.add("is-flash-yellow");
+    } else if (kind === "done" && prefs.doneFlashEnabled) {
+      shotDot.classList.add("is-flash-green");
+    }
+    shotDot.style.setProperty("--dot-color", dotColor);
+
+    var effectiveShot = canShowShotPopupForAgent(agent) ? shot : null;
+    var primary = effectiveShot ? safeImgSrc(effectiveShot.thumb_url || effectiveShot.image_url) : "";
+    if (effectiveShot && primary) {
+      shotThumbLink.href = href;
+      shotThumbLink.hidden = false;
+      var fallback = safeImgSrc(effectiveShot.full_url);
+      var primarySrc = primary.indexOf("/thumb/") >= 0
+        ? primary
+        : primary + (primary.indexOf("?") >= 0 ? "&" : "?") + "v=" + encodeURIComponent(String(effectiveShot.seq || 1));
+      shotImg.removeAttribute("data-upgraded");
+      shotImg.setAttribute("data-thumb-src", primarySrc);
+      shotImg.setAttribute("data-fallback-src", fallback || "");
+      shotImg.src = primarySrc;
+      if (fallback && fallback !== primarySrc) {
+        scheduleShotFullUpgrade(agent.run_id, fallback);
+      } else {
+        cancelShotFullUpgrade();
+      }
+      shotSeq.textContent = "#" + String(effectiveShot.seq || 1);
+      if (kind === "question") {
+        shotCaption.textContent = agent.activity
+          ? ("Waiting for user \u00b7 " + agent.activity)
+          : "Waiting for user \u00b7 " + (effectiveShot.caption || "Question asked");
+      } else {
+        shotCaption.textContent = effectiveShot.caption || agent.activity || agent.stage_label || "Captured screenshot";
+      }
+    } else {
+      cancelShotFullUpgrade();
+      shotThumbLink.hidden = true;
+      if (kind === "question") {
+        shotCaption.textContent = agent.activity
+          ? ("Waiting for user \u00b7 " + agent.activity)
+          : "Agent asked a question \u2014 waiting for your answer";
+      } else if (kind === "start") {
+        shotCaption.textContent = formatStartCaption(agent);
+      } else if (kind === "done") {
+        shotCaption.textContent = (agent.status_label || "Completed") + " in " + (agent.duration_label || "0s");
+      } else {
+        shotCaption.textContent = agent.activity || agent.stage_label || "Working";
+      }
+    }
+    shotCaption.title = shotCaption.textContent || "";
+
+    shotTokens.textContent = agent.token_summary || "0 tokens";
+    shotTokens.title = agent.token_detail || "";
+
+    shotPop.hidden = false;
+    scheduleShotPopHide();
+  }
+
+  var catchesBySession = {};
+  var catchesOrder = [];
+  var seenPluginStatus = {};
+
+  var PLUGIN_META_FALLBACK = (window.__step23CloudNav && window.__step23CloudNav.pluginMeta) || {};
+
+  function pluginItemKey(p) {
+    if (!p) return "";
+    if (p.id) return String(p.id);
+    return String(p.plugin_id || "catch").toLowerCase() + ":" + String(p.session_id || "");
+  }
+
+  function isPluginRunning(p) {
+    return !!(p && (p.status === "queued" || p.status === "processing"));
+  }
+
+  function isPluginHiddenByScope(p) {
+    if (!p || !p.session_id) return true;
+    if (p.is_mine) return false;
+    var vis = String(p.visibility || "private").toLowerCase();
+    return vis === "org" || vis === "public";
+  }
+
+  function isPluginScopeMuted(p) {
+    if (!p || p.is_mine) return false;
+    var vis = String(p.visibility || "private").toLowerCase();
+    if (vis === "squad" && !notifySquads) return true;
+    if (vis === "team" && !notifyTeams) return true;
+    return false;
+  }
+
+  function pluginTabFor(p) {
+    if (!p) return "plugins";
+    if (isPluginScopeMuted(p)) return "muted";
+    return "plugins";
+  }
+
+  function isPluginQuiet(p) {
+    if (!p || isPluginHiddenByScope(p)) return true;
+    if (isPluginScopeMuted(p)) return true;
+    if (!notifyPlugins) return true;
+    return false;
+  }
+
+  function normalizePluginItem(raw) {
+    if (!raw || !raw.session_id) return null;
+    var pid = String(raw.plugin_id || "catch").toLowerCase();
+    var fb = PLUGIN_META_FALLBACK[pid] || {
+      name: raw.plugin_name || pid,
+      icon: raw.plugin_icon || "\u2726",
+      unit: raw.unit_label || "report",
+      verb: "Processing"
+    };
+    var st = String(raw.status || "ready").toLowerCase();
+    var isPend = st === "queued" || st === "processing";
+    var stageLbl = raw.stage_label || (st === "queued" ? "Queued" : (isPend ? fb.verb : (st === "failed" ? "Failed" : (fb.name + " ready"))));
+    var statusLbl = raw.status_label || (isPend ? fb.verb : (st === "failed" ? "Failed" : (fb.name + " ready")));
+    var pBase = (window.__step23CloudNav && window.__step23CloudNav.pluginPathPrefix) || "/app/sessions/";
+    var pUrl = raw.plugin_url || raw.catch_url || (pBase + encodeURIComponent(pid) + "/" + encodeURIComponent(raw.session_id));
+    var sUrl = raw.session_url || ("/app/sessions/" + encodeURIComponent(raw.session_id));
+    return {
+      id: raw.id || (pid + ":" + raw.session_id),
+      plugin_id: pid,
+      plugin_name: raw.plugin_name || fb.name,
+      plugin_icon: raw.plugin_icon || fb.icon,
+      unit_label: raw.unit_label || fb.unit,
+      session_id: raw.session_id,
+      title: raw.title || raw.session_id,
+      status: st,
+      status_label: statusLbl,
+      stage_label: stageLbl,
+      score: Number(raw.score) || 0,
+      has_score: !!raw.has_score,
+      verdict: raw.verdict || "",
+      summary: raw.summary || raw.tldr || "",
+      plugin_url: pUrl,
+      session_url: sUrl,
+      visibility: String(raw.visibility || "private").toLowerCase(),
+      is_mine: !!raw.is_mine,
+      owner_email: raw.owner_email || "",
+      updated_at: raw.updated_at || "",
+      updated_unix_ms: Number(raw.updated_unix_ms) || 0
+    };
+  }
+
+  function normalizeIncomingPlugins(payload) {
+    var out = [];
+    var i, norm;
+    if (Array.isArray(payload.plugins) && (payload.plugins.length > 0 || !Array.isArray(payload.catches) || payload.catches.length === 0)) {
+      for (i = 0; i < payload.plugins.length; i++) {
+        norm = normalizePluginItem(payload.plugins[i]);
+        if (norm && !isPluginHiddenByScope(norm)) out.push(norm);
+      }
+      return out;
+    }
+    if (Array.isArray(payload.catches)) {
+      for (i = 0; i < payload.catches.length; i++) {
+        var c = payload.catches[i];
+        if (!c) continue;
+        norm = normalizePluginItem({
+          id: "catch:" + c.session_id,
+          plugin_id: "catch",
+          session_id: c.session_id,
+          title: c.title,
+          status: c.status,
+          verdict: c.verdict,
+          tldr: c.tldr,
+          catch_url: c.catch_url,
+          session_url: c.session_url,
+          visibility: c.visibility,
+          is_mine: c.is_mine,
+          owner_email: c.owner_email,
+          updated_at: c.updated_at,
+          updated_unix_ms: c.updated_unix_ms
+        });
+        if (norm && !isPluginHiddenByScope(norm)) out.push(norm);
+      }
+    }
+    return out;
+  }
+
+  function formatPluginVerdictSummary(p) {
+    if (!p) return "";
+    var parts = [];
+    if (p.has_score && p.status === "ready") parts.push(p.score + "/100");
+    if (p.verdict) parts.push(p.verdict);
+    return parts.join(" \u00b7 ");
+  }
+
+  var PLUGIN_PURPOSE_BY_ID = (window.__step23CloudNav && window.__step23CloudNav.pluginPurpose) || {};
+
+  function pluginTooltipForItem(p) {
+    if (!p) return "";
+    var name = p.plugin_name || p.plugin_id || "Plugin";
+    var purpose = PLUGIN_PURPOSE_BY_ID[String(p.plugin_id || "").toLowerCase()] || "Post-session plugin";
+    if (isPluginRunning(p)) {
+      return name + " (Running) \u2014 " + purpose;
+    }
+    var vs = formatPluginVerdictSummary(p);
+    var head = vs ? (name + " (" + vs + ")") : name;
+    return head + " \u2014 Open result \u00b7 " + purpose;
+  }
+
+  function pluginPillBadgeTooltip(p) {
+    if (!p) return "";
+    var name = p.plugin_name || p.plugin_id || "Plugin";
+    var purpose = PLUGIN_PURPOSE_BY_ID[String(p.plugin_id || "").toLowerCase()] || "Post-session Marketplace plugin";
+    return name + " \u2014 " + purpose;
+  }
+
+  function formatPluginActionPillText(p, includeName) {
+    if (!p) return "Open \u2192";
+    if (isPluginRunning(p)) return "\u27f3 Ready soon\u2026";
+    if (p.status === "failed") return "Failed \u2192";
+    var icon = p.plugin_icon || "\u2726";
+    var scorePart = p.has_score ? (" \u00b7 " + p.score) : "";
+    if (includeName) {
+      return icon + " " + p.plugin_name + scorePart + " \u2192";
+    }
+    return icon + (p.has_score ? (" " + p.score + "/100") : " Open") + " \u2192";
+  }
+
+  function pluginToRailAgent(p) {
+    if (!p) return null;
+    var isPend = isPluginRunning(p);
+    var isErr = p.status === "failed";
+    var vs = formatPluginVerdictSummary(p);
+    var href = safeHref(p.plugin_url);
+    return {
+      run_id: "plugin:" + pluginItemKey(p),
+      is_plugin_item: true,
+      session_id: p.session_id,
+      label: (p.plugin_icon || "\u2726") + " " + p.plugin_name + " \u00b7 " + (p.title || p.session_id),
+      prompt: p.summary || p.title || p.session_id,
+      run_url: href,
+      step_url: href,
+      visibility: p.visibility || "private",
+      is_mine: !!p.is_mine,
+      running: isPend,
+      finalized: !isPend,
+      status: isPend ? "running" : (isErr ? "error" : "completed"),
+      status_label: p.status_label || (isPend ? "Processing" : "Ready"),
+      stage: isPend ? "responding" : (isErr ? "error" : "completed"),
+      stage_label: p.stage_label || p.plugin_name,
+      stage_color: isPend ? "#a78bfa" : (isErr ? "#f87171" : "#34d399"),
+      thinking_level: "medium",
+      thinking_label: p.plugin_name,
+      progress: isPend ? 60 : 100,
+      progress_ceiling: isPend ? 85 : 100,
+      activity: p.summary || vs || "",
+      duration_label: isPend ? "Active" : "Ready",
+      token_summary: vs || p.plugin_name,
+      token_detail: ""
+    };
+  }
+
+  function showPluginFlashPop(p) {
+    if (!p || !prefs.shotPopupEnabled || isPluginQuiet(p)) return;
+    var isReady = p.status === "ready";
+    var isErr = p.status === "failed";
+    if (isReady || isErr) {
+      if (!canShowDonePopup()) return;
+    } else if (!canShowStartPopup()) {
+      return;
+    }
+    cancelShotFullUpgrade();
+    flashRunID = "plugin:" + pluginItemKey(p);
+    shotPop.setAttribute("data-flash-kind", isReady ? "done" : "start");
+    var href = safeHref(p.plugin_url);
+    shotTitle.textContent = (isReady
+      ? ((p.plugin_icon || "\u2726") + " " + p.plugin_name + " ready: ")
+      : (isErr
+        ? ((p.plugin_icon || "\u2726") + " " + p.plugin_name + " failed: ")
+        : ("\u27f3 " + p.plugin_name + " requested: "))) + (p.title || p.session_id);
+    shotTitle.removeAttribute("data-full-prompt");
+    if (tipSlot === "shot-title") hidePromptTooltip(true);
+    shotLink.textContent = isReady ? (p.plugin_name + " \u2192") : (isErr ? "Inspect \u2192" : "Ready soon\u2026");
+    shotLink.href = href;
+    shotLink.hidden = false;
+    applyWebHarnessAnchor(shotHarness, null, false);
+    shotDot.className = "agent-dot" + (isErr ? " is-error" : (isReady ? (prefs.doneFlashEnabled ? " is-flash-green" : "") : (prefs.startFlashEnabled ? " is-flash-yellow" : "")));
+    shotDot.style.setProperty("--dot-color", isErr ? "#f87171" : (isReady ? "#34d399" : "#a78bfa"));
+    shotThumbLink.hidden = true;
+    var vs = formatPluginVerdictSummary(p);
+    shotCaption.textContent = isReady
+      ? ((vs ? (vs + (p.summary ? " \u00b7 " : "")) : "") + (p.summary || (p.plugin_name + " " + (p.unit_label || "report") + " is ready to review")))
+      : (isErr ? (p.summary || (p.plugin_name + " failed")) : (p.stage_label + " \u2014 it will be ready soon"));
+    shotCaption.title = shotCaption.textContent;
+    shotTokens.textContent = isReady ? (vs || p.plugin_name) : p.stage_label;
+    shotTokens.title = "";
+    shotPop.hidden = false;
+    scheduleShotPopHide();
+  }
+
+  function showQuotaFlashPop(quota) {
+    if (!quota) return;
+    cancelShotFullUpgrade();
+    flashRunID = "__quota__";
+    shotPop.setAttribute("data-flash-kind", "quota");
+    var href = safeHref(quota.upgrade_url || (window.__step23CloudNav && window.__step23CloudNav.billingUrl) || "/app/runs");
+    shotTitle.textContent = quota.blocked_label ? ("Run paused \u00b7 " + quota.blocked_label) : "Monthly run limit reached";
+    shotTitle.removeAttribute("data-full-prompt");
+    if (tipSlot === "shot-title") hidePromptTooltip(true);
+    shotLink.textContent = "Upgrade \u2192";
+    shotLink.href = href;
+    applyWebHarnessAnchor(shotHarness, null, false);
+    shotDot.className = "agent-dot is-error";
+    shotDot.style.setProperty("--dot-color", "#f87171");
+    shotThumbLink.hidden = true;
+    shotCaption.textContent = String(quota.monthly_runs || 0) + " / " + String(quota.monthly_limit || 0) + " monthly runs used on " + (quota.plan_name || "Free");
+    shotCaption.title = shotCaption.textContent;
+    shotTokens.textContent = "0 runs left";
+    shotTokens.title = "";
+    shotPop.hidden = false;
+    scheduleShotPopHide();
+  }
+
+  function syncOpenFlashPop(agent) {
+    if (shotPop.hidden || !agent || flashRunID !== agent.run_id) return;
+    shotTokens.textContent = agent.token_summary || "0 tokens";
+    shotTokens.title = agent.token_detail || "";
+    shotTitle.textContent = agent.label || "Agent run";
+    var nextShotPrompt = agentPromptTooltipText(agent);
+    if (nextShotPrompt) shotTitle.setAttribute("data-full-prompt", nextShotPrompt);
+    else shotTitle.removeAttribute("data-full-prompt");
+    var href = safeHref(agent.run_url || agent.step_url);
+    shotLink.href = href;
+    applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(agent), false);
+    if (!shotThumbLink.hidden) shotThumbLink.href = href;
+    shotDot.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
+    var curFlashKind = shotPop.getAttribute("data-flash-kind");
+    if (curFlashKind === "question") {
+      if (isAgentWaitingForUser(agent)) {
+        var qCap = agent.activity
+          ? ("Waiting for user \u00b7 " + agent.activity)
+          : "Agent asked a question \u2014 waiting for your answer";
+        shotCaption.textContent = qCap;
+        shotCaption.title = qCap;
+      } else {
+        if (!canShowStartPopup()) {
+          hideShotPop();
+          return;
+        }
+        shotPop.setAttribute("data-flash-kind", "start");
+        shotLink.textContent = "Run \u2192";
+        shotDot.className = "agent-dot";
+        shotCaption.textContent = formatStartCaption(agent);
+        shotCaption.title = shotCaption.textContent;
+        scheduleShotPopHide();
+      }
+    } else if (curFlashKind === "start" && shotThumbLink.hidden) {
+      if (isAgentWaitingForUser(agent)) {
+        if (canShowQuestionPopup()) {
+          shotPop.setAttribute("data-flash-kind", "question");
+          shotLink.textContent = "Answer \u2192";
+          shotDot.className = "agent-dot is-waiting" + (prefs.questionFlashEnabled !== false ? " is-flash-amber" : "");
+          shotDot.style.setProperty("--dot-color", "#f59e0b");
+          var upCap = agent.activity
+            ? ("Waiting for user \u00b7 " + agent.activity)
+            : "Agent asked a question \u2014 waiting for your answer";
+          shotCaption.textContent = upCap;
+          shotCaption.title = upCap;
+          scheduleShotPopHide();
+        }
+      } else {
+        var prevCap = shotCaption.textContent || "";
+        var nextCap = formatStartCaption(agent);
+        if (nextCap && nextCap !== prevCap) {
+          shotCaption.textContent = nextCap;
+          shotCaption.title = nextCap;
+          var anim = ensureAnim(agent.run_id);
+          if (!anim.startUpgraded && agent.stage && agent.stage !== "starting" && agent.stage !== "planning") {
+            anim.startUpgraded = true;
+            scheduleShotPopHide();
+          }
+        }
+      }
+    }
+  }
+
+  function positionDotPopover(anchor) {
+    if (!anchor || dotPopover.hidden) return;
+    var rect = anchor.getBoundingClientRect();
+    var popH = dotPopover.offsetHeight || 156;
+    var centerY = rect.top + rect.height / 2;
+    var top = Math.round(centerY - popH / 2);
+    var minTop = 64;
+    var maxTop = Math.max(minTop, window.innerHeight - popH - 12);
+    if (top < minTop) top = minTop;
+    if (top > maxTop) top = maxTop;
+    dotPopover.style.top = top + "px";
+  }
+
+  function lookupAgent(runID) {
+    if (previewAgent && previewAgent.run_id === runID) return previewAgent;
+    if (typeof runID === "string" && runID.indexOf("plugin:") === 0) {
+      var pKey = runID.slice("plugin:".length);
+      var pItem = pluginsRunningByID[pKey] || pluginsDoneByID[pKey];
+      return pItem ? pluginToRailAgent(pItem) : null;
+    }
+    return agentsByID[runID] || doneByID[runID] || null;
+  }
+
+  function renderDotPopoverContent(agent) {
+    if (!agent) return;
+    var anim = ensureAnim(agent.run_id);
+    var now = Date.now();
+    var waitingPop = isAgentWaitingForUser(agent);
+    popDot.className = "agent-dot";
+    if (anim.flashAmberUntil > now && prefs.questionFlashEnabled !== false) popDot.classList.add("is-waiting", "is-flash-amber");
+    else if (waitingPop) popDot.classList.add("is-waiting");
+    else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) popDot.classList.add("is-flash-yellow");
+    else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) popDot.classList.add("is-flash-green");
+    else if (agent.finalized) popDot.classList.add(agent.stage === "error" ? "is-error" : (agent.stage === "quota" ? "is-quota" : "is-done"));
+    popDot.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
+
+    popTitle.textContent = agent.label || "Agent run";
+    var popPromptTxt = agentPromptTooltipText(agent);
+    if (popPromptTxt) popTitle.setAttribute("data-full-prompt", popPromptTxt);
+    else popTitle.removeAttribute("data-full-prompt");
+    popThinking.textContent = "Thinking: " + (agent.thinking_label || "Medium");
+    popThinking.setAttribute("data-level", agent.thinking_level || "medium");
+
+    if (isProgressBarEnabled()) {
+      var livePct = computeLiveProgressPct(agent, anim, now);
+      var roundedPct = Math.round(livePct);
+      popStage.textContent = (agent.stage_label || "Running") + " \u00b7 " + String(roundedPct) + "%";
+      if (!popTrack.parentNode && popStageRow && popStageRow.parentNode) {
+        popStageRow.parentNode.insertBefore(popTrack, popStageRow.nextSibling);
+      }
+      popBar.style.width = livePct.toFixed(1) + "%";
+      popBar.style.setProperty("--bar-color", agent.stage_color || "#a78bfa");
+      popBar.classList.toggle("is-running", !!agent.running && !agent.finalized && !waitingPop);
+      popBar.classList.toggle("is-waiting", waitingPop);
+      syncProgressTicks(popTrack, agent.plan_total);
+      popTrack.title = agent.progress_detail || "";
+
+      var popLbl = formatLiveProgressLabel(agent, now);
+      if (agent.running && !agent.finalized && (popLbl || agent.progress_source)) {
+        var srcKey = agent.progress_source || "telemetry";
+        popProgSource.textContent = progressSourceBadgeText(srcKey);
+        popProgSource.setAttribute("data-source", srcKey);
+        popProgLabel.textContent = popLbl;
+        popProgMeta.title = agent.progress_detail || "";
+        popProgMeta.hidden = false;
+        if (!popProgMeta.parentNode && popTrack.parentNode) {
+          popTrack.parentNode.insertBefore(popProgMeta, popTrack.nextSibling);
+        }
+      } else if (popProgMeta.parentNode) {
+        popProgMeta.parentNode.removeChild(popProgMeta);
+      }
+    } else {
+      popStage.textContent = agent.stage_label || "Running";
+      if (popTrack.parentNode) popTrack.parentNode.removeChild(popTrack);
+      if (popProgMeta.parentNode) popProgMeta.parentNode.removeChild(popProgMeta);
+    }
+
+    if (agent.activity) {
+      popActivity.textContent = agent.activity;
+      popActivity.hidden = false;
+    } else {
+      popActivity.hidden = true;
+    }
+
+    var durText = agent.duration_label || "0s";
+    if (agent.running && agent.live_start_ms > 0) {
+      durText = formatLiveDuration(Math.max(agent.duration_ms || 0, now - agent.live_start_ms), true);
+    }
+    popDuration.textContent = durText;
+    popTokens.textContent = agent.token_summary || "0 tokens";
+    popTokens.title = agent.token_detail || "";
+    popOpen.href = safeHref(agent.run_url || agent.step_url);
+    popOpen.hidden = !!agent.is_preview;
+    applyWebHarnessAnchor(popHarness, resolveWebHarnessAction(agent), true);
+  }
+
+  function showDotPopover(runID, anchor) {
+    var agent = lookupAgent(runID);
+    if (!agent) return;
+    if (hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
+    activeHoverRunID = runID;
+    activeAnchorEl = anchor || activeAnchorEl;
+    renderDotPopoverContent(agent);
+    dotPopover.hidden = false;
+    positionDotPopover(activeAnchorEl);
+  }
+
+  function hideDotPopover(immediate) {
+    if (hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
+    if (immediate) {
+      if (tipSlot === "pop-title" || tipSlot === "pop-activity") {
+        hidePromptTooltip(true);
+      }
+      activeHoverRunID = "";
+      activeAnchorEl = null;
+      dotPopover.hidden = true;
+      return;
+    }
+    hoverCloseTimer = setTimeout(function () {
+      if (tipSlot === "pop-title" || tipSlot === "pop-activity") {
+        hidePromptTooltip(true);
+      }
+      activeHoverRunID = "";
+      activeAnchorEl = null;
+      dotPopover.hidden = true;
+    }, 200);
+  }
+
+  dotPopover.addEventListener("mouseenter", function () {
+    if (hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
+  });
+  dotPopover.addEventListener("mouseleave", function () {
+    hideDotPopover(false);
+  });
+
+  function agentPromptTooltipText(agent) {
+    if (!agent) return "";
+    var p = String(agent.prompt || "").trim();
+    if (p) return p;
+    var l = String(agent.label || "").trim();
+    if (l && l !== "Agent run" && l !== "Agent step") return l;
+    return "";
+  }
+
+  function isPromptActivity(agent) {
+    if (!agent) return false;
+    var st = String(agent.stage || "");
+    if (st === "starting" || st === "planning" || st === "error" || st === "stopped" || st === "quota") {
+      return !!String(agent.prompt || "").trim();
+    }
+    var actNorm = normalizeCompareText(agent.activity);
+    var prNorm = normalizeCompareText(agent.prompt);
+    return !!(actNorm && prNorm && prNorm.indexOf(actNorm) === 0);
+  }
+
+  function tooltipTextForSlot(agent, slot) {
+    if (!agent) return "";
+    if (slot === "item-activity" || slot === "pop-activity") {
+      if (isPromptActivity(agent)) return agentPromptTooltipText(agent);
+      return String(agent.activity || "").trim();
+    }
+    return agentPromptTooltipText(agent);
+  }
+
+  function positionPromptTooltip(anchor) {
+    if (!anchor || promptTooltip.hidden) return;
+    var rect = anchor.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      hidePromptTooltip(true);
+      return;
+    }
+    var vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 600;
+    var margin = 8;
+    promptTooltip.style.left = margin + "px";
+    promptTooltip.style.top = margin + "px";
+    var tipW = promptTooltip.offsetWidth || 220;
+    var tipH = promptTooltip.offsetHeight || 44;
+
+    var left = Math.round(rect.left);
+    if (left + tipW > vw - margin) {
+      left = Math.max(margin, vw - tipW - margin);
+    }
+    if (left < margin) left = margin;
+
+    var gap = 6;
+    var belowTop = Math.round(rect.bottom + gap);
+    var aboveTop = Math.round(rect.top - tipH - gap);
+    var top = belowTop;
+    if (tipSlot === "session-title" && aboveTop >= margin) {
+      top = aboveTop;
+    } else if (belowTop + tipH > vh - margin && aboveTop >= margin) {
+      top = aboveTop;
+    } else if (belowTop + tipH > vh - margin && (vh - rect.bottom) < rect.top) {
+      top = Math.max(margin, aboveTop);
+    }
+    if (top + tipH > vh - margin) {
+      top = Math.max(margin, vh - tipH - margin);
+    }
+    promptTooltip.style.left = left + "px";
+    promptTooltip.style.top = top + "px";
+  }
+
+  function sessionTooltipText(sessionKey) {
+    if (!sessionKey) return "";
+    var allByID = buildAllKnownAgentsMap();
+    if (sessionKey === "__preview_session__") {
+      if (!previewAgent) return "";
+    } else {
+      var hasMember = false;
+      for (var id in allByID) {
+        if (Object.prototype.hasOwnProperty.call(allByID, id) &&
+            allByID[id] &&
+            effectiveSessionKey(allByID[id], allByID) === sessionKey) {
+          hasMember = true;
+          break;
+        }
+      }
+      if (!hasMember) {
+        for (var pIdx = 0; pIdx < pluginsRunningOrder.length; pIdx++) {
+          var rpItem = pluginsRunningByID[pluginsRunningOrder[pIdx]];
+          if (rpItem && rpItem.session_id === sessionKey) return String(rpItem.title || "").trim();
+        }
+        for (var dIdx = 0; dIdx < pluginsDoneOrder.length; dIdx++) {
+          var dpItem = pluginsDoneByID[pluginsDoneOrder[dIdx]];
+          if (dpItem && dpItem.session_id === sessionKey) return String(dpItem.title || "").trim();
+        }
+        return "";
+      }
+    }
+    var meta = resolveSessionMeta(sessionKey, allByID);
+    return String((meta && (meta.tooltip || meta.title)) || "").trim();
+  }
+
+  function findSessionTitleAnchor(sessionKey) {
+    if (!sessionKey || panel.hidden) return null;
+    var cards = panel.querySelectorAll("[data-session-card]");
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i].getAttribute("data-session-card") === sessionKey) {
+        return cards[i].querySelector(".agent-session-title");
+      }
+    }
+    return null;
+  }
+
+  function showPromptTooltip(runID, slot, anchor) {
+    if (!runID || runID === "__quota__" || !anchor) return;
+    var text = "";
+    if (slot === "session-title") {
+      text = sessionTooltipText(runID);
+    } else {
+      var agent = lookupAgent(runID);
+      text = tooltipTextForSlot(agent, slot);
+    }
+    if (!text) return;
+    if (tipCloseTimer) {
+      clearTimeout(tipCloseTimer);
+      tipCloseTimer = null;
+    }
+    if (tipAnchorEl && tipAnchorEl !== anchor) {
+      tipAnchorEl.removeAttribute("aria-describedby");
+    }
+    tipRunID = runID;
+    tipSlot = slot;
+    tipAnchorEl = anchor;
+    anchor.setAttribute("aria-describedby", "agent-prompt-tooltip");
+    promptTooltip.textContent = text;
+    promptTooltip.hidden = false;
+    positionPromptTooltip(anchor);
+  }
+
+  function hidePromptTooltip(immediate) {
+    if (tipCloseTimer) {
+      clearTimeout(tipCloseTimer);
+      tipCloseTimer = null;
+    }
+    if (immediate) {
+      if (tipAnchorEl) tipAnchorEl.removeAttribute("aria-describedby");
+      tipRunID = "";
+      tipSlot = "";
+      tipAnchorEl = null;
+      promptTooltip.hidden = true;
+      return;
+    }
+    tipCloseTimer = setTimeout(function () {
+      if (tipAnchorEl) tipAnchorEl.removeAttribute("aria-describedby");
+      tipRunID = "";
+      tipSlot = "";
+      tipAnchorEl = null;
+      promptTooltip.hidden = true;
+    }, 120);
+  }
+
+  function syncOpenPromptTooltip() {
+    if (promptTooltip.hidden || !tipRunID) return;
+    var nextAnchor = null;
+    var text = "";
+    if (tipSlot === "session-title") {
+      nextAnchor = findSessionTitleAnchor(tipRunID);
+      if (!nextAnchor) {
+        hidePromptTooltip(true);
+        return;
+      }
+      text = sessionTooltipText(tipRunID);
+    } else {
+      var agent = lookupAgent(tipRunID);
+      if (!agent) {
+        hidePromptTooltip(true);
+        return;
+      }
+      var safeID = String(tipRunID).replace(/"/g, "");
+      if (tipSlot === "item-title") {
+        if (!panel.hidden) {
+          nextAnchor = panel.querySelector('[data-agent-row="' + safeID + '"] .agent-item-title');
+        }
+      } else if (tipSlot === "item-activity") {
+        if (!panel.hidden) {
+          nextAnchor = panel.querySelector('[data-agent-row="' + safeID + '"] .agent-item-activity');
+        }
+      } else if (tipSlot === "pop-title") {
+        if (!dotPopover.hidden && activeHoverRunID === tipRunID) nextAnchor = popTitle;
+      } else if (tipSlot === "pop-activity") {
+        if (!dotPopover.hidden && activeHoverRunID === tipRunID && !popActivity.hidden) nextAnchor = popActivity;
+      } else if (tipSlot === "shot-title") {
+        if (!shotPop.hidden && flashRunID === tipRunID) nextAnchor = shotTitle;
+      }
+      if (!nextAnchor) {
+        hidePromptTooltip(true);
+        return;
+      }
+      text = tooltipTextForSlot(agent, tipSlot);
+    }
+    if ((tipSlot === "item-title" || tipSlot === "item-activity" || tipSlot === "session-title") && panelBody) {
+      var pbRect = panelBody.getBoundingClientRect();
+      var aRect = nextAnchor.getBoundingClientRect();
+      if (aRect.bottom <= pbRect.top || aRect.top >= pbRect.bottom) {
+        hidePromptTooltip(true);
+        return;
+      }
+    }
+    if (!text) {
+      hidePromptTooltip(true);
+      return;
+    }
+    if (tipAnchorEl && tipAnchorEl !== nextAnchor) {
+      tipAnchorEl.removeAttribute("aria-describedby");
+    }
+    tipAnchorEl = nextAnchor;
+    tipAnchorEl.setAttribute("aria-describedby", "agent-prompt-tooltip");
+    if (promptTooltip.textContent !== text) {
+      promptTooltip.textContent = text;
+    }
+    positionPromptTooltip(tipAnchorEl);
+  }
+
+  function bindPromptTooltipTarget(el, getRunID, slot) {
+    if (!el) return;
+    el.addEventListener("mouseenter", function () {
+      var id = typeof getRunID === "function" ? getRunID() : getRunID;
+      showPromptTooltip(id, slot, el);
+    });
+    el.addEventListener("mouseleave", function () {
+      hidePromptTooltip(false);
+    });
+    el.addEventListener("focus", function () {
+      var id = typeof getRunID === "function" ? getRunID() : getRunID;
+      showPromptTooltip(id, slot, el);
+    });
+    el.addEventListener("blur", function (ev) {
+      if (ev && ev.relatedTarget && promptTooltip.contains(ev.relatedTarget)) return;
+      hidePromptTooltip(false);
+    });
+  }
+
+  promptTooltip.addEventListener("mouseenter", function () {
+    if (tipCloseTimer) {
+      clearTimeout(tipCloseTimer);
+      tipCloseTimer = null;
+    }
+    if ((tipSlot === "pop-title" || tipSlot === "pop-activity") && hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
+    if (tipSlot === "shot-title") {
+      flashHovered = true;
+      if (flashHideTimer) {
+        clearTimeout(flashHideTimer);
+        flashHideTimer = null;
+      }
+    }
+  });
+  promptTooltip.addEventListener("mouseleave", function () {
+    var prevSlot = tipSlot;
+    hidePromptTooltip(false);
+    if (prevSlot === "pop-title" || prevSlot === "pop-activity") {
+      hideDotPopover(false);
+    } else if (prevSlot === "shot-title") {
+      flashHovered = false;
+      if (!shotPop.hidden) scheduleShotPopHide();
+    }
+  });
+
+  // Fallback dismissal when a live DOM re-render replaces tipAnchorEl underneath a stationary cursor:
+  // detached nodes do not fire mouseleave and the replacement node may not have been mouse-entered yet.
+  document.addEventListener("mousemove", function (e) {
+    if (promptTooltip.hidden || !tipAnchorEl || tipCloseTimer) return;
+    var target = e && e.target;
+    if (!target || !target.nodeType) return;
+    if (tipAnchorEl.contains(target) || promptTooltip.contains(target)) return;
+    hidePromptTooltip(false);
+  }, { passive: true });
+
+  bindPromptTooltipTarget(shotTitle, function () { return flashRunID; }, "shot-title");
+  bindPromptTooltipTarget(popTitle, function () { return activeHoverRunID; }, "pop-title");
+  bindPromptTooltipTarget(popActivity, function () { return activeHoverRunID; }, "pop-activity");
+  function bindSessionControlFocusTooltip(ctrl, sessionKey, titleEl) {
+    if (!ctrl || !titleEl) return;
+    ctrl.addEventListener("focus", function () {
+      showPromptTooltip(sessionKey, "session-title", titleEl);
+    });
+    ctrl.addEventListener("blur", function (ev) {
+      if (ev && ev.relatedTarget && promptTooltip.contains(ev.relatedTarget)) return;
+      hidePromptTooltip(false);
+    });
+  }
+
+  if (panelBody) {
+    panelBody.addEventListener("scroll", function () {
+      if (!promptTooltip.hidden && (tipSlot === "item-title" || tipSlot === "item-activity" || tipSlot === "session-title")) {
+        syncOpenPromptTooltip();
+      }
+    }, { passive: true });
+  }
+
+  function persistDone() {
+    var list = [];
+    for (var i = 0; i < doneOrder.length && list.length < 48; i++) {
+      var item = doneByID[doneOrder[i]];
+      if (item) list.push(item);
+    }
+    saveSessionJSON(STORAGE_DONE, list);
+  }
+
+  function addOrUpdateDone(agent, appendToEnd) {
+    if (!agent || !agent.run_id || clearedDoneIDs[agent.run_id]) return;
+    var existed = !!doneByID[agent.run_id];
+    doneByID[agent.run_id] = agent;
+    if (!existed) {
+      if (appendToEnd) doneOrder.push(agent.run_id);
+      else doneOrder.unshift(agent.run_id);
+      if (doneOrder.length > 48) {
+        var tab = agentTabFor(agent);
+        var evictIdx = -1;
+        var sameTabCount = 0;
+        for (var i = 0; i < doneOrder.length; i++) {
+          var cand = doneByID[doneOrder[i]];
+          if (cand && agentTabFor(cand) === tab) {
+            sameTabCount++;
+            evictIdx = i;
+          }
+        }
+        if (sameTabCount > 32 && evictIdx >= 0) {
+          var removed = doneOrder.splice(evictIdx, 1)[0];
+          delete doneByID[removed];
+        } else if (doneOrder.length > 64) {
+          var dropped = doneOrder.pop();
+          delete doneByID[dropped];
+        }
+      }
+    }
+  }
+
+  function syncStepsPageCards(agents) {
+    if (!agents || !agents.length) return;
+    for (var i = 0; i < agents.length; i++) {
+      var a = agents[i];
+      if (!a || !a.run_id) continue;
+      var safeRunSel = a.run_id.replace(/"/g, "");
+      var card = document.querySelector('li.step-card[data-run-id="' + safeRunSel + '"]');
+      var listRowOnly = !card ? document.querySelector('tr.step-row[data-run-id="' + safeRunSel + '"]') : null;
+      if (!card && !listRowOnly) continue;
+      if (!card && listRowOnly) {
+        card = listRowOnly;
+      }
+
+      var chips = card.querySelector(".chips");
+      if (typeof a.error_count === "number") {
+        var errCnt = a.error_count > 0 ? a.error_count : 0;
+        card.setAttribute("data-error-count", String(errCnt));
+        var errChip = chips ? chips.querySelector("[data-step-errors]") : null;
+        if (errChip) {
+          errChip.setAttribute("data-step-errors", String(errCnt));
+          errChip.classList.toggle("has-errors", errCnt > 0);
+          errChip.title = a.error_detail || (errCnt > 0 ? (errCnt === 1 ? "1 error in this run" : (errCnt + " errors in this run")) : "No errors recorded in this run");
+          var errIcon = errChip.querySelector(".chip-icon");
+          if (errCnt > 0 && !errIcon) {
+            var ns = "http://www.w3.org/2000/svg";
+            var svg = document.createElementNS(ns, "svg");
+            svg.setAttribute("class", "chip-icon");
+            svg.setAttribute("viewBox", "0 0 16 16");
+            svg.setAttribute("aria-hidden", "true");
+            var c1 = document.createElementNS(ns, "circle");
+            c1.setAttribute("cx", "8"); c1.setAttribute("cy", "8"); c1.setAttribute("r", "6.25");
+            c1.setAttribute("fill", "none"); c1.setAttribute("stroke", "currentColor"); c1.setAttribute("stroke-width", "1.5");
+            var p1 = document.createElementNS(ns, "path");
+            p1.setAttribute("d", "M8 4.85v3.6");
+            p1.setAttribute("fill", "none"); p1.setAttribute("stroke", "currentColor"); p1.setAttribute("stroke-width", "1.5"); p1.setAttribute("stroke-linecap", "round");
+            var c2 = document.createElementNS(ns, "circle");
+            c2.setAttribute("cx", "8"); c2.setAttribute("cy", "11.15"); c2.setAttribute("r", "0.85"); c2.setAttribute("fill", "currentColor");
+            svg.appendChild(c1); svg.appendChild(p1); svg.appendChild(c2);
+            errChip.insertBefore(svg, errChip.firstChild);
+          } else if (errCnt === 0 && errIcon && errIcon.parentNode) {
+            errIcon.parentNode.removeChild(errIcon);
+          }
+          var errLbl = errChip.querySelector("[data-step-error-label]");
+          if (errLbl) {
+            errLbl.textContent = a.error_summary || (errCnt === 1 ? "1 error" : (errCnt + " errors"));
+          }
+        }
+      }
+      if (chips && a.total_tokens > 0) {
+        var tokChip = chips.querySelector(".chip-tokens");
+        if (!tokChip) {
+          tokChip = document.createElement("span");
+          tokChip.className = "chip chip-tokens";
+          chips.appendChild(tokChip);
+        }
+        tokChip.textContent = a.token_summary;
+        tokChip.title = a.token_detail || "";
+      }
+
+      var cardThumb = a.latest_shot ? safeImgSrc(a.latest_shot.thumb_url || a.latest_shot.image_url) : "";
+      var cardFull = a.latest_shot ? safeImgSrc(a.latest_shot.full_url) : "";
+      if (cardThumb) {
+        var pvCard = card.querySelector("a.sheet-card.preview-card.no-shot");
+        if (pvCard && !pvCard.querySelector(".pv-shot")) {
+          pvCard.classList.remove("no-shot");
+          pvCard.classList.add("has-shot");
+          var pvShot = document.createElement("div");
+          pvShot.className = "pv-shot";
+          var pvHead = document.createElement("div");
+          pvHead.className = "pv-shot-head";
+          var pvBadge = document.createElement("span");
+          pvBadge.className = "pv-badge";
+          pvBadge.textContent = (a.latest_shot.trigger === "artifact" ? "ARTIFACT #" : "SCREENSHOT #") + String(a.latest_shot.seq || 1);
+          pvHead.appendChild(pvBadge);
+          if (a.latest_shot.caption) {
+            var pvMeta = document.createElement("span");
+            pvMeta.className = "pv-meta";
+            pvMeta.textContent = a.latest_shot.caption;
+            pvHead.appendChild(pvMeta);
+          }
+          var pvImg = document.createElement("img");
+          pvImg.alt = "";
+          pvImg.loading = "lazy";
+          pvImg.decoding = "async";
+          pvImg.width = 720;
+          pvImg.src = cardThumb;
+          pvImg.setAttribute("data-thumb-src", cardThumb);
+          if (cardFull && cardFull !== cardThumb) {
+            pvImg.setAttribute("data-full-src", cardFull);
+          }
+          pvShot.appendChild(pvHead);
+          pvShot.appendChild(pvImg);
+          var noShotEl = pvCard.querySelector(".pv-no-shot");
+          pvCard.insertBefore(pvShot, noShotEl || null);
+          if (noShotEl && noShotEl.parentNode) noShotEl.parentNode.removeChild(noShotEl);
+          if (window.__step23WatchImage) window.__step23WatchImage(pvImg);
+        }
+      }
+
+      var syncStatusBadgeOnEl = function (rootEl) {
+        if (!rootEl) return;
+        var stCode = a.status || (a.finalized ? "completed" : "running");
+        var isWait = stCode === "waiting_for_user";
+        rootEl.classList.toggle("is-running", !a.finalized);
+        rootEl.classList.toggle("is-waiting", isWait);
+        if (rootEl.hasAttribute("data-step-status")) {
+          rootEl.setAttribute("data-step-status", stCode);
+        }
+        var statusChip = rootEl.querySelector("[data-step-status]");
+        if (!statusChip) return;
+        var prevSt = statusChip.getAttribute("data-step-status") || "";
+        var isCompact = statusChip.classList.contains("chip-compact");
+        var isActive = statusChip.classList.contains("is-active");
+        var isKilled = statusChip.classList.contains("is-killed") || !!a.killed;
+        if (!a.finalized && prevSt === stCode) return;
+        if (a.finalized && prevSt === stCode && !statusChip.hasAttribute("role")) return;
+
+        var stateCls = isKilled
+          ? "is-killed"
+          : (stCode === "waiting_for_user"
+            ? "is-waiting"
+            : (stCode === "running"
+              ? "is-running"
+              : (stCode === "error"
+                ? "is-error"
+                : (stCode === "quota_exceeded"
+                  ? "is-quota"
+                  : (stCode === "stopped_by_user" ? "is-stopped" : "is-completed")))));
+        statusChip.className = "chip chip-duration" + (isCompact ? " chip-compact" : "") + " " + stateCls + (isActive ? " is-active" : "");
+        statusChip.setAttribute("data-step-status", stCode);
+        if (!a.finalized) statusChip.setAttribute("role", "status");
+        else statusChip.removeAttribute("role");
+
+        if (isWait) {
+          statusChip.title = (a.status_detail ? ("Waiting for user: " + a.status_detail) : "Agent asked a question and is waiting for your answer") + " \u2014 click to filter";
+        }
+        var lbl = statusChip.querySelector("[data-step-status-label]");
+        if (lbl) lbl.textContent = a.status_label || (isWait ? "Waiting for user" : (a.finalized ? "Completed" : "Running"));
+
+        var oldDot = statusChip.querySelector(".run-dot");
+        var oldIcon = statusChip.querySelector("svg.chip-icon");
+        if (stCode === "running" && !a.finalized) {
+          if (oldIcon && oldIcon.parentNode) oldIcon.parentNode.removeChild(oldIcon);
+          if (!oldDot) {
+            var dotI = document.createElement("i");
+            dotI.className = "run-dot";
+            dotI.setAttribute("aria-hidden", "true");
+            statusChip.insertBefore(dotI, statusChip.firstChild);
+          }
+        } else if (isWait) {
+          if (oldDot && oldDot.parentNode) oldDot.parentNode.removeChild(oldDot);
+          if (!oldIcon) {
+            var wNs = "http://www.w3.org/2000/svg";
+            var wSvg = document.createElementNS(wNs, "svg");
+            wSvg.setAttribute("class", "chip-icon");
+            wSvg.setAttribute("viewBox", "0 0 16 16");
+            wSvg.setAttribute("aria-hidden", "true");
+            var wc1 = document.createElementNS(wNs, "circle");
+            wc1.setAttribute("cx", "8"); wc1.setAttribute("cy", "8"); wc1.setAttribute("r", "6.25");
+            wc1.setAttribute("fill", "none"); wc1.setAttribute("stroke", "currentColor"); wc1.setAttribute("stroke-width", "1.5");
+            var wp1 = document.createElementNS(wNs, "path");
+            wp1.setAttribute("d", "M6.35 6.2a1.75 1.75 0 1 1 2.55 1.55c-.55.3-.9.68-.9 1.25v.2");
+            wp1.setAttribute("fill", "none"); wp1.setAttribute("stroke", "currentColor"); wp1.setAttribute("stroke-width", "1.5"); wp1.setAttribute("stroke-linecap", "round");
+            var wc2 = document.createElementNS(wNs, "circle");
+            wc2.setAttribute("cx", "8"); wc2.setAttribute("cy", "11.55"); wc2.setAttribute("r", "0.85"); wc2.setAttribute("fill", "currentColor");
+            wSvg.appendChild(wc1); wSvg.appendChild(wp1); wSvg.appendChild(wc2);
+            statusChip.insertBefore(wSvg, statusChip.firstChild);
+          }
+        } else if (a.finalized) {
+          if (oldDot && oldDot.parentNode) oldDot.parentNode.removeChild(oldDot);
+        }
+
+        var dur = statusChip.querySelector("[data-step-duration]") || rootEl.querySelector("[data-step-duration]");
+        if (dur && a.finalized) {
+          dur.removeAttribute("data-live-start");
+          dur.textContent = a.duration_label || "0s";
+        }
+      };
+
+      syncStatusBadgeOnEl(card);
+      var listRow = document.querySelector('tr.step-row[data-run-id="' + a.run_id.replace(/"/g, "") + '"]');
+      if (listRow) syncStatusBadgeOnEl(listRow);
+    }
+  }
+
+  function applyPayload(payload) {
+    if (!payload || !Array.isArray(payload.agents)) return;
+    if (typeof payload.notify_squads === "boolean") notifySquads = payload.notify_squads;
+    if (typeof payload.notify_teams === "boolean") notifyTeams = payload.notify_teams;
+    if (typeof payload.notify_background === "boolean") notifyBackground = payload.notify_background;
+    if (typeof payload.notify_plugins === "boolean") notifyPlugins = payload.notify_plugins;
+    if (typeof payload.show_progress_bar === "boolean" && (!hasLocalShowProgressBar || payload.reason === "settings_changed")) {
+      prefs.showProgressBar = payload.show_progress_bar;
+      if (payload.reason === "settings_changed") {
+        hasLocalShowProgressBar = true;
+        try { localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(prefs)); } catch (e) {}
+      }
+      syncUISettingsInputs();
+    }
+    if (payload.quota && typeof payload.quota === "object") {
+      currentQuota = payload.quota;
+    }
+    var incoming = payload.agents;
+    var reason = payload.reason || "";
+    var targetRunID = payload.run_id || "";
+    var now = Date.now();
+    var yMs = flashYellowMs();
+    var aMs = flashAmberMs();
+    var gMs = flashGreenMs();
+    var sMs = shotBlinkMs();
+    var blockedAt = (currentQuota && currentQuota.limit_reached && currentQuota.blocked_at) ? String(currentQuota.blocked_at) : "";
+    if (!initialized) {
+      lastQuotaBlockedAt = blockedAt;
+    } else if ((reason === "quota_exceeded" || (blockedAt && blockedAt !== lastQuotaBlockedAt)) && currentQuota) {
+      lastQuotaBlockedAt = blockedAt || String(now);
+      quotaPulseUntil = now + Math.max(1200, yMs);
+      showQuotaFlashPop(currentQuota);
+    } else if (currentQuota && !currentQuota.limit_reached) {
+      lastQuotaBlockedAt = "";
+      if (flashRunID === "__quota__") {
+        hideShotPop();
+      }
+    }
+
+    var prevAgents = agentsByID;
+    var nextByID = {};
+    var nextRunning = [];
+
+    for (var i = 0; i < incoming.length; i++) {
+      var a = incoming[i];
+      if (!a || !a.run_id) continue;
+      var prev = prevAgents[a.run_id];
+      var anim = ensureAnim(a.run_id);
+      var quiet = isAgentQuiet(a);
+
+      if (a.running) {
+        var prog = Number(a.progress) || 8;
+        var ceil = Math.max(prog, Math.min(96, Number(a.progress_ceiling) || (prog + 6)));
+        var prevSnapshotProg = anim.anchorProgress || 0;
+        anim.anchorProgress = prog;
+        anim.anchorCeiling = ceil;
+        if (!anim.anchorAtMs || prog !== prevSnapshotProg) {
+          anim.anchorAtMs = now;
+        }
+        if (prog < anim.maxProgress) prog = Math.round(anim.maxProgress);
+        else anim.maxProgress = prog;
+        a.progress = prog;
+        delete clearedDoneIDs[a.run_id];
+        if (doneByID[a.run_id]) {
+          delete doneByID[a.run_id];
+          var dIdx = doneOrder.indexOf(a.run_id);
+          if (dIdx >= 0) doneOrder.splice(dIdx, 1);
+        }
+        nextRunning.push(a.run_id);
+      } else {
+        a.progress = 100;
+        anim.maxProgress = 100;
+        anim.anchorProgress = 100;
+        anim.anchorCeiling = 100;
+      }
+
+      var shotSeqVal = (a.latest_shot && a.latest_shot.seq) ? Number(a.latest_shot.seq) : 0;
+      var bgShotAllowed = !!(a.is_background && !isScopeMuted(a) && canShowShotPopupForAgent(a));
+
+      if (quiet) {
+        anim.flashYellowUntil = 0;
+        anim.flashAmberUntil = 0;
+        anim.flashGreenUntil = 0;
+        anim.pendingStartPopUntil = 0;
+        if (!initialized) {
+          anim.shotBlinkUntil = 0;
+          anim.lastShotSeq = shotSeqVal;
+          if (a.finalized) addOrUpdateDone(a, true);
+        } else if (bgShotAllowed) {
+          var stalePreBoot = !prev && !a.running && a.finalized && a.created_unix_ms > 0 && a.created_unix_ms < bootTimeMs - 1000;
+          var newBgShot = !stalePreBoot && shotSeqVal > 0 && (shotSeqVal > anim.lastShotSeq || (reason === "screenshot" && targetRunID === a.run_id && shotSeqVal >= anim.lastShotSeq && anim.shotBlinkUntil < now));
+          if (newBgShot) {
+            anim.lastShotSeq = shotSeqVal;
+            if (sMs > 0) anim.shotBlinkUntil = now + sMs;
+            showFlashPop(a, "shot", a.latest_shot);
+          } else {
+            if (shotSeqVal > anim.lastShotSeq) anim.lastShotSeq = shotSeqVal;
+            if (flashRunID === a.run_id) {
+              if (shotPop.getAttribute("data-flash-kind") === "shot") {
+                syncOpenFlashPop(a);
+              } else {
+                hideShotPop();
+              }
+            }
+          }
+          if (a.finalized) addOrUpdateDone(a, !(prev && prev.running));
+        } else {
+          anim.shotBlinkUntil = 0;
+          if (shotSeqVal > anim.lastShotSeq) anim.lastShotSeq = shotSeqVal;
+          if (a.finalized) addOrUpdateDone(a, !(prev && prev.running));
+          if (flashRunID === a.run_id) hideShotPop();
+        }
+      } else if (!initialized) {
+        anim.lastShotSeq = shotSeqVal;
+        if (a.running && a.created_unix_ms > 0 && (now - a.created_unix_ms) < 7000) {
+          if (isAgentWaitingForUser(a)) {
+            if (aMs > 0) anim.flashAmberUntil = now + aMs;
+          } else if (yMs > 0) {
+            anim.flashYellowUntil = now + yMs;
+          }
+        }
+        if (a.finalized) {
+          addOrUpdateDone(a, true);
+        }
+      } else {
+        var wasQuiet = prev ? isAgentQuiet(prev) : false;
+        var fastCompleted = !prev && !doneByID[a.run_id] && !clearedDoneIDs[a.run_id] && a.finalized && a.created_unix_ms > 0 && a.created_unix_ms >= bootTimeMs - 1000;
+        var justStarted = ((!prev || wasQuiet) && a.running) || (reason === "run_started" && targetRunID === a.run_id && a.running);
+        var justAskedQuestion = a.running && isAgentWaitingForUser(a) && (!prev || wasQuiet || !isAgentWaitingForUser(prev));
+        var justFinished = (prev && prev.running && a.finalized) || fastCompleted || (reason === "run_completed" && targetRunID === a.run_id && a.finalized && anim.flashGreenUntil === 0);
+        var newShot = shotSeqVal > 0 && (shotSeqVal > anim.lastShotSeq || (reason === "screenshot" && targetRunID === a.run_id && shotSeqVal >= anim.lastShotSeq && anim.shotBlinkUntil < now));
+        var willPopShot = newShot && canShowShotPopupForAgent(a);
+        var willPopQuestion = justAskedQuestion && canShowQuestionPopup();
+
+        if (justAskedQuestion) {
+          anim.pendingStartPopUntil = 0;
+          anim.flashYellowUntil = 0;
+          if (aMs > 0) anim.flashAmberUntil = now + aMs;
+          if (willPopQuestion) {
+            showFlashPop(a, "question", a.latest_shot || null);
+          }
+        } else if (justStarted) {
+          anim.startUpgraded = false;
+          if (yMs > 0) anim.flashYellowUntil = now + yMs;
+          if (!willPopShot && canShowStartPopup()) {
+            if (hasStartContext(a)) {
+              anim.pendingStartPopUntil = 0;
+              showFlashPop(a, "start", a.latest_shot || null);
+            } else {
+              anim.pendingStartPopUntil = now + START_POP_WAIT_MS;
+            }
+          }
+        } else if (anim.pendingStartPopUntil > 0) {
+          if (!a.running || justFinished || willPopShot || !canShowStartPopup()) {
+            anim.pendingStartPopUntil = 0;
+          } else if (hasStartContext(a) || now >= anim.pendingStartPopUntil) {
+            anim.pendingStartPopUntil = 0;
+            showFlashPop(a, "start", a.latest_shot || null);
+          }
+        }
+
+        if (newShot) {
+          if (willPopShot) anim.pendingStartPopUntil = 0;
+          anim.lastShotSeq = shotSeqVal;
+          if (sMs > 0) anim.shotBlinkUntil = now + sMs;
+          if (willPopShot && !willPopQuestion) {
+            showFlashPop(a, "shot", a.latest_shot);
+          }
+        } else if (shotSeqVal > anim.lastShotSeq) {
+          anim.lastShotSeq = shotSeqVal;
+        }
+
+        if (!isAgentWaitingForUser(a)) {
+          anim.flashAmberUntil = 0;
+        }
+        if (justFinished) {
+          anim.pendingStartPopUntil = 0;
+          anim.flashYellowUntil = 0;
+          anim.flashAmberUntil = 0;
+          if (gMs > 0) anim.flashGreenUntil = now + gMs;
+          addOrUpdateDone(a, false);
+          if (!willPopShot && canShowDonePopup()) {
+            showFlashPop(a, "done", a.latest_shot || null);
+          }
+        } else if (a.finalized) {
+          anim.pendingStartPopUntil = 0;
+          anim.flashYellowUntil = 0;
+          anim.flashAmberUntil = 0;
+          addOrUpdateDone(a, true);
+        }
+
+        syncOpenFlashPop(a);
+      }
+
+      nextByID[a.run_id] = a;
+    }
+
+    // Check if any previously running agent disappeared from incoming list because it finished.
+    if (initialized && reason !== "visibility_changed") {
+      for (var oldID in prevAgents) {
+        if (!Object.prototype.hasOwnProperty.call(prevAgents, oldID)) continue;
+        var oldAgent = prevAgents[oldID];
+        if (oldAgent && oldAgent.running && !nextByID[oldID] && !doneByID[oldID]) {
+          oldAgent.running = false;
+          oldAgent.finalized = true;
+          oldAgent.progress = 100;
+          oldAgent.status = "completed";
+          oldAgent.status_label = "Completed";
+          oldAgent.stage = "completed";
+          oldAgent.stage_label = "Completed";
+          oldAgent.stage_color = "#34d399";
+          var oldAnim = ensureAnim(oldID);
+          if (gMs > 0 && !isAgentQuiet(oldAgent)) {
+            oldAnim.flashGreenUntil = now + gMs;
+          }
+          addOrUpdateDone(oldAgent);
+        }
+      }
+    }
+
+    agentsByID = nextByID;
+    runningOrder = nextRunning;
+
+    var incomingCatches = Array.isArray(payload.catches) ? payload.catches : [];
+    var nextCatchesBySess = {};
+    var nextCatchesOrd = [];
+    for (var ci = 0; ci < incomingCatches.length; ci++) {
+      var cObj = incomingCatches[ci];
+      if (!cObj || !cObj.session_id) continue;
+      nextCatchesBySess[cObj.session_id] = cObj;
+      nextCatchesOrd.push(cObj.session_id);
+    }
+    catchesBySession = nextCatchesBySess;
+    catchesOrder = nextCatchesOrd;
+
+    var incomingPlugins = normalizeIncomingPlugins(payload);
+    var nextPlugRunByID = {};
+    var nextPlugRunOrd = [];
+    for (var pi = 0; pi < incomingPlugins.length; pi++) {
+      var pObj = incomingPlugins[pi];
+      var pKey = pluginItemKey(pObj);
+      if (!pKey) continue;
+      var railID = "plugin:" + pKey;
+      var pAnim = ensureAnim(railID);
+      var prevSt = seenPluginStatus[pKey] || "";
+      var pQuiet = isPluginQuiet(pObj);
+
+      if (isPluginRunning(pObj)) {
+        delete clearedDonePluginIDs[pKey];
+        if (pluginsDoneByID[pKey]) {
+          delete pluginsDoneByID[pKey];
+          var pdIdx = pluginsDoneOrder.indexOf(pKey);
+          if (pdIdx >= 0) pluginsDoneOrder.splice(pdIdx, 1);
+        }
+        nextPlugRunByID[pKey] = pObj;
+        nextPlugRunOrd.push(pKey);
+      } else {
+        var clearedTs = clearedDonePluginIDs[pKey] || 0;
+        if (!clearedTs || (pObj.updated_unix_ms > 0 && pObj.updated_unix_ms > clearedTs)) {
+          delete clearedDonePluginIDs[pKey];
+          var existedDone = !!pluginsDoneByID[pKey];
+          pluginsDoneByID[pKey] = pObj;
+          if (!existedDone) {
+            if (!initialized || prevSt === "") pluginsDoneOrder.push(pKey);
+            else pluginsDoneOrder.unshift(pKey);
+          }
+        }
+      }
+
+      if (!initialized) {
+        seenPluginStatus[pKey] = pObj.status;
+      } else if (pObj.status !== prevSt) {
+        seenPluginStatus[pKey] = pObj.status;
+        if (pQuiet) {
+          pAnim.flashYellowUntil = 0;
+          pAnim.flashGreenUntil = 0;
+          if (flashRunID === railID) hideShotPop();
+        } else if (isPluginRunning(pObj) && prevSt !== "queued" && prevSt !== "processing") {
+          if (yMs > 0) pAnim.flashYellowUntil = now + yMs;
+          if (canShowStartPopup()) showPluginFlashPop(pObj);
+        } else if (pObj.status === "ready" || pObj.status === "failed") {
+          if (pObj.status === "ready" && gMs > 0) pAnim.flashGreenUntil = now + gMs;
+          if (canShowDonePopup()) showPluginFlashPop(pObj);
+        }
+      } else if (pQuiet && flashRunID === railID) {
+        hideShotPop();
+      }
+    }
+    pluginsRunningByID = nextPlugRunByID;
+    pluginsRunningOrder = nextPlugRunOrd;
+
+    initialized = true;
+    persistDone();
+    persistDonePlugins();
+    syncStepsPageCards(incoming);
+    renderAll();
+  }
+
+  function triggerPreviewEffect(kind) {
+    if (!overlayEnabled) return;
+    var now = Date.now();
+    var id = "__preview__";
+    if (previewExpireTimer) clearTimeout(previewExpireTimer);
+
+    var anim = ensureAnim(id);
+    anim.flashYellowUntil = 0;
+    anim.flashAmberUntil = 0;
+    anim.flashGreenUntil = 0;
+    anim.shotBlinkUntil = 0;
+
+    previewAgent = {
+      run_id: id,
+      is_preview: true,
+      session_id: "__preview_session__",
+      session_title: "Preview Session",
+      label: "Preview Agent",
+      prompt: "Previewing live widget blink settings and full prompt tooltip on hover",
+      running: kind !== "done",
+      finalized: kind === "done",
+      status: kind === "question" ? "waiting_for_user" : (kind === "done" ? "completed" : "running"),
+      status_label: kind === "question" ? "Waiting for user" : (kind === "done" ? "Completed" : "Running"),
+      duration_label: "4s",
+      live_start_ms: now - 4000,
+      duration_ms: 4000,
+      stage: kind === "question" ? "waiting_for_user" : (kind === "done" ? "completed" : "thinking"),
+      stage_label: kind === "start" ? "Starting" : (kind === "question" ? "Waiting for user" : (kind === "shot" ? "Capturing screen" : (kind === "done" ? "Completed" : "Thinking"))),
+      stage_color: kind === "start" ? "#facc15" : (kind === "question" ? "#f59e0b" : (kind === "shot" ? "#60a5fa" : (kind === "done" ? "#34d399" : "#a78bfa"))),
+      thinking_level: "high",
+      thinking_label: "High",
+      progress: kind === "done" ? 100 : 58,
+      progress_ceiling: kind === "done" ? 100 : 68,
+      progress_source: "ai_plan",
+      progress_label: kind === "question" ? "Waiting for your answer" : (kind === "done" ? "Completed" : "Step 3/5 \u00b7 ~20s left"),
+      progress_detail: "AI checklist: 2 of 5 steps completed (preview)",
+      plan_done: kind === "done" ? 5 : 2,
+      plan_total: 5,
+      expected_ms: 24000,
+      activity: kind === "question" ? "Which deployment environment should we target?" : "Previewing blink settings live",
+      token_summary: "12.4k tokens",
+      token_detail: "12,400 tokens (preview)"
+    };
+
+    var holdMs = 3200;
+    if (kind === "start") {
+      var yDur = Math.max(1200, flashYellowMs());
+      if (prefs.startFlashEnabled) anim.flashYellowUntil = now + yDur;
+      holdMs = yDur + 600;
+      showFlashPop(previewAgent, "start", null);
+    } else if (kind === "question") {
+      var aDur = Math.max(1800, flashAmberMs());
+      if (prefs.questionFlashEnabled !== false) anim.flashAmberUntil = now + aDur;
+      holdMs = aDur + 600;
+      showFlashPop(previewAgent, "question", null);
+    } else if (kind === "done") {
+      var gDur = Math.max(1200, flashGreenMs());
+      if (prefs.doneFlashEnabled) anim.flashGreenUntil = now + gDur;
+      holdMs = gDur + 600;
+      showFlashPop(previewAgent, "done", null);
+    } else if (kind === "shot") {
+      if (prefs.shotBlinkEnabled) anim.shotBlinkUntil = now + 980;
+      holdMs = Math.max(2500, shotPopMs());
+      showFlashPop(previewAgent, "shot", {
+        seq: 1,
+        image_url: "/app/mark.png",
+        caption: "Preview \u00b7 Captured screenshot"
+      });
+    } else {
+      holdMs = Math.max(3000, Math.round((prefs.stagePulseDurationSec || 2.3) * 2000));
+    }
+
+    var oldBtn = railDots.querySelector('[data-run-id="__preview__"]');
+    if (oldBtn && oldBtn.parentNode) oldBtn.parentNode.removeChild(oldBtn);
+
+    renderAll();
+    previewExpireTimer = setTimeout(function () {
+      previewAgent = null;
+      renderAll();
+    }, holdMs);
+  }
+
+  function buildRailItemIDs(now) {
+    var out = [];
+    var seen = {};
+    if (previewAgent) {
+      seen[previewAgent.run_id] = true;
+      out.push(previewAgent.run_id);
+    }
+    for (var i = 0; i < runningOrder.length; i++) {
+      var rID = runningOrder[i];
+      var rAgent = agentsByID[rID];
+      if (isAgentQuiet(rAgent)) continue;
+      if (!seen[rID]) {
+        seen[rID] = true;
+        out.push(rID);
+      }
+    }
+    // Keep newly finished agents on the rail while their green blink plays!
+    for (var j = 0; j < doneOrder.length; j++) {
+      var dID = doneOrder[j];
+      var dAgent = doneByID[dID];
+      if (isAgentQuiet(dAgent)) continue;
+      var anim = animByID[dID];
+      if (!seen[dID] && anim && anim.flashGreenUntil > now) {
+        seen[dID] = true;
+        out.push(dID);
+      }
+    }
+    for (var pi = 0; pi < pluginsRunningOrder.length; pi++) {
+      var pKey = pluginsRunningOrder[pi];
+      var rp = pluginsRunningByID[pKey];
+      if (!rp || isPluginQuiet(rp)) continue;
+      var rKey = "plugin:" + pKey;
+      if (!seen[rKey]) {
+        seen[rKey] = true;
+        out.push(rKey);
+      }
+    }
+    for (var dpi = 0; dpi < pluginsDoneOrder.length; dpi++) {
+      var dpKey = pluginsDoneOrder[dpi];
+      var dp = pluginsDoneByID[dpKey];
+      if (!dp || isPluginQuiet(dp)) continue;
+      var drKey = "plugin:" + dpKey;
+      var pAnim = animByID[drKey];
+      if (!seen[drKey] && pAnim && pAnim.flashGreenUntil > now) {
+        seen[drKey] = true;
+        out.push(drKey);
+      }
+    }
+    return out;
+  }
+
+  function applyDotClasses(dotEl, agent, anim, now) {
+    var cls = "agent-dot";
+    if (anim && anim.flashAmberUntil > now && prefs.questionFlashEnabled !== false) {
+      cls += " is-waiting is-flash-amber";
+    } else if (isAgentWaitingForUser(agent)) {
+      cls += " is-waiting";
+    } else if (anim && anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+      cls += " is-flash-yellow";
+    } else if (anim && anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+      cls += " is-flash-green";
+    } else if (agent.finalized) {
+      cls += agent.stage === "error" ? " is-error" : (agent.stage === "quota" ? " is-quota" : " is-done");
+    }
+    if (anim && anim.shotBlinkUntil > now && prefs.shotBlinkEnabled) {
+      cls += " is-shot-blink";
+    }
+    if (dotEl.className !== cls) {
+      dotEl.className = cls;
+    }
+    dotEl.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
+  }
+
+  function renderRail(now) {
+    var ids = buildRailItemIDs(now);
+    var existingBtns = {};
+    var children = Array.prototype.slice.call(railDots.children);
+    for (var c = 0; c < children.length; c++) {
+      var cid = children[c].getAttribute("data-run-id");
+      if (cid) existingBtns[cid] = children[c];
+    }
+
+    for (var k = 0; k < children.length; k++) {
+      var kid = children[k].getAttribute("data-run-id");
+      if (ids.indexOf(kid) === -1) {
+        if (activeHoverRunID === kid) hideDotPopover(true);
+        railDots.removeChild(children[k]);
+      }
+    }
+
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      var agent = lookupAgent(id);
+      if (!agent) continue;
+      var anim = ensureAnim(id);
+      var btn = existingBtns[id];
+      var dotSpan;
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "agent-dot-btn";
+        btn.setAttribute("role", "listitem");
+        btn.setAttribute("data-run-id", id);
+        dotSpan = document.createElement("span");
+        dotSpan.className = "agent-dot";
+        btn.appendChild(dotSpan);
+
+        (function (boundID, boundBtn) {
+          var lastTouchAt = 0;
+          boundBtn.addEventListener("touchstart", function () {
+            lastTouchAt = Date.now();
+          }, {passive: true});
+          boundBtn.addEventListener("mouseenter", function () {
+            if (Date.now() - lastTouchAt < 700) return;
+            if (!expanded) showDotPopover(boundID, boundBtn);
+          });
+          boundBtn.addEventListener("mouseleave", function () {
+            if (Date.now() - lastTouchAt < 700) return;
+            hideDotPopover(false);
+          });
+          boundBtn.addEventListener("focus", function () {
+            if (Date.now() - lastTouchAt < 700) return;
+            if (!expanded) showDotPopover(boundID, boundBtn);
+          });
+          boundBtn.addEventListener("blur", function (ev) {
+            if (ev.relatedTarget && dotPopover.contains(ev.relatedTarget)) return;
+            hideDotPopover(false);
+          });
+          boundBtn.addEventListener("click", function () {
+            if (!dotPopover.hidden && activeHoverRunID === boundID) {
+              var cur = lookupAgent(boundID);
+              if (cur && !cur.is_preview && cur.step_url) {
+                var nextHref = safeHref(cur.step_url);
+                if (window.__step23SoftNav && typeof window.__step23SoftNav.navigate === "function") {
+                  window.__step23SoftNav.navigate(nextHref);
+                } else {
+                  location.href = nextHref;
+                }
+              }
+            } else {
+              showDotPopover(boundID, boundBtn);
+            }
+          });
+        })(id, btn);
+      } else {
+        dotSpan = btn.firstChild;
+      }
+
+      btn.setAttribute("aria-label", (agent.label || "Agent") + " \u2014 " + (agent.stage_label || "Running") + " (" + (agent.token_summary || "0 tokens") + ")");
+      applyDotClasses(dotSpan, agent, anim, now);
+
+      if (railDots.children[i] !== btn) {
+        railDots.insertBefore(btn, railDots.children[i] || null);
+      }
+    }
+
+    var unmutedDoneCount = 0;
+    for (var dc = 0; dc < doneOrder.length; dc++) {
+      if (!isAgentQuiet(doneByID[doneOrder[dc]])) unmutedDoneCount++;
+    }
+    for (var pdc = 0; pdc < pluginsDoneOrder.length; pdc++) {
+      if (!isPluginQuiet(pluginsDoneByID[pluginsDoneOrder[pdc]])) unmutedDoneCount++;
+    }
+    if (ids.length === 0 && unmutedDoneCount > 0) {
+      railDoneCount.textContent = String(unmutedDoneCount);
+      railDoneCount.hidden = false;
+    } else {
+      railDoneCount.hidden = true;
+    }
+  }
+
+  function cleanHumanPromptText(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return "";
+    var urStart = s.indexOf("<USER_REQUEST>");
+    if (urStart >= 0) {
+      var rest = s.slice(urStart + 14);
+      var urEnd = rest.indexOf("</USER_REQUEST>");
+      if (urEnd >= 0) s = rest.slice(0, urEnd).trim();
+    }
+    if (!s) return "";
+    if (
+      s.indexOf("<SYSTEM_MESSAGE>") === 0 ||
+      s.indexOf("The following is a <SYSTEM_MESSAGE> not actually sent by the user.") === 0 ||
+      s.indexOf("<task-notification>") === 0 ||
+      s.indexOf("<task_notification>") === 0 ||
+      s.indexOf("<local-command-") === 0 ||
+      s.indexOf("<command-name>/clear") === 0 ||
+      s.indexOf("Caveat: The messages below were generated by the user while running local commands") === 0
+    ) {
+      return "";
+    }
+    if (s.indexOf("[Request interrupted by user") === 0 && s.charAt(s.length - 1) === "]" && s.indexOf("\n") === -1) {
+      return "";
+    }
+    return s;
+  }
+
+  function firstLinePrompt(raw) {
+    var s = cleanHumanPromptText(raw);
+    if (!s) return "";
+    var nl = s.search(/[\r\n]/);
+    if (nl >= 0) s = s.slice(0, nl).trim();
+    if (!s) return "";
+    var chars = typeof Array.from === "function" ? Array.from(s) : s.split("");
+    if (chars.length > 80) {
+      return chars.slice(0, 80).join("") + "\u2026";
+    }
+    return s;
+  }
+
+  function agentRunPromptLabel(agent) {
+    if (!agent) return "Agent run";
+    if (agent.is_background) {
+      return String(agent.label || "").trim() || firstLinePrompt(agent.prompt) || "Background task";
+    }
+    var pTitle = firstLinePrompt(agent.prompt);
+    if (pTitle) return pTitle;
+    var lbl = String(agent.label || "").trim();
+    return lbl || "Agent run";
+  }
+
+  function formatCompactTokenTotal(total) {
+    if (!(total > 0)) return "0 tokens";
+    if (total === 1) return "1 token";
+    if (total < 1000) return Math.round(total) + " tokens";
+    if (total < 1000000) return (total / 1000).toFixed(1).replace(/\.0$/, "") + "k tokens";
+    return (total / 1000000).toFixed(1).replace(/\.0$/, "") + "M tokens";
+  }
+
+  function buildAllKnownAgentsMap() {
+    var map = {};
+    for (var dKey in doneByID) {
+      if (Object.prototype.hasOwnProperty.call(doneByID, dKey) && doneByID[dKey]) {
+        map[dKey] = doneByID[dKey];
+      }
+    }
+    for (var aKey in agentsByID) {
+      if (Object.prototype.hasOwnProperty.call(agentsByID, aKey) && agentsByID[aKey]) {
+        map[aKey] = agentsByID[aKey];
+      }
+    }
+    if (previewAgent && previewAgent.run_id) {
+      map[previewAgent.run_id] = previewAgent;
+    }
+    return map;
+  }
+
+  function effectiveSessionKey(agent, allByID) {
+    if (!agent) return "";
+    if (agent.is_preview) return "__preview_session__";
+    var directSid = String(agent.session_id || "").trim();
+    if (directSid && !agent.is_background) return directSid;
+    if (agent.previous_run_id && allByID) {
+      var cur = agent;
+      var seen = {};
+      seen[cur.run_id] = true;
+      for (var d = 0; d < 16 && cur.previous_run_id; d++) {
+        var pid = cur.previous_run_id;
+        if (seen[pid]) break;
+        seen[pid] = true;
+        var par = allByID[pid];
+        if (!par) break;
+        cur = par;
+        var cSid = String(cur.session_id || "").trim();
+        if (!cur.is_background && cSid) return cSid;
+      }
+      var endSid = String(cur.session_id || "").trim();
+      if (endSid) return endSid;
+      if (cur && cur.run_id) return "run:" + cur.run_id;
+    }
+    if (directSid) return directSid;
+    return "run:" + agent.run_id;
+  }
+
+  function resolveSessionMeta(sessionKey, allByID) {
+    if (sessionKey === "__preview_session__") {
+      var prevTitle = (previewAgent && previewAgent.session_title) || "Preview Session";
+      return {
+        title: prevTitle,
+        tooltip: prevTitle,
+        href: "/app/sessions",
+        isPreview: true
+      };
+    }
+    var members = [];
+    for (var id in allByID) {
+      if (!Object.prototype.hasOwnProperty.call(allByID, id)) continue;
+      var cand = allByID[id];
+      if (cand && effectiveSessionKey(cand, allByID) === sessionKey) {
+        members.push(cand);
+      }
+    }
+    members.sort(function (a, b) {
+      var ta = Number(a.created_unix_ms) || 0;
+      var tb = Number(b.created_unix_ms) || 0;
+      if (ta !== tb) return ta - tb;
+      return String(a.run_id || "").localeCompare(String(b.run_id || ""));
+    });
+
+    var title = "";
+    var tooltip = "";
+    var href = "";
+    var harnessAction = null;
+    for (var i = 0; i < members.length; i++) {
+      var m = members[i];
+      if (!m.is_background && m.session_title && String(m.session_title).trim()) {
+        title = String(m.session_title).trim();
+        tooltip = title;
+      }
+      if (!href && m.session_url) href = m.session_url;
+      if (!m.is_background) {
+        var ha = resolveWebHarnessAction(m);
+        if (ha) harnessAction = ha;
+      }
+    }
+    if (!harnessAction) {
+      for (var hi = 0; hi < members.length; hi++) {
+        var ha2 = resolveWebHarnessAction(members[hi]);
+        if (ha2) harnessAction = ha2;
+      }
+    }
+    if (!title) {
+      for (var j = 0; j < members.length; j++) {
+        if (members[j].session_title && String(members[j].session_title).trim()) {
+          title = String(members[j].session_title).trim();
+          tooltip = title;
+        }
+      }
+    }
+    if (!title) {
+      for (var k = 0; k < members.length; k++) {
+        var fg = members[k];
+        if (!fg.is_background) {
+          var fgLbl = String(fg.label || "").trim();
+          if (fgLbl && fgLbl !== "Agent run" && fgLbl !== "Agent step") {
+            title = fgLbl;
+            tooltip = agentPromptTooltipText(fg) || fgLbl;
+            break;
+          }
+          var fgPr = firstLinePrompt(fg.prompt);
+          if (fgPr) {
+            title = fgPr;
+            tooltip = agentPromptTooltipText(fg) || fgPr;
+            break;
+          }
+        }
+      }
+    }
+    if (!title && members.length > 0) {
+      var r0 = members[0];
+      var r0Lbl = String(r0.label || "").trim();
+      title = (r0Lbl && r0Lbl !== "Agent run" && r0Lbl !== "Agent step") ? r0Lbl : firstLinePrompt(r0.prompt);
+      tooltip = agentPromptTooltipText(r0) || title;
+    }
+    if (!title) {
+      title = sessionKey.indexOf("run:") === 0 ? "Agent session" : sessionKey;
+    }
+    if (!tooltip) {
+      tooltip = title;
+    }
+    if (!href) {
+      href = "/app/sessions/" + encodeURIComponent(sessionKey);
+    }
+    return {
+      title: title,
+      tooltip: tooltip,
+      href: safeHref(href),
+      harnessAction: harnessAction,
+      isPreview: false
+    };
+  }
+
+  function groupTabRunsIntoSessions(runningItems, doneItems, allByID) {
+    var byKey = {};
+    var runningGroups = [];
+    var doneGroups = [];
+
+    function ensureGroup(agent) {
+      var key = effectiveSessionKey(agent, allByID);
+      var g = byKey[key];
+      if (!g) {
+        var meta = resolveSessionMeta(key, allByID);
+        g = {
+          key: key,
+          title: meta.title,
+          tooltip: meta.tooltip || meta.title,
+          href: meta.href,
+          harnessAction: meta.harnessAction || null,
+          isPreview: meta.isPreview,
+          runningRuns: [],
+          doneRuns: []
+        };
+        byKey[key] = g;
+      }
+      return g;
+    }
+
+    for (var i = 0; i < runningItems.length; i++) {
+      var ra = runningItems[i];
+      if (!ra) continue;
+      var rg = ensureGroup(ra);
+      if (rg.runningRuns.length === 0) runningGroups.push(rg);
+      rg.runningRuns.push(ra);
+    }
+
+    for (var j = 0; j < doneItems.length; j++) {
+      var da = doneItems[j];
+      if (!da) continue;
+      var dg = ensureGroup(da);
+      if (dg.runningRuns.length === 0 && dg.doneRuns.length === 0) {
+        doneGroups.push(dg);
+      }
+      dg.doneRuns.push(da);
+    }
+
+    function isAncestorRun(ancID, desc, map) {
+      var cur = desc;
+      var seen = {};
+      for (var step = 0; step < 16 && cur && cur.previous_run_id; step++) {
+        var pid = cur.previous_run_id;
+        if (pid === ancID) return true;
+        if (seen[pid]) break;
+        seen[pid] = true;
+        cur = map[pid];
+      }
+      return false;
+    }
+
+    function sortDoneNewestFirst(arr) {
+      if (arr.length <= 1) return;
+      arr.sort(function (a, b) {
+        if (isAncestorRun(a.run_id, b, allByID)) return 1;
+        if (isAncestorRun(b.run_id, a, allByID)) return -1;
+        var ta = Number(a.created_unix_ms) || 0;
+        var tb = Number(b.created_unix_ms) || 0;
+        if (ta > 0 && tb > 0 && ta !== tb) return tb - ta;
+        return 0;
+      });
+    }
+
+    for (var rgIdx = 0; rgIdx < runningGroups.length; rgIdx++) {
+      sortDoneNewestFirst(runningGroups[rgIdx].doneRuns);
+    }
+    for (var dgIdx = 0; dgIdx < doneGroups.length; dgIdx++) {
+      sortDoneNewestFirst(doneGroups[dgIdx].doneRuns);
+    }
+
+    return { runningGroups: runningGroups, doneGroups: doneGroups };
+  }
+
+  function makeSessionChevronSVG() {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "agent-session-chevron");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    var path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M6 3.75L10.25 8 6 12.25");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.8");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function makeSessionIconSVG() {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "agent-session-icon");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    var rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("x", "2.25");
+    rect.setAttribute("y", "3");
+    rect.setAttribute("width", "11.5");
+    rect.setAttribute("height", "8.5");
+    rect.setAttribute("rx", "2");
+    rect.setAttribute("fill", "none");
+    rect.setAttribute("stroke", "currentColor");
+    rect.setAttribute("stroke-width", "1.5");
+    var tail = document.createElementNS(ns, "path");
+    tail.setAttribute("d", "M5.5 13.5h5");
+    tail.setAttribute("fill", "none");
+    tail.setAttribute("stroke", "currentColor");
+    tail.setAttribute("stroke-width", "1.5");
+    tail.setAttribute("stroke-linecap", "round");
+    svg.appendChild(rect);
+    svg.appendChild(tail);
+    return svg;
+  }
+
+  function renderAgentRow(agent, isRunning, now, sessionHarnessSig) {
+    var anim = ensureAnim(agent.run_id);
+    var quiet = isAgentQuiet(agent);
+    var waitingForUser = isAgentWaitingForUser(agent);
+    var li = document.createElement("li");
+    var rowCls = "agent-item";
+    if (waitingForUser) rowCls += " is-waiting";
+    if (!quiet) {
+      if (anim.flashAmberUntil > now && prefs.questionFlashEnabled !== false) rowCls += " is-flash-amber";
+      else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) rowCls += " is-flash-yellow";
+      else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) rowCls += " is-flash-green";
+    }
+    li.className = rowCls;
+    li.setAttribute("data-agent-row", agent.run_id);
+    if (waitingForUser) {
+      li.setAttribute("data-waiting-for-user", "true");
+    }
+    if (agent.is_background) {
+      li.setAttribute("data-background", "true");
+    }
+
+    var top = document.createElement("div");
+    top.className = "agent-item-top";
+
+    var dot = document.createElement("span");
+    applyDotClasses(dot, agent, anim, now);
+    top.appendChild(dot);
+
+    var rowLabel = agentRunPromptLabel(agent);
+    var fullPrompt = agentPromptTooltipText(agent);
+    if (agent.is_preview) {
+      var titleSpan = document.createElement("span");
+      titleSpan.className = "agent-item-title";
+      titleSpan.textContent = rowLabel || "Preview Agent";
+      if (fullPrompt) titleSpan.setAttribute("data-full-prompt", fullPrompt);
+      bindPromptTooltipTarget(titleSpan, agent.run_id, "item-title");
+      top.appendChild(titleSpan);
+    } else {
+      var titleLink = document.createElement("a");
+      titleLink.className = "agent-item-title";
+      titleLink.href = safeHref(agent.run_url || agent.step_url);
+      titleLink.textContent = rowLabel;
+      if (fullPrompt) titleLink.setAttribute("data-full-prompt", fullPrompt);
+      bindPromptTooltipTarget(titleLink, agent.run_id, "item-title");
+      top.appendChild(titleLink);
+
+      var rowActions = document.createElement("span");
+      rowActions.className = "agent-item-actions";
+      var rowHarness = resolveWebHarnessAction(agent);
+      if (rowHarness && harnessActionSignature(rowHarness) !== (sessionHarnessSig || "")) {
+        var rowHarnessEl = createWebHarnessControl(rowHarness, "agent-harness-link");
+        if (rowHarnessEl) rowActions.appendChild(rowHarnessEl);
+      }
+
+      var stepLink = document.createElement("a");
+      stepLink.className = "agent-step-link";
+      stepLink.href = safeHref(agent.run_url || agent.step_url);
+      stepLink.textContent = waitingForUser ? "Answer \u2192" : (isRunning ? "Live \u2192" : "Open run \u2192");
+      rowActions.appendChild(stepLink);
+      top.appendChild(rowActions);
+    }
+    li.appendChild(top);
+
+    if (isRunning) {
+      var stageRow = document.createElement("div");
+      stageRow.className = "agent-item-stage";
+
+      var stageTxt = document.createElement("span");
+      stageTxt.className = "agent-stage-text";
+      stageTxt.textContent = agent.stage_label || "Running";
+      stageRow.appendChild(stageTxt);
+
+      var thinkPill = document.createElement("span");
+      thinkPill.className = "agent-thinking-pill";
+      thinkPill.setAttribute("data-level", agent.thinking_level || "medium");
+      thinkPill.textContent = "Thinking \u00b7 " + (agent.thinking_label || "Medium");
+      stageRow.appendChild(thinkPill);
+      li.appendChild(stageRow);
+
+      if (isProgressBarEnabled()) {
+        var livePct = computeLiveProgressPct(agent, anim, now);
+        var roundedPct = Math.round(livePct);
+
+        var progRow = document.createElement("div");
+        progRow.className = "agent-progress-row";
+        if (agent.progress_detail) progRow.title = agent.progress_detail;
+
+        var track = document.createElement("div");
+        track.className = "agent-progress-track";
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "100");
+        track.setAttribute("aria-valuenow", String(roundedPct));
+        track.setAttribute("data-agent-bar-track", agent.run_id);
+
+        var fill = document.createElement("div");
+        fill.className = "agent-progress-fill " + (waitingForUser ? "is-waiting" : "is-running");
+        fill.setAttribute("data-agent-bar-fill", agent.run_id);
+        fill.style.width = livePct.toFixed(1) + "%";
+        fill.style.setProperty("--bar-color", agent.stage_color || "#a78bfa");
+        track.appendChild(fill);
+        syncProgressTicks(track, agent.plan_total);
+        progRow.appendChild(track);
+
+        var pct = document.createElement("span");
+        pct.className = "agent-pct";
+        pct.setAttribute("data-agent-pct", agent.run_id);
+        pct.textContent = String(roundedPct) + "%";
+        progRow.appendChild(pct);
+        li.appendChild(progRow);
+
+        var progLblText = formatLiveProgressLabel(agent, now);
+        if (progLblText || agent.progress_source) {
+          var progMeta = document.createElement("div");
+          progMeta.className = "agent-progress-meta";
+          if (agent.progress_detail) progMeta.title = agent.progress_detail;
+
+          var srcPill = document.createElement("span");
+          var srcVal = agent.progress_source || "telemetry";
+          srcPill.className = "agent-progress-source";
+          srcPill.setAttribute("data-source", srcVal);
+          srcPill.textContent = progressSourceBadgeText(srcVal);
+          progMeta.appendChild(srcPill);
+
+          var progLblEl = document.createElement("span");
+          progLblEl.className = "agent-progress-label";
+          progLblEl.setAttribute("data-agent-prog-label", agent.run_id);
+          progLblEl.textContent = progLblText;
+          progMeta.appendChild(progLblEl);
+          li.appendChild(progMeta);
+        }
+      }
+
+      if (agent.activity) {
+        var act = document.createElement("p");
+        act.className = "agent-item-activity";
+        act.textContent = agent.activity;
+        bindPromptTooltipTarget(act, agent.run_id, "item-activity");
+        li.appendChild(act);
+      }
+    }
+
+    var foot = document.createElement("div");
+    foot.className = "agent-item-foot";
+
+    var durSpan = document.createElement("span");
+    durSpan.setAttribute("data-agent-dur", agent.run_id);
+    if (isRunning && agent.live_start_ms > 0) {
+      durSpan.textContent = formatLiveDuration(Math.max(agent.duration_ms || 0, now - agent.live_start_ms), true);
+    } else {
+      durSpan.textContent = (agent.status_label || "Completed") + " \u00b7 " + (agent.duration_label || "0s");
+    }
+    foot.appendChild(durSpan);
+
+    var rightMeta = document.createElement("span");
+    rightMeta.className = "agent-item-meta";
+
+    if (agent.hostname) {
+      var hostSpan = document.createElement("span");
+      hostSpan.className = "agent-item-tokens";
+      hostSpan.textContent = agent.hostname;
+      hostSpan.title = "Machine hostname: " + agent.hostname;
+      rightMeta.appendChild(hostSpan);
+    }
+
+    var bgBadge = formatBackgroundBadge(agent);
+    if (bgBadge) {
+      var bgSpan = document.createElement("span");
+      bgSpan.className = "agent-bg-pill";
+      bgSpan.textContent = bgBadge;
+      rightMeta.appendChild(bgSpan);
+    }
+
+    var scope = agent.is_preview ? "preview" : (agent.visibility || "private");
+    var scopeSpan = document.createElement("span");
+    scopeSpan.className = "agent-scope-pill";
+    scopeSpan.setAttribute("data-scope", scope);
+    scopeSpan.textContent = scope;
+    rightMeta.appendChild(scopeSpan);
+
+    var tokSpan = document.createElement("span");
+    tokSpan.className = "agent-item-tokens";
+    tokSpan.textContent = agent.token_summary || "0 tokens";
+    tokSpan.title = agent.token_detail || "";
+    rightMeta.appendChild(tokSpan);
+
+    foot.appendChild(rightMeta);
+
+    li.appendChild(foot);
+    return li;
+  }
+
+  function renderSessionGroup(group, now) {
+    var isRunningSess = group.runningRuns.length > 0;
+    var hasDone = group.doneRuns.length > 0;
+    var sessExpanded = hasDone && isSessionExpanded(group.key);
+
+    var flashYellow = false;
+    var flashAmber = false;
+    var flashGreen = false;
+    var hasWaitingSess = false;
+    for (var fi = 0; fi < group.runningRuns.length; fi++) {
+      var rAg = group.runningRuns[fi];
+      var rAnim = ensureAnim(rAg.run_id);
+      if (isAgentWaitingForUser(rAg)) hasWaitingSess = true;
+      if (!isAgentQuiet(rAg)) {
+        if (rAnim.flashAmberUntil > now && prefs.questionFlashEnabled !== false) flashAmber = true;
+        else if (rAnim.flashYellowUntil > now && prefs.startFlashEnabled) flashYellow = true;
+      }
+    }
+    for (var di = 0; di < group.doneRuns.length; di++) {
+      var dAg = group.doneRuns[di];
+      var dAnim = ensureAnim(dAg.run_id);
+      if (!isRunningSess && di === 0 && isAgentWaitingForUser(dAg)) hasWaitingSess = true;
+      if (!isAgentQuiet(dAg) && dAnim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+        flashGreen = true;
+      }
+    }
+
+    var sessLi = document.createElement("li");
+    var sessCls = "agent-session " + (isRunningSess ? "is-running" : "is-done");
+    if (hasWaitingSess) sessCls += " is-waiting";
+    if (sessExpanded) sessCls += " is-expanded";
+    if (isRunningSess && flashAmber) sessCls += " is-flash-amber";
+    else if (!isRunningSess && flashGreen) sessCls += " is-flash-green";
+    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
+    sessLi.className = sessCls;
+    sessLi.setAttribute("data-session-card", group.key);
+    sessLi.setAttribute("data-session-expanded", sessExpanded ? "true" : "false");
+
+    var head = document.createElement("div");
+    head.className = "agent-session-head";
+
+    var titleSpan = document.createElement("span");
+    titleSpan.className = "agent-session-title";
+    titleSpan.textContent = group.title;
+    var sessTooltip = String(group.tooltip || group.title || "").trim();
+    if (sessTooltip) titleSpan.setAttribute("data-full-prompt", sessTooltip);
+    bindPromptTooltipTarget(titleSpan, group.key, "session-title");
+
+    if (hasDone) {
+      var toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "agent-session-toggle";
+      toggle.setAttribute("data-session-toggle", group.key);
+      toggle.setAttribute("aria-expanded", sessExpanded ? "true" : "false");
+      toggle.appendChild(makeSessionChevronSVG());
+
+      if (!isRunningSess && group.doneRuns.length > 0) {
+        var repDone = group.doneRuns[0];
+        var repAnim = ensureAnim(repDone.run_id);
+        var headDot = document.createElement("span");
+        applyDotClasses(headDot, repDone, flashGreen ? { flashGreenUntil: now + 1000 } : repAnim, now);
+        toggle.appendChild(headDot);
+      }
+
+      toggle.appendChild(titleSpan);
+
+      var countBadge = document.createElement("span");
+      countBadge.className = "agent-session-count";
+      countBadge.setAttribute("data-session-done-count", String(group.doneRuns.length));
+      if (isRunningSess) {
+        countBadge.textContent = group.doneRuns.length + " done";
+      } else {
+        countBadge.textContent = group.doneRuns.length === 1 ? "1 run" : (group.doneRuns.length + " runs");
+      }
+      toggle.appendChild(countBadge);
+      bindSessionControlFocusTooltip(toggle, group.key, titleSpan);
+
+      (function (boundKey) {
+        toggle.addEventListener("click", function () {
+          toggleSessionExpandedState(boundKey);
+        });
+      })(group.key);
+      head.appendChild(toggle);
+    } else if (group.isPreview) {
+      var lblSpan = document.createElement("span");
+      lblSpan.className = "agent-session-label-link";
+      lblSpan.appendChild(makeSessionIconSVG());
+      lblSpan.appendChild(titleSpan);
+      head.appendChild(lblSpan);
+    } else {
+      var lblLink = document.createElement("a");
+      lblLink.className = "agent-session-label-link";
+      lblLink.href = group.href;
+      lblLink.appendChild(makeSessionIconSVG());
+      lblLink.appendChild(titleSpan);
+      bindSessionControlFocusTooltip(lblLink, group.key, titleSpan);
+      head.appendChild(lblLink);
+    }
+
+    var sessHarness = !group.isPreview ? group.harnessAction : null;
+    var sessHarnessSig = harnessActionSignature(sessHarness);
+    if (!group.isPreview) {
+      var sessActions = document.createElement("span");
+      sessActions.className = "agent-session-actions";
+      if (sessHarness) {
+        var sessHarnessEl = createWebHarnessControl(sessHarness, "agent-harness-link");
+        if (sessHarnessEl) sessActions.appendChild(sessHarnessEl);
+      }
+      var sessLink = document.createElement("a");
+      sessLink.className = "agent-session-link";
+      sessLink.href = group.href;
+      sessLink.textContent = "Session \u2192";
+      sessActions.appendChild(sessLink);
+      head.appendChild(sessActions);
+    }
+
+    sessLi.appendChild(head);
+
+    if (!isRunningSess && group.doneRuns.length > 0) {
+      var latestDone = group.doneRuns[0];
+      var sumDurMs = 0;
+      var sumTok = 0;
+      var hostVal = "";
+      var statusLabel = latestDone.status_label || "Completed";
+      for (var sIdx = 0; sIdx < group.doneRuns.length; sIdx++) {
+        var dr = group.doneRuns[sIdx];
+        if (dr.duration_ms > 0) sumDurMs += Number(dr.duration_ms) || 0;
+        if (dr.total_tokens > 0) sumTok += Number(dr.total_tokens) || 0;
+        if (!hostVal && dr.hostname) hostVal = dr.hostname;
+        if (dr.stage === "error") statusLabel = dr.status_label || "Error";
+      }
+      var durText = sumDurMs > 0
+        ? formatLiveDuration(sumDurMs, false)
+        : (latestDone.duration_label || "0s");
+      var tokText = (group.doneRuns.length === 1 && !(sumTok > 0) && latestDone.token_summary)
+        ? latestDone.token_summary
+        : formatCompactTokenTotal(sumTok);
+
+      var sFoot = document.createElement("div");
+      sFoot.className = "agent-session-foot";
+      var sDur = document.createElement("span");
+      sDur.textContent = statusLabel + " \u00b7 " + durText;
+      sFoot.appendChild(sDur);
+
+      var sMeta = document.createElement("span");
+      sMeta.className = "agent-item-meta";
+      if (hostVal) {
+        var sHost = document.createElement("span");
+        sHost.className = "agent-item-tokens";
+        sHost.textContent = hostVal;
+        sHost.title = "Machine hostname: " + hostVal;
+        sMeta.appendChild(sHost);
+      }
+      var sBg = formatBackgroundBadge(latestDone);
+      if (sBg) {
+        var sBgSpan = document.createElement("span");
+        sBgSpan.className = "agent-bg-pill";
+        sBgSpan.textContent = sBg;
+        sMeta.appendChild(sBgSpan);
+      }
+      var sScope = latestDone.is_preview ? "preview" : (latestDone.visibility || "private");
+      var sScopeSpan = document.createElement("span");
+      sScopeSpan.className = "agent-scope-pill";
+      sScopeSpan.setAttribute("data-scope", sScope);
+      sScopeSpan.textContent = sScope;
+      sMeta.appendChild(sScopeSpan);
+
+      var sTokSpan = document.createElement("span");
+      sTokSpan.className = "agent-item-tokens";
+      sTokSpan.textContent = tokText;
+      sMeta.appendChild(sTokSpan);
+
+      sFoot.appendChild(sMeta);
+      sessLi.appendChild(sFoot);
+    }
+
+    if (isRunningSess) {
+      var runUl = document.createElement("ul");
+      runUl.className = "agent-session-runs";
+      runUl.setAttribute("data-session-running-list", group.key);
+      for (var ri = 0; ri < group.runningRuns.length; ri++) {
+        runUl.appendChild(renderAgentRow(group.runningRuns[ri], true, now, sessHarnessSig));
+      }
+      sessLi.appendChild(runUl);
+    }
+
+    if (hasDone && sessExpanded) {
+      var doneWrap = document.createElement("div");
+      doneWrap.className = "agent-session-done-wrap";
+      doneWrap.setAttribute("data-session-done-wrap", group.key);
+      if (isRunningSess) {
+        var subhead = document.createElement("div");
+        subhead.className = "agent-session-subhead";
+        subhead.textContent = "Completed in session (" + group.doneRuns.length + ")";
+        doneWrap.appendChild(subhead);
+      }
+      var doneUl = document.createElement("ul");
+      doneUl.className = "agent-session-runs agent-session-done-list";
+      doneUl.setAttribute("data-session-done-list", group.key);
+      for (var dIdx = 0; dIdx < group.doneRuns.length; dIdx++) {
+        doneUl.appendChild(renderAgentRow(group.doneRuns[dIdx], false, now, sessHarnessSig));
+      }
+      doneWrap.appendChild(doneUl);
+      sessLi.appendChild(doneWrap);
+    }
+
+    return sessLi;
+  }
+
+  function groupPluginsIntoSessions(runningPlugins, donePlugins, allByID) {
+    var byKey = {};
+    var runningGroups = [];
+    var doneGroups = [];
+
+    function ensureGroup(p) {
+      var key = p.session_id;
+      var g = byKey[key];
+      if (!g) {
+        var hasAgentMember = false;
+        for (var id in allByID) {
+          if (Object.prototype.hasOwnProperty.call(allByID, id) && allByID[id] && effectiveSessionKey(allByID[id], allByID) === key) {
+            hasAgentMember = true;
+            break;
+          }
+        }
+        var meta = hasAgentMember ? resolveSessionMeta(key, allByID) : null;
+        var fallbackTitle = String(p.title || key).trim() || "Agent session";
+        g = {
+          key: key,
+          title: (meta && meta.title) || fallbackTitle,
+          tooltip: (meta && meta.tooltip) || fallbackTitle,
+          href: (meta && meta.href) || safeHref(p.session_url || ("/app/sessions/" + encodeURIComponent(key))),
+          isPreview: false,
+          runningPlugins: [],
+          donePlugins: []
+        };
+        byKey[key] = g;
+      }
+      return g;
+    }
+
+    for (var i = 0; i < runningPlugins.length; i++) {
+      var rp = runningPlugins[i];
+      if (!rp) continue;
+      var rg = ensureGroup(rp);
+      if (rg.runningPlugins.length === 0) runningGroups.push(rg);
+      rg.runningPlugins.push(rp);
+    }
+
+    for (var j = 0; j < donePlugins.length; j++) {
+      var dp = donePlugins[j];
+      if (!dp) continue;
+      var dg = ensureGroup(dp);
+      if (dg.runningPlugins.length === 0 && dg.donePlugins.length === 0) {
+        doneGroups.push(dg);
+      }
+      dg.donePlugins.push(dp);
+    }
+
+    return { runningGroups: runningGroups, doneGroups: doneGroups };
+  }
+
+  function renderPluginRow(p, isRunning, now) {
+    var pKey = pluginItemKey(p);
+    var railID = "plugin:" + pKey;
+    var anim = ensureAnim(railID);
+    var quiet = isPluginQuiet(p);
+    var isErr = p.status === "failed";
+    var li = document.createElement("li");
+    var rowCls = "agent-item";
+    if (!quiet) {
+      if (anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        rowCls += " is-flash-yellow";
+      } else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+        rowCls += " is-flash-green";
+      }
+    }
+    li.className = rowCls;
+    li.setAttribute("data-plugin-row", pKey);
+    li.setAttribute("data-plugin-id", p.plugin_id);
+
+    var top = document.createElement("div");
+    top.className = "agent-item-top";
+
+    var dot = document.createElement("span");
+    var dotCls = "agent-dot";
+    if (!quiet && anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+      dotCls += " is-flash-yellow";
+    } else if (!quiet && anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+      dotCls += " is-flash-green";
+    } else if (!isRunning) {
+      dotCls += isErr ? " is-error" : " is-done";
+    }
+    dot.className = dotCls;
+    dot.style.setProperty("--dot-color", isRunning ? "#a78bfa" : (isErr ? "#f87171" : "#34d399"));
+    top.appendChild(dot);
+
+    var href = safeHref(p.plugin_url);
+    var rowTip = pluginTooltipForItem(p);
+    var titleLink = document.createElement("a");
+    titleLink.className = "agent-item-title";
+    titleLink.href = href;
+    titleLink.textContent = (p.plugin_icon || "\u2726") + " " + p.plugin_name + (p.unit_label ? (" " + p.unit_label) : "");
+    if (rowTip) {
+      titleLink.title = rowTip;
+      titleLink.setAttribute("data-plugin-tip", rowTip);
+    }
+    top.appendChild(titleLink);
+
+    var pillLink = document.createElement("a");
+    pillLink.className = "agent-catch-pill " + (isRunning ? "is-pending" : "is-ready");
+    pillLink.setAttribute("data-dock-plugin", pKey);
+    pillLink.setAttribute("data-plugin-status", p.status);
+    if (p.plugin_id === "catch") {
+      pillLink.setAttribute("data-dock-catch", p.session_id);
+      pillLink.setAttribute("data-catch-status", p.status);
+    }
+    pillLink.href = href;
+    pillLink.textContent = formatPluginActionPillText(p, false);
+    if (rowTip) {
+      pillLink.title = rowTip;
+      pillLink.setAttribute("data-plugin-tip", rowTip);
+    }
+    top.appendChild(pillLink);
+
+    li.appendChild(top);
+
+    if (isRunning) {
+      var stageRow = document.createElement("div");
+      stageRow.className = "agent-item-stage";
+      var stageTxt = document.createElement("span");
+      stageTxt.className = "agent-stage-text";
+      stageTxt.textContent = p.stage_label || "Synthesizing";
+      stageRow.appendChild(stageTxt);
+      li.appendChild(stageRow);
+    } else if (p.summary) {
+      var act = document.createElement("p");
+      act.className = "agent-item-activity";
+      act.textContent = p.summary;
+      li.appendChild(act);
+    }
+
+    var foot = document.createElement("div");
+    foot.className = "agent-item-foot";
+
+    var stSpan = document.createElement("span");
+    var vs = formatPluginVerdictSummary(p);
+    stSpan.textContent = isRunning
+      ? ((p.status_label || "Synthesizing") + " \u00b7 Ready soon")
+      : ((p.status_label || p.plugin_name) + (vs ? (" \u00b7 " + vs) : ""));
+    foot.appendChild(stSpan);
+
+    var rightMeta = document.createElement("span");
+    rightMeta.className = "agent-item-meta";
+
+    var plugPill = document.createElement("span");
+    plugPill.className = "agent-plugin-pill";
+    plugPill.textContent = p.plugin_name;
+    var badgeTip = pluginPillBadgeTooltip(p);
+    if (badgeTip) {
+      plugPill.title = badgeTip;
+      plugPill.setAttribute("data-plugin-tip", badgeTip);
+    }
+    rightMeta.appendChild(plugPill);
+
+    var scope = p.visibility || "private";
+    var scopeSpan = document.createElement("span");
+    scopeSpan.className = "agent-scope-pill";
+    scopeSpan.setAttribute("data-scope", scope);
+    scopeSpan.textContent = scope;
+    rightMeta.appendChild(scopeSpan);
+
+    foot.appendChild(rightMeta);
+    li.appendChild(foot);
+    return li;
+  }
+
+  function renderPluginSessionGroup(group, now) {
+    var isRunningSess = group.runningPlugins.length > 0;
+    var hasDone = group.donePlugins.length > 0;
+    var sessExpanded = hasDone && isSessionExpanded(group.key);
+
+    var flashYellow = false;
+    var flashGreen = false;
+    for (var ri = 0; ri < group.runningPlugins.length; ri++) {
+      var rp = group.runningPlugins[ri];
+      var rAnim = ensureAnim("plugin:" + pluginItemKey(rp));
+      if (!isPluginQuiet(rp) && rAnim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        flashYellow = true;
+      }
+    }
+    for (var di = 0; di < group.donePlugins.length; di++) {
+      var dp = group.donePlugins[di];
+      var dAnim = ensureAnim("plugin:" + pluginItemKey(dp));
+      if (!isPluginQuiet(dp) && dAnim.flashGreenUntil > now && prefs.doneFlashEnabled) {
+        flashGreen = true;
+      }
+    }
+
+    var sessLi = document.createElement("li");
+    var sessCls = "agent-session " + (isRunningSess ? "is-running" : "is-done");
+    if (sessExpanded) sessCls += " is-expanded";
+    if (!isRunningSess && flashGreen) sessCls += " is-flash-green";
+    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
+    sessLi.className = sessCls;
+    sessLi.setAttribute("data-session-card", group.key);
+    sessLi.setAttribute("data-plugin-session-card", group.key);
+    sessLi.setAttribute("data-session-expanded", sessExpanded ? "true" : "false");
+
+    var head = document.createElement("div");
+    head.className = "agent-session-head";
+
+    var titleSpan = document.createElement("span");
+    titleSpan.className = "agent-session-title";
+    titleSpan.textContent = group.title;
+    var sessTooltip = String(group.tooltip || group.title || "").trim();
+    if (sessTooltip) titleSpan.setAttribute("data-full-prompt", sessTooltip);
+    bindPromptTooltipTarget(titleSpan, group.key, "session-title");
+
+    if (hasDone) {
+      var toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "agent-session-toggle";
+      toggle.setAttribute("data-session-toggle", group.key);
+      toggle.setAttribute("aria-expanded", sessExpanded ? "true" : "false");
+      toggle.appendChild(makeSessionChevronSVG());
+
+      if (!isRunningSess && group.donePlugins.length > 0) {
+        var repDone = group.donePlugins[0];
+        var headDot = document.createElement("span");
+        headDot.className = "agent-dot " + (flashGreen ? "is-flash-green" : (repDone.status === "failed" ? "is-error" : "is-done"));
+        headDot.style.setProperty("--dot-color", repDone.status === "failed" ? "#f87171" : "#34d399");
+        toggle.appendChild(headDot);
+      }
+
+      toggle.appendChild(titleSpan);
+
+      var countBadge = document.createElement("span");
+      countBadge.className = "agent-session-count";
+      countBadge.setAttribute("data-session-done-count", String(group.donePlugins.length));
+      countBadge.textContent = isRunningSess
+        ? (group.donePlugins.length + " done")
+        : (group.donePlugins.length === 1 ? "1 plugin" : (group.donePlugins.length + " plugins"));
+      toggle.appendChild(countBadge);
+
+      toggle.addEventListener("click", function () {
+        toggleSessionExpandedState(group.key);
+      });
+      head.appendChild(toggle);
+    } else {
+      var lblLink = document.createElement("a");
+      lblLink.className = "agent-session-label-link";
+      lblLink.href = group.href;
+      lblLink.appendChild(makeSessionIconSVG());
+      lblLink.appendChild(titleSpan);
+      head.appendChild(lblLink);
+    }
+
+    if (!isRunningSess && group.donePlugins.length > 0) {
+      var rep = group.donePlugins[0];
+      var repKey = pluginItemKey(rep);
+      var repTip = pluginTooltipForItem(rep);
+      var quickLink = document.createElement("a");
+      quickLink.className = "agent-catch-pill is-ready";
+      quickLink.setAttribute("data-dock-plugin", repKey);
+      quickLink.setAttribute("data-plugin-status", rep.status);
+      if (rep.plugin_id === "catch") {
+        quickLink.setAttribute("data-dock-catch", rep.session_id);
+        quickLink.setAttribute("data-catch-status", rep.status);
+      }
+      quickLink.href = safeHref(rep.plugin_url);
+      quickLink.textContent = formatPluginActionPillText(rep, true);
+      if (repTip) {
+        quickLink.title = repTip;
+        quickLink.setAttribute("data-plugin-tip", repTip);
+      }
+      head.appendChild(quickLink);
+    }
+
+    var sessLink = document.createElement("a");
+    sessLink.className = "agent-session-link";
+    sessLink.href = group.href;
+    sessLink.textContent = "Session \u2192";
+    head.appendChild(sessLink);
+
+    sessLi.appendChild(head);
+
+    if (!isRunningSess && group.donePlugins.length > 0) {
+      var latestDone = group.donePlugins[0];
+      var vs = formatPluginVerdictSummary(latestDone);
+      var sFoot = document.createElement("div");
+      sFoot.className = "agent-session-foot";
+      var sStatus = document.createElement("span");
+      sStatus.textContent = (latestDone.status_label || latestDone.plugin_name) + (vs ? (" \u00b7 " + vs) : "");
+      sFoot.appendChild(sStatus);
+
+      var sMeta = document.createElement("span");
+      sMeta.className = "agent-item-meta";
+
+      var seenPlugNames = {};
+      for (var pn = 0; pn < group.donePlugins.length; pn++) {
+        var dpItem = group.donePlugins[pn];
+        if (!dpItem || seenPlugNames[dpItem.plugin_name]) continue;
+        seenPlugNames[dpItem.plugin_name] = true;
+        var pPill = document.createElement("span");
+        pPill.className = "agent-plugin-pill";
+        pPill.textContent = dpItem.plugin_name;
+        var pBadgeTip = pluginPillBadgeTooltip(dpItem);
+        if (pBadgeTip) {
+          pPill.title = pBadgeTip;
+          pPill.setAttribute("data-plugin-tip", pBadgeTip);
+        }
+        sMeta.appendChild(pPill);
+      }
+
+      var sScope = latestDone.visibility || "private";
+      var sScopeSpan = document.createElement("span");
+      sScopeSpan.className = "agent-scope-pill";
+      sScopeSpan.setAttribute("data-scope", sScope);
+      sScopeSpan.textContent = sScope;
+      sMeta.appendChild(sScopeSpan);
+
+      sFoot.appendChild(sMeta);
+      sessLi.appendChild(sFoot);
+    }
+
+    if (isRunningSess) {
+      var runUl = document.createElement("ul");
+      runUl.className = "agent-session-runs";
+      runUl.setAttribute("data-session-running-list", group.key);
+      for (var rIdx = 0; rIdx < group.runningPlugins.length; rIdx++) {
+        runUl.appendChild(renderPluginRow(group.runningPlugins[rIdx], true, now));
+      }
+      sessLi.appendChild(runUl);
+    }
+
+    if (hasDone && sessExpanded) {
+      var doneWrap = document.createElement("div");
+      doneWrap.className = "agent-session-done-wrap";
+      doneWrap.setAttribute("data-session-done-wrap", group.key);
+      if (isRunningSess) {
+        var subhead = document.createElement("div");
+        subhead.className = "agent-session-subhead";
+        subhead.textContent = "Completed plugins (" + group.donePlugins.length + ")";
+        doneWrap.appendChild(subhead);
+      }
+      var doneUl = document.createElement("ul");
+      doneUl.className = "agent-session-runs agent-session-done-list";
+      doneUl.setAttribute("data-session-done-list", group.key);
+      for (var dIdx = 0; dIdx < group.donePlugins.length; dIdx++) {
+        doneUl.appendChild(renderPluginRow(group.donePlugins[dIdx], false, now));
+      }
+      doneWrap.appendChild(doneUl);
+      sessLi.appendChild(doneWrap);
+    }
+
+    return sessLi;
+  }
+
+  function renderPanel(now) {
+    var liveRunning = [];
+    var bgRunning = [];
+    var mutedRunning = [];
+    if (previewAgent && previewAgent.running) liveRunning.push(previewAgent);
+    for (var i = 0; i < runningOrder.length; i++) {
+      var rObj = agentsByID[runningOrder[i]];
+      if (!rObj) continue;
+      var rTab = agentTabFor(rObj);
+      if (rTab === "muted") mutedRunning.push(rObj);
+      else if (rTab === "background") bgRunning.push(rObj);
+      else liveRunning.push(rObj);
+    }
+
+    var liveDone = [];
+    var bgDone = [];
+    var mutedDone = [];
+    if (previewAgent && previewAgent.finalized) liveDone.push(previewAgent);
+    for (var j = 0; j < doneOrder.length; j++) {
+      var dObj = doneByID[doneOrder[j]];
+      if (!dObj) continue;
+      var dTab = agentTabFor(dObj);
+      if (dTab === "muted") mutedDone.push(dObj);
+      else if (dTab === "background") bgDone.push(dObj);
+      else liveDone.push(dObj);
+    }
+
+    var pluginsRunning = [];
+    var mutedPluginsRunning = [];
+    for (var pi = 0; pi < pluginsRunningOrder.length; pi++) {
+      var rpObj = pluginsRunningByID[pluginsRunningOrder[pi]];
+      if (!rpObj) continue;
+      if (pluginTabFor(rpObj) === "muted") mutedPluginsRunning.push(rpObj);
+      else pluginsRunning.push(rpObj);
+    }
+
+    var pluginsDone = [];
+    var mutedPluginsDone = [];
+    for (var dpi = 0; dpi < pluginsDoneOrder.length; dpi++) {
+      var dpObj = pluginsDoneByID[pluginsDoneOrder[dpi]];
+      if (!dpObj) continue;
+      if (pluginTabFor(dpObj) === "muted") mutedPluginsDone.push(dpObj);
+      else pluginsDone.push(dpObj);
+    }
+
+    var mutedTotal = mutedRunning.length + mutedDone.length + mutedPluginsRunning.length + mutedPluginsDone.length;
+    var showMutedTab = !notifySquads || !notifyTeams || mutedTotal > 0;
+    if (dockTabs) {
+      dockTabs.hidden = false;
+      if (!showMutedTab && activeTab === "muted") activeTab = "live";
+      if (tabLiveCount) tabLiveCount.textContent = String(liveRunning.length);
+      if (tabBgCount) tabBgCount.textContent = String(bgRunning.length);
+      if (tabPluginsCount) tabPluginsCount.textContent = String(pluginsRunning.length);
+      if (tabMutedCount) tabMutedCount.textContent = String(mutedRunning.length + mutedPluginsRunning.length);
+      if (tabLiveBtn) {
+        tabLiveBtn.classList.toggle("is-active", activeTab === "live");
+        tabLiveBtn.setAttribute("aria-selected", activeTab === "live" ? "true" : "false");
+      }
+      if (tabBgBtn) {
+        tabBgBtn.classList.toggle("is-active", activeTab === "background");
+        tabBgBtn.setAttribute("aria-selected", activeTab === "background" ? "true" : "false");
+      }
+      if (tabPluginsBtn) {
+        tabPluginsBtn.classList.toggle("is-active", activeTab === "plugins");
+        tabPluginsBtn.setAttribute("aria-selected", activeTab === "plugins" ? "true" : "false");
+      }
+      if (tabMutedBtn) {
+        tabMutedBtn.hidden = !showMutedTab;
+        tabMutedBtn.classList.toggle("is-active", activeTab === "muted");
+        tabMutedBtn.setAttribute("aria-selected", activeTab === "muted" ? "true" : "false");
+      }
+    }
+
+    var allByID = buildAllKnownAgentsMap();
+    var runningGroups = [];
+    var doneGroups = [];
+    var runningPluginGroups = [];
+    var donePluginGroups = [];
+
+    if (activeTab === "plugins") {
+      var pGrouped = groupPluginsIntoSessions(pluginsRunning, pluginsDone, allByID);
+      runningPluginGroups = pGrouped.runningGroups;
+      donePluginGroups = pGrouped.doneGroups;
+    } else if (activeTab === "muted") {
+      var mGrouped = groupTabRunsIntoSessions(mutedRunning, mutedDone, allByID);
+      runningGroups = mGrouped.runningGroups;
+      doneGroups = mGrouped.doneGroups;
+      var mpGrouped = groupPluginsIntoSessions(mutedPluginsRunning, mutedPluginsDone, allByID);
+      runningPluginGroups = mpGrouped.runningGroups;
+      donePluginGroups = mpGrouped.doneGroups;
+    } else {
+      var shownRunning = activeTab === "background" ? bgRunning : liveRunning;
+      var shownDone = activeTab === "background" ? bgDone : liveDone;
+      var grouped = groupTabRunsIntoSessions(shownRunning, shownDone, allByID);
+      runningGroups = grouped.runningGroups;
+      doneGroups = grouped.doneGroups;
+    }
+
+    var waitingLiveCount = 0;
+    for (var wi = 0; wi < liveRunning.length; wi++) {
+      if (isAgentWaitingForUser(liveRunning[wi])) waitingLiveCount++;
+    }
+    var countParts = [];
+    if (liveRunning.length > 0) {
+      var activeExecCount = liveRunning.length - waitingLiveCount;
+      if (activeExecCount > 0) countParts.push(activeExecCount + " running");
+      if (waitingLiveCount > 0) countParts.push(waitingLiveCount + " waiting");
+    }
+    if (bgRunning.length > 0) countParts.push(bgRunning.length + " bg");
+    if (pluginsRunning.length > 0) countParts.push(pluginsRunning.length + (pluginsRunning.length === 1 ? " plugin" : " plugins"));
+    if (liveDone.length > 0) countParts.push(liveDone.length + " done");
+    if (mutedTotal > 0) countParts.push(mutedTotal + " muted");
+    panelCounts.textContent = countParts.join(" \u00b7 ");
+
+    var prevPanelTop = panelBody ? panelBody.scrollTop : 0;
+    var runningFrag = document.createDocumentFragment();
+    if (runningGroups.length + runningPluginGroups.length > 0) {
+      for (var r = 0; r < runningGroups.length; r++) {
+        runningFrag.appendChild(renderSessionGroup(runningGroups[r], now));
+      }
+      for (var rp = 0; rp < runningPluginGroups.length; rp++) {
+        runningFrag.appendChild(renderPluginSessionGroup(runningPluginGroups[rp], now));
+      }
+      runningSection.hidden = false;
+    } else {
+      runningSection.hidden = true;
+    }
+    if (typeof runningList.replaceChildren === "function") runningList.replaceChildren(runningFrag);
+    else { runningList.textContent = ""; runningList.appendChild(runningFrag); }
+
+    var doneFrag = document.createDocumentFragment();
+    if (doneGroups.length + donePluginGroups.length > 0) {
+      for (var d = 0; d < doneGroups.length; d++) {
+        doneFrag.appendChild(renderSessionGroup(doneGroups[d], now));
+      }
+      for (var dp = 0; dp < donePluginGroups.length; dp++) {
+        doneFrag.appendChild(renderPluginSessionGroup(donePluginGroups[dp], now));
+      }
+      doneSection.hidden = false;
+      clearDoneBtn.hidden = false;
+    } else {
+      doneSection.hidden = true;
+      clearDoneBtn.hidden = true;
+    }
+    if (typeof doneList.replaceChildren === "function") doneList.replaceChildren(doneFrag);
+    else { doneList.textContent = ""; doneList.appendChild(doneFrag); }
+    if (panelBody && prevPanelTop > 0) panelBody.scrollTop = prevPanelTop;
+
+    if (activeTab === "muted") {
+      emptyEl.textContent = "No muted squad or team runs right now.";
+    } else if (activeTab === "background") {
+      emptyEl.textContent = "No background agents right now. Subagents and background tasks appear here.";
+    } else if (activeTab === "plugins") {
+      emptyEl.textContent = (window.__step23CloudNav && window.__step23CloudNav.pluginsEmptyText) || "No plugin activity right now.";
+    } else {
+      emptyEl.textContent = "No active agents right now. New runs flash here in real time.";
+    }
+    emptyEl.hidden = (runningGroups.length + doneGroups.length + runningPluginGroups.length + donePluginGroups.length) > 0;
+  }
+
+  if (railQuota) {
+    railQuota.addEventListener("click", function () {
+      setExpanded(true);
+    });
+  }
+
+  function renderQuota(now) {
+    var q = currentQuota;
+    if (!q || typeof q !== "object") {
+      if (dockQuota) dockQuota.hidden = true;
+      if (quotaBanner) quotaBanner.hidden = true;
+      if (railQuota) railQuota.hidden = true;
+      return;
+    }
+    var planName = q.plan_name || "Free";
+    var used = Number(q.monthly_runs) || 0;
+    var limit = Number(q.monthly_limit) || 0;
+    var pct = Number(q.monthly_pct) || 0;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    var upgradeHref = safeHref(q.upgrade_url || (window.__step23CloudNav && window.__step23CloudNav.billingUrl) || "/app/runs");
+    var isFree = (q.plan_id || "free") === "free";
+    var limitReached = !!q.limit_reached;
+    var nearLimit = !limitReached && !!q.near_limit;
+    var state = limit === 0 ? "unlimited" : (limitReached ? "limit" : (nearLimit ? "warn" : "ok"));
+
+    if (dockQuota) {
+      dockQuota.hidden = false;
+      dockQuota.setAttribute("data-quota-state", state);
+      if (quotaPlan) quotaPlan.textContent = planName;
+      if (quotaNums) {
+        if (limit === 0) {
+          quotaNums.textContent = used + (used === 1 ? " run" : " runs") + " \u00b7 unlimited";
+        } else if (limitReached) {
+          quotaNums.textContent = used + " / " + limit + " runs \u00b7 Full";
+        } else if (nearLimit) {
+          var rem = Math.max(0, limit - used);
+          quotaNums.textContent = used + " / " + limit + " \u00b7 " + rem + " left";
+        } else {
+          quotaNums.textContent = used + " / " + limit + " runs";
+        }
+      }
+      if (quotaLink) {
+        quotaLink.href = upgradeHref;
+        quotaLink.textContent = (isFree || limitReached || nearLimit) ? "Upgrade \u2192" : "Manage";
+      }
+      if (quotaTrack) {
+        quotaTrack.hidden = limit === 0;
+      }
+      if (quotaFill && limit > 0) {
+        quotaFill.style.width = String(pct) + "%";
+      }
+    }
+
+    if (quotaBanner) {
+      if (limitReached && limit > 0) {
+        quotaBanner.hidden = false;
+        if (quotaBannerTitle) {
+          quotaBannerTitle.textContent = q.blocked_label ? ("Paused: " + q.blocked_label) : "Monthly run limit reached";
+        }
+        if (quotaBannerDetail) {
+          quotaBannerDetail.textContent = used + " / " + limit + " monthly runs used on " + planName + ". New runs are paused.";
+        }
+        if (quotaBannerCTA) {
+          quotaBannerCTA.href = upgradeHref;
+        }
+      } else {
+        quotaBanner.hidden = true;
+      }
+    }
+
+    if (railQuota) {
+      if (limit > 0 && (limitReached || nearLimit)) {
+        railQuota.hidden = false;
+        railQuota.setAttribute("data-quota-state", state);
+        if (quotaPulseUntil > now) railQuota.classList.add("is-pulse");
+        else railQuota.classList.remove("is-pulse");
+        var remCount = Math.max(0, limit - used);
+        railQuota.textContent = limitReached ? "!" : (remCount <= 9 ? String(remCount) : "!");
+        railQuota.title = limitReached
+          ? (planName + " limit reached (" + used + " / " + limit + " runs) \u2014 click to view or upgrade")
+          : (planName + " quota: " + used + " / " + limit + " runs (" + remCount + " left)");
+      } else {
+        railQuota.hidden = true;
+        railQuota.classList.remove("is-pulse");
+      }
+    }
+  }
+
+  function renderAll() {
+    var now = Date.now();
+    renderRail(now);
+    renderPanel(now);
+    renderQuota(now);
+    if (!dotPopover.hidden && activeHoverRunID) {
+      var hovered = lookupAgent(activeHoverRunID);
+      if (hovered) {
+        renderDotPopoverContent(hovered);
+        positionDotPopover(activeAnchorEl);
+      } else {
+        hideDotPopover(true);
+      }
+    }
+    syncOpenPromptTooltip();
+  }
+
+  // 1-second ticker for smooth live elapsed time & retiring completed 3-blink green rail dots (active tab only).
+  setInterval(function () {
+    if (!isBrowserTabActive()) return;
+    var now = Date.now();
+    var needsRailRefresh = false;
+    if (quotaPulseUntil > 0 && quotaPulseUntil <= now) {
+      quotaPulseUntil = 0;
+      needsRailRefresh = true;
+    }
+    for (var id in animByID) {
+      if (!Object.prototype.hasOwnProperty.call(animByID, id)) continue;
+      var an = animByID[id];
+      if (an.pendingStartPopUntil > 0 && an.pendingStartPopUntil <= now) {
+        an.pendingStartPopUntil = 0;
+        var pendingAgent = agentsByID[id];
+        if (pendingAgent && pendingAgent.running && !isAgentQuiet(pendingAgent) && canShowStartPopup()) {
+          showFlashPop(pendingAgent, "start", pendingAgent.latest_shot || null);
+        }
+      }
+      if ((an.flashYellowUntil > 0 && an.flashYellowUntil <= now) ||
+          (an.flashAmberUntil > 0 && an.flashAmberUntil <= now) ||
+          (an.flashGreenUntil > 0 && an.flashGreenUntil <= now) ||
+          (an.shotBlinkUntil > 0 && an.shotBlinkUntil <= now)) {
+        if (an.flashYellowUntil <= now) an.flashYellowUntil = 0;
+        if (an.flashAmberUntil <= now) an.flashAmberUntil = 0;
+        if (an.flashGreenUntil <= now) an.flashGreenUntil = 0;
+        if (an.shotBlinkUntil <= now) an.shotBlinkUntil = 0;
+        needsRailRefresh = true;
+      }
+    }
+    if (needsRailRefresh) {
+      renderAll();
+      return;
+    }
+    if (expanded && runningOrder.length > 0) {
+      for (var i = 0; i < runningOrder.length; i++) {
+        var rID = runningOrder[i];
+        var ra = agentsByID[rID];
+        if (!ra) continue;
+        var safeSel = rID.replace(/"/g, "");
+        if (ra.live_start_ms > 0) {
+          var el = panel.querySelector('[data-agent-dur="' + safeSel + '"]');
+          if (el) el.textContent = formatLiveDuration(Math.max(ra.duration_ms || 0, now - ra.live_start_ms), true);
+        }
+        if (isProgressBarEnabled()) {
+          var rAnim = ensureAnim(rID);
+          var tickPct = computeLiveProgressPct(ra, rAnim, now);
+          var tickRound = Math.round(tickPct);
+          var fillEl = panel.querySelector('[data-agent-bar-fill="' + safeSel + '"]');
+          if (fillEl) fillEl.style.width = tickPct.toFixed(1) + "%";
+          var trackEl = panel.querySelector('[data-agent-bar-track="' + safeSel + '"]');
+          if (trackEl) trackEl.setAttribute("aria-valuenow", String(tickRound));
+          var pctEl = panel.querySelector('[data-agent-pct="' + safeSel + '"]');
+          if (pctEl) pctEl.textContent = String(tickRound) + "%";
+          var lblEl = panel.querySelector('[data-agent-prog-label="' + safeSel + '"]');
+          if (lblEl) lblEl.textContent = formatLiveProgressLabel(ra, now);
+        }
+      }
+    }
+    if (!dotPopover.hidden && activeHoverRunID) {
+      var ha = lookupAgent(activeHoverRunID);
+      if (ha && ha.running) {
+        if (ha.live_start_ms > 0) {
+          popDuration.textContent = formatLiveDuration(Math.max(ha.duration_ms || 0, now - ha.live_start_ms), true);
+        }
+        if (isProgressBarEnabled()) {
+          var hAnim = ensureAnim(ha.run_id);
+          var hPct = computeLiveProgressPct(ha, hAnim, now);
+          popStage.textContent = (ha.stage_label || "Running") + " \u00b7 " + String(Math.round(hPct)) + "%";
+          popBar.style.width = hPct.toFixed(1) + "%";
+          if (popProgLabel && popProgMeta.parentNode) {
+            popProgLabel.textContent = formatLiveProgressLabel(ha, now);
+          }
+        } else {
+          popStage.textContent = ha.stage_label || "Running";
+        }
+      }
+    }
+  }, 450);
+
+  onStreamStateChange = function (state) {
+    if (state === "reconnecting") livePip.setAttribute("data-state", "reconnecting");
+    else livePip.removeAttribute("data-state");
+  };
+
+  var overlayEnabled = isOverlayEnabled();
+  var unsubDock = null;
+
+  function syncSettingsControl() {
+    var chk = document.getElementById("web-overlay-toggle");
+    var stateTxt = document.getElementById("web-overlay-status");
+    if (chk) chk.checked = overlayEnabled;
+    if (stateTxt) stateTxt.textContent = overlayEnabled ? "Enabled on web pages" : "Turned off (re-enable anytime)";
+  }
+
+  function setOverlayEnabled(next) {
+    overlayEnabled = !!next;
+    try {
+      if (overlayEnabled) localStorage.removeItem(STORAGE_OVERLAY_OFF);
+      else localStorage.setItem(STORAGE_OVERLAY_OFF, "1");
+    } catch (e) {}
+    dock.hidden = !overlayEnabled;
+    if (!overlayEnabled) {
+      hidePromptTooltip(true);
+      hideDotPopover(true);
+      hideShotPop();
+      if (unsubDock) {
+        unsubDock();
+        unsubDock = null;
+      }
+    } else if (!unsubDock && window.__step23Live) {
+      unsubDock = window.__step23Live.subscribe(applyPayload);
+    }
+    syncSettingsControl();
+  }
+
+  if (disableBtn) {
+    disableBtn.addEventListener("click", function () {
+      setOverlayEnabled(false);
+    });
+  }
+
+  var uiSaveTimer = null;
+  var localPreviewTimer = null;
+
+  function getSettingsDom() {
+    return {
+      settingsChk: document.getElementById("web-overlay-toggle"),
+      uiSettingsCard: document.getElementById("live-overlay-settings"),
+      showLogoEl: document.getElementById("pref-show-logo"),
+      showProgressEl: document.getElementById("pref-show-progress"),
+      stagePulseEl: document.getElementById("pref-stage-pulse"),
+      pulseDurEl: document.getElementById("pref-pulse-dur"),
+      valPulseDur: document.getElementById("val-pulse-dur"),
+      blurRadiusEl: document.getElementById("pref-blur-radius"),
+      valBlurRadius: document.getElementById("val-blur-radius"),
+      startFlashEl: document.getElementById("pref-start-flash"),
+      questionFlashEl: document.getElementById("pref-question-flash"),
+      doneFlashEl: document.getElementById("pref-done-flash"),
+      flashCountEl: document.getElementById("pref-flash-count"),
+      valFlashCount: document.getElementById("val-flash-count"),
+      flashSpeedEl: document.getElementById("pref-flash-speed"),
+      valFlashSpeed: document.getElementById("val-flash-speed"),
+      shotBlinkEl: document.getElementById("pref-shot-blink"),
+      shotPopupEl: document.getElementById("pref-shot-popup"),
+      startPopupsEl: document.getElementById("pref-start-popups"),
+      questionPopupsEl: document.getElementById("pref-question-popups"),
+      donePopupsEl: document.getElementById("pref-done-popups"),
+      screenshotPopupsEl: document.getElementById("pref-screenshot-popups"),
+      bgShotPopupEl: document.getElementById("pref-bg-shot-popup"),
+      shotSecEl: document.getElementById("pref-shot-sec"),
+      valShotSec: document.getElementById("val-shot-sec"),
+      presetSummaryEl: document.getElementById("notif-preset-summary"),
+      resetBlinkBtn: document.getElementById("btn-reset-blink"),
+      previewDot: document.getElementById("preview-dot"),
+      previewCaption: document.getElementById("preview-caption"),
+      uiPrefsStatus: document.getElementById("ui-prefs-status"),
+      notifForm: document.getElementById("live-notif-form"),
+      squadChk: document.getElementById("pref-notify-squads"),
+      teamChk: document.getElementById("pref-notify-teams"),
+      bgChk: document.getElementById("pref-notify-background"),
+      pluginsChk: document.getElementById("pref-notify-plugins"),
+      notifCSRF: document.getElementById("live-notif-csrf"),
+      notifStatus: document.getElementById("live-notif-status")
+    };
+  }
+
+  function syncUISettingsInputs() {
+    var dom = getSettingsDom();
+    if (!dom.uiSettingsCard) return;
+    if (dom.showLogoEl) dom.showLogoEl.checked = prefs.showLogo !== false;
+    if (dom.showProgressEl) dom.showProgressEl.checked = prefs.showProgressBar === true;
+    if (dom.stagePulseEl) dom.stagePulseEl.checked = prefs.stagePulseEnabled !== false;
+    if (dom.pulseDurEl) dom.pulseDurEl.value = String(prefs.stagePulseDurationSec);
+    if (dom.valPulseDur) dom.valPulseDur.textContent = Number(prefs.stagePulseDurationSec).toFixed(1) + "s";
+    if (dom.blurRadiusEl) dom.blurRadiusEl.value = String(prefs.blurRadiusPx);
+    if (dom.valBlurRadius) dom.valBlurRadius.textContent = String(prefs.blurRadiusPx) + "px";
+    if (dom.startFlashEl) dom.startFlashEl.checked = prefs.startFlashEnabled !== false;
+    if (dom.questionFlashEl) dom.questionFlashEl.checked = prefs.questionFlashEnabled !== false;
+    if (dom.doneFlashEl) dom.doneFlashEl.checked = prefs.doneFlashEnabled !== false;
+    if (dom.flashCountEl) dom.flashCountEl.value = String(prefs.flashCount);
+    if (dom.valFlashCount) dom.valFlashCount.textContent = String(prefs.flashCount) + "\u00d7";
+    if (dom.flashSpeedEl) dom.flashSpeedEl.value = String(prefs.flashSpeedMs);
+    if (dom.valFlashSpeed) dom.valFlashSpeed.textContent = String(prefs.flashSpeedMs) + "ms";
+    if (dom.shotBlinkEl) dom.shotBlinkEl.checked = prefs.shotBlinkEnabled !== false;
+    if (dom.shotPopupEl) dom.shotPopupEl.checked = prefs.shotPopupEnabled !== false;
+    if (dom.startPopupsEl) dom.startPopupsEl.checked = prefs.startPopupsEnabled !== false;
+    if (dom.questionPopupsEl) dom.questionPopupsEl.checked = prefs.questionPopupsEnabled !== false;
+    if (dom.donePopupsEl) dom.donePopupsEl.checked = prefs.donePopupsEnabled !== false;
+    if (dom.screenshotPopupsEl) dom.screenshotPopupsEl.checked = prefs.screenshotPopupsEnabled !== false;
+    if (dom.bgShotPopupEl) dom.bgShotPopupEl.checked = prefs.backgroundShotPopupEnabled !== false;
+    if (dom.shotSecEl) dom.shotSecEl.value = String(prefs.shotPopupSec);
+    if (dom.valShotSec) dom.valShotSec.textContent = Number(prefs.shotPopupSec).toFixed(1) + "s";
+    if (dom.previewDot) dom.previewDot.classList.toggle("no-pulse", !prefs.stagePulseEnabled);
+    var activePreset = detectNotificationPreset(prefs);
+    if (dom.presetSummaryEl) dom.presetSummaryEl.textContent = formatNotificationSummary(prefs);
+    var presetChips = dom.uiSettingsCard.querySelectorAll("[data-notif-preset]");
+    for (var pi = 0; pi < presetChips.length; pi++) {
+      var chip = presetChips[pi];
+      var isAct = chip.getAttribute("data-notif-preset") === activePreset;
+      chip.classList.toggle("is-active", isAct);
+      chip.setAttribute("aria-pressed", isAct ? "true" : "false");
+    }
+  }
+
+  function saveUIPrefsServer() {
+    if (typeof fetch !== "function") return;
+    var dom = getSettingsDom();
+    if (dom.uiSettingsCard) {
+      var csrf = dom.uiSettingsCard.getAttribute("data-ui-csrf") || (dom.notifCSRF ? dom.notifCSRF.value : "");
+      if (!csrf) return;
+      fetch("/app/settings", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        credentials: "same-origin",
+        body: JSON.stringify({
+          action: "ui_prefs",
+          ui_prefs: prefs,
+          csrf: csrf
+        })
+      }).then(function (r) {
+        var curStatus = document.getElementById("ui-prefs-status");
+        if (curStatus) {
+          curStatus.textContent = r.ok ? "Saved" : "";
+          setTimeout(function () { if (curStatus.textContent === "Saved") curStatus.textContent = ""; }, 1800);
+        }
+      }).catch(function () {});
+      return;
+    }
+    fetch("/app/live/preferences", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      credentials: "same-origin",
+      body: JSON.stringify({ ui_prefs: prefs })
+    }).catch(function () {});
+  }
+
+  function updateUIPrefs(patch, immediateServer) {
+    var merged = {};
+    for (var k in prefs) {
+      if (Object.prototype.hasOwnProperty.call(prefs, k)) merged[k] = prefs[k];
+    }
+    if (patch && typeof patch === "object") {
+      if (typeof patch.showProgressBar === "boolean") {
+        hasLocalShowProgressBar = true;
+      }
+      for (var pk in patch) {
+        if (Object.prototype.hasOwnProperty.call(patch, pk)) merged[pk] = patch[pk];
+      }
+    }
+    applyPreferencesToDom(merged);
+    try {
+      localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(prefs));
+    } catch (e) {}
+    syncUISettingsInputs();
+    renderAll();
+    if (uiSaveTimer) clearTimeout(uiSaveTimer);
+    if (immediateServer) {
+      saveUIPrefsServer();
+    } else {
+      uiSaveTimer = setTimeout(saveUIPrefsServer, 120);
+    }
+  }
+
+  function bindSettingsPageControls() {
+    var dom = getSettingsDom();
+    if (dom.settingsChk && dom.settingsChk.getAttribute("data-dock-bound") !== "1") {
+      dom.settingsChk.setAttribute("data-dock-bound", "1");
+      dom.settingsChk.addEventListener("change", function () {
+        setOverlayEnabled(!!dom.settingsChk.checked);
+      });
+    }
+
+    if (dom.uiSettingsCard) {
+      syncUISettingsInputs();
+      if (dom.uiSettingsCard.getAttribute("data-dock-bound") !== "1") {
+        dom.uiSettingsCard.setAttribute("data-dock-bound", "1");
+        var collectUIPrefsFromInputs = function () {
+          var d = getSettingsDom();
+          return {
+            showLogo: d.showLogoEl ? !!d.showLogoEl.checked : true,
+            showProgressBar: d.showProgressEl ? !!d.showProgressEl.checked : prefs.showProgressBar,
+            stagePulseEnabled: d.stagePulseEl ? !!d.stagePulseEl.checked : true,
+            stagePulseDurationSec: d.pulseDurEl ? Number(d.pulseDurEl.value) : 2.3,
+            blurRadiusPx: d.blurRadiusEl ? Number(d.blurRadiusEl.value) : 6,
+            startFlashEnabled: d.startFlashEl ? !!d.startFlashEl.checked : true,
+            questionFlashEnabled: d.questionFlashEl ? !!d.questionFlashEl.checked : true,
+            doneFlashEnabled: d.doneFlashEl ? !!d.doneFlashEl.checked : true,
+            flashCount: d.flashCountEl ? Number(d.flashCountEl.value) : 3,
+            flashSpeedMs: d.flashSpeedEl ? Number(d.flashSpeedEl.value) : 560,
+            shotBlinkEnabled: d.shotBlinkEl ? !!d.shotBlinkEl.checked : true,
+            shotPopupEnabled: d.shotPopupEl ? !!d.shotPopupEl.checked : true,
+            startPopupsEnabled: d.startPopupsEl ? !!d.startPopupsEl.checked : true,
+            questionPopupsEnabled: d.questionPopupsEl ? !!d.questionPopupsEl.checked : true,
+            donePopupsEnabled: d.donePopupsEl ? !!d.donePopupsEl.checked : true,
+            screenshotPopupsEnabled: d.screenshotPopupsEl ? !!d.screenshotPopupsEl.checked : true,
+            backgroundShotPopupEnabled: d.bgShotPopupEl ? !!d.bgShotPopupEl.checked : true,
+            shotPopupSec: d.shotSecEl ? Number(d.shotSecEl.value) : 4.8
+          };
+        };
+
+        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl, dom.bgShotPopupEl];
+        for (var ti = 0; ti < toggleInputs.length; ti++) {
+          if (toggleInputs[ti]) {
+            toggleInputs[ti].addEventListener("change", function () {
+              updateUIPrefs(collectUIPrefsFromInputs(), true);
+            });
+          }
+        }
+        var settingsPresetBtns = dom.uiSettingsCard.querySelectorAll("[data-notif-preset]");
+        for (var spb = 0; spb < settingsPresetBtns.length; spb++) {
+          (function (btn) {
+            btn.addEventListener("click", function () {
+              var name = btn.getAttribute("data-notif-preset");
+              var preset = NOTIFICATION_PRESETS[name];
+              if (!preset) return;
+              updateUIPrefs(preset, true);
+            });
+          })(settingsPresetBtns[spb]);
+        }
+        var rangeInputs = [dom.pulseDurEl, dom.blurRadiusEl, dom.flashCountEl, dom.flashSpeedEl, dom.shotSecEl];
+        for (var ri = 0; ri < rangeInputs.length; ri++) {
+          if (rangeInputs[ri]) {
+            rangeInputs[ri].addEventListener("input", function () {
+              updateUIPrefs(collectUIPrefsFromInputs(), false);
+            });
+            rangeInputs[ri].addEventListener("change", function () {
+              updateUIPrefs(collectUIPrefsFromInputs(), true);
+            });
+          }
+        }
+        if (dom.resetBlinkBtn) {
+          dom.resetBlinkBtn.addEventListener("click", function () {
+            updateUIPrefs({
+              showLogo: prefs.showLogo,
+              showProgressBar: prefs.showProgressBar,
+              stagePulseEnabled: DEFAULT_UI_PREFS.stagePulseEnabled,
+              stagePulseDurationSec: DEFAULT_UI_PREFS.stagePulseDurationSec,
+              blurRadiusPx: DEFAULT_UI_PREFS.blurRadiusPx,
+              startFlashEnabled: DEFAULT_UI_PREFS.startFlashEnabled,
+              questionFlashEnabled: DEFAULT_UI_PREFS.questionFlashEnabled,
+              doneFlashEnabled: DEFAULT_UI_PREFS.doneFlashEnabled,
+              flashCount: DEFAULT_UI_PREFS.flashCount,
+              flashSpeedMs: DEFAULT_UI_PREFS.flashSpeedMs,
+              shotBlinkEnabled: DEFAULT_UI_PREFS.shotBlinkEnabled,
+              shotPopupEnabled: DEFAULT_UI_PREFS.shotPopupEnabled,
+              startPopupsEnabled: DEFAULT_UI_PREFS.startPopupsEnabled,
+              questionPopupsEnabled: DEFAULT_UI_PREFS.questionPopupsEnabled,
+              donePopupsEnabled: DEFAULT_UI_PREFS.donePopupsEnabled,
+              screenshotPopupsEnabled: DEFAULT_UI_PREFS.screenshotPopupsEnabled,
+              backgroundShotPopupEnabled: DEFAULT_UI_PREFS.backgroundShotPopupEnabled,
+              shotPopupSec: DEFAULT_UI_PREFS.shotPopupSec
+            }, true);
+          });
+        }
+
+        var playLocalDotPreview = function (kind) {
+          var d = getSettingsDom();
+          if (!d.previewDot || !d.previewCaption) return;
+          if (localPreviewTimer) clearTimeout(localPreviewTimer);
+          d.previewDot.className = "p-dot" + (prefs.stagePulseEnabled ? "" : " no-pulse");
+          void d.previewDot.offsetWidth;
+          var count = prefs.flashCount || 3;
+          var speed = prefs.flashSpeedMs || 560;
+          if (kind === "start") {
+            d.previewCaption.textContent = prefs.startFlashEnabled ? ("Start blink (" + count + "\u00d7 yellow)") : "Start blink disabled";
+            if (prefs.startFlashEnabled) d.previewDot.classList.add("is-yellow");
+            localPreviewTimer = setTimeout(function () {
+              d.previewDot.classList.remove("is-yellow");
+              d.previewCaption.textContent = "Live dot preview";
+            }, count * speed + 200);
+          } else if (kind === "question") {
+            var qFlashOn = prefs.questionFlashEnabled !== false;
+            d.previewCaption.textContent = qFlashOn ? ("Question blink (" + count + "\u00d7 amber)") : "Question blink disabled";
+            if (qFlashOn) d.previewDot.classList.add("is-amber");
+            localPreviewTimer = setTimeout(function () {
+              d.previewDot.classList.remove("is-amber");
+              d.previewCaption.textContent = "Live dot preview";
+            }, count * speed + 200);
+          } else if (kind === "done") {
+            d.previewCaption.textContent = prefs.doneFlashEnabled ? ("Done blink (" + count + "\u00d7 green)") : "Done blink disabled";
+            if (prefs.doneFlashEnabled) d.previewDot.classList.add("is-green");
+            localPreviewTimer = setTimeout(function () {
+              d.previewDot.classList.remove("is-green");
+              d.previewCaption.textContent = "Live dot preview";
+            }, count * speed + 200);
+          } else if (kind === "shot") {
+            d.previewCaption.textContent = prefs.shotBlinkEnabled ? "Screenshot shutter blink" : "Screenshot blink disabled";
+            if (prefs.shotBlinkEnabled) d.previewDot.classList.add("is-shot");
+            localPreviewTimer = setTimeout(function () {
+              d.previewDot.classList.remove("is-shot");
+              d.previewCaption.textContent = "Live dot preview";
+            }, 1050);
+          } else {
+            d.previewCaption.textContent = prefs.stagePulseEnabled
+              ? ("Stage blur (" + Number(prefs.stagePulseDurationSec).toFixed(1) + "s, " + prefs.blurRadiusPx + "px)")
+              : "Stage blur pulse paused";
+          }
+        };
+
+        var testBtns = dom.uiSettingsCard.querySelectorAll("[data-test]");
+        for (var tb = 0; tb < testBtns.length; tb++) {
+          (function (btn) {
+            btn.addEventListener("click", function () {
+              var kind = btn.getAttribute("data-test") || "start";
+              playLocalDotPreview(kind);
+              triggerPreviewEffect(kind);
+            });
+          })(testBtns[tb]);
+        }
+      }
+    }
+
+    if (dom.squadChk && dom.teamChk && dom.squadChk.getAttribute("data-dock-bound") !== "1") {
+      dom.squadChk.setAttribute("data-dock-bound", "1");
+      var pushNotifPrefs = function () {
+        var d = getSettingsDom();
+        if (!d.squadChk || !d.teamChk) return;
+        notifySquads = !!d.squadChk.checked;
+        notifyTeams = !!d.teamChk.checked;
+        if (d.bgChk) notifyBackground = !!d.bgChk.checked;
+        if (d.pluginsChk) notifyPlugins = !!d.pluginsChk.checked;
+        renderAll();
+        if (!d.notifCSRF || !d.notifCSRF.value || typeof fetch !== "function") return;
+        if (d.notifStatus) d.notifStatus.textContent = "Saving\u2026";
+        fetch("/app/settings", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          credentials: "same-origin",
+          body: JSON.stringify({
+            action: "notifications",
+            notify_squads: notifySquads,
+            notify_teams: notifyTeams,
+            notify_background: notifyBackground,
+            notify_plugins: notifyPlugins,
+            csrf: d.notifCSRF.value
+          })
+        }).then(function (r) {
+          if (d.notifStatus) d.notifStatus.textContent = r.ok ? "Saved" : "Error saving";
+          if (r.ok && window.__step23Live && typeof window.__step23Live.refresh === "function") {
+            window.__step23Live.refresh();
+          }
+        }).catch(function () {
+          if (d.notifStatus) d.notifStatus.textContent = "Error saving";
+        });
+      };
+      dom.squadChk.addEventListener("change", pushNotifPrefs);
+      dom.teamChk.addEventListener("change", pushNotifPrefs);
+      if (dom.bgChk) dom.bgChk.addEventListener("change", pushNotifPrefs);
+      if (dom.pluginsChk) dom.pluginsChk.addEventListener("change", pushNotifPrefs);
+      if (dom.notifForm) {
+        dom.notifForm.addEventListener("submit", function (ev) {
+          if (typeof fetch === "function" && dom.notifCSRF && dom.notifCSRF.value) {
+            ev.preventDefault();
+            pushNotifPrefs();
+          }
+        });
+      }
+    }
+  }
+
+  bindSettingsPageControls();
+
+  window.addEventListener("storage", function (ev) {
+    if (!ev) return;
+    if (ev.key === STORAGE_UI_PREFS && ev.newValue) {
+      try {
+        applyPreferencesToDom(JSON.parse(ev.newValue));
+        syncUISettingsInputs();
+        renderAll();
+      } catch (e) {}
+    } else if (ev.key === STORAGE_OVERLAY_OFF) {
+      setOverlayEnabled(ev.newValue !== "1");
+    }
+  });
+
+  dock.hidden = !overlayEnabled;
+  syncSettingsControl();
+  renderAll();
+  if (overlayEnabled && window.__step23Live) {
+    unsubDock = window.__step23Live.subscribe(applyPayload);
+  }
+
+  window.__agentDock = {
+    expand: function () { setExpanded(true); },
+    collapse: function () { setExpanded(false); },
+    isExpanded: function () { return expanded; },
+    isInitialized: function () { return initialized; },
+    isEnabled: function () { return overlayEnabled; },
+    setEnabled: function (on) { setOverlayEnabled(on); },
+    getTab: function () { return activeTab; },
+    setTab: function (tab) { setActiveTab(tab); },
+    isSessionExpanded: function (sessionKey, tab) { return isSessionExpanded(sessionKey, tab); },
+    setSessionExpanded: function (sessionKey, on, tab) { setSessionExpandedState(sessionKey, on, tab); },
+    toggleSession: function (sessionKey, tab) { toggleSessionExpandedState(sessionKey, tab); },
+    getQuota: function () { return currentQuota; },
+    getPrefs: function () { return sanitizeUIPrefs(prefs); },
+    updatePrefs: function (patch) { updateUIPrefs(patch, true); },
+    getNotifPreset: function () { return detectNotificationPreset(prefs); },
+    isNotifDrawerOpen: function () { return notifDrawerOpen; },
+    setNotifDrawerOpen: function (open) { setNotifDrawerOpen(open); },
+    getCatches: function () {
+      var out = [];
+      for (var i = 0; i < catchesOrder.length; i++) {
+        if (catchesBySession[catchesOrder[i]]) out.push(catchesBySession[catchesOrder[i]]);
+      }
+      return out;
+    },
+    getPlugins: function () {
+      var out = [];
+      for (var i = 0; i < pluginsRunningOrder.length; i++) {
+        if (pluginsRunningByID[pluginsRunningOrder[i]]) out.push(pluginsRunningByID[pluginsRunningOrder[i]]);
+      }
+      for (var j = 0; j < pluginsDoneOrder.length; j++) {
+        if (pluginsDoneByID[pluginsDoneOrder[j]]) out.push(pluginsDoneByID[pluginsDoneOrder[j]]);
+      }
+      return out;
+    },
+    getPrefs: function () { return sanitizeUIPrefs(prefs); },
+    updatePrefs: function (patch) { updateUIPrefs(patch, true); },
+    previewEffect: function (kind) { triggerPreviewEffect(kind); },
+    apply: applyPayload,
+    rebindPage: function () {
+      syncSettingsControl();
+      bindSettingsPageControls();
+      if (lastLivePayload && Array.isArray(lastLivePayload.agents)) {
+        syncStepsPageCards(lastLivePayload.agents);
+      }
+    },
+    hoverDot: function (runID) {
+      var btn = railDots.querySelector('[data-run-id="' + String(runID).replace(/"/g, "") + '"]');
+      showDotPopover(runID, btn);
+    }
+  };
+  }
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", bootLiveDock);
+    } else {
+      bootLiveDock();
+    }
+  }
+})();
+
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined" || typeof fetch !== "function" || typeof DOMParser !== "function" || !window.history || typeof window.history.pushState !== "function") {
+    return;
+  }
+  if (window.__step23SoftNav) return;
+
+  var CACHE_MAX = 16;
+  var CACHE_MAX_HTML_BYTES = 524288;
+  var CACHE_TTL_MS = 45000;
+  var CACHE_FRESH_MS = 10000;
+  var PREFETCH_DWELL_MS = 120;
+
+  var softCacheKeys = [];
+  var softCacheMap = Object.create(null);
+  var inflightPrefetches = Object.create(null);
+  var loadedExternalScripts = Object.create(null);
+  var activeAbort = null;
+  var activeRevalidateAbort = null;
+  var navSeq = 0;
+  var hoverTimer = null;
+  var hoverAnchor = null;
+  var renderedKey = "";
+  var softStats = {swaps: 0, cacheHits: 0, prefetches: 0, prefetchJoins: 0, abortedPrefetches: 0, revalidations: 0};
+
+  var STORAGE_NAV_TRANSFER = "step23_nav_transfer_at";
+  var loaderBarWrap = null;
+  var loaderBarFill = null;
+  var loaderPill = null;
+  var loaderPillLabel = null;
+  var loaderState = "idle";
+  var loaderProgress = 0;
+  var loaderRunID = 0;
+  var loaderTrickleTimer = null;
+  var loaderPillTimer = null;
+  var loaderHideTimer = null;
+  var loaderSafetyTimer = null;
+  var loaderRAF = 0;
+
+  function pageLoadLabel(pathname) {
+    var p = String(pathname || "");
+    if (window.__step23CloudNav && typeof window.__step23CloudNav.pageLoadLabel === "function") {
+      var cl = window.__step23CloudNav.pageLoadLabel(p);
+      if (cl) return cl;
+    }
+    if (p === "/" || p === "/app/sessions") return "Loading Sessions\u2026";
+    if (p.indexOf("/app/sessions/") === 0) return "Loading Session\u2026";
+    if (p === "/app/runs" || p === "/app/steps") return "Loading Runs\u2026";
+    if (isStepViewerPath(p) || p.indexOf("/app/runs/") === 0 || p.indexOf("/app/steps/") === 0 || (p.indexOf("/runs/") === 0 && p.slice(-5) === "/view")) {
+      return "Loading Run\u2026";
+    }
+    return "Loading page\u2026";
+  }
+
+  function ensureLoaderDOM() {
+    if (!document.body) return false;
+    if (!loaderBarWrap || !loaderBarWrap.isConnected) {
+      loaderBarWrap = document.getElementById("step23-page-loader");
+      if (!loaderBarWrap) {
+        loaderBarWrap = document.createElement("div");
+        loaderBarWrap.id = "step23-page-loader";
+        loaderBarWrap.className = "page-nav-loader";
+        loaderBarWrap.setAttribute("data-page-loader", "1");
+        loaderBarWrap.setAttribute("data-state", "idle");
+        loaderBarWrap.setAttribute("aria-hidden", "true");
+        loaderBarWrap.innerHTML = '<div class="page-nav-loader-bar" data-page-loader-bar></div>';
+        document.body.appendChild(loaderBarWrap);
+      }
+      loaderBarFill = loaderBarWrap.querySelector("[data-page-loader-bar]");
+    }
+    if (!loaderPill || !loaderPill.isConnected) {
+      loaderPill = document.getElementById("step23-page-loader-pill");
+      if (!loaderPill) {
+        loaderPill = document.createElement("div");
+        loaderPill.id = "step23-page-loader-pill";
+        loaderPill.className = "page-nav-pill";
+        loaderPill.setAttribute("data-page-loader-pill", "1");
+        loaderPill.setAttribute("data-visible", "false");
+        loaderPill.setAttribute("role", "status");
+        loaderPill.setAttribute("aria-live", "polite");
+        loaderPill.setAttribute("aria-atomic", "true");
+        loaderPill.innerHTML =
+          '<span class="page-nav-spinner" aria-hidden="true">' +
+            '<span class="page-nav-spinner-ring"></span>' +
+            '<span class="page-nav-spinner-core"></span>' +
+          '</span>' +
+          '<span class="page-nav-pill-text" data-page-loader-label>Loading\u2026</span>';
+        document.body.appendChild(loaderPill);
+      }
+      loaderPillLabel = loaderPill.querySelector("[data-page-loader-label]");
+    }
+    return !!(loaderBarWrap && loaderBarFill && loaderPill);
+  }
+
+  function clearLoaderTimers() {
+    if (loaderTrickleTimer) { clearInterval(loaderTrickleTimer); loaderTrickleTimer = null; }
+    if (loaderPillTimer) { clearTimeout(loaderPillTimer); loaderPillTimer = null; }
+    if (loaderHideTimer) { clearTimeout(loaderHideTimer); loaderHideTimer = null; }
+    if (loaderSafetyTimer) { clearTimeout(loaderSafetyTimer); loaderSafetyTimer = null; }
+    if (loaderRAF && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(loaderRAF);
+      loaderRAF = 0;
+    }
+  }
+
+  function setLoaderProgress(val, instant) {
+    loaderProgress = Math.max(0, Math.min(1, Number(val) || 0));
+    if (!loaderBarFill) return;
+    if (instant) {
+      loaderBarFill.classList.add("is-reset");
+      loaderBarFill.style.setProperty("--nav-progress", loaderProgress.toFixed(4));
+      void loaderBarFill.offsetWidth;
+      loaderBarFill.classList.remove("is-reset");
+    } else {
+      loaderBarFill.style.setProperty("--nav-progress", loaderProgress.toFixed(4));
+    }
+  }
+
+  function positionLoaderPill() {
+    if (!loaderPill) return;
+    var anchorEl = document.querySelector(".perspective-banner") || document.querySelector("header.topbar");
+    var topPx = 68;
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === "function") {
+      var rect = anchorEl.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.bottom < 220) {
+        topPx = Math.round(rect.bottom + 12);
+      }
+    }
+    loaderPill.style.top = Math.max(14, Math.min(160, topPx)) + "px";
+  }
+
+  function markNavTransfer() {
+    try { sessionStorage.setItem(STORAGE_NAV_TRANSFER, String(Date.now())); } catch (e) {}
+  }
+
+  function scheduleRAF(fn) {
+    if (typeof requestAnimationFrame === "function") {
+      loaderRAF = requestAnimationFrame(function () {
+        loaderRAF = 0;
+        fn();
+      });
+    } else {
+      fn();
+    }
+  }
+
+  var pageLoader = {
+    start: function (pathname, opts) {
+      if (!ensureLoaderDOM()) return;
+      var o = opts || {};
+      var wasLoading = (loaderState === "loading");
+      clearLoaderTimers();
+      var runID = ++loaderRunID;
+      loaderState = "loading";
+      loaderBarWrap.setAttribute("data-state", "loading");
+      if (document.body) document.body.setAttribute("data-nav-loading", "1");
+
+      var label = o.label || pageLoadLabel(pathname);
+      if (loaderPillLabel) loaderPillLabel.textContent = label;
+
+      if (!wasLoading) {
+        setLoaderProgress(0.14, true);
+        scheduleRAF(function () {
+          if (runID !== loaderRunID || loaderState !== "loading") return;
+          setLoaderProgress(0.32, false);
+        });
+      } else {
+        setLoaderProgress(Math.max(loaderProgress, 0.28), false);
+      }
+
+      loaderTrickleTimer = setInterval(function () {
+        if (runID !== loaderRunID || loaderState !== "loading") {
+          clearInterval(loaderTrickleTimer);
+          loaderTrickleTimer = null;
+          return;
+        }
+        var next = loaderProgress + (0.91 - loaderProgress) * 0.16;
+        setLoaderProgress(next, false);
+      }, 220);
+
+      if (o.showPill === false) {
+        loaderPill.setAttribute("data-visible", "false");
+      } else if (loaderPill.getAttribute("data-visible") === "true") {
+        positionLoaderPill();
+      } else {
+        var delayMs = typeof o.pillDelayMs === "number" ? o.pillDelayMs : 85;
+        loaderPillTimer = setTimeout(function () {
+          loaderPillTimer = null;
+          if (runID !== loaderRunID || loaderState !== "loading") return;
+          positionLoaderPill();
+          loaderPill.setAttribute("data-visible", "true");
+        }, delayMs);
+      }
+
+      if (o.hard) {
+        loaderSafetyTimer = setTimeout(function () {
+          loaderSafetyTimer = null;
+          if (runID === loaderRunID) pageLoader.cancel();
+        }, 15000);
+      }
+    },
+    pulse: function (pathname) {
+      if (!ensureLoaderDOM()) return;
+      clearLoaderTimers();
+      var runID = ++loaderRunID;
+      loaderState = "loading";
+      if (document.body) document.body.removeAttribute("data-nav-loading");
+      loaderPill.setAttribute("data-visible", "false");
+      loaderBarWrap.setAttribute("data-state", "loading");
+      setLoaderProgress(0.22, true);
+      scheduleRAF(function () {
+        if (runID !== loaderRunID) return;
+        pageLoader.done();
+      });
+    },
+    completeArrival: function () {
+      if (!ensureLoaderDOM()) return;
+      clearLoaderTimers();
+      var runID = ++loaderRunID;
+      loaderState = "loading";
+      loaderBarWrap.setAttribute("data-state", "loading");
+      setLoaderProgress(0.76, true);
+      scheduleRAF(function () {
+        if (runID !== loaderRunID) return;
+        pageLoader.done();
+      });
+    },
+    done: function () {
+      clearLoaderTimers();
+      if (document.body) document.body.removeAttribute("data-nav-loading");
+      if (loaderPill) loaderPill.setAttribute("data-visible", "false");
+      if (!loaderBarWrap || loaderState === "idle") return;
+      var runID = ++loaderRunID;
+      loaderState = "finishing";
+      loaderBarWrap.setAttribute("data-state", "finishing");
+      setLoaderProgress(1, false);
+      loaderHideTimer = setTimeout(function () {
+        loaderHideTimer = null;
+        if (runID !== loaderRunID) return;
+        loaderState = "idle";
+        loaderBarWrap.setAttribute("data-state", "idle");
+        setLoaderProgress(0, true);
+      }, 390);
+    },
+    cancel: function () {
+      clearLoaderTimers();
+      ++loaderRunID;
+      loaderState = "idle";
+      if (document.body) document.body.removeAttribute("data-nav-loading");
+      if (loaderPill) loaderPill.setAttribute("data-visible", "false");
+      if (loaderBarWrap) loaderBarWrap.setAttribute("data-state", "idle");
+      setLoaderProgress(0, true);
+    },
+    state: function () {
+      return {
+        state: loaderState,
+        progress: loaderProgress,
+        pillVisible: !!(loaderPill && loaderPill.getAttribute("data-visible") === "true"),
+        label: loaderPillLabel ? (loaderPillLabel.textContent || "") : ""
+      };
+    }
+  };
+
+  function animateMainEnter(mainEl) {
+    if (!mainEl || !mainEl.classList) return;
+    mainEl.classList.add("is-page-entering");
+    var cleaned = false;
+    function cleanup() {
+      if (cleaned) return;
+      cleaned = true;
+      mainEl.classList.remove("is-page-entering");
+      mainEl.removeEventListener("animationend", onEnd);
+    }
+    function onEnd(ev) {
+      if (ev && ev.target !== mainEl) return;
+      cleanup();
+    }
+    mainEl.addEventListener("animationend", onEnd);
+    setTimeout(cleanup, 300);
+  }
+
+  function isStepViewerPath(pathname) {
+    if (!pathname || pathname.indexOf("/s/") !== 0) return false;
+    var id = pathname.slice(3);
+    if (!id || id.indexOf("/") >= 0) return false;
+    var low = id.toLowerCase();
+    if (low.slice(-5) === ".json" || low.slice(-3) === ".md") return false;
+    return true;
+  }
+
+  function isSoftNavPath(pathname) {
+    if (!pathname) return false;
+    if (pathname === "/" || pathname === "/app/runs" || pathname === "/app/steps" || pathname === "/app/sessions") {
+      return true;
+    }
+    if (pathname.indexOf("/app/sessions/") === 0) {
+      var rest = pathname.slice("/app/sessions/".length);
+      return rest.length > 0 && rest !== "delete" && rest.indexOf("/") < 0;
+    }
+    if (isStepViewerPath(pathname)) return true;
+    if (window.__step23CloudNav && typeof window.__step23CloudNav.isExtraSoftNavPath === "function" && window.__step23CloudNav.isExtraSoftNavPath(pathname)) {
+      return true;
+    }
+    return false;
+  }
+
+  function isSoftNavRedirectOnlyPath(pathname) {
+    if (!pathname) return false;
+    if (pathname === "/app") return true;
+    if (window.__step23CloudNav && typeof window.__step23CloudNav.isExtraRedirectPath === "function" && window.__step23CloudNav.isExtraRedirectPath(pathname)) return true;
+    if (pathname.indexOf("/app/runs/") === 0) {
+      var runRest = pathname.slice("/app/runs/".length);
+      return runRest.length > 0 && runRest !== "delete" && runRest.indexOf("/") < 0;
+    }
+    if (pathname.indexOf("/app/steps/") === 0) {
+      var stepRest = pathname.slice("/app/steps/".length);
+      return stepRest.length > 0 && stepRest !== "delete" && stepRest.indexOf("/") < 0;
+    }
+    if (pathname.indexOf("/runs/") === 0 && pathname.slice(-5) === "/view") {
+      var mid = pathname.slice("/runs/".length, pathname.length - 5);
+      return mid.length > 0 && mid.indexOf("/") < 0;
+    }
+    return false;
+  }
+
+  function isSoftNavShareMintPath(pathname) {
+    if (!pathname) return false;
+    return pathname.indexOf("/app/runs/") === 0 || pathname.indexOf("/app/steps/") === 0 || pathname.indexOf("/runs/") === 0;
+  }
+
+  function isSoftNavURLObj(u) {
+    if (!u || u.origin !== location.origin) return false;
+    if (!isSoftNavPath(u.pathname)) return false;
+    if (u.searchParams && (u.searchParams.get("format") || "").toLowerCase() === "csv") return false;
+    return true;
+  }
+
+  function isSoftNavTargetURLObj(u) {
+    if (!u || u.origin !== location.origin) return false;
+    if (!isSoftNavPath(u.pathname) && !isSoftNavRedirectOnlyPath(u.pathname)) return false;
+    if (u.searchParams && (u.searchParams.get("format") || "").toLowerCase() === "csv") return false;
+    return true;
+  }
+
+  function withPreservedHash(finalURL, requestedHash) {
+    if (!requestedHash) return finalURL;
+    try {
+      var fu = new URL(finalURL, location.origin);
+      if (!fu.hash) fu.hash = requestedHash;
+      return fu.href;
+    } catch (e) {
+      return finalURL;
+    }
+  }
+
+  function normalizeCacheKey(rawURL) {
+    try {
+      var u = new URL(rawURL, location.origin);
+      return u.pathname + u.search;
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function clearSoftCache() {
+    softCacheKeys = [];
+    softCacheMap = Object.create(null);
+  }
+
+  function isLiveDynamicSoftPath(pathname) {
+    if (!pathname) return false;
+    if (
+      pathname === "/" ||
+      pathname === "/app/runs" ||
+      pathname === "/app/steps" ||
+      pathname === "/app/sessions" ||
+      pathname.indexOf("/app/sessions/") === 0
+    ) {
+      return true;
+    }
+    if (window.__step23CloudNav && typeof window.__step23CloudNav.isExtraDynamicPath === "function" && window.__step23CloudNav.isExtraDynamicPath(pathname)) {
+      return true;
+    }
+    return false;
+  }
+
+  function markDynamicSoftCacheStale() {
+    var staleTS = Date.now() - CACHE_FRESH_MS - 1;
+    for (var i = 0; i < softCacheKeys.length; i++) {
+      var k = softCacheKeys[i];
+      var entry = softCacheMap[k];
+      if (!entry) continue;
+      var path = "";
+      try { path = new URL(entry.finalURL || k, location.origin).pathname; } catch (e) {}
+      if (isLiveDynamicSoftPath(path) && entry.ts > staleTS) {
+        entry.ts = staleTS;
+      }
+    }
+  }
+
+  function putSoftCache(rawURL, finalURL, html) {
+    if (!html || html.length > CACHE_MAX_HTML_BYTES) return;
+    var rawPath = "";
+    try { rawPath = new URL(rawURL, location.origin).pathname; } catch (e) {}
+    var key = (!rawPath || isSoftNavShareMintPath(rawPath) || isSoftNavRedirectOnlyPath(rawPath)) ? "" : normalizeCacheKey(rawURL);
+    if (key) {
+      var existingIdx = softCacheKeys.indexOf(key);
+      if (existingIdx >= 0) softCacheKeys.splice(existingIdx, 1);
+      softCacheKeys.push(key);
+      softCacheMap[key] = {html: html, finalURL: finalURL || rawURL, ts: Date.now()};
+    }
+    var finalKey = normalizeCacheKey(finalURL);
+    if (finalKey && finalKey !== key) {
+      var fIdx = softCacheKeys.indexOf(finalKey);
+      if (fIdx >= 0) softCacheKeys.splice(fIdx, 1);
+      softCacheKeys.push(finalKey);
+      softCacheMap[finalKey] = {html: html, finalURL: finalURL, ts: Date.now()};
+    }
+    while (softCacheKeys.length > CACHE_MAX) {
+      var oldest = softCacheKeys.shift();
+      delete softCacheMap[oldest];
+    }
+  }
+
+  function getSoftCache(rawURL) {
+    var key = normalizeCacheKey(rawURL);
+    if (!key) return null;
+    var entry = softCacheMap[key];
+    if (!entry) return null;
+    if (Date.now() - entry.ts > CACHE_TTL_MS) {
+      delete softCacheMap[key];
+      var idx = softCacheKeys.indexOf(key);
+      if (idx >= 0) softCacheKeys.splice(idx, 1);
+      return null;
+    }
+    return entry;
+  }
+
+  function recordKnownExternalScripts() {
+    var scripts = document.querySelectorAll("script[src]");
+    for (var i = 0; i < scripts.length; i++) {
+      try {
+        var u = new URL(scripts[i].getAttribute("src"), location.origin);
+        loadedExternalScripts[u.pathname] = true;
+      } catch (e) {}
+    }
+  }
+
+  function ensureExternalScripts(nextDoc) {
+    recordKnownExternalScripts();
+    var tags = nextDoc.querySelectorAll("script[src]");
+    var pending = [];
+    for (var i = 0; i < tags.length; i++) {
+      var rawSrc = tags[i].getAttribute("src") || "";
+      if (!rawSrc) continue;
+      var parsedURL = null;
+      try { parsedURL = new URL(rawSrc, location.origin); } catch (e) { parsedURL = null; }
+      if (!parsedURL || parsedURL.origin !== location.origin) continue;
+      var assetDir = "/app/" + "assets/";
+      if (parsedURL.pathname.indexOf(assetDir) !== 0) continue;
+      if (loadedExternalScripts[parsedURL.pathname]) continue;
+      loadedExternalScripts[parsedURL.pathname] = true;
+      pending.push(new Promise(function (resolve) {
+        var el = document.createElement("script");
+        el.src = parsedURL.pathname + parsedURL.search;
+        el.defer = true;
+        el.onload = function () { resolve(); };
+        el.onerror = function () { resolve(); };
+        document.head.appendChild(el);
+      }));
+    }
+    return pending.length ? Promise.all(pending) : Promise.resolve();
+  }
+
+  function syncTopbarState(nextDoc, targetPathname) {
+    var curHeader = document.querySelector("header.topbar");
+    var nextHeader = nextDoc ? nextDoc.querySelector("header.topbar") : null;
+    if (!curHeader) return;
+
+    if (nextHeader) {
+      if (curHeader.className !== nextHeader.className) {
+        curHeader.className = nextHeader.className;
+      }
+      var curSiteNav = curHeader.querySelector(".site-nav");
+      var nextSiteNav = nextHeader.querySelector(".site-nav");
+      if (curSiteNav && nextSiteNav && curSiteNav.querySelectorAll("a").length !== nextSiteNav.querySelectorAll("a").length) {
+        curSiteNav.parentNode.replaceChild(document.importNode(nextSiteNav, true), curSiteNav);
+      }
+      var curShareCtrls = curHeader.querySelector(".share-controls");
+      if (curShareCtrls && curShareCtrls.parentNode) {
+        curShareCtrls.parentNode.removeChild(curShareCtrls);
+      }
+      var nextShareCtrls = nextHeader.querySelector(".share-controls");
+      if (nextShareCtrls) {
+        var importedShareCtrls = document.importNode(nextShareCtrls, true);
+        var profileAnchor = curHeader.querySelector("[data-profile], #account");
+        curHeader.insertBefore(importedShareCtrls, profileAnchor || null);
+      }
+      var curBanner = document.querySelector(".perspective-banner");
+      var nextBanner = nextDoc.querySelector(".perspective-banner");
+      if (curBanner && !nextBanner) {
+        if (curBanner.parentNode) curBanner.parentNode.removeChild(curBanner);
+      } else if (nextBanner) {
+        var importedBanner = document.importNode(nextBanner, true);
+        if (curBanner && curBanner.parentNode) {
+          curBanner.parentNode.replaceChild(importedBanner, curBanner);
+        } else if (curHeader.parentNode) {
+          curHeader.parentNode.insertBefore(importedBanner, curHeader.nextSibling);
+        }
+      }
+    }
+
+    var activeNavHref = "";
+    if (window.__step23CloudNav && typeof window.__step23CloudNav.activeNavHref === "function") {
+      activeNavHref = window.__step23CloudNav.activeNavHref(targetPathname) || "";
+    }
+    if (!activeNavHref) {
+      if (targetPathname === "/" || targetPathname === "/app/sessions" || targetPathname.indexOf("/app/sessions/") === 0) activeNavHref = "/app/sessions";
+      else if (targetPathname === "/app/runs" || targetPathname === "/app/steps") activeNavHref = "/app/runs";
+    }
+
+    var navLinks = curHeader.querySelectorAll(".site-nav a");
+    for (var i = 0; i < navLinks.length; i++) {
+      var href = navLinks[i].getAttribute("href") || "";
+      var isCur = false;
+      if (nextHeader) {
+        var matchNext = nextHeader.querySelector('.site-nav a[href="' + href.replace(/"/g, "") + '"]');
+        isCur = !!(matchNext && matchNext.getAttribute("aria-current") === "page");
+      } else {
+        isCur = href === activeNavHref;
+      }
+      if (isCur) navLinks[i].setAttribute("aria-current", "page");
+      else navLinks[i].removeAttribute("aria-current");
+    }
+    var curNavLink = curHeader.querySelector('.site-nav a[aria-current="page"]');
+    if (curNavLink && curNavLink.parentElement) {
+      var navEl = curNavLink.parentElement;
+      if (navEl.scrollWidth > navEl.clientWidth + 2) {
+        var relLeft = curNavLink.offsetLeft - navEl.offsetLeft;
+        var relRight = relLeft + curNavLink.offsetWidth;
+        if (relRight > navEl.scrollLeft + navEl.clientWidth) {
+          navEl.scrollLeft = relRight - navEl.clientWidth + 8;
+        } else if (relLeft < navEl.scrollLeft) {
+          navEl.scrollLeft = Math.max(0, relLeft - 8);
+        }
+      }
+    }
+
+    var menu = curHeader.querySelector("#account-menu");
+    var avatarBtn = curHeader.querySelector(".avatar-btn");
+    if (menu && !menu.hidden) {
+      menu.hidden = true;
+      if (avatarBtn) avatarBtn.setAttribute("aria-expanded", "false");
+    }
+    if (menu && nextHeader) {
+      var nextMenu = nextHeader.querySelector("#account-menu");
+      if (nextMenu) {
+        var curItems = menu.querySelectorAll("a[role='menuitem']");
+        for (var m = 0; m < curItems.length; m++) {
+          var mHref = curItems[m].getAttribute("href") || "";
+          var nxtItem = nextMenu.querySelector('a[role="menuitem"][href="' + mHref.replace(/"/g, "") + '"]');
+          if (nxtItem && nxtItem.getAttribute("aria-current") === "page") {
+            curItems[m].setAttribute("aria-current", "page");
+          } else {
+            curItems[m].removeAttribute("aria-current");
+          }
+        }
+      }
+    }
+    if (nextHeader) {
+      var curProf = curHeader.querySelector("[data-profile]");
+      var nextProf = nextHeader.querySelector("[data-profile]");
+      if (curProf && nextProf) {
+        var nextEmail = nextProf.getAttribute("data-sl-email") || "";
+        var nextName = nextProf.getAttribute("data-sl-name") || "";
+        if (nextEmail) curProf.setAttribute("data-sl-email", nextEmail);
+        if (nextName) curProf.setAttribute("data-sl-name", nextName);
+        else curProf.removeAttribute("data-sl-name");
+      }
+      if (typeof window.__step23CloudOnSwap === "function") {
+        window.__step23CloudOnSwap(nextDoc);
+      }
+    }
+  }
+
+  function isJSONDataScriptTag(scriptEl) {
+    if (!scriptEl) return false;
+    var stype = (scriptEl.getAttribute("type") || "").toLowerCase().replace(/^\s+|\s+$/g, "");
+    if (!stype) return false;
+    return stype !== "text/javascript" && stype !== "application/javascript";
+  }
+
+  function runBodyInlineScripts(nextDoc) {
+    if (!nextDoc || !nextDoc.body) return;
+    var scripts = nextDoc.body.querySelectorAll("script");
+    for (var i = 0; i < scripts.length; i++) {
+      if (scripts[i].getAttribute("src") || isJSONDataScriptTag(scripts[i])) continue;
+      var code = scripts[i].textContent || "";
+      if (!code) continue;
+      if (window.__step23CloudNav && typeof window.__step23CloudNav.skipInlineScript === "function" && window.__step23CloudNav.skipInlineScript(code)) continue;
+      if (code.indexOf("var STORAGE_OVERLAY_OFF = ") >= 0 && window.__step23SoftNav) continue;
+      if (code.indexOf("window.__step23InitRunsPage = ") >= 0 && window.__step23InitRunsPage) continue;
+      if (code.indexOf("window.__step23InitStepPage = ") >= 0 && window.__step23InitStepPage) continue;
+      var s = document.createElement("script");
+      s.textContent = code;
+      document.body.appendChild(s);
+      if (s.parentNode) s.parentNode.removeChild(s);
+    }
+  }
+
+  function userEditingMain() {
+    var ae = document.activeElement;
+    if (!ae || !ae.closest || !ae.closest("main")) return false;
+    var tag = (ae.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select";
+  }
+
+  function swapDocumentMain(htmlText, finalURL, opts) {
+    var parser = new DOMParser();
+    var nextDoc = parser.parseFromString(htmlText, "text/html");
+    var curMain = document.querySelector("main");
+    var nextMain = nextDoc ? nextDoc.querySelector("main") : null;
+    var curHeader = document.querySelector("header.topbar");
+    var nextHeader = nextDoc ? nextDoc.querySelector("header.topbar") : null;
+    if (!curMain || !nextMain || !curHeader || !nextHeader || nextDoc.querySelector("main.gate")) {
+      markNavTransfer();
+      pageLoader.start("", {hard: true});
+      location.assign(finalURL);
+      return Promise.resolve(false);
+    }
+    if (curHeader.querySelector("[data-profile]") && !nextHeader.querySelector("[data-profile]")) {
+      markNavTransfer();
+      pageLoader.start("", {hard: true});
+      location.assign(finalURL);
+      return Promise.resolve(false);
+    }
+
+    var curFooter = document.querySelector("footer.site-footer");
+    var nextFooter = nextDoc.querySelector("footer.site-footer");
+    if (curFooter && nextFooter) {
+      var curVer = curFooter.getAttribute("data-app-version") || "";
+      var nextVer = nextFooter.getAttribute("data-app-version") || "";
+      if (curVer && nextVer && curVer !== nextVer) {
+        markNavTransfer();
+        pageLoader.start("", {hard: true});
+        location.assign(finalURL);
+        return Promise.resolve(false);
+      }
+    }
+
+    if (opts && opts.isBackgroundRevalidate && userEditingMain()) {
+      return Promise.resolve(false);
+    }
+
+    if (typeof window.__step23TeardownStepPage === "function") {
+      window.__step23TeardownStepPage();
+    }
+
+    var importedMain = document.importNode(nextMain, true);
+    var inertScripts = importedMain.querySelectorAll("script");
+    for (var sIdx = 0; sIdx < inertScripts.length; sIdx++) {
+      if (isJSONDataScriptTag(inertScripts[sIdx])) continue;
+      if (inertScripts[sIdx].parentNode) inertScripts[sIdx].parentNode.removeChild(inertScripts[sIdx]);
+    }
+
+    var stepCompanionIDs = ["text-sel-pop", "text-pin-hint", "sessiongraph-modal", "step-data"];
+    for (var sc = 0; sc < stepCompanionIDs.length; sc++) {
+      var oldComp = document.getElementById(stepCompanionIDs[sc]);
+      if (oldComp && oldComp.parentNode) oldComp.parentNode.removeChild(oldComp);
+    }
+
+    if (nextDoc.title) {
+      document.title = nextDoc.title;
+    }
+
+    var targetU = null;
+    try { targetU = new URL(finalURL, location.origin); } catch (e) {}
+    syncTopbarState(nextDoc, targetU ? targetU.pathname : location.pathname);
+
+    curMain.parentNode.replaceChild(importedMain, curMain);
+    if (!(opts && opts.isBackgroundRevalidate)) {
+      animateMainEnter(importedMain);
+    }
+    var insertAfterNode = importedMain;
+    for (var nc = 0; nc < stepCompanionIDs.length; nc++) {
+      var nextComp = nextDoc.getElementById(stepCompanionIDs[nc]);
+      if (nextComp && !importedMain.contains(nextComp)) {
+        var impComp = document.importNode(nextComp, true);
+        importedMain.parentNode.insertBefore(impComp, insertAfterNode.nextSibling);
+        insertAfterNode = impComp;
+      }
+    }
+    if (!importedMain.querySelector("#lore-prov-toggle") && document.body) {
+      document.body.classList.remove("lore-show-prov");
+    }
+    if (!importedMain.querySelector("[data-plugin-detail]") && document.documentElement) {
+      document.documentElement.classList.remove("has-mp-detail-modal");
+    }
+    if (!document.getElementById("sessiongraph-modal")) {
+      if (document.body) document.body.classList.remove("is-sg-fullscreen");
+      if (document.documentElement) document.documentElement.classList.remove("is-sg-fullscreen");
+    }
+    renderedKey = normalizeCacheKey(finalURL) || normalizeCacheKey(location.href);
+
+    return ensureExternalScripts(nextDoc).then(function () {
+      runBodyInlineScripts(nextDoc);
+      if (typeof window.__step23InitRunsPage === "function") {
+        window.__step23InitRunsPage();
+      }
+      if (typeof window.__step23InitStepPage === "function") {
+        window.__step23InitStepPage();
+      }
+      if (window.__agentDock && typeof window.__agentDock.rebindPage === "function") {
+        window.__agentDock.rebindPage();
+      }
+      var hashFrag = (opts && opts.hash) || (targetU ? targetU.hash : "");
+      if (opts && opts.restoreScroll) {
+        window.scrollTo(opts.scrollX || 0, opts.scrollY || 0);
+      } else if (hashFrag && hashFrag.length > 1) {
+        var hashEl = null;
+        try { hashEl = document.getElementById(decodeURIComponent(hashFrag.slice(1))); } catch (e) {}
+        if (hashEl && typeof hashEl.scrollIntoView === "function") {
+          hashEl.scrollIntoView();
+        } else if (opts && opts.scrollTop) {
+          window.scrollTo(0, 0);
+        }
+      } else if (opts && opts.scrollTop) {
+        window.scrollTo(0, 0);
+      }
+      softStats.swaps++;
+      try {
+        window.dispatchEvent(new CustomEvent("step23:navigated", {detail: {url: finalURL}}));
+      } catch (e) {}
+      return true;
+    });
+  }
+
+  function saveCurrentScrollInHistory() {
+    if (!isSoftNavPath(location.pathname)) return;
+    try {
+      var prev = (history.state && typeof history.state === "object") ? history.state : {};
+      var nextState = {};
+      for (var k in prev) {
+        if (Object.prototype.hasOwnProperty.call(prev, k)) nextState[k] = prev[k];
+      }
+      nextState.__step23Soft = 1;
+      nextState.scrollX = window.scrollX || window.pageXOffset || 0;
+      nextState.scrollY = window.scrollY || window.pageYOffset || 0;
+      history.replaceState(nextState, "", location.href);
+    } catch (e) {}
+  }
+
+  function fetchHTMLPage(targetHref, signal) {
+    return fetch(targetHref, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: {"Accept": "text/html", "X-Step23-Soft-Nav": "1"},
+      signal: signal
+    }).then(function (res) {
+      var finalURL = res.url || targetHref;
+      var parsedFinal = null;
+      try { parsedFinal = new URL(finalURL, location.origin); } catch (e) {}
+      var ctype = (res.headers.get("Content-Type") || "").toLowerCase();
+      if (!res.ok || ctype.indexOf("text/html") < 0 || !isSoftNavURLObj(parsedFinal)) {
+        return {hardRedirect: finalURL};
+      }
+      return res.text().then(function (html) {
+        putSoftCache(targetHref, finalURL, html);
+        return {html: html, finalURL: finalURL};
+      });
+    });
+  }
+
+  function abortPrefetchKey(key, onlyHover) {
+    if (!key) return;
+    var entry = inflightPrefetches[key];
+    if (!entry || entry.promoted) return;
+    if (onlyHover && entry.source !== "hover") return;
+    delete inflightPrefetches[key];
+    if (entry.controller) {
+      try { entry.controller.abort(); } catch (e) {}
+      softStats.abortedPrefetches++;
+    }
+  }
+
+  function abortOtherPrefetches(keepKey, onlyHover) {
+    for (var k in inflightPrefetches) {
+      if (k === keepKey) continue;
+      abortPrefetchKey(k, onlyHover);
+    }
+  }
+
+  function prefetchSoftURL(rawHref, source) {
+    if (navigator.connection && (navigator.connection.saveData || /2g/.test(navigator.connection.effectiveType || ""))) {
+      return;
+    }
+    var u = null;
+    try { u = new URL(rawHref, location.origin); } catch (e) {}
+    if (!isSoftNavTargetURLObj(u) || isSoftNavShareMintPath(u.pathname)) return;
+    if (u.pathname === location.pathname && u.search === location.search) return;
+    var key = normalizeCacheKey(u.href);
+    if (!key || getSoftCache(u.href)) return;
+    var src = source || "manual";
+    var existing = inflightPrefetches[key];
+    if (existing) {
+      if (src === "pointerdown" && existing.source === "hover") {
+        existing.source = "pointerdown";
+      }
+      return;
+    }
+    if (src === "hover") {
+      abortOtherPrefetches(key, true);
+    }
+    softStats.prefetches++;
+    var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    var entry = {
+      controller: ctrl,
+      source: src,
+      promoted: false,
+      promise: null
+    };
+    entry.promise = fetchHTMLPage(u.href, ctrl ? ctrl.signal : undefined).then(
+      function (res) {
+        if (inflightPrefetches[key] === entry) delete inflightPrefetches[key];
+        return {ok: true, value: res};
+      },
+      function (err) {
+        if (inflightPrefetches[key] === entry) delete inflightPrefetches[key];
+        return {ok: false, error: err};
+      }
+    );
+    inflightPrefetches[key] = entry;
+  }
+
+  function softNavigate(rawHref, options) {
+    var opts = options || {};
+    var u = null;
+    try { u = new URL(rawHref, location.origin); } catch (e) {}
+    if (!isSoftNavTargetURLObj(u) || !isSoftNavPath(location.pathname)) {
+      markNavTransfer();
+      pageLoader.start(u ? u.pathname : "", {hard: true});
+      location.assign(rawHref);
+      return Promise.resolve(false);
+    }
+
+    var targetKey = normalizeCacheKey(u.href);
+    if (opts.fromPopState && targetKey === renderedKey) {
+      syncTopbarState(null, u.pathname);
+      if (opts.restoreScroll) {
+        window.scrollTo(opts.scrollX || 0, opts.scrollY || 0);
+      }
+      return Promise.resolve(true);
+    }
+
+    if (activeAbort) {
+      try { activeAbort.abort(); } catch (e) {}
+      activeAbort = null;
+    }
+    if (activeRevalidateAbort) {
+      try { activeRevalidateAbort.abort(); } catch (e) {}
+      activeRevalidateAbort = null;
+    }
+    var curSeq = ++navSeq;
+    var sameURL = !opts.fromPopState && (u.pathname === location.pathname && u.search === location.search);
+    var shouldPush = opts.push !== false && !sameURL;
+
+    if (shouldPush) {
+      saveCurrentScrollInHistory();
+    }
+
+    syncTopbarState(null, u.pathname);
+
+    var canUseCache = !opts.bypassCache && (opts.fromPopState ? (targetKey !== renderedKey) : !sameURL);
+    abortOtherPrefetches(canUseCache ? targetKey : "", false);
+    var cached = canUseCache ? getSoftCache(u.href) : null;
+    if (cached) {
+      window.__step23NavInflight = false;
+      var mCached = document.querySelector("main");
+      if (mCached) {
+        mCached.removeAttribute("data-soft-loading");
+        mCached.removeAttribute("aria-busy");
+      }
+      softStats.cacheHits++;
+      var cachedFinalWithHash = withPreservedHash(cached.finalURL, u.hash);
+      var cachedFinalPath = "";
+      try { cachedFinalPath = new URL(cachedFinalWithHash, location.origin).pathname; } catch (e) {}
+      pageLoader.pulse(cachedFinalPath || u.pathname);
+      if (shouldPush) {
+        try { history.pushState({__step23Soft: 1, scrollX: 0, scrollY: 0}, "", cachedFinalWithHash); } catch (e) {}
+      }
+      var swapPromise = swapDocumentMain(cached.html, cachedFinalWithHash, {
+        scrollTop: shouldPush && !opts.restoreScroll,
+        restoreScroll: !!opts.restoreScroll,
+        scrollX: opts.scrollX || 0,
+        scrollY: opts.scrollY || 0,
+        hash: u.hash
+      });
+      if (Date.now() - cached.ts > CACHE_FRESH_MS && !isStepViewerPath(cachedFinalPath)) {
+        var revalTarget = cached.finalURL;
+        var revalKey = normalizeCacheKey(revalTarget);
+        if (!inflightPrefetches[revalKey]) {
+          softStats.revalidations++;
+          var revalCtrl = typeof AbortController === "function" ? new AbortController() : null;
+          activeRevalidateAbort = revalCtrl;
+          fetchHTMLPage(revalTarget, revalCtrl ? revalCtrl.signal : undefined).then(function (fresh) {
+            if (activeRevalidateAbort === revalCtrl) activeRevalidateAbort = null;
+            if (curSeq !== navSeq || !fresh || fresh.hardRedirect || !fresh.html) return;
+            if (fresh.html === cached.html) return;
+            swapDocumentMain(fresh.html, withPreservedHash(fresh.finalURL, u.hash), {isBackgroundRevalidate: true});
+          }).catch(function () {
+            if (activeRevalidateAbort === revalCtrl) activeRevalidateAbort = null;
+          });
+        }
+      }
+      return swapPromise;
+    }
+
+    var curMain = document.querySelector("main");
+    if (curMain) {
+      curMain.classList.remove("is-page-entering");
+      curMain.setAttribute("data-soft-loading", "1");
+      curMain.setAttribute("aria-busy", "true");
+    }
+    window.__step23NavInflight = true;
+    pageLoader.start(u.pathname);
+
+    var fetchOutcomePromise = null;
+    var pendingPrefetch = canUseCache ? inflightPrefetches[targetKey] : null;
+    if (pendingPrefetch && (!pendingPrefetch.controller || !pendingPrefetch.controller.signal || !pendingPrefetch.controller.signal.aborted)) {
+      pendingPrefetch.promoted = true;
+      activeAbort = pendingPrefetch.controller;
+      softStats.prefetchJoins++;
+      fetchOutcomePromise = pendingPrefetch.promise;
+    } else {
+      if (inflightPrefetches[targetKey]) {
+        abortPrefetchKey(targetKey, false);
+      }
+      var controller = typeof AbortController === "function" ? new AbortController() : null;
+      activeAbort = controller;
+      fetchOutcomePromise = fetchHTMLPage(u.href, controller ? controller.signal : undefined).then(
+        function (res) { return {ok: true, value: res}; },
+        function (err) { return {ok: false, error: err}; }
+      );
+    }
+
+    return fetchOutcomePromise.then(function (outcome) {
+      if (curSeq !== navSeq) return false;
+      activeAbort = null;
+      window.__step23NavInflight = false;
+      var m = document.querySelector("main");
+      if (m) {
+        m.removeAttribute("data-soft-loading");
+        m.removeAttribute("aria-busy");
+      }
+      if (!outcome || !outcome.ok) {
+        var err = outcome && outcome.error;
+        if (err && err.name === "AbortError") {
+          pageLoader.cancel();
+          return false;
+        }
+        markNavTransfer();
+        pageLoader.start(u.pathname, {hard: true});
+        location.assign(u.href);
+        return false;
+      }
+      var result = outcome.value;
+      if (!result || result.hardRedirect) {
+        markNavTransfer();
+        pageLoader.start(u.pathname, {hard: true});
+        location.assign((result && result.hardRedirect) || u.href);
+        return false;
+      }
+      var landedURL = withPreservedHash(result.finalURL, u.hash);
+      if (shouldPush) {
+        try { history.pushState({__step23Soft: 1, scrollX: 0, scrollY: 0}, "", landedURL); } catch (e) {}
+      } else if (sameURL && landedURL !== location.href) {
+        try { history.replaceState(history.state, "", landedURL); } catch (e) {}
+      }
+      return swapDocumentMain(result.html, landedURL, {
+        scrollTop: (shouldPush || !!opts.scrollTop) && !opts.restoreScroll,
+        restoreScroll: !!opts.restoreScroll,
+        scrollX: opts.scrollX || 0,
+        scrollY: opts.scrollY || 0,
+        hash: u.hash
+      }).then(function (swapped) {
+        if (curSeq === navSeq && swapped) {
+          pageLoader.done();
+        }
+        return swapped;
+      });
+    });
+  }
+
+  function findHardNavAnchor(target) {
+    if (!target || !target.closest) return null;
+    var a = target.closest("a[href]");
+    if (!a) return null;
+    if (a.hasAttribute("download")) return null;
+    var tgt = a.getAttribute("target");
+    if (tgt && tgt !== "_self") return null;
+    var rawHref = (a.getAttribute("href") || "").trim();
+    if (!rawHref || rawHref.charAt(0) === "#") return null;
+    if (/^(javascript|mailto|tel|blob|data):/i.test(rawHref)) return null;
+    var u = null;
+    try { u = new URL(a.href, location.origin); } catch (e) {}
+    if (!u || u.origin !== location.origin) return null;
+    if (u.searchParams && (u.searchParams.get("format") || "").toLowerCase() === "csv") return null;
+    if (u.pathname === location.pathname && u.search === location.search && u.hash) return null;
+    return {el: a, url: u};
+  }
+
+  function findEligibleAnchor(target) {
+    if (!target || !target.closest) return null;
+    var a = target.closest("a[href]");
+    if (!a) return null;
+    if (a.hasAttribute("download") || a.getAttribute("data-no-soft-nav") === "1") return null;
+    var tgt = a.getAttribute("target");
+    if (tgt && tgt !== "_self") return null;
+    var rawHref = a.getAttribute("href") || "";
+    if (!rawHref || rawHref.charAt(0) === "#") return null;
+    var u = null;
+    try { u = new URL(a.href, location.origin); } catch (e) {}
+    if (!isSoftNavTargetURLObj(u)) return null;
+    if (u.pathname === location.pathname && u.search === location.search && u.hash) return null;
+    return a;
+  }
+
+  document.addEventListener("click", function (ev) {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    if (isSoftNavPath(location.pathname)) {
+      var a = findEligibleAnchor(ev.target);
+      if (a) {
+        ev.preventDefault();
+        var sameURL = false;
+        try {
+          var u = new URL(a.href, location.origin);
+          sameURL = (u.pathname === location.pathname && u.search === location.search);
+        } catch (e) {}
+        softNavigate(a.href, {push: !sameURL, bypassCache: sameURL, scrollTop: !sameURL});
+        return;
+      }
+    }
+    var hard = findHardNavAnchor(ev.target);
+    if (!hard) return;
+    var hardPath = hard.url.pathname;
+    Promise.resolve().then(function () {
+      if (ev.defaultPrevented) return;
+      markNavTransfer();
+      pageLoader.start(hardPath, {hard: true});
+    });
+  });
+
+  document.addEventListener("mouseover", function (ev) {
+    if (!isSoftNavPath(location.pathname)) return;
+    var a = findEligibleAnchor(ev.target);
+    if (a === hoverAnchor) return;
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
+    if (hoverAnchor) {
+      abortPrefetchKey(normalizeCacheKey(hoverAnchor.href), true);
+    }
+    hoverAnchor = a;
+    if (!a) return;
+    hoverTimer = setTimeout(function () {
+      hoverTimer = null;
+      if (hoverAnchor === a) prefetchSoftURL(a.href, "hover");
+    }, PREFETCH_DWELL_MS);
+  });
+
+  document.addEventListener("pointerdown", function (ev) {
+    if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    if (!isSoftNavPath(location.pathname)) return;
+    var a = findEligibleAnchor(ev.target);
+    if (a) prefetchSoftURL(a.href, "pointerdown");
+  });
+
+
+  if (isSoftNavPath(location.pathname)) {
+    renderedKey = normalizeCacheKey(location.href);
+    putSoftCache(location.href, location.href, "<!DOCTYPE html>" + document.documentElement.outerHTML);
+    saveCurrentScrollInHistory();
+  }
+
+  (function () {
+    try {
+      var rawTs = sessionStorage.getItem(STORAGE_NAV_TRANSFER);
+      if (rawTs) {
+        sessionStorage.removeItem(STORAGE_NAV_TRANSFER);
+        var age = Date.now() - Number(rawTs);
+        if (age >= 0 && age < 4000) {
+          pageLoader.completeArrival();
+        }
+      }
+    } catch (e) {}
+  })();
+
+  window.__step23PageLoader = pageLoader;
+
+  window.__step23SoftNav = {
+    navigate: softNavigate,
+    prefetch: prefetchSoftURL,
+    clearCache: clearSoftCache,
+    isSoftNavPath: isSoftNavPath,
+    stats: function () {
+      return {
+        swaps: softStats.swaps,
+        cacheHits: softStats.cacheHits,
+        prefetches: softStats.prefetches,
+        prefetchJoins: softStats.prefetchJoins,
+        abortedPrefetches: softStats.abortedPrefetches,
+        revalidations: softStats.revalidations
+      };
+    }
+  };
+
+})();

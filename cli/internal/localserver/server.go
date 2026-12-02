@@ -141,9 +141,28 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /s/{id}/frames/{seq}", s.handleGetFrameImage)
 	m.HandleFunc("GET /s/{id}/thumb/{seq}", s.handleGetFrameThumb)
 
-	// Live Overlay HUD & SSE.
+	// Shared open-source viewer assets (CSS, JS, font, icons).
+	m.HandleFunc("GET /app/assets/{file}", s.handleLocalAsset)
+	m.HandleFunc("HEAD /app/assets/{file}", s.handleLocalAsset)
+	m.HandleFunc("GET /favicon.ico", s.handleFavicon)
+	m.HandleFunc("GET /app/mark.png", s.handleMarkPNG)
+	m.HandleFunc("GET /app/font/inter-latin.woff2", s.handleInterFont)
+
+	// Live Overlay HUD, Web Live Widget & SSE.
 	m.HandleFunc("GET /app/live/snapshot", s.handleLiveSnapshot)
 	m.HandleFunc("GET /app/live/events", s.handleLiveEvents)
+	m.HandleFunc("GET /app/live/preferences", s.handleGetLivePreferences)
+	m.HandleFunc("POST /app/live/preferences", s.handlePostLivePreferences)
+
+	// Step Viewer interactive APIs (trace hydration, comments, annotations).
+	m.HandleFunc("GET /s/{id}/trace-events", s.handleStepTraceEvents)
+	m.HandleFunc("GET /s/{id}/trace-events/{eid}", s.handleStepTraceEventByID)
+	m.HandleFunc("POST /s/{id}/comments", s.handleStepPostComment)
+	m.HandleFunc("DELETE /s/{id}/comments/{cid}", s.handleStepDeleteComment)
+	m.HandleFunc("PUT /s/{id}/frames/{seq}/annotations", s.handlePutFrameAnnotations)
+	m.HandleFunc("PUT /s/{id}/commands/{seq}/annotations", s.handlePutCommandAnnotations)
+	m.HandleFunc("PUT /s/{id}/events/{eid}/annotations", s.handlePutEventAnnotations)
+	m.HandleFunc("PUT /s/{id}/prompt/annotations", s.handlePutPromptAnnotations)
 
 	// Local Web UI JSON API.
 	m.HandleFunc("GET /api/runs", s.handleAPIRuns)
@@ -151,14 +170,19 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/runs/{id}/comments", s.handlePostComment)
 	m.HandleFunc("GET /api/info", s.handleAPIInfo)
 
-	// Embedded Local Web UI + step Markdown/JSON exports.
+	// Full Shared Web UI: Sessions, Runs, and Step Viewer (Player, Run Graph, Connection Graph, Live Widget).
 	m.HandleFunc("GET /s/{id}", s.handleStepPage)
 	m.HandleFunc("GET /runs/{id}/view", s.handleStepPage)
-	m.HandleFunc("GET /app/runs", s.handleIndexPage)
+	m.HandleFunc("GET /app/runs", s.handleRunsPage)
+	m.HandleFunc("GET /app/steps", s.handleRunsPage)
 	m.HandleFunc("GET /app/runs/{id}", s.handleStepPage)
-	m.HandleFunc("GET /app/sessions", s.handleIndexPage)
-	m.HandleFunc("GET /app/sessions/{id}", s.handleIndexPage)
-	m.HandleFunc("GET /", s.handleIndexPage)
+	m.HandleFunc("GET /app/steps/{id}", s.handleStepPage)
+	m.HandleFunc("POST /app/runs/delete", s.handlePostDeleteRuns)
+	m.HandleFunc("POST /app/steps/delete", s.handlePostDeleteRuns)
+	m.HandleFunc("GET /app/sessions", s.handleSessionsPage)
+	m.HandleFunc("GET /app/sessions/{id}", s.handleSessionDetailPage)
+	m.HandleFunc("POST /app/sessions/delete", s.handlePostDeleteSessions)
+	m.HandleFunc("GET /{$}", s.handleSessionsPage)
 }
 
 func (s *Server) checkAuth(w http.ResponseWriter, r *http.Request) bool {
@@ -661,6 +685,56 @@ func (s *Server) handleGetFeedback(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: c.CreatedAt,
 		})
 	}
+	if annRecs, aerr := s.store.ListSessionAnnotations(r.Context(), id, includeSession); aerr == nil {
+		for _, rec := range annRecs {
+			frameKind := "image"
+			seq := rec.Ann.Seq
+			evID := ""
+			switch {
+			case rec.Key == promptAnnKey:
+				frameKind = "prompt"
+			case strings.HasPrefix(rec.Key, "event:"):
+				frameKind = "event"
+				evID = strings.TrimPrefix(rec.Key, "event:")
+			case strings.HasPrefix(rec.Key, "cmd:"):
+				frameKind = "command"
+				if n, err := strconv.Atoi(strings.TrimPrefix(rec.Key, "cmd:")); err == nil {
+					seq = n
+				}
+			case strings.HasPrefix(rec.Key, "frame:"):
+				frameKind = "image"
+				if n, err := strconv.Atoi(strings.TrimPrefix(rec.Key, "frame:")); err == nil {
+					seq = n
+				}
+			}
+			for _, p := range rec.Ann.Notes {
+				kind := "pin"
+				var xp, yp *float64
+				if p.SelectedText != "" {
+					kind = "text_pin"
+				} else if frameKind == "image" {
+					vx, vy := p.X, p.Y
+					xp, yp = &vx, &vy
+				}
+				items = append(items, contract.FeedbackItem{
+					ID:           p.ID,
+					RunID:        rec.RunID,
+					ShareID:      rec.RunID,
+					StepURL:      base + "/s/" + rec.RunID,
+					Kind:         kind,
+					FrameKind:    frameKind,
+					EventID:      evID,
+					Seq:          seq,
+					Comment:      p.Text,
+					SelectedText: p.SelectedText,
+					X:            xp,
+					Y:            yp,
+					Author:       p.Author,
+					CreatedAt:    p.CreatedAt,
+				})
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, contract.FeedbackResponse{
 		RunID:   id,
 		ShareID: id,
@@ -891,45 +965,6 @@ func (s *Server) handleAPIRunDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
-}
-
-func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
-		return
-	}
-	id := r.PathValue("id")
-	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
-	if format == "json" || format == "md" || format == "markdown" {
-		if !contract.ValidRunID(id) {
-			writeJSONErr(w, http.StatusNotFound, "not found")
-			return
-		}
-		detail, err := s.store.GetRunDetail(r.Context(), id)
-		if errors.Is(err, ErrNotFound) {
-			writeJSONErr(w, http.StatusNotFound, "not found")
-			return
-		}
-		if err != nil {
-			writeJSONErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if format == "json" {
-			w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", "23step-"+id[:8]+".json"))
-			writeJSON(w, http.StatusOK, detail)
-			return
-		}
-		md := renderMarkdownExport(detail, s.baseURL(r))
-		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", "23step-"+id[:8]+".md"))
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(md))
-		return
-	}
-	s.serveIndexHTML(w, r)
-}
-
-func (s *Server) handleIndexPage(w http.ResponseWriter, r *http.Request) {
-	s.serveIndexHTML(w, r)
 }
 
 func renderMarkdownExport(d RunDetail, baseURL string) string {

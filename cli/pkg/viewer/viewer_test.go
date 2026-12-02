@@ -1,0 +1,64 @@
+package viewer
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
+	assets := map[string][]byte{
+		"viewer.css":        CoreCSS,
+		"step.js":           StepJS,
+		"runs.js":           RunsJS,
+		"nav.js":            NavJS,
+		"inter-latin.woff2": InterWoff2,
+		"favicon.png":       FaviconPNG,
+		"mark.png":          MarkPNG,
+	}
+	for name, raw := range assets {
+		if len(raw) == 0 {
+			t.Fatalf("embedded asset %s is empty", name)
+		}
+	}
+	if !strings.Contains(StepPageTemplate, `id="sessiongraph"`) || !strings.Contains(StepPageTemplate, `id="toolgraphsec"`) || !strings.Contains(StepPageTemplate, `id="stage"`) {
+		t.Fatalf("StepPageTemplate missing required player/graph containers")
+	}
+
+	// Strict Cloud-only leakage guard: paid plugins, billing, Team Brain, and
+	// third-party analytics must never enter the shared open-source viewer assets.
+	forbidden := []string{
+		"/app/marketplace",
+		"/app/billing",
+		"/app/brain",
+		"/app/admin",
+		"polygraph",
+		"robocop",
+		"debtradar",
+		"testforge",
+		"schemawatch",
+		"guidecraft",
+		"shiplog",
+		"techradar",
+		"smartlook",
+		"onboarding_wizard",
+		"support_chat",
+		"plugin_collab",
+	}
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"viewer.css", string(CoreCSS)},
+		{"step.js", string(StepJS)},
+		{"runs.js", string(RunsJS)},
+		{"nav.js", string(NavJS)},
+		{"StepPageTemplate", StepPageTemplate},
+	} {
+		low := strings.ToLower(tc.text)
+		for _, bad := range forbidden {
+			if strings.Contains(low, bad) {
+				t.Errorf("%s leaked Cloud-only token %q", tc.name, bad)
+			}
+		}
+	}
+}

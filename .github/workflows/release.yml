@@ -145,10 +145,25 @@ jobs:
           API_P8_B64: ${{ secrets.STEP23_APPLE_API_KEY_P8_BASE64 }}
           API_KEY_ID: ${{ secrets.STEP23_APPLE_API_KEY_ID }}
           API_ISSUER: ${{ secrets.STEP23_APPLE_API_ISSUER }}
+          REQUIRE_APPLE_SIGNING: ${{ vars.STEP23_REQUIRE_APPLE_SIGNING }}
+          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
           set -euo pipefail
+          enforce_signing="false"
+          if [[ "${REQUIRE_APPLE_SIGNING}" == "true" && "${DRY_RUN}" != "true" && "${IS_PRERELEASE}" != "true" ]]; then
+            enforce_signing="true"
+          fi
+
           if [[ -z "${P12_B64}" || -z "${P12_PASS}" ]]; then
-            echo "NOTE: STEP23_APPLE_CERT_P12_BASE64/PASSWORD not set; publishing unsigned macOS binaries."
+            msg="STEP23_APPLE_CERT_P12_BASE64 / STEP23_APPLE_CERT_PASSWORD not set on ${GITHUB_REPOSITORY}; macOS binaries are UNSIGNED."
+            if [[ "${enforce_signing}" == "true" ]]; then
+              echo "::error::${msg} (STEP23_REQUIRE_APPLE_SIGNING=true)"
+              exit 1
+            fi
+            echo "::warning::${msg} Configure STEP23_APPLE_* secrets and set repo variable STEP23_REQUIRE_APPLE_SIGNING=true to enforce."
+            echo "### ⚠️ Unsigned macOS release" >> "${GITHUB_STEP_SUMMARY}"
+            echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"
             exit 0
           fi
 
@@ -188,7 +203,7 @@ jobs:
           for goarch in arm64 amd64; do
             bin="dist-bins/23step-darwin-${goarch}"
             /usr/bin/codesign --force --options runtime --timestamp --keychain "${KC_PATH}" --sign "${SIGN_ID}" "${bin}"
-            /usr/bin/codesign --verify --strict "${bin}"
+            /usr/bin/codesign --verify --strict --verbose=2 "${bin}"
             echo "Signed ${bin}"
           done
 
@@ -202,11 +217,34 @@ jobs:
             /usr/bin/ditto -c -k --keepParent "${NOTARY_DIR}" "${NOTARY_ZIP}"
             out=$(/usr/bin/xcrun notarytool submit "${NOTARY_ZIP}" --key "${P8_FILE}" --key-id "${API_KEY_ID}" --issuer "${API_ISSUER}" --wait --output-format json)
             echo "${out}"
-            status=$(printf '%s' "${out}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')
+            parsed=$(printf '%s' "${out}" | python3 -c '
+          import json, sys
+          raw = sys.stdin.read().strip()
+          try:
+              d = json.loads(raw)
+          except Exception:
+              i, j = raw.find("{"), raw.rfind("}")
+              d = json.loads(raw[i:j+1]) if i >= 0 and j > i else {}
+          print((d.get("status") or "") + "\t" + (d.get("id") or ""))
+          ')
+            status="${parsed%%	*}"
+            job_id="${parsed#*	}"
             if [[ "${status}" != "Accepted" ]]; then
-              echo "ERROR: Apple notarization failed (status=${status})" >&2
+              if [[ -n "${job_id}" ]]; then
+                /usr/bin/xcrun notarytool log "${job_id}" --key "${P8_FILE}" --key-id "${API_KEY_ID}" --issuer "${API_ISSUER}" >&2 || true
+              fi
+              echo "ERROR: Apple notarization failed (status=${status}, id=${job_id})" >&2
               exit 1
             fi
+          else
+            notary_msg="STEP23_APPLE_API_KEY_* secrets not set; macOS binaries were signed but NOT notarized."
+            if [[ "${enforce_signing}" == "true" ]]; then
+              echo "::error::${notary_msg} (STEP23_REQUIRE_APPLE_SIGNING=true)"
+              exit 1
+            fi
+            echo "::warning::${notary_msg}"
+            echo "### ⚠️ Un-notarized macOS release" >> "${GITHUB_STEP_SUMMARY}"
+            echo "${notary_msg}" >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Smoke test native binary & package archives (Unix)
@@ -498,6 +536,8 @@ jobs:
             --checksums checksums/SHA256SUMS \
             --out-dir rendered-tap
           ruby -c rendered-tap/Formula/step23.rb
+          test -L rendered-tap/Aliases/23step
+          test "$(readlink rendered-tap/Aliases/23step)" = "../Formula/step23.rb"
           cat rendered-tap/Formula/step23.rb
       - name: Push formula to 23Step/homebrew-tap
         env:
@@ -508,8 +548,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${TAP_TOKEN}" && -z "${TAP_SSH_KEY}" ]]; then
-            echo "WARNING: Neither HOMEBREW_TAP_TOKEN nor HOMEBREW_TAP_SSH_KEY is configured; skipping 23Step/homebrew-tap push." | tee -a "${GITHUB_STEP_SUMMARY}"
-            exit 0
+            msg="Neither HOMEBREW_TAP_TOKEN nor HOMEBREW_TAP_SSH_KEY is configured; refusing to silently skip ${TAP_REPO} update for ${TAG}."
+            echo "::error::${msg}"
+            echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
           fi
 
           TAP_DIR="${RUNNER_TEMP}/homebrew-tap"
@@ -524,6 +566,8 @@ jobs:
             git clone --depth=1 "git@github.com:${TAP_REPO}.git" "${TAP_DIR}"
           fi
 
+          # Only Formula/step23.rb and Aliases/23step are owned by 23Step/23step.
+          # Casks/23step-overlay.rb is preserved untouched and synced separately.
           mkdir -p "${TAP_DIR}/Formula" "${TAP_DIR}/Aliases"
           cp rendered-tap/Formula/step23.rb "${TAP_DIR}/Formula/step23.rb"
           rm -f "${TAP_DIR}/Aliases/23step"

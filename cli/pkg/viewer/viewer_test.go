@@ -75,4 +75,9 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 			t.Errorf("nav.js missing required SoftNav listener %s", needle)
 		}
 	}
+
+	// Progressive preview image upgrades in runs.js depend on CARD_FULL_DWELL_MS.
+	if !strings.Contains(string(RunsJS), "var CARD_FULL_DWELL_MS =") {
+		t.Errorf("runs.js missing CARD_FULL_DWELL_MS definition")
+	}
 }

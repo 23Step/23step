@@ -642,6 +642,20 @@ func (s *Store) GetRun(ctx context.Context, runID string) (RunRecord, error) {
 	return s.getRunLocked(ctx, runID)
 }
 
+// LatestOpenRun returns the most recently created unfinalized local run.
+func (s *Store) LatestOpenRun(ctx context.Context) (RunRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.getRunByQueryLocked(ctx, `SELECT `+runSelectCols+` FROM runs WHERE finalized = 0 ORDER BY created_unix DESC LIMIT 1`)
+}
+
+// GetRunByCorrelation returns the most recent local run matching correlationID.
+func (s *Store) GetRunByCorrelation(ctx context.Context, correlationID string) (RunRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.getRunByQueryLocked(ctx, `SELECT `+runSelectCols+` FROM runs WHERE correlation_id = ? ORDER BY created_unix DESC LIMIT 1`, correlationID)
+}
+
 // StoreTraceEvents maps OTLP events into local runs, auto-creating or chaining runs by session_id.
 func (s *Store) StoreTraceEvents(ctx context.Context, events []otelmap.Event, redactPII bool) (stored int, primaryRunID string, err error) {
 	s.mu.Lock()

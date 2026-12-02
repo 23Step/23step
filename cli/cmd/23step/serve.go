@@ -85,8 +85,10 @@ func serveCmd(args []string) int {
 	fmt.Printf("23step Open (local server) listening on %s\n", displayURL)
 	fmt.Printf("  Replay UI:     %s\n", displayURL)
 	fmt.Printf("  OTLP endpoint: %s/v1/traces\n", displayURL)
+	fmt.Printf("  MCP endpoint:  %s/mcp  (stdio: 23step mcp-proxy --local)\n", displayURL)
 	fmt.Printf("  Data dir:      %s (0700)\n", srv.Store().Root())
 	fmt.Printf("  Quick hooks:   23step hooks install --global --local-server claude cursor codex gemini antigravity\n")
+	fmt.Printf("  Quick MCP:     23step mcp install --global --local claude cursor codex gemini antigravity\n")
 	if *openBrowser {
 		openLocalBrowser(displayURL)
 	}

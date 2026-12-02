@@ -1,0 +1,510 @@
+package hooksinstall
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// AllMCPAgents lists all coding-agent targets supported by InstallMCP.
+var AllMCPAgents = []string{"antigravity", "claude", "codex", "cursor", "gemini"}
+
+// MCPInstallOptions configures InstallMCP / UninstallMCP.
+type MCPInstallOptions struct {
+	Agents     []string
+	Global     bool
+	RootDir    string // repo root (when !Global) or HOME dir (when Global)
+	HomeDir    string
+	ServerName string // defaults to "23step-local" for loopback URLs, else "23step"
+	MCPURL     string // Streamable HTTP MCP endpoint, e.g. http://127.0.0.1:8787/mcp
+	Stdio      bool   // write stdio `23step mcp-proxy --url <MCPURL>` instead of native HTTP
+	BinaryPath string // optional 23step binary path for stdio mode (defaults to "23step")
+	CodexHome  string // optional CODEX_HOME override
+}
+
+// MCPInstallResult lists files updated by InstallMCP / UninstallMCP.
+type MCPInstallResult struct {
+	Scope        string   `json:"scope"`
+	RootDir      string   `json:"root_dir"`
+	ServerName   string   `json:"server_name"`
+	MCPURL       string   `json:"mcp_url,omitempty"`
+	Transport    string   `json:"transport"`
+	Agents       []string `json:"agents"`
+	UpdatedFiles []string `json:"updated_files"`
+}
+
+// AgentMCPStatus reports whether one harness has the MCP server entry configured.
+type AgentMCPStatus struct {
+	Agent      string `json:"agent"`
+	Configured bool   `json:"configured"`
+	ConfigPath string `json:"config_path"`
+	Target     string `json:"target,omitempty"`
+}
+
+// MCPStatusReport summarizes configured MCP entries across harnesses.
+type MCPStatusReport struct {
+	Scope      string           `json:"scope"`
+	RootDir    string           `json:"root_dir"`
+	ServerName string           `json:"server_name"`
+	Agents     []AgentMCPStatus `json:"agents"`
+}
+
+// NormalizeMCPAgents expands aliases and "all" into canonical MCP harness targets.
+func NormalizeMCPAgents(raw []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	add := func(a string) {
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	for _, item := range raw {
+		switch strings.ToLower(strings.TrimSpace(item)) {
+		case "all":
+			for _, a := range AllMCPAgents {
+				add(a)
+			}
+		case "antigravity", "claude", "codex", "cursor", "gemini":
+			add(strings.ToLower(strings.TrimSpace(item)))
+		case "claude-code":
+			add("claude")
+		case "gemini-cli":
+			add("gemini")
+		default:
+			return nil, fmt.Errorf("unknown MCP agent %q (expected: antigravity, claude, codex, cursor, gemini, all)", item)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("at least one agent is required (e.g. antigravity, claude, codex, cursor, gemini, all)")
+	}
+	return out, nil
+}
+
+func mcpConfigPath(agent, root, home string, global bool, codexHome string) string {
+	switch agent {
+	case "antigravity":
+		if global {
+			return filepath.Join(root, ".gemini", "config", "mcp_config.json")
+		}
+		return filepath.Join(root, ".agents", "mcp_config.json")
+	case "claude":
+		if global {
+			return filepath.Join(root, ".claude.json")
+		}
+		return filepath.Join(root, ".mcp.json")
+	case "cursor":
+		return filepath.Join(root, ".cursor", "mcp.json")
+	case "gemini":
+		return filepath.Join(root, ".gemini", "settings.json")
+	case "codex":
+		if global && strings.TrimSpace(codexHome) != "" {
+			return filepath.Join(expandTilde(codexHome, home), "config.toml")
+		}
+		return filepath.Join(root, ".codex", "config.toml")
+	default:
+		return ""
+	}
+}
+
+func defaultMCPServerName(mcpURL string) string {
+	low := strings.ToLower(strings.TrimSpace(mcpURL))
+	if strings.Contains(low, "127.0.0.1") || strings.Contains(low, "localhost") || strings.Contains(low, "[::1]") {
+		return "23step-local"
+	}
+	if strings.Contains(low, "dev.23step.com") {
+		return "23step-dev"
+	}
+	return "23step"
+}
+
+func validMCPServerName(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// InstallMCP merges a 23step MCP server entry into each requested harness config.
+func InstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
+	agents, err := NormalizeMCPAgents(opts.Agents)
+	if err != nil {
+		return nil, err
+	}
+	mcpURL := strings.TrimSpace(opts.MCPURL)
+	if mcpURL == "" {
+		mcpURL = "http://127.0.0.1:8787/mcp"
+	}
+	name := strings.TrimSpace(opts.ServerName)
+	if name == "" {
+		name = defaultMCPServerName(mcpURL)
+	}
+	if !validMCPServerName(name) {
+		return nil, fmt.Errorf("invalid MCP server name %q (use letters, digits, '-' or '_')", name)
+	}
+	root, err := ResolveTargetRoot(opts.Global, opts.RootDir)
+	if err != nil {
+		return nil, err
+	}
+	home := opts.HomeDir
+	if home == "" {
+		if opts.Global {
+			home = root
+		} else {
+			home, _ = os.UserHomeDir()
+		}
+	}
+	bin := strings.TrimSpace(opts.BinaryPath)
+	if bin == "" {
+		bin = "23step"
+	}
+
+	res := &MCPInstallResult{
+		Scope:      "repo",
+		RootDir:    root,
+		ServerName: name,
+		MCPURL:     mcpURL,
+		Transport:  "http",
+		Agents:     agents,
+	}
+	if opts.Global {
+		res.Scope = "global"
+	}
+	if opts.Stdio {
+		res.Transport = "stdio"
+	}
+
+	for _, a := range agents {
+		p := mcpConfigPath(a, root, home, opts.Global, opts.CodexHome)
+		if p == "" {
+			continue
+		}
+		if a == "codex" {
+			if err := upsertCodexTOMLMCP(p, name, mcpURL, opts.Stdio, bin); err != nil {
+				return nil, fmt.Errorf("update %s: %w", p, err)
+			}
+			res.UpdatedFiles = append(res.UpdatedFiles, p)
+			continue
+		}
+		entry := buildJSONMCPEntry(a, mcpURL, opts.Stdio, bin)
+		if err := upsertJSONMCPServer(p, name, entry); err != nil {
+			return nil, fmt.Errorf("update %s: %w", p, err)
+		}
+		res.UpdatedFiles = append(res.UpdatedFiles, p)
+	}
+	return res, nil
+}
+
+// UninstallMCP removes the named 23step MCP server entry while preserving all other MCP servers.
+func UninstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
+	agents, err := NormalizeMCPAgents(opts.Agents)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(opts.ServerName)
+	if name == "" {
+		if strings.TrimSpace(opts.MCPURL) != "" {
+			name = defaultMCPServerName(opts.MCPURL)
+		} else {
+			name = "23step-local"
+		}
+	}
+	if !validMCPServerName(name) {
+		return nil, fmt.Errorf("invalid MCP server name %q", name)
+	}
+	root, err := ResolveTargetRoot(opts.Global, opts.RootDir)
+	if err != nil {
+		return nil, err
+	}
+	home := opts.HomeDir
+	if home == "" {
+		if opts.Global {
+			home = root
+		} else {
+			home, _ = os.UserHomeDir()
+		}
+	}
+
+	res := &MCPInstallResult{
+		Scope:      "repo",
+		RootDir:    root,
+		ServerName: name,
+		Agents:     agents,
+	}
+	if opts.Global {
+		res.Scope = "global"
+	}
+
+	for _, a := range agents {
+		p := mcpConfigPath(a, root, home, opts.Global, opts.CodexHome)
+		if p == "" {
+			continue
+		}
+		var changed bool
+		if a == "codex" {
+			changed, err = removeCodexTOMLMCP(p, name)
+		} else {
+			changed, err = removeJSONMCPServer(p, name)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("update %s: %w", p, err)
+		}
+		if changed {
+			res.UpdatedFiles = append(res.UpdatedFiles, p)
+		}
+	}
+	return res, nil
+}
+
+// StatusMCP inspects whether serverName is configured across supported harnesses.
+func StatusMCP(root, home, serverName string, global bool, codexHome string) MCPStatusReport {
+	if strings.TrimSpace(serverName) == "" {
+		serverName = "23step-local"
+	}
+	scope := "repo"
+	if global {
+		scope = "global"
+	}
+	rep := MCPStatusReport{
+		Scope:      scope,
+		RootDir:    root,
+		ServerName: serverName,
+	}
+	for _, a := range AllMCPAgents {
+		p := mcpConfigPath(a, root, home, global, codexHome)
+		st := AgentMCPStatus{Agent: a, ConfigPath: p}
+		if a == "codex" {
+			st.Configured, st.Target = readCodexTOMLMCPStatus(p, serverName)
+		} else {
+			st.Configured, st.Target = readJSONMCPStatus(p, serverName)
+		}
+		rep.Agents = append(rep.Agents, st)
+	}
+	return rep
+}
+
+func buildJSONMCPEntry(agent, mcpURL string, stdio bool, bin string) map[string]any {
+	if stdio {
+		return map[string]any{
+			"command": bin,
+			"args":    []string{"mcp-proxy", "--url", mcpURL},
+		}
+	}
+	switch agent {
+	case "claude":
+		return map[string]any{
+			"type": "http",
+			"url":  mcpURL,
+		}
+	case "gemini":
+		return map[string]any{
+			"httpUrl": mcpURL,
+		}
+	default:
+		// Antigravity & Cursor both accept standard Streamable HTTP `url`.
+		return map[string]any{
+			"url": mcpURL,
+		}
+	}
+}
+
+func upsertJSONMCPServer(path, name string, entry map[string]any) error {
+	doc, err := loadJSONMap(path)
+	if err != nil {
+		return err
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	servers[name] = entry
+	doc["mcpServers"] = servers
+	return saveJSONMap(path, doc, 0o600)
+}
+
+func removeJSONMCPServer(path, name string) (bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		return false, nil
+	}
+	doc, err := loadJSONMap(path)
+	if err != nil {
+		return false, err
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	if servers == nil {
+		return false, nil
+	}
+	if _, ok := servers[name]; !ok {
+		return false, nil
+	}
+	delete(servers, name)
+	doc["mcpServers"] = servers
+	if err := saveJSONMap(path, doc, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func readJSONMCPStatus(path, name string) (bool, string) {
+	doc, err := loadJSONMap(path)
+	if err != nil {
+		return false, ""
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	if servers == nil {
+		return false, ""
+	}
+	entry, ok := servers[name].(map[string]any)
+	if !ok {
+		return false, ""
+	}
+	for _, k := range []string{"url", "httpUrl", "serverUrl"} {
+		if s, ok := entry[k].(string); ok && s != "" {
+			return true, s
+		}
+	}
+	if cmd, ok := entry["command"].(string); ok && cmd != "" {
+		if args, ok := entry["args"].([]any); ok && len(args) > 0 {
+			var parts []string
+			parts = append(parts, cmd)
+			for _, a := range args {
+				if s, ok := a.(string); ok {
+					parts = append(parts, s)
+				}
+			}
+			return true, strings.Join(parts, " ")
+		}
+		return true, cmd
+	}
+	return true, ""
+}
+
+func isCodexMCPHeader(trimmedLine string, name string, includeSubtables bool) bool {
+	if !strings.HasPrefix(trimmedLine, "[") || !strings.HasSuffix(trimmedLine, "]") {
+		return false
+	}
+	inner := strings.TrimSpace(trimmedLine[1 : len(trimmedLine)-1])
+	quoted := fmt.Sprintf("mcp_servers.%q", name)
+	bare := fmt.Sprintf("mcp_servers.%s", name)
+	if inner == quoted || inner == bare {
+		return true
+	}
+	if includeSubtables {
+		return strings.HasPrefix(inner, quoted+".") || strings.HasPrefix(inner, bare+".")
+	}
+	return false
+}
+
+func stripCodexTOMLSection(content, name string) (string, bool) {
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	out := make([]string, 0, len(lines))
+	removed := false
+	inSection := false
+	for _, ln := range lines {
+		t := strings.TrimSpace(ln)
+		if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+			if isCodexMCPHeader(t, name, true) {
+				inSection = true
+				removed = true
+				continue
+			}
+			inSection = false
+		}
+		if inSection {
+			continue
+		}
+		out = append(out, ln)
+	}
+	return strings.TrimRight(strings.Join(out, "\n"), "\n"), removed
+}
+
+func upsertCodexTOMLMCP(path, name, mcpURL string, stdio bool, bin string) error {
+	var existing string
+	if raw, err := os.ReadFile(path); err == nil {
+		existing = string(raw)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	cleaned, _ := stripCodexTOMLSection(existing, name)
+
+	var section strings.Builder
+	fmt.Fprintf(&section, "[mcp_servers.%q]\n", name)
+	if stdio {
+		fmt.Fprintf(&section, "command = %q\n", bin)
+		fmt.Fprintf(&section, "args = [%q, %q, %q]\n", "mcp-proxy", "--url", mcpURL)
+	} else {
+		fmt.Fprintf(&section, "url = %q\n", mcpURL)
+	}
+
+	var final strings.Builder
+	if strings.TrimSpace(cleaned) != "" {
+		final.WriteString(cleaned)
+		final.WriteString("\n\n")
+	}
+	final.WriteString(section.String())
+	return writeFileAtomic(path, []byte(final.String()), 0o600)
+}
+
+func removeCodexTOMLMCP(path, name string) (bool, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	cleaned, removed := stripCodexTOMLSection(string(raw), name)
+	if !removed {
+		return false, nil
+	}
+	out := cleaned
+	if out != "" {
+		out += "\n"
+	}
+	if err := writeFileAtomic(path, []byte(out), 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func readCodexTOMLMCPStatus(path, name string) (bool, string) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, ""
+	}
+	inSection := false
+	for _, ln := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(ln)
+		if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+			if isCodexMCPHeader(t, name, false) {
+				inSection = true
+				continue
+			}
+			if inSection {
+				return true, ""
+			}
+		}
+		if inSection {
+			if strings.HasPrefix(t, "url") {
+				if idx := strings.Index(t, "="); idx >= 0 {
+					return true, strings.Trim(strings.TrimSpace(t[idx+1:]), `"'`)
+				}
+			}
+			if strings.HasPrefix(t, "command") {
+				if idx := strings.Index(t, "="); idx >= 0 {
+					return true, strings.Trim(strings.TrimSpace(t[idx+1:]), `"'`)
+				}
+			}
+		}
+	}
+	return inSection, ""
+}

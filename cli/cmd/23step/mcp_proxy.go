@@ -22,23 +22,25 @@ import (
 )
 
 const (
-	defaultProdMCPURL = "https://mcp.23step.com/mcp"
-	defaultDevMCPURL  = "https://dev.23step.com/mcp"
-	maxMCPMessageSize = 16 << 20 // 16 MiB cap per JSON-RPC response
+	defaultProdMCPURL  = "https://mcp.23step.com/mcp"
+	defaultDevMCPURL   = "https://dev.23step.com/mcp"
+	defaultLocalMCPURL = "http://127.0.0.1:8787/mcp"
+	maxMCPMessageSize  = 16 << 20 // 16 MiB cap per JSON-RPC response
 )
 
 func mcpProxyCmd(args []string) int {
 	fs := flag.NewFlagSet("mcp-proxy", flag.ContinueOnError)
-	mcpURLFlag := fs.String("url", "", "remote Streamable HTTP MCP endpoint (defaults to STEP23_MCP_URL or https://mcp.23step.com/mcp)")
+	mcpURLFlag := fs.String("url", "", "Streamable HTTP MCP endpoint (defaults to STEP23_MCP_URL, local server if configured, or https://mcp.23step.com/mcp)")
+	localFlag := fs.Bool("local", false, "target local 23step serve endpoint (http://127.0.0.1:8787/mcp or STEP23_LOCAL_ADDR)")
 	devFlag := fs.Bool("dev", false, "target https://dev.23step.com/mcp")
-	tokenFile := fs.String("token-file", "", "optional file containing a runs:read bearer key")
+	tokenFile := fs.String("token-file", "", "optional file containing a bearer token")
 	timeoutFlag := fs.Duration("timeout", 60*time.Second, "per-request HTTP timeout")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	mcpURL := resolveMCPProxyURL(*mcpURLFlag, *devFlag)
+	mcpURL := resolveMCPProxyURL(*mcpURLFlag, *devFlag, *localFlag)
 	if !allowedMCPProxyURL(mcpURL) {
 		fmt.Fprintf(os.Stderr, "23step mcp-proxy: refusing insecure MCP URL %q (must use https:// or loopback http://)\n", mcpURL)
 		return 2
@@ -65,15 +67,65 @@ func mcpProxyCmd(args []string) int {
 	return 0
 }
 
-func resolveMCPProxyURL(explicit string, dev bool) string {
+func resolveLocalMCPURL() string {
+	addr := strings.TrimSpace(os.Getenv("STEP23_LOCAL_ADDR"))
+	if addr == "" {
+		return defaultLocalMCPURL
+	}
+	if strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://") {
+		return strings.TrimRight(addr, "/") + "/mcp"
+	}
+	return "http://" + strings.TrimRight(addr, "/") + "/mcp"
+}
+
+func isLoopbackHTTPURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https" {
+		return false
+	}
+	h := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func preferredLocalAPIEndpoint() string {
+	if ep := strings.TrimSpace(os.Getenv("STEP23_API")); ep != "" && isLoopbackHTTPURL(ep) {
+		return strings.TrimRight(ep, "/")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".config", "23step", "preferences.json"))
+	if err != nil {
+		return ""
+	}
+	var prefs struct {
+		APIEndpoint string `json:"apiEndpoint"`
+	}
+	if json.Unmarshal(raw, &prefs) == nil && isLoopbackHTTPURL(prefs.APIEndpoint) {
+		return strings.TrimRight(strings.TrimSpace(prefs.APIEndpoint), "/")
+	}
+	return ""
+}
+
+func resolveMCPProxyURL(explicit string, dev, local bool) string {
 	if s := strings.TrimSpace(explicit); s != "" {
 		return s
+	}
+	if local {
+		return resolveLocalMCPURL()
 	}
 	if dev {
 		return defaultDevMCPURL
 	}
 	if s := strings.TrimSpace(os.Getenv("STEP23_MCP_URL")); s != "" {
 		return s
+	}
+	if ep := preferredLocalAPIEndpoint(); ep != "" {
+		return ep + "/mcp"
 	}
 	return defaultProdMCPURL
 }
@@ -179,6 +231,23 @@ func resolveMCPProxyAuth(explicitTokenFile, mcpURL string) (authstore.ResolvedAu
 			}
 		}
 	}
+	if isLoopbackHTTPURL(mcpURL) {
+		if tok := strings.TrimSpace(os.Getenv("STEP23_LOCAL_TOKEN")); tok != "" {
+			return authstore.ResolvedAuth{
+				Source: authstore.StaticSource{Bearer: tok},
+				Kind:   "api_key",
+				Origin: "env:STEP23_LOCAL_TOKEN",
+			}, nil
+		}
+		if resolved, err := authstore.Resolve("", apiBaseForMCPURL(mcpURL)); err == nil && resolved.Source != nil && resolved.Kind != "local" {
+			return resolved, nil
+		}
+		// Local loopback `23step serve` allows keyless access by default.
+		return authstore.ResolvedAuth{
+			Kind:   "none",
+			Origin: "loopback",
+		}, nil
+	}
 	return authstore.Resolve("", apiBaseForMCPURL(mcpURL))
 }
 
@@ -249,22 +318,32 @@ func (p *mcpStdioProxy) forwardLine(ctx context.Context, rawLine []byte) [][]byt
 		if isNotification {
 			return nil
 		}
-		return [][]byte{makeMCPRPCError(reqID, -32001, "23step MCP authentication not configured: run `23step login` or set STEP23_MCP_KEY / ~/.config/23step/mcp-key")}
+		return [][]byte{makeMCPRPCError(reqID, -32001, "23step MCP authentication not configured: run `23step login` or set STEP23_MCP_KEY / ~/.config/23step/mcp-key (or pass --local for local 23step serve)")}
 	}
-	tok, err := auth.Source.Token(ctx)
-	if err != nil || strings.TrimSpace(tok) == "" {
+	tok := ""
+	if auth.Kind == "none" || auth.Kind == "local" {
+		tok = ""
+	} else if auth.Source != nil {
+		tok, err = auth.Source.Token(ctx)
+		if err != nil || strings.TrimSpace(tok) == "" {
+			if isNotification {
+				return nil
+			}
+			msg := "23step MCP authentication failed"
+			if err != nil {
+				msg += ": " + err.Error()
+			}
+			return [][]byte{makeMCPRPCError(reqID, -32001, msg)}
+		}
+	} else {
 		if isNotification {
 			return nil
 		}
-		msg := "23step MCP authentication failed"
-		if err != nil {
-			msg += ": " + err.Error()
-		}
-		return [][]byte{makeMCPRPCError(reqID, -32001, msg)}
+		return [][]byte{makeMCPRPCError(reqID, -32001, "23step MCP authentication failed: empty credential source")}
 	}
 
 	status, contentType, body, sessionID, reqErr := p.postOnce(ctx, rawLine, tok)
-	if reqErr == nil && status == http.StatusUnauthorized {
+	if reqErr == nil && status == http.StatusUnauthorized && auth.Source != nil {
 		if refreshed, rerr := auth.Source.ForceRefresh(ctx, tok); rerr == nil && strings.TrimSpace(refreshed) != "" {
 			status, contentType, body, sessionID, reqErr = p.postOnce(ctx, rawLine, refreshed)
 		}
@@ -312,7 +391,9 @@ func (p *mcpStdioProxy) postOnce(ctx context.Context, rawLine []byte, bearer str
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+bearer)
+	if strings.TrimSpace(bearer) != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
 	req.Header.Set("User-Agent", "23step-mcp-proxy/"+selfupdate.Version)
 	if p.sessionID != "" {
 		req.Header.Set("MCP-Session-Id", p.sessionID)

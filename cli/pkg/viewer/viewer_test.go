@@ -99,6 +99,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	for _, needle := range []string{
 		".overlay-tuning-card", ".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
 		".p-dot.is-red", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
+		".agent-harness-copy-btn", ".overlay-host-control",
 		".sessions-list", ".session-card", ".session-runs-mini", ".session-hero-meta",
 		".chip.chip-session", ".chip.chip-repo", ".chip.chip-agent", ".chip.chip-killed",
 	} {
@@ -106,7 +107,11 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 			t.Errorf("viewer.css missing expected shared CSS rule %q", needle)
 		}
 	}
-	for _, needle := range []string{`"/app/settings#live-overlay-settings"`, `"/app/settings"`, `isWaitingFlashActive`, `acknowledgeWaitingFlash`, `is-flash-red`} {
+	for _, needle := range []string{
+		`"/app/settings#live-overlay-settings"`, `"/app/settings"`,
+		`isWaitingFlashActive`, `acknowledgeWaitingFlash`, `is-flash-red`,
+		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `setLocalHostname`,
+	} {
 		if !strings.Contains(string(NavJS), needle) {
 			t.Errorf("nav.js missing expected live widget/settings token %s", needle)
 		}
@@ -125,6 +130,10 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`id="web-overlay-toggle"`,
 		`id="pref-show-logo"`,
 		`id="pref-show-progress"`,
+		`id="pref-local-hostname"`,
+		`id="pref-local-hostname-list"`,
+		`id="pref-local-hostname-clear"`,
+		`id="local-hostname-status"`,
 		`id="pref-blur-radius"`,
 		`id="pref-flash-count"`,
 		`id="pref-flash-speed"`,

@@ -137,10 +137,14 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /waiting for user/);
   assert.match(indexHtml, /data-shot-harness/);
   assert.match(indexHtml, /data-pop-harness/);
+  assert.match(indexHtml, /data-pop-harness-cli/);
   assert.match(mainSrc, /ipcMain\.handle\("open-harness"/);
   assert.match(mainSrc, /buildDesktopHarnessCandidates/);
   assert.match(rendererSrc, /resolveAgentHarnessAction\(/);
   assert.match(rendererSrc, /triggerHarnessAction\(/);
+  assert.match(rendererSrc, /applyHarnessCliCopyBtn\(/);
+  const stylesCss = fs.readFileSync(path.join(DESKTOP_DIR, "styles.css"), "utf8");
+  assert.match(stylesCss, /button\.agent-harness-copy-btn/);
   const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
   assert.match(preloadSrc, /openHarness:/);
 });

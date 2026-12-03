@@ -280,6 +280,7 @@
   const popTokens = document.querySelector("[data-pop-tokens]");
   const popOpenBtn = document.querySelector("[data-pop-open]");
   const popHarnessBtn = document.querySelector("[data-pop-harness]");
+  const popHarnessCliBtn = document.querySelector("[data-pop-harness-cli]");
   const promptTooltip = document.querySelector("[data-prompt-tooltip]");
 
   const panel = document.querySelector("[data-dock-panel]");
@@ -461,7 +462,7 @@
     }
 
     const detail = agent.workspace || (scope === "cloud" ? agent.conversation_id : "") || "";
-    const title = "Open in " + displayLabel + (detail ? " \u00b7 " + detail : "");
+    const title = "Open in " + displayLabel + (detail ? " \u00b7 " + detail : "") + (cli ? " (Alt-click to copy CLI)" : "");
     return {
       id,
       label: displayLabel,
@@ -483,12 +484,12 @@
     return [action.id, action.mode, action.url, action.webUrl, action.cli].join("|");
   }
 
-  function flashButtonCopied(btnEl, restoreText) {
+  function flashButtonCopied(btnEl, restoreText, copiedText) {
     if (!btnEl) return;
     const orig = restoreText || btnEl.getAttribute("data-orig-label") || btnEl.textContent || "";
     btnEl.setAttribute("data-orig-label", orig);
     btnEl.classList.add("is-copied");
-    btnEl.textContent = "Copied cmd \u2713";
+    btnEl.textContent = copiedText || "Copied cmd \u2713";
     if (btnEl._copyTimer) clearTimeout(btnEl._copyTimer);
     btnEl._copyTimer = setTimeout(() => {
       btnEl.classList.remove("is-copied");
@@ -497,23 +498,45 @@
     }, 1800);
   }
 
-  async function triggerHarnessAction(action, btnEl) {
+  async function triggerHarnessAction(action, btnEl, opts) {
     if (!action || !bridge || typeof bridge.openHarness !== "function") return;
+    const forceCopy = !!(opts && opts.forceCopy && action.cli);
+    const copiedText = (opts && opts.copiedText) || "";
     const orig = btnEl ? btnEl.getAttribute("data-orig-label") || btnEl.textContent : "";
     try {
       const res = await bridge.openHarness({
         id: action.id,
-        url: action.url,
-        webUrl: action.webUrl,
+        url: forceCopy ? "" : action.url,
+        webUrl: forceCopy ? "" : action.webUrl,
         cli: action.cli,
         workspace: action.workspace,
         conversationId: action.conversationId,
-        mode: action.mode,
+        mode: forceCopy ? "copy" : action.mode,
       });
       if (res && res.ok && res.method === "copied") {
-        flashButtonCopied(btnEl, orig);
+        flashButtonCopied(btnEl, orig, copiedText);
       }
     } catch (_e) {}
+  }
+
+  function applyHarnessCliCopyBtn(btnEl, action) {
+    if (!btnEl) return;
+    if (!action || action.mode !== "open" || !action.cli) {
+      btnEl.hidden = true;
+      btnEl.removeAttribute("data-harness-id");
+      btnEl.removeAttribute("data-harness-cli");
+      return;
+    }
+    const tip = "Copy CLI resume command for " + action.label + ": " + action.cli;
+    btnEl.setAttribute("data-orig-label", "\u29c9");
+    if (!btnEl.classList.contains("is-copied")) {
+      btnEl.textContent = "\u29c9";
+    }
+    btnEl.title = tip;
+    btnEl.setAttribute("aria-label", tip);
+    btnEl.setAttribute("data-harness-id", action.id || "");
+    btnEl.setAttribute("data-harness-cli", action.cli);
+    btnEl.hidden = false;
   }
 
   function applyHarnessButton(btnEl, action, useButtonText) {
@@ -1321,9 +1344,9 @@
     if (flashRunID) acknowledgeWaitingFlash(flashRunID);
   });
   if (shotHarnessBtn) {
-    shotHarnessBtn.addEventListener("click", () => {
+    shotHarnessBtn.addEventListener("click", (ev) => {
       if (flashRunID) acknowledgeWaitingFlash(flashRunID);
-      if (flashHarnessAction) triggerHarnessAction(flashHarnessAction, shotHarnessBtn);
+      if (flashHarnessAction) triggerHarnessAction(flashHarnessAction, shotHarnessBtn, { forceCopy: !!ev.altKey });
     });
   }
   shotLinkBtn.addEventListener("click", () => {
@@ -1980,6 +2003,7 @@
     popOpenBtn.hidden = !!agent.is_preview;
     popHarnessAction = resolveAgentHarnessAction(agent);
     applyHarnessButton(popHarnessBtn, popHarnessAction, true);
+    applyHarnessCliCopyBtn(popHarnessCliBtn, popHarnessAction);
   }
 
   dotPopover.addEventListener("click", () => {
@@ -1992,9 +2016,18 @@
     if (agent) openAgentStep(agent);
   });
   if (popHarnessBtn) {
-    popHarnessBtn.addEventListener("click", () => {
+    popHarnessBtn.addEventListener("click", (ev) => {
       if (activeHoverRunID) acknowledgeWaitingFlash(activeHoverRunID);
-      if (popHarnessAction) triggerHarnessAction(popHarnessAction, popHarnessBtn);
+      if (popHarnessAction) triggerHarnessAction(popHarnessAction, popHarnessBtn, { forceCopy: !!ev.altKey });
+    });
+  }
+  if (popHarnessCliBtn) {
+    popHarnessCliBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (activeHoverRunID) acknowledgeWaitingFlash(activeHoverRunID);
+      if (popHarnessAction && popHarnessAction.cli) {
+        triggerHarnessAction(popHarnessAction, popHarnessCliBtn, { forceCopy: true, copiedText: "\u2713" });
+      }
     });
   }
 
@@ -3429,7 +3462,7 @@
         hBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           acknowledgeWaitingFlash(agent.run_id);
-          triggerHarnessAction(rowHarness, hBtn);
+          triggerHarnessAction(rowHarness, hBtn, { forceCopy: !!ev.altKey });
         });
         rowActions.appendChild(hBtn);
       }
@@ -3705,7 +3738,7 @@
         hBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           acknowledgeSessionWaitingFlashes(group);
-          triggerHarnessAction(sessHarness, hBtn);
+          triggerHarnessAction(sessHarness, hBtn, { forceCopy: !!ev.altKey });
         });
         sessActions.appendChild(hBtn);
       }

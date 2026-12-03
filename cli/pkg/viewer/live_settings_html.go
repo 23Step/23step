@@ -67,6 +67,20 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
   <div class="overlay-divider"></div>
 
+  <div class="overlay-setting-row overlay-setting-row-wrap">
+    <div class="overlay-setting-info">
+      <span class="overlay-setting-title">This machine (Open in Harness links)</span>
+      <span class="overlay-setting-desc">Limit local IDE/CLI deep links in this browser to runs on this machine. Runs on your other machines fall back to copying the CLI resume command. Stored only in this browser. <span id="local-hostname-status" class="muted"></span></span>
+    </div>
+    <div class="overlay-host-control">
+      <input id="pref-local-hostname" type="text" list="pref-local-hostname-list" placeholder="All your machines" autocomplete="off" spellcheck="false" aria-label="This machine hostname for Open in Harness links">
+      <datalist id="pref-local-hostname-list"></datalist>
+      <button type="button" class="ghost btn-xs" id="pref-local-hostname-clear" hidden>Clear</button>
+    </div>
+  </div>
+
+  <div class="overlay-divider"></div>
+
   <div class="overlay-preset-box">
     <div class="overlay-preset-head">
       <span class="overlay-preset-label">Quick notification presets</span>

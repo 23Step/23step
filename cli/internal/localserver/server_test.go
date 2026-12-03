@@ -809,3 +809,120 @@ func TestLocalServerSearchHighlighting(t *testing.T) {
 		t.Fatalf("negation -smoke should keep runA (%s) and exclude runB (%s)", runA, runB)
 	}
 }
+
+func TestLocalServerLiveSnapshotHarnessLinksAndHostname(t *testing.T) {
+	t.Setenv("STEP23_HOSTNAME", "konrad-macbook.local")
+
+	srv, err := New(Config{
+		DataDir: filepath.Join(t.TempDir(), "local"),
+		Version: "test",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	postRun := func(payload string) string {
+		t.Helper()
+		resp, err := http.Post(ts.URL+"/runs", "application/json", strings.NewReader(payload))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /runs err=%v status=%v", err, resp)
+		}
+		var out contract.CreateRunResponse
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		return out.RunID
+	}
+
+	curRun := postRun(`{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"hostname":"konrad-macbook.local",
+		"session_id":"cursor-agent-local-99",
+		"conversation_id":"local-99",
+		"session_title":"Cursor Local Fix",
+		"workspace":"/Users/alice/my repo",
+		"prompt":"Fix OAuth callback"
+	}`)
+	cdxRun := postRun(`{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"hostname":"remote-linux-vm",
+		"session_id":"codex-agent-019aaabbb-1111",
+		"conversation_id":"019aaabbb-1111",
+		"session_title":"Codex Remote Migration",
+		"workspace":"/home/ubuntu/service",
+		"prompt":"Audit locks"
+	}`)
+	claudeRun := postRun(`{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"hostname":"konrad-macbook",
+		"session_id":"claude-agent-550e8400-e29b-41d4-a716-446655440000",
+		"conversation_id":"550e8400-e29b-41d4-a716-446655440000",
+		"session_title":"Claude Code Terminal",
+		"workspace":"/Users/alice/app",
+		"prompt":"Add live harness link"
+	}`)
+	cdpRun := postRun(`{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"hostname":"konrad-macbook",
+		"session_id":"browser-capture-1",
+		"source":"cdp",
+		"workspace":"/Users/alice/app",
+		"prompt":"Capture screenshot"
+	}`)
+
+	// Attach OTLP trace with gemini-cli harness on a fifth run to verify trace-inferred harness resolution.
+	gemRun := postRun(`{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"hostname":"konrad-macbook",
+		"session_id":"gem-cli-1",
+		"conversation_id":"gem-conv-55",
+		"workspace":"/Users/alice/cli-app",
+		"prompt":"Audit Dockerfile"
+	}`)
+	otlp := `{"resourceSpans":[{"resource":{"attributes":[{"key":"step23.run_id","value":{"stringValue":"` + gemRun + `"}},{"key":"gen_ai.client.name","value":{"stringValue":"gemini-cli"}}]},"scopeSpans":[{"spans":[{"traceId":"cc11223344556677889900aabbcc3344","spanId":"33445566778899aa","name":"gen_ai.client.hook.afterAgentThought","startTimeUnixNano":"1733100000000000000","endTimeUnixNano":"1733100001000000000","attributes":[{"key":"gen_ai.client.name","value":{"stringValue":"gemini-cli"}},{"key":"gen_ai.output.messages","value":{"stringValue":"Reading Dockerfile"}}]}]}]}]}`
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/traces", strings.NewReader(otlp))
+	req.Header.Set("Content-Type", "application/json")
+	tResp, err := http.DefaultClient.Do(req)
+	if err != nil || tResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/traces err=%v status=%v", err, tResp)
+	}
+	tResp.Body.Close()
+
+	snapResp, err := http.Get(ts.URL + "/app/live/snapshot")
+	if err != nil || snapResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /app/live/snapshot err=%v status=%v", err, snapResp)
+	}
+	var snap LiveSnapshot
+	if err := json.NewDecoder(snapResp.Body).Decode(&snap); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	snapResp.Body.Close()
+
+	if snap.LocalHostname != "konrad-macbook.local" {
+		t.Fatalf("LocalHostname = %q, want %q", snap.LocalHostname, "konrad-macbook.local")
+	}
+
+	byID := make(map[string]LiveAgent, len(snap.Agents))
+	for _, a := range snap.Agents {
+		byID[a.RunID] = a
+	}
+
+	if a := byID[curRun]; a.HarnessID != "cursor" || a.HarnessURL != "cursor://file/Users/alice/my%20repo" || a.HarnessScope != "local" || a.Workspace != "/Users/alice/my repo" || a.ConversationID != "local-99" {
+		t.Fatalf("unexpected Cursor local LiveAgent: %+v", a)
+	}
+	if a := byID[cdxRun]; a.HarnessID != "codex" || a.HarnessURL != "codex://threads/019aaabbb-1111" || !strings.Contains(a.HarnessCLI, "codex resume 019aaabbb-1111") || a.Hostname != "remote-linux-vm" {
+		t.Fatalf("unexpected Codex local LiveAgent: %+v", a)
+	}
+	if a := byID[claudeRun]; a.HarnessID != "claude" || a.HarnessURL != "claude://" || !strings.Contains(a.HarnessCLI, "claude --resume 550e8400-e29b-41d4-a716-446655440000") {
+		t.Fatalf("unexpected Claude local LiveAgent: %+v", a)
+	}
+	if a := byID[gemRun]; a.HarnessID != "gemini-cli" || a.HarnessURL != "" || !strings.Contains(a.HarnessCLI, "gemini --resume gem-conv-55") {
+		t.Fatalf("unexpected Gemini CLI local LiveAgent: %+v", a)
+	}
+	if a := byID[cdpRun]; a.HarnessID != "" || a.HarnessURL != "" || a.HarnessCLI != "" {
+		t.Fatalf("non-harness CDP run should have empty harness link fields, got %+v", a)
+	}
+}

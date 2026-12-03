@@ -29,6 +29,7 @@ const {
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
   resolveDesktopHarnessCli,
+  resolveDesktopAgentHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
   isLoopbackHost,
@@ -1053,9 +1054,14 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
   assert.equal(isAllowedHarnessUrl("codex://threads/019abc-123"), "codex://threads/019abc-123");
   assert.equal(isAllowedHarnessUrl("claude://"), "claude://");
   assert.equal(isAllowedHarnessUrl("antigravity://"), "antigravity://");
+  assert.equal(isAllowedHarnessUrl("antigravity://c/conv-app-1"), "antigravity://c/conv-app-1");
   assert.equal(
     isAllowedHarnessUrl("antigravity-ide://file/Users/alice/repo"),
     "antigravity-ide://file/Users/alice/repo"
+  );
+  assert.equal(
+    isAllowedHarnessUrl("antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-1&path=%2Fc%2Fconv-ide-1"),
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-1&path=%2Fc%2Fconv-ide-1"
   );
   assert.equal(isAllowedHarnessUrl("grokbot://"), "grokbot://");
   assert.equal(isAllowedHarnessUrl("vscode://file/Users/alice/repo"), "vscode://file/Users/alice/repo");
@@ -1096,7 +1102,7 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     "https://cursor.com/agents/bc-999",
   ]);
 
-  // Desktop candidate priority: Antigravity adapts to installed IDE vs App vs CLI
+  // Desktop candidate priority: Antigravity adapts to installed IDE vs App vs CLI and targets the exact session
   const agyIdeOnly = buildDesktopHarnessCandidates(
     {
       id: "antigravity",
@@ -1111,6 +1117,23 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     }
   );
   assert.deepEqual(agyIdeOnly, [
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-1&path=%2Fc%2Fconv-ide-1",
+    "antigravity://c/conv-ide-1",
+  ]);
+
+  const agyIdeNoConv = buildDesktopHarnessCandidates(
+    {
+      id: "antigravity",
+      url: "antigravity://",
+      workspace: "/Users/alice/23step.com",
+    },
+    {
+      platform: "darwin",
+      homedir: "/Users/alice",
+      existsSync: (p) => p === "/Applications/Antigravity IDE.app",
+    }
+  );
+  assert.deepEqual(agyIdeNoConv, [
     "antigravity-ide://file/Users/alice/23step.com",
     "antigravity://",
   ]);
@@ -1131,8 +1154,29 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     }
   );
   assert.deepEqual(agyAppOnly, [
-    "antigravity://",
-    "antigravity-ide://file/Users/alice/23step.com",
+    "antigravity://c/conv-app-1",
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-app-1&path=%2Fc%2Fconv-app-1",
+  ]);
+
+  // Falls back to extracting conversationId from sessionId (gemini-agent-<id>) when conversationId is absent.
+  const agyFromSessionId = buildDesktopHarnessCandidates(
+    {
+      id: "antigravity",
+      url: "antigravity://",
+      sessionId: "gemini-agent-conv-from-sid-42",
+      workspace: "/Users/alice/23step.com",
+    },
+    {
+      platform: "darwin",
+      homedir: "/Users/alice",
+      existsSync: (p) =>
+        p === "/Applications/Antigravity IDE.app" ||
+        p === "/Users/alice/.gemini/antigravity-ide/conversations/conv-from-sid-42.db",
+    }
+  );
+  assert.deepEqual(agyFromSessionId, [
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-from-sid-42&path=%2Fc%2Fconv-from-sid-42",
+    "antigravity://c/conv-from-sid-42",
   ]);
 
   const agyCliOnly = buildDesktopHarnessCandidates(
@@ -1149,7 +1193,7 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
   );
   assert.deepEqual(agyCliOnly, []);
 
-  // Antigravity App conversation in ~/.gemini/antigravity/brain prefers antigravity:// even when
+  // Antigravity App conversation in ~/.gemini/antigravity/brain prefers antigravity://c/<id> even when
   // Antigravity.app is mounted on /Volumes/Antigravity/Antigravity.app alongside Antigravity IDE.app.
   const agyAppOnVolume = buildDesktopHarnessCandidates(
     {
@@ -1167,8 +1211,8 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     }
   );
   assert.deepEqual(agyAppOnVolume, [
-    "antigravity://",
-    "antigravity-ide://file/Users/alice/23step.com",
+    "antigravity://c/conv-app-vol",
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-app-vol&path=%2Fc%2Fconv-app-vol",
   ]);
 
   // Antigravity CLI guard: never copy `agy --conversation` for App/IDE conversations
@@ -1218,6 +1262,58 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
       }
     ),
     "cd '/Users/alice/repo' && agy --conversation conv-cli-db"
+  );
+
+  // Payload-level filter strips broken agy CLI before reaching renderer so copy button never renders empty/dead.
+  assert.equal(
+    resolveDesktopAgentHarnessCli(
+      {
+        harness_id: "antigravity",
+        harness_scope: "local",
+        hostname: "alice-macbook.local",
+        session_id: "gemini-agent-conv-app-payload",
+        workspace: "/Users/alice/repo",
+        harness_cli: "cd '/Users/alice/repo' && agy --conversation conv-app-payload",
+      },
+      {
+        localHostname: "alice-macbook",
+        homedir: "/Users/alice",
+        existsSync: (p) => p === "/Users/alice/.gemini/antigravity/conversations/conv-app-payload.db",
+      }
+    ),
+    ""
+  );
+  assert.equal(
+    resolveDesktopAgentHarnessCli(
+      {
+        harness_id: "codex",
+        harness_scope: "local",
+        hostname: "alice-macbook",
+        conversation_id: "019abc",
+        workspace: "/Users/alice/repo",
+        harness_cli: "cd '/Users/alice/repo' && codex resume 019abc",
+      },
+      {
+        localHostname: "alice-macbook",
+        homedir: "/Users/alice",
+        existsSync: () => false,
+      }
+    ),
+    "cd '/Users/alice/repo' && codex resume 019abc"
+  );
+  assert.equal(
+    resolveDesktopAgentHarnessCli(
+      {
+        harness_id: "codex",
+        harness_scope: "local",
+        hostname: "alice-macbook",
+        harness_cli: "codex resume 019abc\nrm -rf /",
+      },
+      {
+        localHostname: "alice-macbook",
+      }
+    ),
+    ""
   );
 });
 

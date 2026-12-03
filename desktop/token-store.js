@@ -207,6 +207,33 @@ function encodeLocalFileUriPath(rawPath) {
   return "";
 }
 
+function extractHarnessConversationId(conversationId, sessionId) {
+  const cid = String(conversationId || "").trim();
+  if (cid) return cid;
+  const sid = String(sessionId || "").trim();
+  const low = sid.toLowerCase();
+  for (const pfx of [
+    "cursor-agent-",
+    "codex-agent-",
+    "claude-agent-",
+    "gemini-agent-",
+    "openrouter-agent-",
+    "grok-agent-",
+    "grok-cloud-",
+  ]) {
+    if (low.startsWith(pfx) && sid.length > pfx.length) {
+      return sid.slice(pfx.length).trim();
+    }
+  }
+  return "";
+}
+
+function normalizeHostName(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (!s) return "";
+  return s.endsWith(".local") ? s.slice(0, -6) : s;
+}
+
 function hasAntigravityStoreConv(home, root, safeConv, existsSync) {
   if (!home || !safeConv) return false;
   const base = path.join(home, ".gemini", root);
@@ -225,18 +252,42 @@ function resolveDesktopHarnessCli(target, opts = {}) {
   if (!/(?:^|[\s&;])agy(?:\s|$)/.test(cli)) return cli;
   const existsSync = typeof opts.existsSync === "function" ? opts.existsSync : fs.existsSync;
   const home = typeof opts.homedir === "string" ? opts.homedir : os.homedir();
-  const convId = String(src.conversationId || "").trim();
+  const checkLocalStores = opts.checkLocalStores !== false;
+  const convId = extractHarnessConversationId(src.conversationId, src.sessionId);
   const safeConv = /^[A-Za-z0-9._-]{3,128}$/.test(convId) ? convId : "";
   const wsNorm = String(src.workspace || "").replace(/\\/g, "/").toLowerCase();
   const inAppWs = wsNorm.includes("/.gemini/antigravity/");
   const inIdeWs = wsNorm.includes("/.gemini/antigravity-ide/");
   const inCliWs = wsNorm.includes("/.gemini/antigravity-cli/");
-  const inAppStore = hasAntigravityStoreConv(home, "antigravity", safeConv, existsSync);
-  const inIdeStore = hasAntigravityStoreConv(home, "antigravity-ide", safeConv, existsSync);
-  const inCliStore = hasAntigravityStoreConv(home, "antigravity-cli", safeConv, existsSync);
+  const inAppStore = checkLocalStores && hasAntigravityStoreConv(home, "antigravity", safeConv, existsSync);
+  const inIdeStore = checkLocalStores && hasAntigravityStoreConv(home, "antigravity-ide", safeConv, existsSync);
+  const inCliStore = checkLocalStores && hasAntigravityStoreConv(home, "antigravity-cli", safeConv, existsSync);
   if (inCliStore || inCliWs) return cli;
   if (inAppStore || inIdeStore || inAppWs || inIdeWs) return "";
   return cli;
+}
+
+function resolveDesktopAgentHarnessCli(agent, opts = {}) {
+  if (!agent || typeof agent !== "object") return "";
+  const cli = sanitizeHarnessCli(agent.harness_cli);
+  if (!cli) return "";
+  const scope = String(agent.harness_scope || "local").trim().toLowerCase();
+  const agentHost = normalizeHostName(agent.hostname);
+  const myHost = normalizeHostName(opts.localHostname);
+  const remoteHost = scope === "local" && !!agentHost && !!myHost && agentHost !== myHost;
+  return resolveDesktopHarnessCli(
+    {
+      id: agent.harness_id,
+      cli,
+      workspace: agent.workspace,
+      conversationId: agent.conversation_id,
+      sessionId: agent.session_id,
+    },
+    {
+      ...opts,
+      checkLocalStores: !remoteHost,
+    }
+  );
 }
 
 function buildDesktopHarnessCandidates(target, opts = {}) {
@@ -254,7 +305,7 @@ function buildDesktopHarnessCandidates(target, opts = {}) {
   };
 
   const id = String(src.id || "").trim().toLowerCase();
-  const convId = String(src.conversationId || "").trim();
+  const convId = extractHarnessConversationId(src.conversationId, src.sessionId);
   const wsEnc = encodeLocalFileUriPath(src.workspace || "");
   const safeConv = /^[A-Za-z0-9._-]{3,128}$/.test(convId) ? convId : "";
 
@@ -272,8 +323,17 @@ function buildDesktopHarnessCandidates(target, opts = {}) {
     const inAppBrain = hasAntigravityStoreConv(home, "antigravity", safeConv, existsSync);
     const inCliBrain = hasAntigravityStoreConv(home, "antigravity-cli", safeConv, existsSync);
 
-    const ideUri = wsEnc ? "antigravity-ide://file" + wsEnc : "antigravity-ide://";
-    const appUri = "antigravity://";
+    const ideUri = safeConv
+      ? "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=" +
+        encodeURIComponent(safeConv) +
+        "&path=" +
+        encodeURIComponent("/c/" + safeConv)
+      : wsEnc
+        ? "antigravity-ide://file" + wsEnc
+        : "antigravity-ide://";
+    const appUri = safeConv
+      ? "antigravity://c/" + encodeURIComponent(safeConv)
+      : "antigravity://";
 
     if (inCliBrain && !inIdeBrain && !inAppBrain && !hasAgyApp && !hasAgyIdeApp) {
       return [];
@@ -442,7 +502,9 @@ module.exports = {
   isAllowedExternalUrl,
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
+  extractHarnessConversationId,
   resolveDesktopHarnessCli,
+  resolveDesktopAgentHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
 };

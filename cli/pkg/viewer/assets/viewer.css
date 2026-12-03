@@ -7053,6 +7053,23 @@ button.agent-harness-copy-btn.is-copied {
 .plugin-tip-head { color: #f8fafc; font-weight: 650; }
 .plugin-tip-sep { color: var(--mute); }
 .plugin-tip-body { color: #cbd5e1; }
+.plugin-btn-tooltip.is-copy-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(380px, calc(100vw - 16px));
+}
+.plugin-tip-cmd {
+  display: block;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--line-soft);
+  color: #93c5fd;
+  font: 500 0.71rem/1.4 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 
 /* Expanded Drawer Panel */
 .agent-dock-panel {

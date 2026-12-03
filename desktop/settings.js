@@ -653,6 +653,25 @@
     });
   }
 
+  const useCloudBtn = document.getElementById("btn-use-cloud-server");
+  if (useCloudBtn) {
+    useCloudBtn.addEventListener("click", async () => {
+      cfgApi.value = "https://api.23step.com";
+      cfgApp.value = "https://app.23step.com";
+      cfgToken.value = "";
+      const snap = await bridge.saveConnection({
+        apiUrl: "https://api.23step.com",
+        appUrl: "https://app.23step.com",
+        token: "",
+      });
+      populateForm(snap);
+      connSavedNote.textContent = "Switched to 23step Cloud (https://api.23step.com)";
+      setTimeout(() => {
+        connSavedNote.textContent = "";
+      }, 3000);
+    });
+  }
+
   connForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const snap = await bridge.saveConnection({

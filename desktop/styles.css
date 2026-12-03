@@ -761,6 +761,27 @@ button.agent-harness-copy-btn.is-copied {
   text-align: left;
   user-select: text;
 }
+.agent-prompt-tooltip.is-copy-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.agent-tip-head {
+  color: #f8fafc;
+  font-weight: 600;
+  font-size: 0.72rem;
+}
+.agent-tip-cmd {
+  display: block;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--line-soft);
+  color: #93c5fd;
+  font: 500 0.71rem/1.4 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 
 /* Expanded Drawer Panel */
 .agent-dock-panel {

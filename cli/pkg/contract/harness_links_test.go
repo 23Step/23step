@@ -107,7 +107,7 @@ func TestResolveLiveHarnessLink(t *testing.T) {
 			},
 		},
 		{
-			name:      "antigravity from gemini reconciler with worktree workspace opens antigravity app without broken agy cli",
+			name:      "antigravity from gemini reconciler with worktree workspace opens antigravity app session uri without broken agy cli",
 			harness:   "gemini",
 			sessionID: "gemini-agent-ffabf416-669b-486a-a124-b48256216a96",
 			convID:    "ffabf416-669b-486a-a124-b48256216a96",
@@ -116,7 +116,7 @@ func TestResolveLiveHarnessLink(t *testing.T) {
 			want: LiveHarnessLink{
 				ID:    "antigravity",
 				Label: "Antigravity",
-				URL:   "antigravity://",
+				URL:   "antigravity://c/ffabf416-669b-486a-a124-b48256216a96",
 				Scope: "local",
 			},
 		},
@@ -147,7 +147,7 @@ func TestResolveLiveHarnessLink(t *testing.T) {
 			},
 		},
 		{
-			name:      "antigravity app prefers antigravity scheme without agy cli fallback",
+			name:      "antigravity app prefers antigravity conversation uri without agy cli fallback",
 			harness:   "antigravity-app",
 			convID:    "conv-app-88",
 			workspace: "/Users/alice/repo",
@@ -155,14 +155,26 @@ func TestResolveLiveHarnessLink(t *testing.T) {
 			want: LiveHarnessLink{
 				ID:    "antigravity",
 				Label: "Antigravity",
-				URL:   "antigravity://",
+				URL:   "antigravity://c/conv-app-88",
 				Scope: "local",
 			},
 		},
 		{
-			name:      "antigravity ide uses file uri without agy cli fallback",
+			name:      "antigravity ide uses exact open-conversation uri without agy cli fallback",
 			harness:   "antigravity-ide",
 			convID:    "conv-ide-99",
+			workspace: "/Users/alice/repo",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "antigravity",
+				Label: "Antigravity IDE",
+				URL:   "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-99&path=%2Fc%2Fconv-ide-99",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "antigravity ide without conversation id falls back to workspace file uri",
+			harness:   "antigravity-ide",
 			workspace: "/Users/alice/repo",
 			isMine:    true,
 			want: LiveHarnessLink{
@@ -173,10 +185,21 @@ func TestResolveLiveHarnessLink(t *testing.T) {
 			},
 		},
 		{
-			name:      "antigravity without workspace falls back to antigravity scheme without agy cli",
+			name:      "antigravity without workspace uses conversation uri without agy cli",
 			harness:   "antigravity",
 			convID:    "conv-agy-1",
 			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "antigravity",
+				Label: "Antigravity",
+				URL:   "antigravity://c/conv-agy-1",
+				Scope: "local",
+			},
+		},
+		{
+			name:    "antigravity without conversation id or workspace falls back to antigravity scheme",
+			harness: "antigravity",
+			isMine:  true,
 			want: LiveHarnessLink{
 				ID:    "antigravity",
 				Label: "Antigravity",
@@ -315,7 +338,9 @@ func TestIsAllowedHarnessURL(t *testing.T) {
 		"codex://threads/019abc-123",
 		"claude://",
 		"antigravity://",
+		"antigravity://c/conv-app-1",
 		"antigravity-ide://file/Users/alice/repo",
+		"antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-1&path=%2Fc%2Fconv-ide-1",
 		"grokbot://",
 		"vscode://file/Users/alice/repo",
 		"windsurf://file/Users/alice/repo",

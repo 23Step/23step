@@ -490,6 +490,13 @@ button.btn-sm-ghost:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+.field-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .field label {
   font-size: 0.73rem;

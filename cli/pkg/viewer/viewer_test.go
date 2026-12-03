@@ -101,7 +101,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
 		".p-dot.is-red", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
 		".agent-panel-resize", "--dock-panel-width", ".agent-shot-actions",
-		".agent-harness-copy-btn", ".overlay-host-control",
+		".agent-harness-copy-btn", ".plugin-btn-tooltip.is-copy-tip", ".plugin-tip-cmd", ".overlay-host-control",
 		".agent-plugins-upsell", ".local-plugins-hero", ".local-plugins-grid", ".local-btn-selfhost",
 		".sessions-list", ".session-card", ".session-runs-mini", ".session-hero-meta",
 		".chip.chip-session", ".chip.chip-repo", ".chip.chip-agent", ".chip.chip-killed",
@@ -115,7 +115,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`data-plugins-upsell`, `isLocalPluginsUpsell`, `https://23step.com`, `https://open.23step.com/#self-host`,
 		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`,
 		`acknowledgeWaitingFlash`, `data-notif-option="question_surface_flash"`, `is-flash-red`,
-		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `setLocalHostname`,
+		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,
 		`data-panel-resize`, `panelWidthPx`, `donePopupSec`, `donePopMs`, `expandedPromptTitle`, `data-overlay-tab`,
 	} {
 		if !strings.Contains(string(NavJS), needle) {

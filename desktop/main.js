@@ -33,6 +33,7 @@ const {
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
   resolveDesktopHarnessCli,
+  resolveDesktopAgentHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
   isLoopbackHost,
@@ -875,10 +876,14 @@ function resolveExternalCatchUrl(item) {
 
 function transformPayload(payload) {
   if (!payload || !Array.isArray(payload.agents)) return payload;
+  const localHost = resolveLocalHostname();
   const agents = payload.agents.map((a) => {
     const copy = { ...a };
     copy.open_url = resolveExternalStepUrl(a);
     copy.session_open_url = resolveExternalSessionUrl(a);
+    if (a.harness_cli) {
+      copy.harness_cli = resolveDesktopAgentHarnessCli(a, { localHostname: localHost });
+    }
     if (a.catch_status) {
       copy.catch_open_url = resolveExternalCatchUrl(a);
     }
@@ -1871,14 +1876,34 @@ app.whenReady().then(async () => {
   ipcMain.handle("save-connection", (_ev, incoming) => {
     const newStaticToken =
       incoming && typeof incoming.token === "string" ? incoming.token.trim() : "";
-    const nextAuthKind = newStaticToken ? "api_key" : currentConfig.authKind;
+    const nextApiUrl = normalizeBaseUrl(
+      incoming && incoming.apiUrl ? incoming.apiUrl : currentConfig.apiUrl,
+      "https://api.23step.com"
+    );
+    const nextAppUrl = incoming && incoming.appUrl ? incoming.appUrl : "";
+    let nextToken = newStaticToken || currentConfig.token;
+    let nextAuthKind = newStaticToken ? "api_key" : currentConfig.authKind;
+    let nextAuthEmail = newStaticToken ? "" : currentConfig.authEmail;
+    if (!newStaticToken && nextApiUrl !== currentConfig.apiUrl) {
+      if (currentConfig.authKind === "oauth" || !currentConfig.token) {
+        const oauthProf = readOAuthProfile(nextApiUrl);
+        if (oauthProf && oauthProf.access_token) {
+          nextToken = String(oauthProf.access_token).trim();
+          nextAuthKind = "oauth";
+          nextAuthEmail = String(oauthProf.email || "").trim();
+        } else if (currentConfig.authKind === "oauth") {
+          nextToken = "";
+          nextAuthKind = "none";
+          nextAuthEmail = "";
+        }
+      }
+    }
     const merged = {
-      apiUrl:
-        incoming && incoming.apiUrl ? incoming.apiUrl : currentConfig.apiUrl,
-      appUrl: incoming && incoming.appUrl ? incoming.appUrl : "",
-      token: newStaticToken || currentConfig.token,
+      apiUrl: nextApiUrl,
+      appUrl: nextAppUrl,
+      token: nextToken,
       authKind: nextAuthKind,
-      authEmail: newStaticToken ? "" : currentConfig.authEmail,
+      authEmail: nextAuthEmail,
       preferences: currentConfig.preferences,
       hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
     };

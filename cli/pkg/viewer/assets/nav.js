@@ -35,24 +35,34 @@
     return tipEl;
   }
 
-  function renderTipContent(el, text) {
-    if (lastTipText === text && el.childNodes.length > 0) return;
-    lastTipText = text;
+  function renderTipContent(el, text, isMono) {
+    var cacheKey = (isMono ? "1|" : "0|") + text;
+    if (lastTipText === cacheKey && el.childNodes.length > 0) return;
+    lastTipText = cacheKey;
+    el.classList.toggle("is-copy-tip", !!isMono);
     while (el.firstChild) el.removeChild(el.firstChild);
     var sepIdx = text.indexOf(" \u2014 ");
     if (sepIdx > 0) {
       var head = document.createElement("strong");
       head.className = "plugin-tip-head";
       head.textContent = text.slice(0, sepIdx);
-      var sep = document.createElement("span");
-      sep.className = "plugin-tip-sep";
-      sep.textContent = " \u2014 ";
-      var body = document.createElement("span");
-      body.className = "plugin-tip-body";
-      body.textContent = text.slice(sepIdx + 3);
-      el.appendChild(head);
-      el.appendChild(sep);
-      el.appendChild(body);
+      if (isMono) {
+        var cmd = document.createElement("code");
+        cmd.className = "plugin-tip-cmd";
+        cmd.textContent = text.slice(sepIdx + 3);
+        el.appendChild(head);
+        el.appendChild(cmd);
+      } else {
+        var sep = document.createElement("span");
+        sep.className = "plugin-tip-sep";
+        sep.textContent = " \u2014 ";
+        var body = document.createElement("span");
+        body.className = "plugin-tip-body";
+        body.textContent = text.slice(sepIdx + 3);
+        el.appendChild(head);
+        el.appendChild(sep);
+        el.appendChild(body);
+      }
     } else {
       el.textContent = text;
     }
@@ -104,7 +114,10 @@
   }
 
   function showTipFor(anchor) {
-    if (!anchor || !anchor.isConnected) return;
+    if (!anchor || !anchor.isConnected || anchor.hidden) {
+      hideTip();
+      return;
+    }
     var text = String(anchor.getAttribute("data-plugin-tip") || "").trim();
     if (!text) {
       hideTip();
@@ -121,7 +134,7 @@
       anchor.removeAttribute("title");
     }
     anchor.setAttribute("aria-describedby", "plugin-btn-tooltip");
-    renderTipContent(el, text);
+    renderTipContent(el, text, anchor.getAttribute("data-tip-mono") === "1");
     el.hidden = false;
     positionTip(anchor);
   }
@@ -196,7 +209,7 @@
 
   window.addEventListener("step23:live", function () {
     if (!activeAnchor) return;
-    if (!activeAnchor.isConnected) {
+    if (!activeAnchor.isConnected || activeAnchor.hidden) {
       hideTip();
       return;
     }
@@ -835,13 +848,19 @@
     return manualLocalHostname || detectedLocalHostname || "";
   }
 
+  function sanitizeCopyCli(raw) {
+    var s = String(raw || "").trim();
+    if (!s || s.length > 512 || /[\u0000-\u001f\u007f]/.test(s)) return "";
+    return s;
+  }
+
   function resolveWebHarnessAction(agent) {
     if (!agent || agent.is_preview) return null;
     var id = String(agent.harness_id || "").trim().toLowerCase();
     var label = String(agent.harness_label || "").trim();
     var webHref = safeHarnessHref(agent.harness_web_url);
     var uriHref = safeHarnessHref(agent.harness_url);
-    var cli = String(agent.harness_cli || "").trim();
+    var cli = sanitizeCopyCli(agent.harness_cli);
     if (!webHref && !uriHref && !cli) return null;
 
     var displayLabel = label || (id ? (id.charAt(0).toUpperCase() + id.slice(1)) : "Harness");
@@ -859,6 +878,7 @@
         shortText: shortLabel + " \u29c9",
         buttonText: "Copy " + shortLabel,
         title: "Running on " + agent.hostname + " \u2014 copy resume command: " + cli,
+        copyTip: "Copy " + displayLabel + " resume command (on " + agent.hostname + ") \u2014 " + cli,
         mode: "copy",
         href: "",
         newTab: false,
@@ -877,6 +897,7 @@
         shortText: shortLabel + " \u2197",
         buttonText: shortLabel + " \u2197",
         title: title,
+        copyTip: cli ? ("Copy " + displayLabel + " resume command \u2014 " + cli) : "",
         mode: "open",
         href: href,
         newTab: useWeb,
@@ -890,6 +911,7 @@
       shortText: shortLabel + " \u29c9",
       buttonText: "Copy " + shortLabel,
       title: "Copy resume command for " + displayLabel + ": " + cli,
+      copyTip: "Copy " + displayLabel + " resume command \u2014 " + cli,
       mode: "copy",
       href: "",
       newTab: false,
@@ -945,6 +967,10 @@
       el.removeAttribute("data-harness-id");
       el.removeAttribute("data-harness-mode");
       el.removeAttribute("data-harness-cli");
+      el.removeAttribute("data-plugin-tip");
+      el.removeAttribute("data-tip-mono");
+      el.removeAttribute("title");
+      el.removeAttribute("aria-label");
       return;
     }
     var txt = useButtonText ? action.buttonText : action.shortText;
@@ -956,10 +982,18 @@
     el.setAttribute("aria-label", action.title);
     el.setAttribute("data-harness-id", action.id || "");
     el.setAttribute("data-harness-mode", action.mode || "open");
-    if (action.cli) {
-      el.setAttribute("data-harness-cli", action.cli);
+    var safeCli = sanitizeCopyCli(action.cli);
+    if (safeCli) {
+      el.setAttribute("data-harness-cli", safeCli);
     } else {
       el.removeAttribute("data-harness-cli");
+    }
+    if (action.mode === "copy" && safeCli) {
+      el.setAttribute("data-plugin-tip", action.copyTip || action.title);
+      el.setAttribute("data-tip-mono", "1");
+    } else {
+      el.removeAttribute("data-plugin-tip");
+      el.removeAttribute("data-tip-mono");
     }
     if (action.mode === "copy") {
       el.href = "#";
@@ -980,21 +1014,28 @@
 
   function applyWebHarnessCliCopyBtn(el, action) {
     if (!el) return;
-    if (!action || action.mode !== "open" || !action.cli) {
+    var cli = action && action.mode === "open" ? sanitizeCopyCli(action.cli) : "";
+    if (!cli) {
       el.hidden = true;
       el.removeAttribute("data-harness-cli");
       el.removeAttribute("data-harness-id");
+      el.removeAttribute("data-plugin-tip");
+      el.removeAttribute("data-tip-mono");
+      el.removeAttribute("title");
+      el.removeAttribute("aria-label");
       return;
     }
-    var tip = "Copy CLI resume command for " + action.label + ": " + action.cli;
+    var tip = action.copyTip || ("Copy " + action.label + " resume command \u2014 " + cli);
     el.setAttribute("data-orig-label", "\u29c9");
     if (!el.classList.contains("is-copied")) {
       el.textContent = "\u29c9";
     }
     el.title = tip;
     el.setAttribute("aria-label", tip);
+    el.setAttribute("data-plugin-tip", tip);
+    el.setAttribute("data-tip-mono", "1");
     el.setAttribute("data-harness-id", action.id || "");
-    el.setAttribute("data-harness-cli", action.cli);
+    el.setAttribute("data-harness-cli", cli);
     el.hidden = false;
   }
 
@@ -1042,15 +1083,19 @@
 
   function createWebHarnessControl(action, clsName, onClick, useFullLabel) {
     if (!action) return null;
-    var labelTxt = useFullLabel ? (action.fullText || action.shortText) : action.shortText;
+    var labelTxt = useFullLabel ? (action.buttonText || action.shortText) : action.shortText;
     if (action.mode === "copy") {
+      var cli = sanitizeCopyCli(action.cli);
+      if (!cli) return null;
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = clsName;
       btn.setAttribute("data-harness-link", "");
       btn.setAttribute("data-harness-id", action.id || "");
       btn.setAttribute("data-harness-mode", "copy");
-      btn.setAttribute("data-harness-cli", action.cli || "");
+      btn.setAttribute("data-harness-cli", cli);
+      btn.setAttribute("data-plugin-tip", action.copyTip || action.title);
+      btn.setAttribute("data-tip-mono", "1");
       btn.setAttribute("data-orig-label", labelTxt);
       btn.textContent = labelTxt;
       btn.title = action.title;
@@ -1059,7 +1104,7 @@
         if (typeof onClick === "function") onClick();
         ev.preventDefault();
         ev.stopPropagation();
-        copyHarnessCliText(action.cli);
+        copyHarnessCliText(cli);
         flashHarnessCopied(btn, labelTxt);
       });
       return btn;
@@ -1085,7 +1130,8 @@
   }
 
   function createWebHarnessCliCopyBtn(action, onClick) {
-    if (!action || action.mode !== "open" || !action.cli) return null;
+    var cli = action && action.mode === "open" ? sanitizeCopyCli(action.cli) : "";
+    if (!cli) return null;
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "agent-harness-copy-btn";
@@ -1094,7 +1140,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       if (typeof onClick === "function") onClick();
-      copyHarnessCliText(action.cli);
+      copyHarnessCliText(cli);
       flashHarnessCopied(btn, "\u29c9", "\u2713");
     });
     return btn;
@@ -6187,7 +6233,11 @@
       }
       if (!shotPop.hidden && flashRunID && flashRunID !== "__quota__" && flashRunID.indexOf("plugin:") !== 0) {
         var fl = lookupAgent(flashRunID);
-        if (fl) applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(fl), false);
+        if (fl) {
+          var flAct = resolveWebHarnessAction(fl);
+          applyWebHarnessAnchor(shotHarness, flAct, true);
+          applyWebHarnessCliCopyBtn(shotHarnessCli, flAct);
+        }
       }
     }
   });

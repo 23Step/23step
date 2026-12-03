@@ -135,12 +135,23 @@ test("desktop overlay JS files parse cleanly and default background notification
     "val-done-sec",
     "notif-preset-summary",
     "btn-reset-blink",
+    "btn-use-local-server",
+    "btn-use-cloud-server",
     "btn-restart-apply",
     "btn-check-updates",
     "tab-updates-dot",
   ]) {
     assert.ok(settingsHtml.includes(`id="${id}"`), `settings.html must include UI tuning control #${id}`);
   }
+  assert.ok(
+    settingsHtml.indexOf('id="btn-use-local-server"') < settingsHtml.indexOf('id="btn-use-cloud-server"'),
+    "settings.html must place #btn-use-cloud-server after #btn-use-local-server"
+  );
+  assert.match(settingsHtml, /id="btn-use-cloud-server"[^>]*>23step Cloud</);
+  const settingsSrc = fs.readFileSync(path.join(DESKTOP_DIR, "settings.js"), "utf8");
+  assert.match(settingsSrc, /btn-use-cloud-server/);
+  assert.match(settingsSrc, /apiUrl:\s*"https:\/\/api\.23step\.com"/);
+  assert.match(settingsSrc, /appUrl:\s*"https:\/\/app\.23step\.com"/);
   for (const tab of ["general", "popups", "animations", "connection", "updates"]) {
     assert.ok(settingsHtml.includes(`data-settings-tab="${tab}"`), `settings.html must include menu tab ${tab}`);
     assert.ok(settingsHtml.includes(`data-settings-panel="${tab}"`), `settings.html must include menu tab panel ${tab}`);
@@ -179,11 +190,16 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(indexHtml, /data-pop-harness-cli/);
   assert.match(mainSrc, /ipcMain\.handle\("open-harness"/);
   assert.match(mainSrc, /buildDesktopHarnessCandidates/);
+  assert.match(mainSrc, /resolveDesktopAgentHarnessCli/);
   assert.match(rendererSrc, /resolveAgentHarnessAction\(/);
+  assert.match(rendererSrc, /sanitizeCopyCli\(/);
+  assert.match(rendererSrc, /data-copy-tip/);
+  assert.match(rendererSrc, /"copy-tip"/);
   assert.match(rendererSrc, /triggerHarnessAction\(/);
   assert.match(rendererSrc, /applyHarnessCliCopyBtn\(/);
   const stylesCss = fs.readFileSync(path.join(DESKTOP_DIR, "styles.css"), "utf8");
   assert.match(stylesCss, /button\.agent-harness-copy-btn/);
+  assert.match(stylesCss, /\.agent-tip-cmd/);
   const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
   assert.match(preloadSrc, /openHarness:/);
 

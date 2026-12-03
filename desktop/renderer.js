@@ -450,13 +450,19 @@
     return s;
   }
 
+  function sanitizeCopyCli(raw) {
+    const s = String(raw || "").trim();
+    if (!s || s.length > 512 || /[\u0000-\u001f\u007f]/.test(s)) return "";
+    return s;
+  }
+
   function resolveAgentHarnessAction(agent) {
     if (!agent || agent.is_preview) return null;
     const id = String(agent.harness_id || "").trim().toLowerCase();
     const label = String(agent.harness_label || "").trim();
     const url = String(agent.harness_url || "").trim();
     const webUrl = String(agent.harness_web_url || "").trim();
-    const cli = String(agent.harness_cli || "").trim();
+    const cli = sanitizeCopyCli(agent.harness_cli);
     const scope = String(agent.harness_scope || "local").trim().toLowerCase();
     if (!url && !webUrl && !cli) return null;
 
@@ -474,12 +480,14 @@
         shortText: shortLabel + " \u29c9",
         buttonText: "Copy " + shortLabel,
         title: "Running on " + agent.hostname + " \u2014 copy resume command: " + cli,
+        copyTip: "Copy " + displayLabel + " resume command (on " + agent.hostname + ") \u2014 " + cli,
         mode: "copy",
         url: "",
         webUrl: "",
         cli,
         workspace: String(agent.workspace || ""),
         conversationId: String(agent.conversation_id || ""),
+        sessionId: String(agent.session_id || ""),
         scope,
       };
     }
@@ -491,12 +499,14 @@
         shortText: shortLabel + " \u29c9",
         buttonText: "Copy " + shortLabel,
         title: "Copy resume command for " + displayLabel + ": " + cli,
+        copyTip: "Copy " + displayLabel + " resume command \u2014 " + cli,
         mode: "copy",
         url: "",
         webUrl: "",
         cli,
         workspace: String(agent.workspace || ""),
         conversationId: String(agent.conversation_id || ""),
+        sessionId: String(agent.session_id || ""),
         scope,
       };
     }
@@ -509,12 +519,14 @@
       shortText: shortLabel + " \u2197",
       buttonText: shortLabel + " \u2197",
       title,
+      copyTip: cli ? "Copy " + displayLabel + " resume command \u2014 " + cli : "",
       mode: "open",
       url,
       webUrl,
       cli,
       workspace: String(agent.workspace || ""),
       conversationId: String(agent.conversation_id || ""),
+      sessionId: String(agent.session_id || ""),
       scope,
     };
   }
@@ -540,7 +552,10 @@
 
   async function triggerHarnessAction(action, btnEl, opts) {
     if (!action || !bridge || typeof bridge.openHarness !== "function") return;
-    const forceCopy = !!(opts && opts.forceCopy && action.cli);
+    const cli = sanitizeCopyCli(action.cli);
+    const forceCopy = !!(opts && opts.forceCopy);
+    if (forceCopy && !cli) return;
+    if (!forceCopy && action.mode === "copy" && !cli) return;
     const copiedText = (opts && opts.copiedText) || "";
     const orig = btnEl ? btnEl.getAttribute("data-orig-label") || btnEl.textContent : "";
     try {
@@ -548,9 +563,10 @@
         id: action.id,
         url: forceCopy ? "" : action.url,
         webUrl: forceCopy ? "" : action.webUrl,
-        cli: action.cli,
+        cli,
         workspace: action.workspace,
         conversationId: action.conversationId,
+        sessionId: action.sessionId,
         mode: forceCopy ? "copy" : action.mode,
       });
       if (res && res.ok && res.method === "copied") {
@@ -561,21 +577,27 @@
 
   function applyHarnessCliCopyBtn(btnEl, action) {
     if (!btnEl) return;
-    if (!action || action.mode !== "open" || !action.cli) {
+    const cli = action && action.mode === "open" ? sanitizeCopyCli(action.cli) : "";
+    if (!cli) {
       btnEl.hidden = true;
       btnEl.removeAttribute("data-harness-id");
       btnEl.removeAttribute("data-harness-cli");
+      btnEl.removeAttribute("data-copy-tip");
+      btnEl.removeAttribute("title");
+      btnEl.removeAttribute("aria-label");
+      if (tipAnchorEl === btnEl) hidePromptTooltip(true);
       return;
     }
-    const tip = "Copy CLI resume command for " + action.label + ": " + action.cli;
+    const tip = action.copyTip || "Copy " + action.label + " resume command \u2014 " + cli;
     btnEl.setAttribute("data-orig-label", "\u29c9");
     if (!btnEl.classList.contains("is-copied")) {
       btnEl.textContent = "\u29c9";
     }
     btnEl.title = tip;
     btnEl.setAttribute("aria-label", tip);
+    btnEl.setAttribute("data-copy-tip", tip);
     btnEl.setAttribute("data-harness-id", action.id || "");
-    btnEl.setAttribute("data-harness-cli", action.cli);
+    btnEl.setAttribute("data-harness-cli", cli);
     btnEl.hidden = false;
   }
 
@@ -586,6 +608,10 @@
       btnEl.removeAttribute("data-harness-id");
       btnEl.removeAttribute("data-harness-url");
       btnEl.removeAttribute("data-harness-mode");
+      btnEl.removeAttribute("data-copy-tip");
+      btnEl.removeAttribute("title");
+      btnEl.removeAttribute("aria-label");
+      if (tipAnchorEl === btnEl) hidePromptTooltip(true);
       return;
     }
     const labelTxt = useButtonText ? action.buttonText : action.shortText;
@@ -598,6 +624,13 @@
     btnEl.setAttribute("data-harness-id", action.id || "");
     btnEl.setAttribute("data-harness-url", action.url || action.webUrl || "");
     btnEl.setAttribute("data-harness-mode", action.mode || "open");
+    const copyTip = action.mode === "copy" && sanitizeCopyCli(action.cli) ? (action.copyTip || action.title) : "";
+    if (copyTip) {
+      btnEl.setAttribute("data-copy-tip", copyTip);
+    } else {
+      btnEl.removeAttribute("data-copy-tip");
+      if (tipAnchorEl === btnEl) hidePromptTooltip(true);
+    }
     btnEl.hidden = false;
   }
 
@@ -1529,7 +1562,7 @@
       clearTimeout(flashHideTimer);
       flashHideTimer = null;
     }
-    if (tipSlot === "shot-title") {
+    if (tipSlot === "shot-title" || (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-"))) {
       hidePromptTooltip(true);
     }
     flashHovered = false;
@@ -2281,7 +2314,11 @@
       hoverCloseTimer = null;
     }
     if (immediate) {
-      if (tipSlot === "pop-title" || tipSlot === "pop-activity") {
+      if (
+        tipSlot === "pop-title" ||
+        tipSlot === "pop-activity" ||
+        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))
+      ) {
         hidePromptTooltip(true);
       }
       activeHoverRunID = "";
@@ -2292,7 +2329,11 @@
       return;
     }
     hoverCloseTimer = setTimeout(() => {
-      if (tipSlot === "pop-title" || tipSlot === "pop-activity") {
+      if (
+        tipSlot === "pop-title" ||
+        tipSlot === "pop-activity" ||
+        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))
+      ) {
         hidePromptTooltip(true);
       }
       activeHoverRunID = "";
@@ -2436,10 +2477,40 @@
     }
   }
 
+  function renderPromptTooltipContent(text, isCopyTip) {
+    if (!isCopyTip) {
+      promptTooltip.classList.remove("is-copy-tip");
+      if (promptTooltip.textContent !== text || promptTooltip.childElementCount > 0) {
+        promptTooltip.textContent = text;
+      }
+      return;
+    }
+    promptTooltip.classList.add("is-copy-tip");
+    if (promptTooltip.getAttribute("data-rendered-copy-tip") === text) return;
+    promptTooltip.setAttribute("data-rendered-copy-tip", text);
+    while (promptTooltip.firstChild) promptTooltip.removeChild(promptTooltip.firstChild);
+    const sepIdx = text.indexOf(" \u2014 ");
+    if (sepIdx > 0) {
+      const head = document.createElement("span");
+      head.className = "agent-tip-head";
+      head.textContent = text.slice(0, sepIdx);
+      const cmd = document.createElement("code");
+      cmd.className = "agent-tip-cmd";
+      cmd.textContent = text.slice(sepIdx + 3);
+      promptTooltip.appendChild(head);
+      promptTooltip.appendChild(cmd);
+    } else {
+      promptTooltip.textContent = text;
+    }
+  }
+
   function showPromptTooltip(runID, slot, anchor) {
     if (!runID || runID === "__quota__" || !anchor) return;
     let text = "";
-    if (slot === "plugin-tip") {
+    if (slot === "copy-tip") {
+      if (anchor.hidden) return;
+      text = String(anchor.getAttribute("data-copy-tip") || "").trim();
+    } else if (slot === "plugin-tip") {
       text = String(anchor.getAttribute("data-plugin-tip") || "").trim();
     } else if (slot === "session-title") {
       text = sessionTooltipText(runID);
@@ -2464,7 +2535,10 @@
     tipSlot = slot;
     tipAnchorEl = anchor;
     anchor.setAttribute("aria-describedby", "agent-prompt-tooltip");
-    promptTooltip.textContent = text;
+    if (slot !== "copy-tip") {
+      promptTooltip.removeAttribute("data-rendered-copy-tip");
+    }
+    renderPromptTooltipContent(text, slot === "copy-tip");
     promptTooltip.hidden = false;
     positionPromptTooltip(anchor);
   }
@@ -2482,6 +2556,8 @@
       tipRunID = "";
       tipSlot = "";
       tipAnchorEl = null;
+      promptTooltip.removeAttribute("data-rendered-copy-tip");
+      promptTooltip.classList.remove("is-copy-tip");
       promptTooltip.hidden = true;
       return;
     }
@@ -2493,6 +2569,8 @@
       tipRunID = "";
       tipSlot = "";
       tipAnchorEl = null;
+      promptTooltip.removeAttribute("data-rendered-copy-tip");
+      promptTooltip.classList.remove("is-copy-tip");
       promptTooltip.hidden = true;
     }, 120);
   }
@@ -2501,7 +2579,28 @@
     if (promptTooltip.hidden || !tipRunID) return;
     let nextAnchor = null;
     let text = "";
-    if (tipSlot === "plugin-tip") {
+    if (tipSlot === "copy-tip") {
+      if (tipRunID === "copy:shot-cli") {
+        if (!shotPop.hidden && shotHarnessCliBtn && !shotHarnessCliBtn.hidden) nextAnchor = shotHarnessCliBtn;
+      } else if (tipRunID === "copy:shot-btn") {
+        if (!shotPop.hidden && shotHarnessBtn && !shotHarnessBtn.hidden) nextAnchor = shotHarnessBtn;
+      } else if (tipRunID === "copy:pop-cli") {
+        if (!dotPopover.hidden && popHarnessCliBtn && !popHarnessCliBtn.hidden) nextAnchor = popHarnessCliBtn;
+      } else if (tipRunID === "copy:pop-btn") {
+        if (!dotPopover.hidden && popHarnessBtn && !popHarnessBtn.hidden) nextAnchor = popHarnessBtn;
+      } else if (tipAnchorEl && tipAnchorEl.isConnected && !tipAnchorEl.hidden) {
+        nextAnchor = tipAnchorEl;
+      } else if (!panel.hidden) {
+        const safeC = String(tipRunID).replace(/"/g, "");
+        const cand = panel.querySelector(`[data-copy-tip-id="${safeC}"]`);
+        if (cand && !cand.hidden) nextAnchor = cand;
+      }
+      if (!nextAnchor) {
+        hidePromptTooltip(true);
+        return;
+      }
+      text = String(nextAnchor.getAttribute("data-copy-tip") || "").trim();
+    } else if (tipSlot === "plugin-tip") {
       if (tipAnchorEl && tipAnchorEl.isConnected) {
         nextAnchor = tipAnchorEl;
       } else if (!panel.hidden && tipRunID.startsWith("pill:")) {
@@ -2563,7 +2662,10 @@
     if (
       (tipSlot === "item-title" ||
         tipSlot === "item-activity" ||
-        tipSlot === "session-title") &&
+        tipSlot === "session-title" ||
+        (tipSlot === "copy-tip" &&
+          (String(tipRunID).startsWith("copy:session-") ||
+            String(tipRunID).startsWith("copy:row-")))) &&
       panelBody
     ) {
       const pbRect = panelBody.getBoundingClientRect();
@@ -2582,9 +2684,7 @@
     }
     tipAnchorEl = nextAnchor;
     tipAnchorEl.setAttribute("aria-describedby", "agent-prompt-tooltip");
-    if (promptTooltip.textContent !== text) {
-      promptTooltip.textContent = text;
-    }
+    renderPromptTooltipContent(text, tipSlot === "copy-tip");
     positionPromptTooltip(tipAnchorEl);
   }
 
@@ -2637,11 +2737,19 @@
       clearTimeout(tipCloseTimer);
       tipCloseTimer = null;
     }
-    if ((tipSlot === "pop-title" || tipSlot === "pop-activity") && hoverCloseTimer) {
+    if (
+      (tipSlot === "pop-title" ||
+        tipSlot === "pop-activity" ||
+        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))) &&
+      hoverCloseTimer
+    ) {
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = null;
     }
-    if (tipSlot === "shot-title") {
+    if (
+      tipSlot === "shot-title" ||
+      (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-"))
+    ) {
       flashHovered = true;
       if (flashHideTimer) {
         clearTimeout(flashHideTimer);
@@ -2651,10 +2759,18 @@
   });
   promptTooltip.addEventListener("mouseleave", () => {
     const prevSlot = tipSlot;
+    const prevRunID = tipRunID;
     hidePromptTooltip(false);
-    if (prevSlot === "pop-title" || prevSlot === "pop-activity") {
+    if (
+      prevSlot === "pop-title" ||
+      prevSlot === "pop-activity" ||
+      (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:pop-"))
+    ) {
       hideDotPopover(false);
-    } else if (prevSlot === "shot-title") {
+    } else if (
+      prevSlot === "shot-title" ||
+      (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:shot-"))
+    ) {
       flashHovered = false;
       if (!shotPop.hidden) scheduleShotPopHide();
     }
@@ -2674,8 +2790,12 @@
   );
 
   bindPromptTooltipTarget(shotTitle, () => flashRunID, "shot-title");
+  bindPromptTooltipTarget(shotHarnessCliBtn, "copy:shot-cli", "copy-tip");
+  bindPromptTooltipTarget(shotHarnessBtn, "copy:shot-btn", "copy-tip");
   bindPromptTooltipTarget(popTitle, () => activeHoverRunID, "pop-title");
   bindPromptTooltipTarget(popActivity, () => activeHoverRunID, "pop-activity");
+  bindPromptTooltipTarget(popHarnessCliBtn, "copy:pop-cli", "copy-tip");
+  bindPromptTooltipTarget(popHarnessBtn, "copy:pop-btn", "copy-tip");
   function bindSessionControlFocusTooltip(ctrl, sessionKey, titleEl) {
     if (!ctrl || !titleEl) return;
     ctrl.addEventListener("focus", () => {
@@ -2695,7 +2815,8 @@
           !promptTooltip.hidden &&
           (tipSlot === "item-title" ||
             tipSlot === "item-activity" ||
-            tipSlot === "session-title")
+            tipSlot === "session-title" ||
+            tipSlot === "copy-tip")
         ) {
           syncOpenPromptTooltip();
         }
@@ -3875,17 +3996,25 @@
         hBtn.className = "agent-harness-btn agent-harness-link";
         hBtn.setAttribute("data-harness-link", "");
         applyHarnessButton(hBtn, rowHarness, true);
+        if (rowHarness.mode === "copy" && sanitizeCopyCli(rowHarness.cli)) {
+          const rowBtnTipId = "copy:row-btn:" + agent.run_id;
+          hBtn.setAttribute("data-copy-tip-id", rowBtnTipId);
+          bindPromptTooltipTarget(hBtn, rowBtnTipId, "copy-tip");
+        }
         hBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           acknowledgeWaitingFlash(agent.run_id);
           triggerHarnessAction(rowHarness, hBtn, { forceCopy: !!ev.altKey });
         });
         rowActions.appendChild(hBtn);
-        if (rowHarness.mode === "open" && rowHarness.cli) {
+        if (rowHarness.mode === "open" && sanitizeCopyCli(rowHarness.cli)) {
           const cliBtn = document.createElement("button");
           cliBtn.type = "button";
           cliBtn.className = "agent-harness-copy-btn";
+          const rowCliTipId = "copy:row-cli:" + agent.run_id;
+          cliBtn.setAttribute("data-copy-tip-id", rowCliTipId);
           applyHarnessCliCopyBtn(cliBtn, rowHarness);
+          bindPromptTooltipTarget(cliBtn, rowCliTipId, "copy-tip");
           cliBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             acknowledgeWaitingFlash(agent.run_id);
@@ -4088,17 +4217,25 @@
         hBtn.className = "agent-harness-btn agent-harness-link";
         hBtn.setAttribute("data-harness-link", "");
         applyHarnessButton(hBtn, sessHarness, true);
+        if (sessHarness.mode === "copy" && sanitizeCopyCli(sessHarness.cli)) {
+          const sessBtnTipId = "copy:session-btn:" + group.key;
+          hBtn.setAttribute("data-copy-tip-id", sessBtnTipId);
+          bindPromptTooltipTarget(hBtn, sessBtnTipId, "copy-tip");
+        }
         hBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           acknowledgeSessionWaitingFlashes(group);
           triggerHarnessAction(sessHarness, hBtn, { forceCopy: !!ev.altKey });
         });
         sessActions.appendChild(hBtn);
-        if (sessHarness.mode === "open" && sessHarness.cli) {
+        if (sessHarness.mode === "open" && sanitizeCopyCli(sessHarness.cli)) {
           const cliBtn = document.createElement("button");
           cliBtn.type = "button";
           cliBtn.className = "agent-harness-copy-btn";
+          const sessCliTipId = "copy:session-cli:" + group.key;
+          cliBtn.setAttribute("data-copy-tip-id", sessCliTipId);
           applyHarnessCliCopyBtn(cliBtn, sessHarness);
+          bindPromptTooltipTarget(cliBtn, sessCliTipId, "copy-tip");
           cliBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             acknowledgeSessionWaitingFlashes(group);

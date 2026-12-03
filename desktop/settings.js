@@ -42,6 +42,7 @@
   const resetBlinkBtn = document.getElementById("btn-reset-blink");
   const updVersionBadge = document.getElementById("upd-version-badge");
   const updStatusText = document.getElementById("upd-status-text");
+  const restartApplyBtn = document.getElementById("btn-restart-apply");
   const checkUpdatesBtn = document.getElementById("btn-check-updates");
 
   const previewDot = document.getElementById("preview-dot");
@@ -305,23 +306,27 @@
     if (updStatusText) {
       updStatusText.textContent = u.detail || "Up to date";
     }
-    if (checkUpdatesBtn) {
+    const availLabel =
+      u.availableVersion && u.availableCommit
+        ? `${u.availableVersion} · ${u.availableCommit}`
+        : u.availableVersion || u.availableCommit || "latest";
+    if (restartApplyBtn) {
       if (u.state === "ready") {
-        const availLabel =
-          u.availableVersion && u.availableCommit
-            ? `${u.availableVersion} · ${u.availableCommit}`
-            : u.availableVersion || u.availableCommit || "latest";
-        checkUpdatesBtn.textContent = `Restart to Update (${availLabel})`;
-        checkUpdatesBtn.dataset.mode = "apply";
-        checkUpdatesBtn.disabled = false;
-      } else if (u.state === "checking" || u.state === "downloading") {
+        restartApplyBtn.textContent = `Restart to Apply (${availLabel})`;
+        restartApplyBtn.hidden = false;
+        restartApplyBtn.disabled = false;
+      } else {
+        restartApplyBtn.hidden = true;
+        restartApplyBtn.disabled = false;
+      }
+    }
+    if (checkUpdatesBtn) {
+      if (u.state === "checking" || u.state === "downloading") {
         checkUpdatesBtn.textContent =
           u.state === "checking" ? "Checking…" : "Downloading…";
-        checkUpdatesBtn.dataset.mode = "check";
         checkUpdatesBtn.disabled = true;
       } else {
         checkUpdatesBtn.textContent = "Check for Updates";
-        checkUpdatesBtn.dataset.mode = "check";
         checkUpdatesBtn.disabled = false;
       }
     }
@@ -565,12 +570,20 @@
     }, 2500);
   });
 
+  if (restartApplyBtn) {
+    restartApplyBtn.addEventListener("click", async () => {
+      restartApplyBtn.disabled = true;
+      restartApplyBtn.textContent = "Restarting…";
+      try {
+        await bridge.applyUpdate();
+      } catch (_e) {
+        restartApplyBtn.disabled = false;
+      }
+    });
+  }
+
   if (checkUpdatesBtn) {
     checkUpdatesBtn.addEventListener("click", async () => {
-      if (checkUpdatesBtn.dataset.mode === "apply") {
-        await bridge.applyUpdate();
-        return;
-      }
       const snap = await bridge.checkForUpdates();
       if (snap) renderUpdateStatus(snap);
     });

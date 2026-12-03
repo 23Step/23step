@@ -1227,6 +1227,11 @@ function hardenWebContents(wc) {
 }
 
 function openSettingsWindow() {
+  if (overlayUpdater && typeof overlayUpdater.checkExternalDiskUpdate === "function") {
+    try {
+      overlayUpdater.checkExternalDiskUpdate();
+    } catch (_e) {}
+  }
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.show();
     settingsWindow.focus();
@@ -1254,6 +1259,13 @@ function openSettingsWindow() {
 
   hardenWebContents(settingsWindow.webContents);
   settingsWindow.loadFile(path.join(__dirname, "settings.html"));
+  settingsWindow.on("focus", () => {
+    if (overlayUpdater && typeof overlayUpdater.checkExternalDiskUpdate === "function") {
+      try {
+        overlayUpdater.checkExternalDiskUpdate();
+      } catch (_e) {}
+    }
+  });
   settingsWindow.on("closed", () => {
     settingsWindow = null;
     if (overlayUpdater) {
@@ -1299,7 +1311,7 @@ function rebuildTrayMenu() {
   const updateMenuItem =
     updSnap && updSnap.state === "ready"
       ? {
-          label: `Restart to Update (${availTag})`,
+          label: `Restart to Apply (${availTag})`,
           click: () => {
             try {
               overlayUpdater.applyStagedUpdate({ relaunch: true });
@@ -1563,14 +1575,19 @@ app.whenReady().then(async () => {
       }
       forwardArgs.push("--relaunching");
       const relaunchOpts = { args: forwardArgs };
-      if (IS_MAC && plan && plan.kind === "full_bundle" && plan.bundleTargetDir) {
+      if (
+        IS_MAC &&
+        plan &&
+        (plan.kind === "full_bundle" || plan.kind === "external_restart") &&
+        plan.bundleTargetDir
+      ) {
         const nextExe = path.join(
           plan.bundleTargetDir,
           "Contents",
           "MacOS",
           "23step Overlay"
         );
-        if (nextExe !== process.execPath && fs.existsSync(nextExe)) {
+        if (fs.existsSync(nextExe)) {
           relaunchOpts.execPath = nextExe;
         }
       }

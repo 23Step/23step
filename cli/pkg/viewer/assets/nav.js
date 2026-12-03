@@ -355,6 +355,18 @@
   }
 
   var hasLocalShowProgressBar = false;
+  var lastServerShowProgressBar = null;
+  var localShowProgressMutatedUntil = 0;
+
+  function persistLocalUIPrefs() {
+    try {
+      var doc = sanitizeUIPrefs(prefs);
+      if (hasLocalShowProgressBar) {
+        doc.showProgressBarExplicit = true;
+      }
+      localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(doc));
+    } catch (e) {}
+  }
 
   function clampNum(val, min, max, fallback) {
     var n = Number(val);
@@ -394,8 +406,12 @@
       var raw = localStorage.getItem(STORAGE_UI_PREFS);
       if (raw) {
         var parsedLocal = JSON.parse(raw);
-        if (parsedLocal && typeof parsedLocal.showProgressBar === "boolean") {
-          hasLocalShowProgressBar = true;
+        if (parsedLocal && typeof parsedLocal === "object") {
+          if (typeof parsedLocal.showProgressBarExplicit === "boolean") {
+            hasLocalShowProgressBar = parsedLocal.showProgressBarExplicit;
+          } else if (parsedLocal.showProgressBar === true) {
+            hasLocalShowProgressBar = true;
+          }
         }
         return sanitizeUIPrefs(parsedLocal);
       }
@@ -405,11 +421,13 @@
     if (serverRaw) {
       try {
         var parsedServer = JSON.parse(serverRaw);
-        if (parsedServer && typeof parsedServer.showProgressBar === "boolean") {
+        if (parsedServer && parsedServer.showProgressBar === true) {
           hasLocalShowProgressBar = true;
         }
         var parsed = sanitizeUIPrefs(parsedServer);
-        localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(parsed));
+        var toStore = sanitizeUIPrefs(parsed);
+        if (hasLocalShowProgressBar) toStore.showProgressBarExplicit = true;
+        localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(toStore));
         return parsed;
       } catch (e) {}
     }
@@ -3473,21 +3491,26 @@
       var hasStoredUIPrefs = false;
       try { hasStoredUIPrefs = !!localStorage.getItem(STORAGE_UI_PREFS); } catch (e) {}
       if (!hasStoredUIPrefs || payload.reason === "settings_changed") {
-        if (typeof payload.ui_prefs.showProgressBar === "boolean") {
+        if (payload.ui_prefs.showProgressBar === true) {
           hasLocalShowProgressBar = true;
         }
         applyPreferencesToDom(payload.ui_prefs);
-        try { localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(prefs)); } catch (e) {}
+        persistLocalUIPrefs();
         syncUISettingsInputs();
       }
     }
-    if (typeof payload.show_progress_bar === "boolean" && (!hasLocalShowProgressBar || payload.reason === "settings_changed")) {
-      prefs.showProgressBar = payload.show_progress_bar;
-      if (payload.reason === "settings_changed") {
-        hasLocalShowProgressBar = true;
-        try { localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(prefs)); } catch (e) {}
+    if (typeof payload.show_progress_bar === "boolean") {
+      var serverProg = payload.show_progress_bar;
+      var serverProgChanged = lastServerShowProgressBar !== null && serverProg !== lastServerShowProgressBar;
+      lastServerShowProgressBar = serverProg;
+      if (Date.now() >= localShowProgressMutatedUntil && (!hasLocalShowProgressBar || payload.reason === "settings_changed" || serverProgChanged)) {
+        prefs.showProgressBar = serverProg;
+        if (payload.reason === "settings_changed" || serverProgChanged) {
+          hasLocalShowProgressBar = true;
+          persistLocalUIPrefs();
+        }
+        syncUISettingsInputs();
       }
-      syncUISettingsInputs();
     }
     if (payload.quota && typeof payload.quota === "object") {
       currentQuota = payload.quota;
@@ -5779,22 +5802,30 @@
   }
 
   function updateUIPrefs(patch, immediateServer) {
+    var prevProg = prefs.showProgressBar === true;
     var merged = {};
     for (var k in prefs) {
       if (Object.prototype.hasOwnProperty.call(prefs, k)) merged[k] = prefs[k];
     }
+    var progExplicit = false;
     if (patch && typeof patch === "object") {
       if (typeof patch.showProgressBar === "boolean") {
-        hasLocalShowProgressBar = true;
+        var patchKeys = Object.keys(patch);
+        if (patch.showProgressBar !== prevProg || patchKeys.length === 1) {
+          hasLocalShowProgressBar = true;
+          progExplicit = true;
+        }
       }
       for (var pk in patch) {
         if (Object.prototype.hasOwnProperty.call(patch, pk)) merged[pk] = patch[pk];
       }
     }
     applyPreferencesToDom(merged);
-    try {
-      localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(prefs));
-    } catch (e) {}
+    if (progExplicit) {
+      localShowProgressMutatedUntil = Date.now() + 3000;
+      lastServerShowProgressBar = prefs.showProgressBar === true;
+    }
+    persistLocalUIPrefs();
     syncUISettingsInputs();
     renderAll();
     if (uiSaveTimer) clearTimeout(uiSaveTimer);
@@ -5803,6 +5834,24 @@
     } else {
       uiSaveTimer = setTimeout(saveUIPrefsServer, 120);
     }
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", function (ev) {
+      if (!ev || ev.key !== STORAGE_UI_PREFS || !ev.newValue) return;
+      try {
+        var parsed = JSON.parse(ev.newValue);
+        if (!parsed || typeof parsed !== "object") return;
+        if (typeof parsed.showProgressBarExplicit === "boolean") {
+          hasLocalShowProgressBar = parsed.showProgressBarExplicit;
+        } else if (parsed.showProgressBar === true) {
+          hasLocalShowProgressBar = true;
+        }
+        applyPreferencesToDom(parsed);
+        syncUISettingsInputs();
+        renderAll();
+      } catch (e) {}
+    });
   }
 
   function bindSettingsPageControls() {
@@ -5823,11 +5872,11 @@
           try {
             var parsedServerAttr = JSON.parse(serverRawAttr);
             if (parsedServerAttr && typeof parsedServerAttr === "object") {
-              if (typeof parsedServerAttr.showProgressBar === "boolean") {
+              if (parsedServerAttr.showProgressBar === true) {
                 hasLocalShowProgressBar = true;
               }
               applyPreferencesToDom(parsedServerAttr);
-              try { localStorage.setItem(STORAGE_UI_PREFS, JSON.stringify(prefs)); } catch (e) {}
+              persistLocalUIPrefs();
             }
           } catch (e) {}
         }

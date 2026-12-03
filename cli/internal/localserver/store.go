@@ -2266,3 +2266,108 @@ func (s *Store) ListDistinctFilterOptions(ctx context.Context) (harnesses, model
 	hostnames = readCol(`SELECT DISTINCT hostname FROM runs WHERE hostname <> '' ORDER BY LOWER(hostname) ASC LIMIT 100`)
 	return harnesses, models, hostnames
 }
+
+// CollectProgressSamples loads up to limit recent completed, non-aborted local
+// runs so live progress estimation calibrates from local dashboard history.
+func (s *Store) CollectProgressSamples(ctx context.Context, limit int) ([]contract.ProgressSample, error) {
+	if s == nil {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 400 {
+		limit = 240
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.is_background, r.model, r.harness,
+		       r.frame_count, r.event_count, r.thought_count, r.output_tokens,
+		       r.created_at, r.finalized_at,
+		       COALESCE((SELECT SUM(CASE WHEN te.kind IN ('tool_call', 'command') THEN 1 ELSE 0 END)
+		                 FROM trace_events te WHERE te.run_id = r.id), 0),
+		       COALESCE((SELECT MIN(te.ts_unix) FROM trace_events te WHERE te.run_id = r.id AND te.ts_unix > 0), 0),
+		       COALESCE((SELECT MAX(te.ts_unix + CASE WHEN te.duration_ms > 0 THEN te.duration_ms * 1000000 ELSE 0 END)
+		                 FROM trace_events te WHERE te.run_id = r.id AND te.ts_unix > 0), 0)
+		FROM runs r
+		WHERE r.finalized = 1
+		  AND r.killed = 0
+		  AND LOWER(r.outcome) NOT IN ('error', 'quota_exceeded', 'stopped_by_user')
+		  AND LOWER(r.status) NOT IN ('error', 'failed', 'stopped')
+		ORDER BY r.created_unix DESC, r.id DESC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]contract.ProgressSample, 0, 64)
+	for rows.Next() {
+		var isBg int
+		var model, harness, createdAt, finalizedAt string
+		var frameCnt, evCnt, thoughtCnt, actionCnt int
+		var outTok, minSpanUnix, maxSpanUnix int64
+		if err := rows.Scan(
+			&isBg, &model, &harness,
+			&frameCnt, &evCnt, &thoughtCnt, &outTok,
+			&createdAt, &finalizedAt,
+			&actionCnt, &minSpanUnix, &maxSpanUnix,
+		); err != nil {
+			return nil, err
+		}
+
+		workSteps := thoughtCnt + actionCnt + frameCnt
+		if workSteps <= 0 && evCnt > 0 {
+			workSteps = (evCnt+1)/2 + frameCnt
+		}
+
+		var durMS int64
+		if minSpanUnix > 0 && maxSpanUnix >= minSpanUnix {
+			durMS = (maxSpanUnix - minSpanUnix) / int64(time.Millisecond)
+		}
+		if finAt, ok1 := contract.ParseStepTime(finalizedAt); ok1 {
+			if crAt, ok2 := contract.ParseStepTime(createdAt); ok2 && finAt.After(crAt) {
+				wallMS := finAt.Sub(crAt).Milliseconds()
+				if durMS <= 0 || (wallMS > durMS && wallMS <= 30*60*1000 && wallMS <= durMS*4+15000) {
+					durMS = wallMS
+				}
+			}
+		}
+		if workSteps <= 0 && durMS < 500 {
+			continue
+		}
+		if durMS > 45*60*1000 {
+			durMS = 45 * 60 * 1000
+		}
+		out = append(out, contract.ProgressSample{
+			IsBackground: isBg != 0,
+			Model:        strings.TrimSpace(model),
+			Harness:      strings.TrimSpace(harness),
+			WorkSteps:    workSteps,
+			DurationMS:   durMS,
+			OutputTokens: outTok,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// LatestAgentNote returns the most recent step-level agent annotation (from MCP annotate_run), if any.
+func (s *Store) LatestAgentNote(ctx context.Context, runID string) string {
+	if s == nil || runID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var text string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT text FROM comments
+		WHERE run_id = ? AND seq = 0 AND LOWER(author) = 'agent'
+		ORDER BY created_unix DESC LIMIT 1`, runID,
+	).Scan(&text)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(text)
+}

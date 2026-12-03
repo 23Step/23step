@@ -8,12 +8,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
 )
+
+const progressCalibrationTTL = 45 * time.Second
 
 // LiveShot matches desktop/main.js, desktop/renderer.js, and nav.js latest_shot schema.
 type LiveShot struct {
@@ -79,8 +83,19 @@ type LiveAgent struct {
 	ThinkingLevel   string    `json:"thinking_level"`
 	ThinkingLabel   string    `json:"thinking_label"`
 	Progress        int       `json:"progress"`
+	ProgressCeiling int       `json:"progress_ceiling,omitempty"`
+	ProgressSource  string    `json:"progress_source,omitempty"`
+	ProgressLabel   string    `json:"progress_label,omitempty"`
+	ProgressDetail  string    `json:"progress_detail,omitempty"`
+	PlanDone        int       `json:"plan_done,omitempty"`
+	PlanTotal       int       `json:"plan_total,omitempty"`
+	WorkSteps       int       `json:"work_steps,omitempty"`
+	ExpectedSteps   int       `json:"expected_steps,omitempty"`
+	ExpectedMS      int64     `json:"expected_ms,omitempty"`
+	ETASeconds      int       `json:"eta_seconds,omitempty"`
 	FrameCount      int       `json:"frame_count"`
 	EventCount      int       `json:"event_count"`
+	CommandCount    int       `json:"command_count,omitempty"`
 	ThoughtCount    int       `json:"thought_count"`
 	CommentCount    int       `json:"comment_count"`
 	ErrorCount      int       `json:"error_count,omitempty"`
@@ -107,16 +122,27 @@ type LiveSnapshot struct {
 }
 
 type liveHub struct {
-	mu   sync.Mutex
-	subs map[chan struct{}]struct{}
+	mu             sync.Mutex
+	subs           map[chan string]struct{}
+	runEstimates   map[string]contract.LiveRunEstimate
+	estOrder       []string
+	thinkingLevels map[string]string
+	thinkOrder     []string
+	calSamples     []contract.ProgressSample
+	calAt          time.Time
+	calLoaded      bool
 }
 
 func newLiveHub() *liveHub {
-	return &liveHub{subs: map[chan struct{}]struct{}{}}
+	return &liveHub{
+		subs:           map[chan string]struct{}{},
+		runEstimates:   map[string]contract.LiveRunEstimate{},
+		thinkingLevels: map[string]string{},
+	}
 }
 
-func (h *liveHub) subscribe() (<-chan struct{}, func()) {
-	ch := make(chan struct{}, 1)
+func (h *liveHub) subscribe() (<-chan string, func()) {
+	ch := make(chan string, 1)
 	h.mu.Lock()
 	h.subs[ch] = struct{}{}
 	h.mu.Unlock()
@@ -128,28 +154,313 @@ func (h *liveHub) subscribe() (<-chan struct{}, func()) {
 }
 
 func (h *liveHub) notify() {
+	h.notifyReason("run_updated")
+}
+
+func (h *liveHub) notifyReason(reason string) {
+	if strings.TrimSpace(reason) == "" {
+		reason = "run_updated"
+	}
 	h.mu.Lock()
 	for ch := range h.subs {
 		select {
-		case ch <- struct{}{}:
+		case ch <- reason:
 		default:
+			// Preserve high-priority settings_changed notifications if a routine update was buffered.
+			if reason == "settings_changed" {
+				select {
+				case <-ch:
+				default:
+				}
+				select {
+				case ch <- reason:
+				default:
+				}
+			}
 		}
 	}
 	h.mu.Unlock()
 }
 
+func (h *liveHub) setRunEstimate(runID string, pct, estSteps, estSecs, actionsAtEst int) {
+	if h == nil || runID == "" {
+		return
+	}
+	if pct <= 0 && estSteps <= 0 && estSecs <= 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cur, exists := h.runEstimates[runID]
+	if !exists {
+		if h.runEstimates == nil {
+			h.runEstimates = map[string]contract.LiveRunEstimate{}
+		}
+		h.estOrder = append(h.estOrder, runID)
+		if len(h.estOrder) > 512 {
+			evict := h.estOrder[0]
+			h.estOrder = h.estOrder[1:]
+			delete(h.runEstimates, evict)
+		}
+	}
+	if pct >= 1 && pct <= 99 {
+		cur.Pct = pct
+		if actionsAtEst >= 0 {
+			cur.ActionsAtEst = actionsAtEst
+		}
+	}
+	if estSteps >= 1 && estSteps <= 500 {
+		cur.EstSteps = estSteps
+	}
+	if estSecs >= 3 && estSecs <= 14400 {
+		cur.EstSecs = estSecs
+	}
+	cur.UpdatedAt = time.Now().UTC()
+	h.runEstimates[runID] = cur
+}
+
+func (h *liveHub) getRunEstimate(runID string) (contract.LiveRunEstimate, bool) {
+	if h == nil || runID == "" {
+		return contract.LiveRunEstimate{}, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	est, ok := h.runEstimates[runID]
+	return est, ok
+}
+
+func (h *liveHub) setThinkingLevel(runID, level string) {
+	norm := contract.NormalizeThinkingLevel(level)
+	if h == nil || runID == "" || norm == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, exists := h.thinkingLevels[runID]; !exists {
+		if h.thinkingLevels == nil {
+			h.thinkingLevels = map[string]string{}
+		}
+		h.thinkOrder = append(h.thinkOrder, runID)
+		if len(h.thinkOrder) > 512 {
+			evict := h.thinkOrder[0]
+			h.thinkOrder = h.thinkOrder[1:]
+			delete(h.thinkingLevels, evict)
+		}
+	}
+	h.thinkingLevels[runID] = norm
+}
+
+func (h *liveHub) getThinkingLevel(runID string) string {
+	if h == nil || runID == "" {
+		return ""
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.thinkingLevels[runID]
+}
+
+func (h *liveHub) getProgressCal(now time.Time) ([]contract.ProgressSample, bool) {
+	if h == nil {
+		return nil, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.calLoaded || now.Sub(h.calAt) > progressCalibrationTTL {
+		return nil, false
+	}
+	cp := make([]contract.ProgressSample, len(h.calSamples))
+	copy(cp, h.calSamples)
+	return cp, true
+}
+
+func (h *liveHub) putProgressCal(samples []contract.ProgressSample, now time.Time) {
+	if h == nil {
+		return
+	}
+	cp := make([]contract.ProgressSample, len(samples))
+	copy(cp, samples)
+	h.mu.Lock()
+	h.calSamples = cp
+	h.calAt = now
+	h.calLoaded = true
+	h.mu.Unlock()
+}
+
+func (h *liveHub) invalidateProgressCal() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.calLoaded = false
+	h.calSamples = nil
+	h.mu.Unlock()
+}
+
+func (s *Server) loadProgressCalibration(ctx context.Context, now time.Time) []contract.ProgressSample {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	if s.hub != nil {
+		if cached, ok := s.hub.getProgressCal(now); ok {
+			return cached
+		}
+	}
+	samples, err := s.store.CollectProgressSamples(ctx, 240)
+	if err != nil {
+		return nil
+	}
+	if s.hub != nil {
+		s.hub.putProgressCal(samples, now)
+	}
+	return samples
+}
+
 const (
 	livePrefsKVKey            = "live_ui_prefs"
+	livePrefsUpdatedKVKey     = "live_ui_prefs_updated_unix"
 	liveNotifyBackgroundKVKey = "live_notify_background"
 )
 
-func (s *Server) loadLocalLivePrefs(ctx context.Context) map[string]any {
-	raw, ok, err := s.store.GetPref(ctx, livePrefsKVKey)
-	if err != nil || !ok || strings.TrimSpace(raw) == "" {
-		return nil
+// DefaultSharedPrefsFile returns the shared ~/.config/23step/preferences.json path
+// (respecting STEP23_PREFS_FILE) used by hooks, CLI, local server, and Desktop Overlay.
+func DefaultSharedPrefsFile() string {
+	if env := strings.TrimSpace(os.Getenv("STEP23_PREFS_FILE")); env != "" {
+		if strings.HasPrefix(env, "~/") {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				return filepath.Join(home, env[2:])
+			}
+		}
+		return env
 	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "23step", "preferences.json")
+}
+
+func readSharedShowProgressBar(path string) (val bool, found bool, mtimeUnix int64) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false, false, 0
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return false, false, 0
+	}
+	mtimeUnix = fi.ModTime().UnixNano()
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return false, false, mtimeUnix
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc == nil {
+		return false, false, mtimeUnix
+	}
+	for _, k := range []string{"showProgressBar", "show_progress_bar", "progressBar", "progress_bar"} {
+		if v, ok := doc[k].(bool); ok {
+			return v, true, mtimeUnix
+		}
+	}
+	return false, false, mtimeUnix
+}
+
+func writeSharedShowProgressBar(path string, enabled bool) (int64, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return 0, nil
+	}
+	doc := map[string]any{}
+	if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &doc)
+		if doc == nil {
+			doc = map[string]any{}
+		}
+	}
+	doc["showProgressBar"] = enabled
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return 0, err
+	}
+	encoded = append(encoded, '\n')
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return 0, err
+	}
+	tmp, err := os.CreateTemp(dir, ".preferences-*.tmp")
+	if err != nil {
+		return 0, err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	if fi, err := os.Stat(path); err == nil {
+		return fi.ModTime().UnixNano(), nil
+	}
+	return time.Now().UTC().UnixNano(), nil
+}
+
+func (s *Server) sharedPrefsFileMtime() int64 {
+	path := strings.TrimSpace(s.cfg.PrefsFile)
+	if path == "" {
+		return 0
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return 0
+	}
+	return fi.ModTime().UnixNano()
+}
+
+func (s *Server) loadLocalPrefsUpdatedUnix(ctx context.Context) int64 {
+	raw, ok, err := s.store.GetPref(ctx, livePrefsUpdatedKVKey)
+	if err != nil || !ok {
+		return 0
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func (s *Server) loadLocalLivePrefs(ctx context.Context) map[string]any {
 	var m map[string]any
-	if json.Unmarshal([]byte(raw), &m) != nil || len(m) == 0 {
+	if raw, ok, err := s.store.GetPref(ctx, livePrefsKVKey); err == nil && ok && strings.TrimSpace(raw) != "" {
+		_ = json.Unmarshal([]byte(raw), &m)
+	}
+	if s.cfg.PrefsFile != "" {
+		if fileVal, found, fileMtime := readSharedShowProgressBar(s.cfg.PrefsFile); found {
+			hasDBProg := false
+			if m != nil {
+				_, hasDBProg = m["showProgressBar"].(bool)
+			}
+			dbUpdated := s.loadLocalPrefsUpdatedUnix(ctx)
+			if !hasDBProg || (fileMtime > 0 && fileMtime > dbUpdated) {
+				if m == nil {
+					m = map[string]any{}
+				}
+				m["showProgressBar"] = fileVal
+			}
+		}
+	}
+	if len(m) == 0 {
 		return nil
 	}
 	return m
@@ -181,14 +492,22 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 	if merged == nil {
 		merged = map[string]any{}
 	}
+	prevProg, _ := merged["showProgressBar"].(bool)
+	explicitProg := false
 	for k, v := range patch {
 		if len(k) > 64 {
 			continue
+		}
+		if k == "showProgressBar" {
+			if b, ok := v.(bool); ok && b != prevProg {
+				explicitProg = true
+			}
 		}
 		merged[k] = v
 	}
 	if showProgressBar != nil {
 		merged["showProgressBar"] = *showProgressBar
+		explicitProg = true
 	}
 	encoded, err := json.Marshal(merged)
 	if err != nil {
@@ -197,6 +516,15 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 	if err := s.store.SetPref(ctx, livePrefsKVKey, string(encoded)); err != nil {
 		return nil, err
 	}
+	updatedUnix := time.Now().UTC().UnixNano()
+	if s.cfg.PrefsFile != "" && explicitProg {
+		if spb, ok := merged["showProgressBar"].(bool); ok {
+			if mtime, werr := writeSharedShowProgressBar(s.cfg.PrefsFile, spb); werr == nil && mtime > updatedUnix {
+				updatedUnix = mtime
+			}
+		}
+	}
+	_ = s.store.SetPref(ctx, livePrefsUpdatedKVKey, strconv.FormatInt(updatedUnix, 10))
 	return merged, nil
 }
 
@@ -270,7 +598,7 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	s.hub.notify()
+	s.hub.notifyReason("settings_changed")
 	spb, _ := merged["showProgressBar"].(bool)
 	notifyBg := s.loadLocalNotifyBackground(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -282,11 +610,21 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSnapshot, error) {
+	return s.buildLiveSnapshotWithReason(ctx, baseURL, "snapshot")
+}
+
+func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reason string) (LiveSnapshot, error) {
+	if strings.TrimSpace(reason) == "" {
+		reason = "snapshot"
+	}
 	runs, err := s.store.ListRuns(ctx, ListFilter{Limit: 30})
 	if err != nil {
 		return LiveSnapshot{}, err
 	}
 	now := time.Now().UTC()
+	var calSamples []contract.ProgressSample
+	calLoaded := false
+
 	agents := make([]LiveAgent, 0, len(runs))
 	for _, r := range runs {
 		// Include active runs and runs updated within the last 6 hours.
@@ -307,16 +645,95 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			liveStart = createdMS
 		}
 
-		stage, stageLabel, stageColor, activity := inferStage(r, evs, frames, st.StepStatus)
-		thinkLevel, thinkLabel := inferThinkingLevel(r.Model, r.ThoughtCount, r.OutputTokens)
-		prog := 100
-		if running {
-			work := r.EventCount + r.FrameCount*2
-			prog = 12 + work*7
-			if prog > 92 {
-				prog = 92
+		traceEvs := make([]contract.TraceEvent, len(evs))
+		for i, ev := range evs {
+			traceEvs[i] = contract.TraceEvent{
+				ID:         ev.ID,
+				Kind:       ev.Kind,
+				Ts:         ev.Ts,
+				DurationMS: ev.DurationMS,
+				ToolName:   ev.ToolName,
+				Harness:    ev.Harness,
+				Model:      ev.Model,
+				Hostname:   ev.Hostname,
+				Status:     ev.Status,
+				Text:       ev.Text,
+				Args:       ev.Args,
+				Result:     ev.Result,
 			}
 		}
+		progSum := contract.SummarizeProgressTraces(traceEvs, nil)
+
+		model := firstNonEmpty(r.Model, st.Model)
+		harness := firstNonEmpty(r.Harness, st.Harness)
+		thoughtCount := progSum.ThoughtCount
+		if r.ThoughtCount > thoughtCount {
+			thoughtCount = r.ThoughtCount
+		}
+		explicitLevel := ""
+		if s.hub != nil {
+			explicitLevel = s.hub.getThinkingLevel(r.ID)
+		}
+		thinkLevel, thinkLabel := contract.ResolveThinkingLevel(explicitLevel, model, thoughtCount, progSum.ThoughtRunes, r.OutputTokens)
+		stage, stageLabel, stageColor, activity := inferStage(r, evs, frames, st.StepStatus)
+
+		frameCount := r.FrameCount
+		if len(frames) > frameCount {
+			frameCount = len(frames)
+		}
+		eventCount := r.EventCount
+		if len(evs) > eventCount {
+			eventCount = len(evs)
+		}
+
+		var hubEst contract.LiveRunEstimate
+		var hasHubEst bool
+		if s.hub != nil {
+			hubEst, hasHubEst = s.hub.getRunEstimate(r.ID)
+		}
+		var latestNote string
+		if running && r.CommentCount > 0 {
+			latestNote = s.store.LatestAgentNote(ctx, r.ID)
+		}
+		if running && !calLoaded {
+			calSamples = s.loadProgressCalibration(ctx, now)
+			calLoaded = true
+		}
+
+		progEst := contract.ComputeLiveProgress(contract.ProgressInput{
+			Finalized:        r.Finalized,
+			IsBackground:     r.IsBackground,
+			Stage:            stage,
+			ThinkingLevel:    thinkLevel,
+			Model:            model,
+			Harness:          harness,
+			Prompt:           r.Prompt,
+			LatestNote:       latestNote,
+			DurationMS:       st.DurationMS,
+			ThoughtCount:     thoughtCount,
+			LogicalToolCount: progSum.LogicalTools,
+			CommandCount:     progSum.CommandCount,
+			FrameCount:       frameCount,
+			OutputTokens:     r.OutputTokens,
+			EditCount:        progSum.EditCount,
+			VerifyCount:      progSum.VerifyCount,
+			LastVerifyPassed: progSum.LastVerifyPassed,
+			LastActionFailed: progSum.LastActionFailed,
+			HasResponse:      progSum.HasResponse,
+			PlanTotal:        progSum.Plan.Total,
+			PlanDone:         progSum.Plan.Done,
+			PlanActive:       progSum.Plan.Active,
+			PlanStepTitle:    progSum.Plan.ActiveTitle,
+			ActionsSincePlan: progSum.ActionsSincePlan,
+			HasAIEstimate:    progSum.HasAIEstimate,
+			AIEstimatePct:    progSum.AIEstimate.Pct,
+			AIEstimatedSteps: progSum.AIEstimate.EstimatedSteps,
+			AIEstimatedSecs:  progSum.AIEstimate.EstimatedSeconds,
+			ActionsSinceEst:  progSum.ActionsSinceEst,
+			HubEstimate:      hubEst,
+			HasHubEstimate:   hasHubEst,
+			Calibration:      calSamples,
+		})
 
 		label := r.RunName
 		if label == "" {
@@ -367,7 +784,6 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 		}
 
 		totTok := contract.ResolveTotalTokens(r.InputTokens, r.CacheReadTokens, r.OutputTokens, r.TotalTokens)
-		harness := firstNonEmpty(r.Harness, st.Harness)
 		harnessLink := refineLocalHarnessLink(contract.ResolveLiveHarnessLink(harness, r.SessionID, r.ConversationID, r.Workspace, true), r.ConversationID, r.Workspace)
 		wsOut := contract.CleanLocalWorkspacePath(r.Workspace)
 		agents = append(agents, LiveAgent{
@@ -393,7 +809,7 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			IsMine:          true,
 			OwnerEmail:      "local",
 			Hostname:        firstNonEmpty(r.Hostname, st.Hostname),
-			Model:           firstNonEmpty(r.Model, st.Model),
+			Model:           model,
 			Harness:         harness,
 			ConversationID:  r.ConversationID,
 			Workspace:       wsOut,
@@ -421,10 +837,21 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			Activity:        activity,
 			ThinkingLevel:   thinkLevel,
 			ThinkingLabel:   thinkLabel,
-			Progress:        prog,
-			FrameCount:      r.FrameCount,
-			EventCount:      r.EventCount,
-			ThoughtCount:    r.ThoughtCount,
+			Progress:        progEst.Progress,
+			ProgressCeiling: progEst.ProgressCeiling,
+			ProgressSource:  progEst.Source,
+			ProgressLabel:   progEst.Label,
+			ProgressDetail:  progEst.Detail,
+			PlanDone:        progEst.PlanDone,
+			PlanTotal:       progEst.PlanTotal,
+			WorkSteps:       progEst.WorkSteps,
+			ExpectedSteps:   progEst.ExpectedSteps,
+			ExpectedMS:      progEst.ExpectedMS,
+			ETASeconds:      progEst.ETASeconds,
+			FrameCount:      frameCount,
+			EventCount:      eventCount,
+			CommandCount:    progSum.CommandCount,
+			ThoughtCount:    thoughtCount,
 			CommentCount:    r.CommentCount,
 			ErrorCount:      st.ErrorCount,
 			InputTokens:     r.InputTokens,
@@ -447,7 +874,7 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 	notifyBg := s.loadLocalNotifyBackground(ctx)
 	tsNow := now.Format(time.RFC3339Nano)
 	return LiveSnapshot{
-		Reason:           "snapshot",
+		Reason:           reason,
 		Mode:             "local",
 		LocalHostname:    resolveServerLocalHostname(),
 		Ts:               tsNow,
@@ -486,7 +913,27 @@ func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, s
 		return "completed", "Done", "#34d399", ""
 	}
 	if stepStatus == contract.StepStatusWaitingForUser || contract.IsWaitingForUserStatus(r.Status) {
-		return "waiting_for_user", "Waiting for you", "#f59e0b", "Awaiting input"
+		q := ""
+		for i := len(evs) - 1; i >= 0; i-- {
+			ev := evs[i]
+			if ev.Kind == "session" && !contract.IsWaitingForUserStatus(ev.Status) {
+				continue
+			}
+			if contract.IsWaitingForUserEvent(contract.TraceEvent{
+				Kind:     ev.Kind,
+				ToolName: ev.ToolName,
+				Status:   ev.Status,
+			}) {
+				if extracted := contract.ExtractAskUserQuestionSummary(ev.Args, ev.Text); extracted != "" {
+					q = extracted
+					break
+				}
+			}
+		}
+		if q == "" {
+			q = "Awaiting input"
+		}
+		return "waiting_for_user", "Waiting for you", "#f59e0b", q
 	}
 	var lastEv *StoredEvent
 	if len(evs) > 0 {
@@ -513,25 +960,15 @@ func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, s
 			return "running_tool", "Running " + firstNonEmpty(lastEv.ToolName, "tool"), "#f59e0b", trimOneLine(lastEv.Args, 80)
 		case "tool_result":
 			return "synthesizing", "Reviewing result", "#34d399", firstNonEmpty(lastEv.ToolName, "tool")
+		case "command":
+			return "command", "Running command", "#f59e0b", trimOneLine(lastEv.Text, 80)
 		case "assistant_response":
-			return "synthesizing", "Responding", "#34d399", trimOneLine(lastEv.Text, 80)
+			return "responding", "Responding", "#34d399", trimOneLine(lastEv.Text, 80)
 		case "user_prompt":
 			return "reading_prompt", "Reading prompt", "#60a5fa", trimOneLine(lastEv.Text, 80)
 		}
 	}
 	return "thinking", "Thinking", "#a78bfa", ""
-}
-
-func inferThinkingLevel(model string, thoughts int, outTok int64) (string, string) {
-	m := strings.ToLower(model)
-	switch {
-	case thoughts >= 4 || outTok > 3000:
-		return "high", "Deep thinking"
-	case thoughts >= 1 || strings.Contains(m, "pro") || strings.Contains(m, "opus") || strings.Contains(m, "o3"):
-		return "medium", "Thinking"
-	default:
-		return "standard", "Standard"
-	}
 }
 
 func formatTokens(n int64) string {

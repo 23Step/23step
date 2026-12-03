@@ -33,6 +33,7 @@ type Config struct {
 	Retain       time.Duration
 	MaxDiskBytes int64
 	Version      string
+	PrefsFile    string // optional shared ~/.config/23step/preferences.json path for syncing showProgressBar
 }
 
 // Server serves the local single-user 23step API, OTLP receiver, SSE hub, MCP server, and embedded replay UI.
@@ -303,6 +304,7 @@ func (s *Server) handleOTLP(w http.ResponseWriter, r *http.Request, traces bool)
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordOTLPProgressHints(r.Context(), events, runID)
 	if runID != "" {
 		w.Header().Set("X-Step23-Run-Id", runID)
 		w.Header().Set("X-Step23-Step-Url", s.baseURL(r)+"/s/"+runID)
@@ -513,6 +515,7 @@ func (s *Server) handlePostFrameNote(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.recordNoteEstimate(r.Context(), id, cleanText)
 	s.hub.notify()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -593,6 +596,7 @@ func (s *Server) handleFinalize(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.hub.invalidateProgressCal()
 	s.hub.notify()
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -809,6 +813,7 @@ func (s *Server) handleDeleteRun(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.hub.invalidateProgressCal()
 	s.hub.notify()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -831,6 +836,7 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.hub.invalidateProgressCal()
 	s.hub.notify()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": n})
 }
@@ -861,10 +867,61 @@ func (s *Server) handlePostReconcile(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if resp.RunsFinalized > 0 {
+		s.hub.invalidateProgressCal()
+	}
 	if resp.RunsCreated > 0 || resp.RunsUpdated > 0 || resp.StepsInserted > 0 || resp.StepsEnriched > 0 || resp.RunsFinalized > 0 || resp.SessionsUpdated > 0 {
 		s.hub.notify()
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) recordOTLPProgressHints(ctx context.Context, events []otelmap.Event, primaryRunID string) {
+	if s == nil || s.hub == nil || len(events) == 0 {
+		return
+	}
+	workCache := map[string]int{}
+	curWorkFor := func(runID string) int {
+		if w, ok := workCache[runID]; ok {
+			return w
+		}
+		w := 0
+		if run, err := s.store.GetRun(ctx, runID); err == nil {
+			w = (run.EventCount+1)/2 + run.FrameCount
+		}
+		workCache[runID] = w
+		return w
+	}
+	for _, ev := range events {
+		rid := strings.TrimSpace(ev.RunID)
+		if rid == "" {
+			rid = primaryRunID
+		}
+		if rid == "" {
+			continue
+		}
+		if ev.ThinkingLevel != "" {
+			s.hub.setThinkingLevel(rid, ev.ThinkingLevel)
+		}
+		if ev.ProgressPct > 0 || ev.EstimatedSteps > 0 || ev.ETASeconds > 0 {
+			s.hub.setRunEstimate(rid, ev.ProgressPct, ev.EstimatedSteps, ev.ETASeconds, curWorkFor(rid))
+		}
+	}
+}
+
+func (s *Server) recordNoteEstimate(ctx context.Context, runID, text string) {
+	if s == nil || s.hub == nil || runID == "" || strings.TrimSpace(text) == "" {
+		return
+	}
+	sig, ok := contract.ParseAIEstimateText(text, true)
+	if !ok || (!sig.HasPct && !sig.HasSteps && !sig.HasDuration) {
+		return
+	}
+	curWork := 0
+	if run, err := s.store.GetRun(ctx, runID); err == nil {
+		curWork = (run.EventCount+1)/2 + run.FrameCount
+	}
+	s.hub.setRunEstimate(runID, sig.Pct, sig.EstimatedSteps, sig.EstimatedSeconds, curWork)
 }
 
 func (s *Server) handleLiveSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -894,8 +951,8 @@ func (s *Server) handleLiveEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	base := s.baseURL(r)
-	send := func() bool {
-		snap, err := s.buildLiveSnapshot(r.Context(), base)
+	send := func(reason string) bool {
+		snap, err := s.buildLiveSnapshotWithReason(r.Context(), base, reason)
 		if err != nil {
 			return false
 		}
@@ -911,7 +968,8 @@ func (s *Server) handleLiveEvents(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
-	if !send() {
+	lastPrefsMtime := s.sharedPrefsFileMtime()
+	if !send("snapshot") {
 		return
 	}
 	ch, unsub := s.hub.subscribe()
@@ -919,13 +977,28 @@ func (s *Server) handleLiveEvents(w http.ResponseWriter, r *http.Request) {
 
 	keepalive := time.NewTicker(15 * time.Second)
 	defer keepalive.Stop()
+	var prefsWatchCh <-chan time.Time
+	if strings.TrimSpace(s.cfg.PrefsFile) != "" {
+		prefsWatch := time.NewTicker(2500 * time.Millisecond)
+		defer prefsWatch.Stop()
+		prefsWatchCh = prefsWatch.C
+	}
 	for {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-ch:
-			if !send() {
+		case reason := <-ch:
+			lastPrefsMtime = s.sharedPrefsFileMtime()
+			if !send(reason) {
 				return
+			}
+		case <-prefsWatchCh:
+			curMtime := s.sharedPrefsFileMtime()
+			if curMtime != 0 && curMtime != lastPrefsMtime {
+				lastPrefsMtime = curMtime
+				if !send("settings_changed") {
+					return
+				}
 			}
 		case <-keepalive.C:
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {

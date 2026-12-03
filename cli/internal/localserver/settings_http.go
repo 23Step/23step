@@ -178,7 +178,7 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 					writeJSONErr(w, http.StatusInternalServerError, err.Error())
 					return
 				}
-				s.hub.notify()
+				s.hub.notifyReason("settings_changed")
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":                true,
@@ -205,7 +205,7 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			s.hub.notify()
+			s.hub.notifyReason("settings_changed")
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":                true,
 				"notify_background": s.loadLocalNotifyBackground(r.Context()),
@@ -228,7 +228,7 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		s.hub.notify()
+		s.hub.notifyReason("settings_changed")
 	}
 	http.Redirect(w, r, "/app/settings", http.StatusSeeOther)
 }

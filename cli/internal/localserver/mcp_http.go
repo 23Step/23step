@@ -2268,6 +2268,7 @@ func (s *Server) mcpAnnotateRun(ctx context.Context, args map[string]any) (local
 			return localMCPToolResult{}, err
 		}
 	}
+	s.recordNoteEstimate(ctx, runID, text)
 	s.hub.notify()
 	return localMCPToolResult{
 		Content:           []any{map[string]any{"type": "text", "text": fmt.Sprintf("Annotated run %s (seq=%d)", runID, seq)}},

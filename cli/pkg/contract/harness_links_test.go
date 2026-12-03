@@ -284,3 +284,40 @@ func TestNormalizeHostname(t *testing.T) {
 		}
 	}
 }
+
+func TestIsAllowedHarnessURL(t *testing.T) {
+	t.Parallel()
+	allowed := []string{
+		"cursor://file/Users/alice/repo",
+		"codex://threads/019abc-123",
+		"claude://",
+		"antigravity://",
+		"antigravity-ide://file/Users/alice/repo",
+		"grokbot://",
+		"vscode://file/Users/alice/repo",
+		"windsurf://file/Users/alice/repo",
+		"zed://file/Users/alice/repo",
+		"https://cursor.com/agents/bc-123",
+		"https://claude.ai/code/session_01abc",
+	}
+	for _, u := range allowed {
+		if got := IsAllowedHarnessURL(u); got != u {
+			t.Fatalf("IsAllowedHarnessURL(%q) = %q, want %q", u, got, u)
+		}
+	}
+	blocked := []string{
+		"",
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"http://cursor.com/agents/bc-123",
+		"https://evil.example.com/agents/bc-123",
+		"https://cursor.com/billing",
+		"ssh://evil.example.com",
+		"cursor://file/Users/alice\n/evil",
+	}
+	for _, u := range blocked {
+		if got := IsAllowedHarnessURL(u); got != "" {
+			t.Fatalf("IsAllowedHarnessURL(%q) = %q, want empty", u, got)
+		}
+	}
+}

@@ -106,6 +106,7 @@ function serializeConfig({ apiUrl, appUrl, token, preferences }, safeStorage) {
   return out;
 }
 
+const { execFile } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -226,6 +227,7 @@ function buildDesktopHarnessCandidates(target, opts = {}) {
     const hasAgyApp =
       platform === "darwin" &&
       (existsSync("/Applications/Antigravity.app") ||
+        existsSync("/Volumes/Antigravity/Antigravity.app") ||
         (home && existsSync(path.join(home, "Applications", "Antigravity.app"))));
     const hasAgyIdeApp =
       platform === "darwin" &&
@@ -244,10 +246,16 @@ function buildDesktopHarnessCandidates(target, opts = {}) {
     if (inCliBrain && !inIdeBrain && !inAppBrain && !hasAgyApp && !hasAgyIdeApp) {
       return [];
     }
-    if (inIdeBrain || (hasAgyIdeApp && !hasAgyApp)) {
+    if (inIdeBrain && !inAppBrain) {
       push(ideUri);
       push(appUri);
-    } else if (hasAgyApp && !inIdeBrain) {
+    } else if (inAppBrain && !inIdeBrain) {
+      push(appUri);
+      push(ideUri);
+    } else if (hasAgyIdeApp && !hasAgyApp) {
+      push(ideUri);
+      push(appUri);
+    } else if (hasAgyApp) {
       push(appUri);
       push(ideUri);
     } else {
@@ -264,6 +272,135 @@ function buildDesktopHarnessCandidates(target, opts = {}) {
   return out;
 }
 
+const MAC_ACTIVATE_HANDLER_JXA = [
+  'ObjC.import("AppKit");',
+  "function run(argv) {",
+  '  var raw = argv && argv[0] ? String(argv[0]) : "";',
+  '  if (!raw) return "";',
+  "  var ws = $.NSWorkspace.sharedWorkspace;",
+  "  var nsUrl = $.NSURL.URLWithString(raw);",
+  '  if (!nsUrl || nsUrl.isNil()) return "";',
+  "  var appUrl = ws.URLForApplicationToOpenURL(nsUrl);",
+  '  if (!appUrl || appUrl.isNil()) return "";',
+  "  var bundle = $.NSBundle.bundleWithURL(appUrl);",
+  '  var bid = bundle && !bundle.isNil() ? ObjC.unwrap(bundle.bundleIdentifier) : "";',
+  '  var appPath = ObjC.unwrap(appUrl.path) || "";',
+  "  if (bid) {",
+  "    var running = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(bid);",
+  "    var count = running ? Number(running.count) : 0;",
+  "    for (var i = 0; i < count; i++) {",
+  "      var ra = running.objectAtIndex(i);",
+  "      if (ra && !ra.isNil()) {",
+  "        ra.unhide;",
+  "        ra.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);",
+  "      }",
+  "    }",
+  "  }",
+  '  return JSON.stringify({ bundleId: bid || "", appPath: appPath || "" });',
+  "}",
+].join("\n");
+
+function isSafeMacAppPath(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 512 || /[\u0000-\u001f\u007f]/.test(s)) return "";
+  if (!s.startsWith("/") || s.startsWith("//") || !s.toLowerCase().endsWith(".app")) {
+    return "";
+  }
+  return s;
+}
+
+function isSafeMacBundleId(raw) {
+  const s = String(raw || "").trim();
+  return /^[A-Za-z0-9._-]{2,200}$/.test(s) ? s : "";
+}
+
+function execFileAsync(bin, args, timeoutMs, execFileFn) {
+  const runner = typeof execFileFn === "function" ? execFileFn : execFile;
+  return new Promise((resolve, reject) => {
+    runner(
+      bin,
+      args,
+      { timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 },
+      (err, stdout) => {
+        if (err) reject(err);
+        else resolve(String(stdout || ""));
+      }
+    );
+  });
+}
+
+/**
+ * Opens an already-validated URL via Electron's openExternal and, on macOS,
+ * follows up by explicitly activating the LaunchServices handler app so macOS
+ * Mission Control switches Desktops / Full-Screen Spaces to the target window
+ * (matching native notification clicks without requiring Automation/Accessibility TCC).
+ */
+async function openUrlWithMacSpaceSwitch(safeUrl, opts = {}) {
+  const target = String(safeUrl || "").trim();
+  if (!target || /[\u0000-\u001f\u007f]/.test(target)) {
+    throw new Error("invalid external URL");
+  }
+  const openExternal = opts.openExternal;
+  if (typeof openExternal !== "function") {
+    throw new Error("openExternal callback is required");
+  }
+  const platform = typeof opts.platform === "string" ? opts.platform : process.platform;
+  if (platform !== "darwin") {
+    await openExternal(target);
+    return { ok: true, activated: false };
+  }
+
+  if (typeof opts.beforeOpen === "function") {
+    try {
+      opts.beforeOpen();
+    } catch (_e) {}
+  }
+
+  await openExternal(target, { activate: true });
+
+  const delayMs =
+    typeof opts.activateDelayMs === "number" && opts.activateDelayMs >= 0
+      ? opts.activateDelayMs
+      : 120;
+  if (delayMs > 0) {
+    const sleepFn =
+      typeof opts.sleep === "function"
+        ? opts.sleep
+        : (ms) => new Promise((r) => setTimeout(r, ms));
+    await sleepFn(delayMs);
+  }
+
+  let appPath = "";
+  let bundleId = "";
+  try {
+    const out = await execFileAsync(
+      "/usr/bin/osascript",
+      ["-l", "JavaScript", "-e", MAC_ACTIVATE_HANDLER_JXA, target],
+      3000,
+      opts.execFile
+    );
+    const parsed = JSON.parse(String(out || "").trim() || "{}");
+    appPath = isSafeMacAppPath(parsed.appPath);
+    bundleId = isSafeMacBundleId(parsed.bundleId);
+  } catch (_e) {}
+
+  if (appPath || bundleId) {
+    const openArgs = appPath ? ["-a", appPath] : ["-b", bundleId];
+    try {
+      await execFileAsync("/usr/bin/open", openArgs, 3000, opts.execFile);
+      return { ok: true, activated: true, appPath, bundleId };
+    } catch (_e) {
+      if (appPath && bundleId) {
+        try {
+          await execFileAsync("/usr/bin/open", ["-b", bundleId], 3000, opts.execFile);
+          return { ok: true, activated: true, appPath: "", bundleId };
+        } catch (_e2) {}
+      }
+    }
+  }
+  return { ok: true, activated: false, appPath, bundleId };
+}
+
 module.exports = {
   isLoopbackHost,
   isSafeStorageAvailable,
@@ -274,4 +411,5 @@ module.exports = {
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
   buildDesktopHarnessCandidates,
+  openUrlWithMacSpaceSwitch,
 };

@@ -5,6 +5,54 @@ import (
 	"strings"
 )
 
+var allowedHarnessSchemes = map[string]bool{
+	"cursor":          true,
+	"codex":           true,
+	"claude":          true,
+	"claude-cli":      true,
+	"antigravity":     true,
+	"antigravity-ide": true,
+	"vscode":          true,
+	"vscode-insiders": true,
+	"vscodium":        true,
+	"windsurf":        true,
+	"zed":             true,
+	"grokbot":         true,
+}
+
+// IsAllowedHarnessURL validates that raw is a vetted harness custom URI scheme
+// or allowed cloud harness URL (cursor.com/agents/* or claude.ai/code/*) with
+// no control characters. Returns the trimmed valid URL or "" if rejected.
+func IsAllowedHarnessURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 2048 {
+		return ""
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if allowedHarnessSchemes[scheme] {
+		return s
+	}
+	if scheme == "https" {
+		host := strings.ToLower(u.Hostname())
+		if host == "cursor.com" && strings.HasPrefix(u.Path, "/agents/") {
+			return u.String()
+		}
+		if host == "claude.ai" && strings.HasPrefix(u.Path, "/code/") {
+			return u.String()
+		}
+	}
+	return ""
+}
+
 // LiveHarnessLink describes a safe, harness-native deep link (and optional CLI
 // resume command) for jumping from a live widget directly into the user's
 // coding harness.

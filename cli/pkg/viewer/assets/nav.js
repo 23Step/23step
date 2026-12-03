@@ -796,6 +796,7 @@
 
   var manualLocalHostname = loadManualLocalHostname();
   var detectedLocalHostname = "";
+  var liveServerMode = "";
   var knownMineHosts = [];
 
   function effectiveLocalHostname() {
@@ -965,6 +966,27 @@
     el.hidden = false;
   }
 
+  function tryOpenLocalServerHarness(href) {
+    if (liveServerMode !== "local" || !isLoopbackPageHost() || typeof fetch !== "function") {
+      return false;
+    }
+    var safe = safeHarnessHref(href);
+    if (!safe || safe.indexOf("https://") === 0) return false;
+    fetch("/app/live/open-harness", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ url: safe })
+    }).then(function (r) {
+      if (!r || !r.ok) {
+        try { window.location.href = safe; } catch (e) {}
+      }
+    }).catch(function () {
+      try { window.location.href = safe; } catch (e) {}
+    });
+    return true;
+  }
+
   function bindWebHarnessAnchorClick(el, onClick) {
     if (!el) return;
     el.addEventListener("click", function (ev) {
@@ -977,6 +999,11 @@
           copyHarnessCliText(cmd);
           flashHarnessCopied(el, el.getAttribute("data-orig-label") || "");
         }
+        return;
+      }
+      if (tryOpenLocalServerHarness(el.getAttribute("href") || "")) {
+        ev.preventDefault();
+        ev.stopPropagation();
       }
     });
   }
@@ -1015,6 +1042,10 @@
         ev.preventDefault();
         copyHarnessCliText(action.cli);
         flashHarnessCopied(a, a.getAttribute("data-orig-label") || "");
+        return;
+      }
+      if (!action.newTab && tryOpenLocalServerHarness(action.href)) {
+        ev.preventDefault();
       }
     });
     return a;
@@ -3339,6 +3370,9 @@
     }
     if (payload.quota && typeof payload.quota === "object") {
       currentQuota = payload.quota;
+    }
+    if (typeof payload.mode === "string" && payload.mode) {
+      liveServerMode = payload.mode;
     }
     if (typeof payload.local_hostname === "string" && isLoopbackPageHost()) {
       detectedLocalHostname = sanitizeHostDisplay(payload.local_hostname);

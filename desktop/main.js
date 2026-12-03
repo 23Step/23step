@@ -33,6 +33,7 @@ const {
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
   buildDesktopHarnessCandidates,
+  openUrlWithMacSpaceSwitch,
   isLoopbackHost,
 } = require("./token-store");
 const {
@@ -1778,12 +1779,23 @@ app.whenReady().then(async () => {
     return true;
   });
 
+  const blurOverlayForExternalSwitch = () => {
+    if (IS_MAC && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.blur();
+      } catch (_e) {}
+    }
+  };
+
   ipcMain.handle("open-external", async (_ev, rawUrl) => {
     const base =
       (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
     const safeUrl = isAllowedExternalUrl(rawUrl, base);
     if (!safeUrl) return false;
-    await shell.openExternal(safeUrl);
+    await openUrlWithMacSpaceSwitch(safeUrl, {
+      openExternal: (u, o) => shell.openExternal(u, o),
+      beforeOpen: blurOverlayForExternalSwitch,
+    });
     return true;
   });
 
@@ -1804,7 +1816,10 @@ app.whenReady().then(async () => {
       const safe = isAllowedHarnessUrl(cand);
       if (!safe) continue;
       try {
-        await shell.openExternal(safe);
+        await openUrlWithMacSpaceSwitch(safe, {
+          openExternal: (u, o) => shell.openExternal(u, o),
+          beforeOpen: blurOverlayForExternalSwitch,
+        });
         return { ok: true, method: "uri", url: safe };
       } catch (_e) {}
     }

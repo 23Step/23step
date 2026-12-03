@@ -12035,7 +12035,7 @@
   }
 
   function isShellToolName(lower) {
-    return lower === "bash" || lower === "run_command" || lower === "exec_command" ||
+    return lower === "bash" || lower === "run_command" || lower === "exec_command" || lower === "exec" ||
       lower === "run_terminal_cmd" || lower === "execute_command" || lower === "shell" ||
       lower === "terminal" || lower === "sh" || lower === "zsh" || lower === "cmd" ||
       lower === "write_stdin" || lower === "send_command_input" || lower === "command_status";

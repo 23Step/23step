@@ -493,6 +493,126 @@ async function openUrlWithMacSpaceSwitch(safeUrl, opts = {}) {
   return { ok: true, activated: false, appPath, bundleId };
 }
 
+const VALID_DOCK_EDGES = new Set(["right", "left", "top", "bottom"]);
+
+function sanitizeDockEdge(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return VALID_DOCK_EDGES.has(s) ? s : "right";
+}
+
+function clampDockOffsetPct(raw, fallback = 50) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
+}
+
+/**
+ * Resolves the target dock edge and percentage offset along that edge from a
+ * normalized pointer position (relX, relY in 0..1) inside the display workArea
+ * or browser viewport. Uses hysteresis along the current edge so dragging up
+ * and down near corners never accidentally flips orientations.
+ */
+function computeDockDragPlacement({ relX, relY, currentEdge = "right" } = {}) {
+  const edgeNow = sanitizeDockEdge(currentEdge);
+  const x = Math.min(1, Math.max(0, Number.isFinite(Number(relX)) ? Number(relX) : 1));
+  const y = Math.min(1, Math.max(0, Number.isFinite(Number(relY)) ? Number(relY) : 0.5));
+
+  const dLeft = x;
+  const dRight = 1 - x;
+  const dTop = y;
+  const dBottom = 1 - y;
+
+  const distByEdge = {
+    left: dLeft,
+    right: dRight,
+    top: dTop,
+    bottom: dBottom,
+  };
+
+  let dockEdge = edgeNow;
+  if (distByEdge[edgeNow] > 0.14) {
+    let bestEdge = edgeNow;
+    let bestDist = Infinity;
+    for (const cand of ["right", "left", "top", "bottom"]) {
+      if (distByEdge[cand] < bestDist) {
+        bestDist = distByEdge[cand];
+        bestEdge = cand;
+      }
+    }
+    dockEdge = bestEdge;
+  }
+
+  const rawPct = dockEdge === "top" || dockEdge === "bottom" ? x * 100 : y * 100;
+  return {
+    dockEdge,
+    dockOffsetPct: clampDockOffsetPct(rawPct, 50),
+  };
+}
+
+function computeOverlayWindowBounds({
+  workArea,
+  dockEdge = "right",
+  panelWidthPx = 400,
+  minPanelWidth = 320,
+  maxPanelWidth = 640,
+  panelChromeExtra = 64,
+  railWinSize = 50,
+  layout = {},
+  isLinux = false,
+} = {}) {
+  const wa = workArea && typeof workArea === "object"
+    ? {
+        x: Math.round(Number(workArea.x) || 0),
+        y: Math.round(Number(workArea.y) || 0),
+        width: Math.max(360, Math.round(Number(workArea.width) || 1280)),
+        height: Math.max(360, Math.round(Number(workArea.height) || 800)),
+      }
+    : { x: 0, y: 0, width: 1280, height: 800 };
+
+  if (layout && layout.dragging) {
+    return { x: wa.x, y: wa.y, width: wa.width, height: wa.height };
+  }
+
+  const edge = sanitizeDockEdge(dockEdge);
+  const clampedW = Math.round(
+    Math.min(maxPanelWidth, Math.max(minPanelWidth, Number(panelWidthPx) || 400))
+  );
+
+  if (edge === "top" || edge === "bottom") {
+    const maxExpandedH = Math.max(420, Math.min(wa.height, Math.round(wa.height * 0.82)));
+    let height = maxExpandedH;
+    if (isLinux) {
+      if (layout.resizing || layout.expanded || layout.popover || layout.flash) {
+        height = maxExpandedH;
+      } else {
+        height = railWinSize;
+      }
+    }
+    const width = wa.width;
+    const x = wa.x;
+    const y = edge === "top" ? wa.y : wa.y + wa.height - height;
+    return { x, y, width, height };
+  }
+
+  const maxAllowedW = Math.max(360, wa.width - 16);
+  const curExpandedW = Math.min(maxAllowedW, clampedW + panelChromeExtra);
+  const maxExpandedW = Math.min(maxAllowedW, maxPanelWidth + panelChromeExtra);
+  let width = layout.resizing ? maxExpandedW : curExpandedW;
+  if (isLinux) {
+    if (layout.resizing) {
+      width = maxExpandedW;
+    } else if (layout.expanded || layout.popover || layout.flash) {
+      width = curExpandedW;
+    } else {
+      width = railWinSize;
+    }
+  }
+  const height = Math.max(420, wa.height);
+  const x = edge === "left" ? wa.x : wa.x + wa.width - width;
+  const y = wa.y;
+  return { x, y, width, height };
+}
+
 module.exports = {
   isLoopbackHost,
   isSafeStorageAvailable,
@@ -507,4 +627,8 @@ module.exports = {
   resolveDesktopAgentHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
+  sanitizeDockEdge,
+  clampDockOffsetPct,
+  computeDockDragPlacement,
+  computeOverlayWindowBounds,
 };

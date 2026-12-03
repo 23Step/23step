@@ -33,6 +33,10 @@ const {
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
   isLoopbackHost,
+  sanitizeDockEdge,
+  clampDockOffsetPct,
+  computeDockDragPlacement,
+  computeOverlayWindowBounds,
 } = require("../token-store");
 const {
   startBrowserOAuthLogin,
@@ -1405,4 +1409,92 @@ test("openUrlWithMacSpaceSwitch blurs overlay, opens URL, and activates LaunchSe
   assert.equal(linuxRes.ok, true);
   assert.equal(linuxRes.activated, false);
   assert.deepEqual(linuxCalls, [["openExternal", "cursor://file/home/alice/repo"]]);
+});
+
+test("dock edge sanitization, drag placement hysteresis, and 4-edge overlay window bounds", () => {
+  assert.equal(sanitizeDockEdge("left"), "left");
+  assert.equal(sanitizeDockEdge(" TOP "), "top");
+  assert.equal(sanitizeDockEdge("Bottom"), "bottom");
+  assert.equal(sanitizeDockEdge("center"), "right");
+  assert.equal(sanitizeDockEdge(""), "right");
+
+  assert.equal(clampDockOffsetPct(50), 50);
+  assert.equal(clampDockOffsetPct(-15), 0);
+  assert.equal(clampDockOffsetPct(142.8), 100);
+  assert.equal(clampDockOffsetPct(33.36), 33.4);
+  assert.equal(clampDockOffsetPct("not-a-number", 50), 50);
+
+  // Dragging up/down near the right edge stays on the right edge (even near corners).
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.96, relY: 0.04, currentEdge: "right" }), {
+    dockEdge: "right",
+    dockOffsetPct: 4,
+  });
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.92, relY: 0.88, currentEdge: "right" }), {
+    dockEdge: "right",
+    dockOffsetPct: 88,
+  });
+
+  // Dragging away from right snaps cleanly to left, top, or bottom.
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.06, relY: 0.35, currentEdge: "right" }), {
+    dockEdge: "left",
+    dockOffsetPct: 35,
+  });
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.42, relY: 0.05, currentEdge: "right" }), {
+    dockEdge: "top",
+    dockOffsetPct: 42,
+  });
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.68, relY: 0.94, currentEdge: "right" }), {
+    dockEdge: "bottom",
+    dockOffsetPct: 68,
+  });
+
+  // Sliding horizontally along top edge stays on top near corners.
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.95, relY: 0.08, currentEdge: "top" }), {
+    dockEdge: "top",
+    dockOffsetPct: 95,
+  });
+
+  const wa = { x: 100, y: 25, width: 1440, height: 900 };
+  const rightBounds = computeOverlayWindowBounds({ workArea: wa, dockEdge: "right", panelWidthPx: 400 });
+  assert.deepEqual(rightBounds, { x: 100 + 1440 - 464, y: 25, width: 464, height: 900 });
+
+  const leftBounds = computeOverlayWindowBounds({ workArea: wa, dockEdge: "left", panelWidthPx: 400 });
+  assert.deepEqual(leftBounds, { x: 100, y: 25, width: 464, height: 900 });
+
+  const topBounds = computeOverlayWindowBounds({ workArea: wa, dockEdge: "top", panelWidthPx: 400 });
+  assert.equal(topBounds.x, 100);
+  assert.equal(topBounds.y, 25);
+  assert.equal(topBounds.width, 1440);
+  assert.equal(topBounds.height, Math.round(900 * 0.82));
+
+  const bottomBounds = computeOverlayWindowBounds({ workArea: wa, dockEdge: "bottom", panelWidthPx: 400 });
+  assert.equal(bottomBounds.x, 100);
+  assert.equal(bottomBounds.width, 1440);
+  assert.equal(bottomBounds.y + bottomBounds.height, 25 + 900);
+
+  // Linux collapsed shrinks to thin rail strip on vertical and horizontal edges.
+  const linuxLeftCollapsed = computeOverlayWindowBounds({
+    workArea: wa,
+    dockEdge: "left",
+    isLinux: true,
+    layout: { expanded: false, popover: false, flash: false },
+  });
+  assert.deepEqual(linuxLeftCollapsed, { x: 100, y: 25, width: 50, height: 900 });
+
+  const linuxBottomCollapsed = computeOverlayWindowBounds({
+    workArea: wa,
+    dockEdge: "bottom",
+    isLinux: true,
+    layout: { expanded: false, popover: false, flash: false },
+  });
+  assert.deepEqual(linuxBottomCollapsed, { x: 100, y: 25 + 900 - 50, width: 1440, height: 50 });
+
+  // Active drag expands window to full workArea so user can drop on any screen edge.
+  const dragBounds = computeOverlayWindowBounds({
+    workArea: wa,
+    dockEdge: "right",
+    isLinux: true,
+    layout: { dragging: true },
+  });
+  assert.deepEqual(dragBounds, wa);
 });

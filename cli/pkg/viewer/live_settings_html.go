@@ -88,6 +88,37 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
     <div class="overlay-setting-row overlay-setting-row-wrap">
       <div class="overlay-setting-info">
+        <span class="overlay-setting-title">Widget position &amp; orientation</span>
+        <span class="overlay-setting-desc">Drag the widget handle up/down along an edge or drag across the viewport to dock on any edge.</span>
+      </div>
+      <div class="overlay-edge-picker-wrap">
+        <div class="overlay-edge-picker" role="group" aria-label="Dock orientation">
+          <button type="button" class="overlay-edge-btn is-active" data-dock-edge-btn="right" aria-pressed="true">Right</button>
+          <button type="button" class="overlay-edge-btn" data-dock-edge-btn="left" aria-pressed="false">Left</button>
+          <button type="button" class="overlay-edge-btn" data-dock-edge-btn="top" aria-pressed="false">Top</button>
+          <button type="button" class="overlay-edge-btn" data-dock-edge-btn="bottom" aria-pressed="false">Bottom</button>
+        </div>
+        <button type="button" class="ghost btn-xs" id="btn-reset-dock-pos" title="Reset to right edge, centered">Reset</button>
+      </div>
+    </div>
+
+    <div class="overlay-divider"></div>
+
+    <div class="overlay-setting-row">
+      <div class="overlay-setting-info">
+        <span class="overlay-setting-title">Lock widget position</span>
+        <span class="overlay-setting-desc">Prevent dragging the widget up/down or moving it to another edge.</span>
+      </div>
+      <label class="overlay-switch">
+        <input id="pref-dock-locked" type="checkbox" aria-label="Lock widget position">
+        <span class="overlay-switch-track"></span>
+      </label>
+    </div>
+
+    <div class="overlay-divider"></div>
+
+    <div class="overlay-setting-row overlay-setting-row-wrap">
+      <div class="overlay-setting-info">
         <span class="overlay-setting-title">This machine (Open in Harness links)</span>
         <span class="overlay-setting-desc">Limit local IDE/CLI deep links in this browser to runs on this machine. Runs on your other machines fall back to copying the CLI resume command. Stored only in this browser. <span id="local-hostname-status" class="muted"></span></span>
       </div>

@@ -12,6 +12,9 @@
   const showProgressEl = document.getElementById("pref-show-progress");
   const panelWidthEl = document.getElementById("pref-panel-width");
   const valPanelWidth = document.getElementById("val-panel-width");
+  const dockEdgeButtons = Array.from(document.querySelectorAll("[data-dock-edge-btn]"));
+  const resetDockPosBtn = document.getElementById("btn-reset-dock-pos");
+  const dockLockedEl = document.getElementById("pref-dock-locked");
   const notifyBackgroundEl = document.getElementById("pref-notify-background");
   const notifyPluginsEl = document.getElementById("pref-notify-plugins");
   const notifySquadsEl = document.getElementById("pref-notify-squads");
@@ -68,6 +71,29 @@
   let activeTabName = "general";
   let userSelectedTab = false;
   let initialTabAutoApplied = false;
+  let currentDockEdge = "right";
+  let currentDockOffsetPct = 50;
+
+  function sanitizeDockEdge(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    return s === "left" || s === "top" || s === "bottom" ? s : "right";
+  }
+
+  function clampDockOffsetPct(raw, fallback) {
+    const fb = typeof fallback === "number" ? fallback : 50;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fb;
+    return Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
+  }
+
+  function syncDockEdgeButtons(edge) {
+    const target = sanitizeDockEdge(edge);
+    dockEdgeButtons.forEach((btn) => {
+      const isAct = btn.getAttribute("data-dock-edge-btn") === target;
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    });
+  }
 
   function setActiveTab(name, opts) {
     const valid = tabButtons.some((btn) => btn.getAttribute("data-settings-tab") === name);
@@ -315,6 +341,10 @@
       panelWidthEl.value = String(pw);
       if (valPanelWidth) valPanelWidth.textContent = Math.round(pw) + "px";
     }
+    currentDockEdge = sanitizeDockEdge(p.dockEdge);
+    currentDockOffsetPct = clampDockOffsetPct(p.dockOffsetPct, 50);
+    syncDockEdgeButtons(currentDockEdge);
+    if (dockLockedEl) dockLockedEl.checked = p.dockLocked === true;
     if (notifyBackgroundEl) notifyBackgroundEl.checked = !!p.notifyBackground;
     if (notifyPluginsEl) notifyPluginsEl.checked = !!p.notifyPlugins;
     notifySquadsEl.checked = p.notifySquads !== false;
@@ -428,6 +458,9 @@
       showLogo: !!showLogoEl.checked,
       showProgressBar: showProgressEl ? !!showProgressEl.checked : false,
       panelWidthPx: panelWidthEl ? Number(panelWidthEl.value) : 400,
+      dockEdge: currentDockEdge,
+      dockOffsetPct: currentDockOffsetPct,
+      dockLocked: dockLockedEl ? !!dockLockedEl.checked : false,
       notifyBackground: notifyBackgroundEl ? !!notifyBackgroundEl.checked : false,
       notifyPlugins: notifyPluginsEl ? !!notifyPluginsEl.checked : false,
       notifySquads: !!notifySquadsEl.checked,
@@ -481,6 +514,7 @@
     hideOverlayEl,
     showLogoEl,
     showProgressEl,
+    dockLockedEl,
     notifyBackgroundEl,
     notifyPluginsEl,
     notifySquadsEl,
@@ -503,6 +537,24 @@
     .forEach((el) => {
       el.addEventListener("change", () => pushPreferenceUpdate(true));
     });
+
+  dockEdgeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const edge = sanitizeDockEdge(btn.getAttribute("data-dock-edge-btn"));
+      currentDockEdge = edge;
+      syncDockEdgeButtons(edge);
+      pushPreferenceUpdate(true);
+    });
+  });
+
+  if (resetDockPosBtn) {
+    resetDockPosBtn.addEventListener("click", () => {
+      currentDockEdge = "right";
+      currentDockOffsetPct = 50;
+      syncDockEdgeButtons(currentDockEdge);
+      pushPreferenceUpdate(true);
+    });
+  }
 
   presetButtons.forEach((btn) => {
     btn.addEventListener("click", () => {

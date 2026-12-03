@@ -78,6 +78,37 @@
           <input id="pref-panel-width" type="range" min="320" max="640" step="8" value="400">
           <span class="setting-desc">Applies to the expanded drawer, completed state cards, screenshot cards, and hover cards for longer session titles. You can also drag the left edge of the expanded view.</span>
         </div>
+
+        <div class="divider"></div>
+
+        <div class="setting-row setting-row-wrap">
+          <div class="setting-info">
+            <span class="setting-title">Widget position &amp; orientation</span>
+            <span class="setting-desc">Drag the widget handle up/down along an edge or drag across the screen to dock on any edge.</span>
+          </div>
+          <div class="edge-picker-wrap">
+            <div class="edge-picker" role="group" aria-label="Dock orientation">
+              <button type="button" class="edge-btn is-active" data-dock-edge-btn="right" aria-pressed="true">Right</button>
+              <button type="button" class="edge-btn" data-dock-edge-btn="left" aria-pressed="false">Left</button>
+              <button type="button" class="edge-btn" data-dock-edge-btn="top" aria-pressed="false">Top</button>
+              <button type="button" class="edge-btn" data-dock-edge-btn="bottom" aria-pressed="false">Bottom</button>
+            </div>
+            <button type="button" class="btn-sm-ghost" id="btn-reset-dock-pos" title="Reset to right edge, centered">Reset</button>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Lock widget position</span>
+            <span class="setting-desc">Prevent dragging the widget up/down or moving it to another edge.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-dock-locked" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+        </div>
       </section>
 
       <section class="settings-card" aria-labelledby="sec-sources">

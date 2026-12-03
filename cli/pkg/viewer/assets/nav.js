@@ -223,6 +223,7 @@
     blurRadiusPx: 6,
     startFlashEnabled: true,
     questionFlashEnabled: true,
+    questionSurfaceFlashEnabled: false,
     doneFlashEnabled: true,
     flashCount: 3,
     flashSpeedMs: 560,
@@ -365,6 +366,7 @@
       blurRadiusPx: Math.round(clampNum(src.blurRadiusPx, 0, 16, DEFAULT_UI_PREFS.blurRadiusPx)),
       startFlashEnabled: typeof src.startFlashEnabled === "boolean" ? src.startFlashEnabled : DEFAULT_UI_PREFS.startFlashEnabled,
       questionFlashEnabled: typeof src.questionFlashEnabled === "boolean" ? src.questionFlashEnabled : DEFAULT_UI_PREFS.questionFlashEnabled,
+      questionSurfaceFlashEnabled: typeof src.questionSurfaceFlashEnabled === "boolean" ? src.questionSurfaceFlashEnabled : DEFAULT_UI_PREFS.questionSurfaceFlashEnabled,
       doneFlashEnabled: typeof src.doneFlashEnabled === "boolean" ? src.doneFlashEnabled : DEFAULT_UI_PREFS.doneFlashEnabled,
       flashCount: Math.round(clampNum(src.flashCount, 1, 8, DEFAULT_UI_PREFS.flashCount)),
       flashSpeedMs: Math.round(clampNum(src.flashSpeedMs, 200, 1200, DEFAULT_UI_PREFS.flashSpeedMs)),
@@ -1168,6 +1170,10 @@
               '<span class="agent-notif-stage-label"><span class="agent-notif-dot is-shot"></span>Screenshots</span>' +
               '<input type="checkbox" data-notif-stage="shot" checked>' +
             '</label>' +
+            '<label class="agent-notif-stage agent-notif-stage-full" title="Also flash the rail, cards, and popups red while waiting (off = blink only the red light)">' +
+              '<span class="agent-notif-stage-label"><span class="agent-notif-dot is-question"></span>Flash whole widget red</span>' +
+              '<input type="checkbox" data-notif-option="question_surface_flash">' +
+            '</label>' +
           '</div>' +
           (dockSettingsHref ? ('<div class="agent-notif-foot"><a class="agent-notif-more" href="' + dockSettingsHref + '">Fine-tune popups &amp; blinks in Settings \u2192</a></div>') : '') +
         '</div>' +
@@ -1288,6 +1294,7 @@
   var notifSummaryEl = dock.querySelector("[data-notif-summary]");
   var notifPresetBtns = Array.prototype.slice.call(dock.querySelectorAll("[data-notif-preset]"));
   var notifStageInputs = Array.prototype.slice.call(dock.querySelectorAll("[data-notif-stage]"));
+  var notifSurfaceFlashInput = dock.querySelector('[data-notif-option="question_surface_flash"]');
   var notifDrawerOpen = false;
   var disableBtn = dock.querySelector("[data-dock-disable]");
   var collapseBtn = dock.querySelector("[data-dock-collapse]");
@@ -1352,6 +1359,9 @@
         inp.checked = !!stageState[st];
       }
     }
+    if (notifSurfaceFlashInput) {
+      notifSurfaceFlashInput.checked = prefs.questionSurfaceFlashEnabled === true;
+    }
   }
 
   if (notifToggleBtn) {
@@ -1397,6 +1407,11 @@
       });
     })(notifStageInputs[nsIdx]);
   }
+  if (notifSurfaceFlashInput) {
+    notifSurfaceFlashInput.addEventListener("change", function () {
+      updateUIPrefs({ questionSurfaceFlashEnabled: !!notifSurfaceFlashInput.checked }, true);
+    });
+  }
 
   function applyPreferencesToDom(next) {
     if (next && typeof next === "object") {
@@ -1412,6 +1427,7 @@
     root.style.setProperty("--flash-iterations", String(Math.max(1, Math.round(Number(prefs.flashCount) || 3))));
     dock.setAttribute("data-show-logo", prefs.showLogo ? "true" : "false");
     dock.setAttribute("data-stage-pulse", prefs.stagePulseEnabled ? "true" : "false");
+    dock.setAttribute("data-question-surface-flash", prefs.questionSurfaceFlashEnabled === true ? "true" : "false");
     syncNotifDrawerUi();
     reconcileOpenShotPopWithPrefs();
   }
@@ -1484,6 +1500,10 @@
         }
       }
     }
+    if (dotPopover && !dotPopover.hidden && activeHoverRunID) {
+      var hoverAg = lookupAgent(activeHoverRunID);
+      if (hoverAg) renderDotPopoverContent(hoverAg);
+    }
     if (!shotPop || shotPop.hidden) return;
     if (!prefs.shotPopupEnabled) {
       hideShotPop();
@@ -1500,9 +1520,11 @@
       return;
     }
     if (curKind === "question" && curAgent) {
-      var qFlash = isWaitingFlashActive(curAgent, ensureAnim(curAgent.run_id));
+      var curAnim = ensureAnim(curAgent.run_id);
+      var qFlash = isWaitingFlashActive(curAgent, curAnim);
+      var qSurfaceFlash = isWaitingSurfaceFlashActive(curAgent, curAnim);
       shotDot.classList.toggle("is-flash-red", qFlash);
-      shotPop.classList.toggle("is-flash-red", qFlash);
+      shotPop.classList.toggle("is-flash-red", qSurfaceFlash);
       shotDot.style.setProperty("--dot-color", qFlash ? "#ef4444" : (curAgent.stage_color || "#f59e0b"));
     }
     if (curKind === "done" && !canShowDonePopup()) {
@@ -1801,6 +1823,10 @@
     return true;
   }
 
+  function isWaitingSurfaceFlashActive(agent, anim) {
+    return isWaitingFlashActive(agent, anim) && prefs.questionSurfaceFlashEnabled === true;
+  }
+
   function clearWaitingAck(runID) {
     if (!runID) return;
     if (animByID[runID]) animByID[runID].waitingFlashAcked = false;
@@ -1816,7 +1842,7 @@
     var anyFlash = false;
     for (var i = 0; i < ids.length; i++) {
       var ag = lookupAgent(ids[i]);
-      if (ag && isWaitingFlashActive(ag, animByID[ids[i]])) {
+      if (ag && isWaitingSurfaceFlashActive(ag, animByID[ids[i]])) {
         anyFlash = true;
         break;
       }
@@ -1837,7 +1863,7 @@
     syncDockRailWaitingFlash(now);
     var rowEl = panel.querySelector('[data-agent-row="' + safeSel + '"]');
     if (rowEl) {
-      rowEl.classList.toggle("is-flash-red", isWaitingFlashActive(ag, anim));
+      rowEl.classList.toggle("is-flash-red", isWaitingSurfaceFlashActive(ag, anim));
       var rowDot = rowEl.querySelector(".agent-dot");
       if (rowDot && ag) {
         applyDotClasses(rowDot, ag, anim, now);
@@ -1852,8 +1878,9 @@
     }
     if (!shotPop.hidden && flashRunID === runID && shotPop.getAttribute("data-flash-kind") === "question") {
       var waitFlash = isWaitingFlashActive(ag, anim);
+      var waitSurfaceFlash = isWaitingSurfaceFlashActive(ag, anim);
       shotDot.classList.toggle("is-flash-red", waitFlash);
-      shotPop.classList.toggle("is-flash-red", waitFlash);
+      shotPop.classList.toggle("is-flash-red", waitSurfaceFlash);
       shotDot.style.setProperty("--dot-color", waitFlash ? "#ef4444" : ((ag && ag.stage_color) || "#f59e0b"));
     }
   }
@@ -2162,10 +2189,14 @@
     shotDot.className = "agent-dot";
     shotPop.classList.remove("is-flash-red");
     if (kind === "question") {
-      var waitFlash = isWaitingFlashActive(agent, ensureAnim(agent.run_id));
+      var qAnim = ensureAnim(agent.run_id);
+      var waitFlash = isWaitingFlashActive(agent, qAnim);
+      var waitSurfaceFlash = isWaitingSurfaceFlashActive(agent, qAnim);
       shotDot.classList.add("is-waiting");
       if (waitFlash) {
         shotDot.classList.add("is-flash-red");
+      }
+      if (waitSurfaceFlash) {
         shotPop.classList.add("is-flash-red");
       }
       dotColor = waitFlash ? "#ef4444" : "#f59e0b";
@@ -2501,9 +2532,11 @@
     var curFlashKind = shotPop.getAttribute("data-flash-kind");
     if (curFlashKind === "question") {
       if (isAgentWaitingForUser(agent)) {
-        var waitFlashQ = isWaitingFlashActive(agent, ensureAnim(agent.run_id));
+        var qAnimSync = ensureAnim(agent.run_id);
+        var waitFlashQ = isWaitingFlashActive(agent, qAnimSync);
+        var waitSurfaceFlashQ = isWaitingSurfaceFlashActive(agent, qAnimSync);
         shotDot.classList.toggle("is-flash-red", waitFlashQ);
-        shotPop.classList.toggle("is-flash-red", waitFlashQ);
+        shotPop.classList.toggle("is-flash-red", waitSurfaceFlashQ);
         shotDot.style.setProperty("--dot-color", waitFlashQ ? "#ef4444" : (agent.stage_color || "#f59e0b"));
         var qCap = agent.activity
           ? ("Waiting for user \u00b7 " + agent.activity)
@@ -2526,11 +2559,13 @@
     } else if (curFlashKind === "start" && shotThumbLink.hidden) {
       if (isAgentWaitingForUser(agent)) {
         if (canShowQuestionPopup()) {
-          var waitFlashUp = isWaitingFlashActive(agent, ensureAnim(agent.run_id));
+          var upAnim = ensureAnim(agent.run_id);
+          var waitFlashUp = isWaitingFlashActive(agent, upAnim);
+          var waitSurfaceFlashUp = isWaitingSurfaceFlashActive(agent, upAnim);
           shotPop.setAttribute("data-flash-kind", "question");
           shotLink.textContent = "Answer \u2192";
           shotDot.className = "agent-dot is-waiting" + (waitFlashUp ? " is-flash-red" : "");
-          shotPop.classList.toggle("is-flash-red", waitFlashUp);
+          shotPop.classList.toggle("is-flash-red", waitSurfaceFlashUp);
           shotDot.style.setProperty("--dot-color", waitFlashUp ? "#ef4444" : "#f59e0b");
           var upCap = agent.activity
             ? ("Waiting for user \u00b7 " + agent.activity)
@@ -2584,6 +2619,7 @@
     var now = Date.now();
     var waitingPop = isAgentWaitingForUser(agent);
     var waitFlashPop = isWaitingFlashActive(agent, anim);
+    var waitSurfaceFlashPop = isWaitingSurfaceFlashActive(agent, anim);
     popDot.className = "agent-dot";
     if (waitFlashPop) popDot.classList.add("is-waiting", "is-flash-red");
     else if (waitingPop) popDot.classList.add("is-waiting");
@@ -2591,7 +2627,7 @@
     else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) popDot.classList.add("is-flash-green");
     else if (agent.finalized) popDot.classList.add(agent.stage === "error" ? "is-error" : (agent.stage === "quota" ? "is-quota" : "is-done"));
     popDot.style.setProperty("--dot-color", waitFlashPop ? "#ef4444" : (agent.stage_color || "#a78bfa"));
-    dotPopover.classList.toggle("is-flash-red", waitFlashPop);
+    dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
 
     popTitle.textContent = agent.label || "Agent run";
     var popPromptTxt = agentPromptTooltipText(agent);
@@ -4134,12 +4170,12 @@
     var anim = ensureAnim(agent.run_id);
     var quiet = isAgentQuiet(agent);
     var waitingForUser = isAgentWaitingForUser(agent);
-    var waitFlash = isWaitingFlashActive(agent, anim);
+    var waitSurfaceFlash = isWaitingSurfaceFlashActive(agent, anim);
     var li = document.createElement("li");
     var rowCls = "agent-item";
     if (waitingForUser) rowCls += " is-waiting";
     if (!quiet) {
-      if (waitFlash) rowCls += " is-flash-red";
+      if (waitSurfaceFlash) rowCls += " is-flash-red";
       else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) rowCls += " is-flash-yellow";
       else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) rowCls += " is-flash-green";
     }
@@ -4344,7 +4380,7 @@
       var rAnim = ensureAnim(rAg.run_id);
       if (isAgentWaitingForUser(rAg)) hasWaitingSess = true;
       if (!isAgentQuiet(rAg)) {
-        if (isWaitingFlashActive(rAg, rAnim)) flashRed = true;
+        if (isWaitingSurfaceFlashActive(rAg, rAnim)) flashRed = true;
         else if (rAnim.flashYellowUntil > now && prefs.startFlashEnabled) flashYellow = true;
       }
     }
@@ -5302,6 +5338,7 @@
       valBlurRadius: document.getElementById("val-blur-radius"),
       startFlashEl: document.getElementById("pref-start-flash"),
       questionFlashEl: document.getElementById("pref-question-flash"),
+      questionSurfaceFlashEl: document.getElementById("pref-question-surface-flash"),
       doneFlashEl: document.getElementById("pref-done-flash"),
       flashCountEl: document.getElementById("pref-flash-count"),
       valFlashCount: document.getElementById("val-flash-count"),
@@ -5427,6 +5464,7 @@
     if (dom.valBlurRadius) dom.valBlurRadius.textContent = String(prefs.blurRadiusPx) + "px";
     if (dom.startFlashEl) dom.startFlashEl.checked = prefs.startFlashEnabled !== false;
     if (dom.questionFlashEl) dom.questionFlashEl.checked = prefs.questionFlashEnabled !== false;
+    if (dom.questionSurfaceFlashEl) dom.questionSurfaceFlashEl.checked = prefs.questionSurfaceFlashEnabled === true;
     if (dom.doneFlashEl) dom.doneFlashEl.checked = prefs.doneFlashEnabled !== false;
     if (dom.flashCountEl) dom.flashCountEl.value = String(prefs.flashCount);
     if (dom.valFlashCount) dom.valFlashCount.textContent = String(prefs.flashCount) + "\u00d7";
@@ -5552,6 +5590,7 @@
             blurRadiusPx: d.blurRadiusEl ? Number(d.blurRadiusEl.value) : 6,
             startFlashEnabled: d.startFlashEl ? !!d.startFlashEl.checked : true,
             questionFlashEnabled: d.questionFlashEl ? !!d.questionFlashEl.checked : true,
+            questionSurfaceFlashEnabled: d.questionSurfaceFlashEl ? !!d.questionSurfaceFlashEl.checked : false,
             doneFlashEnabled: d.doneFlashEl ? !!d.doneFlashEl.checked : true,
             flashCount: d.flashCountEl ? Number(d.flashCountEl.value) : 3,
             flashSpeedMs: d.flashSpeedEl ? Number(d.flashSpeedEl.value) : 560,
@@ -5566,7 +5605,7 @@
           };
         };
 
-        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl, dom.bgShotPopupEl];
+        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl, dom.bgShotPopupEl];
         for (var ti = 0; ti < toggleInputs.length; ti++) {
           if (toggleInputs[ti]) {
             toggleInputs[ti].addEventListener("change", function () {
@@ -5624,6 +5663,7 @@
               blurRadiusPx: DEFAULT_UI_PREFS.blurRadiusPx,
               startFlashEnabled: DEFAULT_UI_PREFS.startFlashEnabled,
               questionFlashEnabled: DEFAULT_UI_PREFS.questionFlashEnabled,
+              questionSurfaceFlashEnabled: DEFAULT_UI_PREFS.questionSurfaceFlashEnabled,
               doneFlashEnabled: DEFAULT_UI_PREFS.doneFlashEnabled,
               flashCount: DEFAULT_UI_PREFS.flashCount,
               flashSpeedMs: DEFAULT_UI_PREFS.flashSpeedMs,
@@ -5656,7 +5696,10 @@
             }, count * speed + 200);
           } else if (kind === "question") {
             var qFlashOn = prefs.questionFlashEnabled !== false;
-            d.previewCaption.textContent = qFlashOn ? "Waiting flash (red until clicked/resumed)" : "Waiting flash disabled";
+            var qSurfOn = qFlashOn && prefs.questionSurfaceFlashEnabled === true;
+            d.previewCaption.textContent = qFlashOn
+              ? (qSurfOn ? "Waiting flash (whole widget red until clicked/resumed)" : "Waiting light blink (red dot until clicked/resumed)")
+              : "Waiting blink disabled";
             if (qFlashOn) d.previewDot.classList.add("is-red");
             localPreviewTimer = setTimeout(function () {
               d.previewDot.classList.remove("is-red");

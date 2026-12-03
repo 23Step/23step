@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div class="agent-dock" role="region" aria-label="Live agents" data-agent-dock data-expanded="false" data-show-logo="true" data-stage-pulse="true">
+  <div class="agent-dock" role="region" aria-label="Live agents" data-agent-dock data-expanded="false" data-show-logo="true" data-stage-pulse="true" data-question-surface-flash="false">
     <!-- Expanding Screenshot / Event Flash Box Above Dock -->
     <div class="agent-shot-pop" data-shot-pop hidden>
       <div class="agent-shot-head">
@@ -108,6 +108,10 @@
             <label class="agent-notif-stage">
               <span class="agent-notif-stage-label"><span class="agent-notif-dot is-shot"></span>Screenshots</span>
               <input type="checkbox" data-notif-stage="shot" checked>
+            </label>
+            <label class="agent-notif-stage agent-notif-stage-full" title="Also flash the rail, cards, and popups red while waiting (off = blink only the red light)">
+              <span class="agent-notif-stage-label"><span class="agent-notif-dot is-question"></span>Flash whole widget red</span>
+              <input type="checkbox" data-notif-option="question_surface_flash">
             </label>
           </div>
           <div class="agent-notif-foot">

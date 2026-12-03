@@ -21,6 +21,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /notifySquads:\s*true/, "DEFAULT_PREFERENCES must have notifySquads: true");
   assert.match(mainSrc, /notifyTeams:\s*true/, "DEFAULT_PREFERENCES must have notifyTeams: true");
   assert.match(mainSrc, /questionFlashEnabled:\s*true/, "DEFAULT_PREFERENCES must have questionFlashEnabled: true");
+  assert.match(mainSrc, /questionSurfaceFlashEnabled:\s*false/, "DEFAULT_PREFERENCES must have questionSurfaceFlashEnabled: false (opt-in)");
   assert.match(mainSrc, /startPopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have startPopupsEnabled: true");
   assert.match(mainSrc, /questionPopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have questionPopupsEnabled: true");
   assert.match(mainSrc, /donePopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have donePopupsEnabled: true");
@@ -41,6 +42,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(indexHtml, /data-notif-preset="done"/);
   assert.match(indexHtml, /data-notif-preset="shot"/);
   assert.match(indexHtml, /data-notif-stage="question"/);
+  assert.match(indexHtml, /data-notif-option="question_surface_flash"/);
   assert.doesNotMatch(indexHtml, /data-pop-track/, "static index.html must omit progress bar markup by default");
   assert.doesNotMatch(indexHtml, /data-pop-prog-meta/, "static index.html must omit progress meta markup by default");
 
@@ -85,6 +87,10 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.ok(progMatch, "settings.html must include #pref-show-progress");
   assert.ok(!/\bchecked\b/i.test(progMatch[0]), "#pref-show-progress must be unchecked (opt-in) by default");
 
+  const surfaceFlashMatch = settingsHtml.match(/<input[^>]*id="pref-question-surface-flash"[^>]*>/);
+  assert.ok(surfaceFlashMatch, "settings.html must include #pref-question-surface-flash");
+  assert.ok(!/\bchecked\b/i.test(surfaceFlashMatch[0]), "#pref-question-surface-flash must be unchecked (opt-in) by default");
+
   const shotPopsMatch = settingsHtml.match(/<input[^>]*id="pref-screenshot-popups"[^>]*>/);
   assert.ok(shotPopsMatch, "settings.html must include #pref-screenshot-popups");
   assert.ok(/\bchecked\b/i.test(shotPopsMatch[0]), "#pref-screenshot-popups must be checked by default");
@@ -101,6 +107,7 @@ test("desktop overlay JS files parse cleanly and default background notification
     "pref-blur-radius",
     "pref-start-flash",
     "pref-question-flash",
+    "pref-question-surface-flash",
     "pref-done-flash",
     "pref-flash-count",
     "pref-flash-speed",
@@ -123,6 +130,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.ok(settingsHtml.includes(`data-test="question"`), "settings.html must include Test Question preview button");
 
   assert.match(rendererSrc, /isWaitingFlashActive\(/);
+  assert.match(rendererSrc, /isWaitingSurfaceFlashActive\(/);
   assert.match(rendererSrc, /acknowledgeWaitingFlash\(/);
   assert.match(rendererSrc, /canShowStartPopup\(/);
   assert.match(rendererSrc, /canShowQuestionPopup\(/);

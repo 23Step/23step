@@ -168,6 +168,7 @@ from step23.core.otlp import (
     otel_batch_dir,
     otel_batch_max_spans,
     otel_batch_window_sec,
+    resolve_otlp_client_name,
     run_otel_batch_flusher,
 )
 from step23.core.paths import (

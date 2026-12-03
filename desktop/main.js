@@ -32,6 +32,7 @@ const {
   isAllowedExternalUrl,
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
+  resolveDesktopHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
   isLoopbackHost,
@@ -1801,7 +1802,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("open-harness", async (_ev, target) => {
     const src = target && typeof target === "object" ? target : {};
-    const cli = sanitizeHarnessCli(src.cli);
+    const cli = resolveDesktopHarnessCli(src);
     if (src.mode === "copy") {
       if (!cli) return { ok: false };
       try {

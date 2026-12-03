@@ -293,7 +293,21 @@ func collectAntigravitySessions(ctx context.Context, opt Options, cutoff time.Ti
 	return out
 }
 
+func inferAgyStoreHarness(summaryDB, brainDir string) string {
+	for _, raw := range []string{summaryDB, brainDir} {
+		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"))
+		switch {
+		case strings.Contains(norm, "/.gemini/antigravity-cli/") || strings.HasSuffix(norm, "/.gemini/antigravity-cli"):
+			return "antigravity-cli"
+		case strings.Contains(norm, "/.gemini/antigravity-ide/") || strings.HasSuffix(norm, "/.gemini/antigravity-ide"):
+			return "antigravity-ide"
+		}
+	}
+	return "gemini"
+}
+
 func collectAntigravityStoreSessions(ctx context.Context, summaryDB, brainDir string, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) []contract.ReconcileSession {
+	storeHarness := inferAgyStoreHarness(summaryDB, brainDir)
 	byConv := make(map[string]*agySummaryRow)
 	var parentTitleLookup []string
 
@@ -421,7 +435,7 @@ func collectAntigravityStoreSessions(ctx context.Context, summaryDB, brainDir st
 		}
 
 		sess := contract.ReconcileSession{
-			Harness:              "gemini",
+			Harness:              storeHarness,
 			SessionID:            "gemini-agent-" + sanitizeClientID(cid),
 			ConversationID:       cid,
 			SessionTitle:         row.Title,

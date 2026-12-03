@@ -204,6 +204,38 @@ function encodeLocalFileUriPath(rawPath) {
   return "";
 }
 
+function hasAntigravityStoreConv(home, root, safeConv, existsSync) {
+  if (!home || !safeConv) return false;
+  const base = path.join(home, ".gemini", root);
+  return !!(
+    existsSync(path.join(base, "brain", safeConv)) ||
+    existsSync(path.join(base, "conversations", safeConv + ".db"))
+  );
+}
+
+function resolveDesktopHarnessCli(target, opts = {}) {
+  const src = target && typeof target === "object" ? target : {};
+  const cli = sanitizeHarnessCli(src.cli);
+  if (!cli) return "";
+  const id = String(src.id || "").trim().toLowerCase();
+  if (id !== "antigravity") return cli;
+  if (!/(?:^|[\s&;])agy(?:\s|$)/.test(cli)) return cli;
+  const existsSync = typeof opts.existsSync === "function" ? opts.existsSync : fs.existsSync;
+  const home = typeof opts.homedir === "string" ? opts.homedir : os.homedir();
+  const convId = String(src.conversationId || "").trim();
+  const safeConv = /^[A-Za-z0-9._-]{3,128}$/.test(convId) ? convId : "";
+  const wsNorm = String(src.workspace || "").replace(/\\/g, "/").toLowerCase();
+  const inAppWs = wsNorm.includes("/.gemini/antigravity/");
+  const inIdeWs = wsNorm.includes("/.gemini/antigravity-ide/");
+  const inCliWs = wsNorm.includes("/.gemini/antigravity-cli/");
+  const inAppStore = hasAntigravityStoreConv(home, "antigravity", safeConv, existsSync);
+  const inIdeStore = hasAntigravityStoreConv(home, "antigravity-ide", safeConv, existsSync);
+  const inCliStore = hasAntigravityStoreConv(home, "antigravity-cli", safeConv, existsSync);
+  if (inCliStore || inCliWs) return cli;
+  if (inAppStore || inIdeStore || inAppWs || inIdeWs) return "";
+  return cli;
+}
+
 function buildDesktopHarnessCandidates(target, opts = {}) {
   const src = target && typeof target === "object" ? target : {};
   const existsSync = typeof opts.existsSync === "function" ? opts.existsSync : fs.existsSync;
@@ -233,12 +265,9 @@ function buildDesktopHarnessCandidates(target, opts = {}) {
       platform === "darwin" &&
       (existsSync("/Applications/Antigravity IDE.app") ||
         (home && existsSync(path.join(home, "Applications", "Antigravity IDE.app"))));
-    const inIdeBrain =
-      !!(home && safeConv && existsSync(path.join(home, ".gemini", "antigravity-ide", "brain", safeConv)));
-    const inAppBrain =
-      !!(home && safeConv && existsSync(path.join(home, ".gemini", "antigravity", "brain", safeConv)));
-    const inCliBrain =
-      !!(home && safeConv && existsSync(path.join(home, ".gemini", "antigravity-cli", "brain", safeConv)));
+    const inIdeBrain = hasAntigravityStoreConv(home, "antigravity-ide", safeConv, existsSync);
+    const inAppBrain = hasAntigravityStoreConv(home, "antigravity", safeConv, existsSync);
+    const inCliBrain = hasAntigravityStoreConv(home, "antigravity-cli", safeConv, existsSync);
 
     const ideUri = wsEnc ? "antigravity-ide://file" + wsEnc : "antigravity-ide://";
     const appUri = "antigravity://";
@@ -410,6 +439,7 @@ module.exports = {
   isAllowedExternalUrl,
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
+  resolveDesktopHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
 };

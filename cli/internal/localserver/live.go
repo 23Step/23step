@@ -368,7 +368,7 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 
 		totTok := contract.ResolveTotalTokens(r.InputTokens, r.CacheReadTokens, r.OutputTokens, r.TotalTokens)
 		harness := firstNonEmpty(r.Harness, st.Harness)
-		harnessLink := refineLocalHarnessLink(contract.ResolveLiveHarnessLink(harness, r.SessionID, r.ConversationID, r.Workspace, true), r.ConversationID)
+		harnessLink := refineLocalHarnessLink(contract.ResolveLiveHarnessLink(harness, r.SessionID, r.ConversationID, r.Workspace, true), r.ConversationID, r.Workspace)
 		wsOut := contract.CleanLocalWorkspacePath(r.Workspace)
 		agents = append(agents, LiveAgent{
 			RunID:           r.ID,

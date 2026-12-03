@@ -28,6 +28,7 @@ const {
   isAllowedExternalUrl,
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
+  resolveDesktopHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
   isLoopbackHost,
@@ -1169,6 +1170,55 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     "antigravity://",
     "antigravity-ide://file/Users/alice/23step.com",
   ]);
+
+  // Antigravity CLI guard: never copy `agy --conversation` for App/IDE conversations
+  // (detected via brain/, conversations/<id>.db, or App/IDE worktree workspace).
+  assert.equal(
+    resolveDesktopHarnessCli(
+      {
+        id: "antigravity",
+        conversationId: "25089147-d2cf-4b53-ae90-6f772779d862",
+        workspace: "/Users/alice/.gemini/antigravity/worktrees/23Step.com/interactive_prompt_feature",
+        cli: "cd '/Users/alice/.gemini/antigravity/worktrees/23Step.com/interactive_prompt_feature' && agy --conversation 25089147-d2cf-4b53-ae90-6f772779d862",
+      },
+      {
+        homedir: "/Users/alice",
+        existsSync: (p) =>
+          p === "/Users/alice/.gemini/antigravity/conversations/25089147-d2cf-4b53-ae90-6f772779d862.db",
+      }
+    ),
+    ""
+  );
+  assert.equal(
+    resolveDesktopHarnessCli(
+      {
+        id: "antigravity",
+        conversationId: "conv-ide-db",
+        workspace: "/Users/alice/repo",
+        cli: "cd '/Users/alice/repo' && agy --conversation conv-ide-db",
+      },
+      {
+        homedir: "/Users/alice",
+        existsSync: (p) => p === "/Users/alice/.gemini/antigravity-ide/conversations/conv-ide-db.db",
+      }
+    ),
+    ""
+  );
+  assert.equal(
+    resolveDesktopHarnessCli(
+      {
+        id: "antigravity",
+        conversationId: "conv-cli-db",
+        workspace: "/Users/alice/repo",
+        cli: "cd '/Users/alice/repo' && agy --conversation conv-cli-db",
+      },
+      {
+        homedir: "/Users/alice",
+        existsSync: (p) => p === "/Users/alice/.gemini/antigravity-cli/conversations/conv-cli-db.db",
+      }
+    ),
+    "cd '/Users/alice/repo' && agy --conversation conv-cli-db"
+  );
 });
 
 test("openUrlWithMacSpaceSwitch blurs overlay, opens URL, and activates LaunchServices handler to switch macOS Spaces", async () => {

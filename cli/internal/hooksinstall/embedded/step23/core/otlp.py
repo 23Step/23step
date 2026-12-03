@@ -27,10 +27,46 @@ from step23.core.state import (
     record_server_feedback_seq,
     record_server_prsync_state,
 )
-from step23.core.utils import b64_bytes, resolve_hostname
+from step23.core.utils import b64_bytes, first_str, resolve_hostname
 
 
 MAX_OTLP_ATTR_BYTES = 48 * 1024
+
+
+def resolve_otlp_client_name(harness: str, payload: dict = None, argv: list = None) -> str:
+    """Resolve the OTLP gen_ai.client.name for a hook event.
+
+    Preserves internal harness/session_id routing (e.g. `gemini-agent-<cid>`)
+    while distinguishing isolated Antigravity stores (`antigravity-cli`,
+    `antigravity-ide`) so harness resume links only emit `agy --conversation`
+    for conversations that actually live under `~/.gemini/antigravity-cli/`.
+    """
+    h = (harness or "gemini").strip() or "gemini"
+    p = payload if isinstance(payload, dict) else {}
+    src = first_str(p, ("ide_name", "ideName", "client_name", "source"))
+    if src:
+        return src
+    if h != "gemini":
+        return h
+    for arg in argv or ():
+        low_arg = str(arg or "").strip().lower()
+        if low_arg in ("--gemini-cli", "--geminicli"):
+            return h
+    if "hook_event_name" in p and "hookEventName" not in p:
+        return h
+    tp = first_str(p, ("transcriptPath", "transcript_path")).replace("\\", "/").lower()
+    if tp:
+        if "/.gemini/antigravity-cli/" in tp or tp.endswith("/.gemini/antigravity-cli"):
+            return "antigravity-cli"
+        if "/.gemini/antigravity-ide/" in tp or tp.endswith("/.gemini/antigravity-ide"):
+            return "antigravity-ide"
+        return h
+    app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").replace("\\", "/").lower().rstrip("/")
+    if app_data.endswith("/.gemini/antigravity-cli") or "/.gemini/antigravity-cli/" in app_data:
+        return "antigravity-cli"
+    if app_data.endswith("/.gemini/antigravity-ide") or "/.gemini/antigravity-ide/" in app_data:
+        return "antigravity-ide"
+    return h
 
 
 def kv_list(attrs: dict) -> list:
@@ -63,7 +99,7 @@ def make_span(
 ) -> dict:
     end_ns = start_ns + max(duration_ms, 0) * 1_000_000
     client = (harness or "gemini").strip() or "gemini"
-    provider = "gcp.gemini" if client == "gemini" else client
+    provider = "gcp.gemini" if client in ("gemini", "antigravity-cli", "antigravity-ide") else client
     attrs = {
         "gen_ai.client.hook.event": hook_event,
         "gen_ai.client.name": client,
@@ -351,5 +387,6 @@ __all__ = [
     "otel_batch_dir",
     "otel_batch_max_spans",
     "otel_batch_window_sec",
+    "resolve_otlp_client_name",
     "run_otel_batch_flusher",
 ]

@@ -17,7 +17,7 @@ from step23.core.markers import (
     save_last_run_id,
     save_turn_phase,
 )
-from step23.core.otlp import export_spans, flush_otel_batch, otel_batch_dir
+from step23.core.otlp import export_spans, flush_otel_batch, otel_batch_dir, resolve_otlp_client_name
 from step23.core.session import resolve_session_meta
 from step23.core.spans import build_spans
 from step23.core.state import (
@@ -460,6 +460,7 @@ def _export_event_spans(ctx: dict, is_waiting_transition: bool) -> tuple:
             )
         )
         if spans:
+            otlp_client = resolve_otlp_client_name(ctx["harness"], payload, ctx["argv"])
             exported_rid = export_spans(
                 ctx["endpoint"],
                 ctx["key"],
@@ -467,7 +468,7 @@ def _export_event_spans(ctx: dict, is_waiting_transition: bool) -> tuple:
                 ctx["run_id"],
                 spans,
                 ctx["timeout"],
-                ctx["harness"],
+                otlp_client,
                 previous_run_id=ctx["previous_run_id"],
                 is_background=ctx["is_bg_step"],
                 background_kind=ctx["bg_kind"],

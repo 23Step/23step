@@ -10,6 +10,8 @@
   const hideOverlayEl = document.getElementById("pref-hide-overlay");
   const showLogoEl = document.getElementById("pref-show-logo");
   const showProgressEl = document.getElementById("pref-show-progress");
+  const panelWidthEl = document.getElementById("pref-panel-width");
+  const valPanelWidth = document.getElementById("val-panel-width");
   const notifyBackgroundEl = document.getElementById("pref-notify-background");
   const notifyPluginsEl = document.getElementById("pref-notify-plugins");
   const notifySquadsEl = document.getElementById("pref-notify-squads");
@@ -36,10 +38,15 @@
   const bgShotPopupEl = document.getElementById("pref-bg-shot-popup");
   const shotSecEl = document.getElementById("pref-shot-sec");
   const valShotSec = document.getElementById("val-shot-sec");
+  const doneSecEl = document.getElementById("pref-done-sec");
+  const valDoneSec = document.getElementById("val-done-sec");
   const presetSummaryEl = document.getElementById("notif-preset-summary");
   const presetButtons = Array.from(document.querySelectorAll("[data-notif-preset]"));
   const autoUpdateEl = document.getElementById("pref-auto-update");
-  const resetBlinkBtn = document.getElementById("btn-reset-blink");
+  const resetBlinkBtns = Array.from(document.querySelectorAll("[data-reset-blink], #btn-reset-blink"));
+  const tabButtons = Array.from(document.querySelectorAll("[data-settings-tab]"));
+  const tabPanels = Array.from(document.querySelectorAll("[data-settings-panel]"));
+  const tabUpdatesDot = document.getElementById("tab-updates-dot");
   const updVersionBadge = document.getElementById("upd-version-badge");
   const updStatusText = document.getElementById("upd-status-text");
   const restartApplyBtn = document.getElementById("btn-restart-apply");
@@ -57,6 +64,56 @@
   const oauthStatusDesc = document.getElementById("oauth-status-desc");
   const cfgHostnameBadge = document.getElementById("cfg-hostname-badge");
   const connSavedNote = document.getElementById("conn-saved-note");
+
+  let activeTabName = "general";
+  let userSelectedTab = false;
+  let initialTabAutoApplied = false;
+
+  function setActiveTab(name, opts) {
+    const valid = tabButtons.some((btn) => btn.getAttribute("data-settings-tab") === name);
+    const target = valid ? name : "general";
+    activeTabName = target;
+    if (opts && opts.userInitiated) {
+      userSelectedTab = true;
+    }
+    tabButtons.forEach((btn) => {
+      const isAct = btn.getAttribute("data-settings-tab") === target;
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-selected", isAct ? "true" : "false");
+      btn.tabIndex = isAct ? 0 : -1;
+    });
+    tabPanels.forEach((panel) => {
+      const isAct = panel.getAttribute("data-settings-panel") === target;
+      panel.hidden = !isAct;
+    });
+  }
+
+  tabButtons.forEach((btn, idx) => {
+    btn.addEventListener("click", () => {
+      const name = btn.getAttribute("data-settings-tab");
+      if (name) setActiveTab(name, { userInitiated: true });
+    });
+    btn.addEventListener("keydown", (e) => {
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabButtons.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabButtons.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        const nextBtn = tabButtons[nextIdx];
+        const nextName = nextBtn && nextBtn.getAttribute("data-settings-tab");
+        if (nextName) {
+          setActiveTab(nextName, { userInitiated: true });
+          nextBtn.focus();
+        }
+      }
+    });
+  });
+
+  if (tabButtons.length > 0) {
+    setActiveTab(activeTabName);
+  }
 
   function renderConnBadge(state, detail) {
     connPill.setAttribute("data-state", state || "idle");
@@ -253,6 +310,11 @@
     hideOverlayEl.checked = !!p.hideOverlay;
     showLogoEl.checked = p.showLogo !== false;
     if (showProgressEl) showProgressEl.checked = !!p.showProgressBar;
+    if (panelWidthEl) {
+      const pw = Number(p.panelWidthPx ?? 400);
+      panelWidthEl.value = String(pw);
+      if (valPanelWidth) valPanelWidth.textContent = Math.round(pw) + "px";
+    }
     if (notifyBackgroundEl) notifyBackgroundEl.checked = !!p.notifyBackground;
     if (notifyPluginsEl) notifyPluginsEl.checked = !!p.notifyPlugins;
     notifySquadsEl.checked = p.notifySquads !== false;
@@ -281,6 +343,11 @@
     if (bgShotPopupEl) bgShotPopupEl.checked = p.backgroundShotPopupEnabled !== false;
     shotSecEl.value = String(p.shotPopupSec ?? 4.8);
     valShotSec.textContent = Number(p.shotPopupSec ?? 4.8).toFixed(1) + "s";
+    if (doneSecEl) {
+      const ds = Number(p.donePopupSec ?? 12.0);
+      doneSecEl.value = String(ds);
+      if (valDoneSec) valDoneSec.textContent = ds.toFixed(1) + "s";
+    }
     if (autoUpdateEl) {
       autoUpdateEl.checked = p.autoUpdate !== false;
     }
@@ -288,12 +355,35 @@
       renderUpdateStatus(snap.updateStatus);
     }
 
+    if (!initialTabAutoApplied && !userSelectedTab && tabButtons.length > 0) {
+      initialTabAutoApplied = true;
+      const needsAuth =
+        snap.state === "needs_token" ||
+        snap.state === "unauthorized" ||
+        (!snap.hasToken && !isLocalApiUrl(snap.apiUrl));
+      if (needsAuth) {
+        setActiveTab("connection");
+      }
+    }
+
     syncPresetChips(p);
     applyPreviewCssVars(p);
   }
 
+  function isLocalApiUrl(raw) {
+    try {
+      const u = new URL(raw || "");
+      return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1";
+    } catch (_e) {
+      return false;
+    }
+  }
+
   function renderUpdateStatus(u) {
     if (!u) return;
+    if (tabUpdatesDot) {
+      tabUpdatesDot.hidden = u.state !== "ready";
+    }
     if (updVersionBadge) {
       const commitPart =
         u.currentCommit && u.currentCommit !== "dev"
@@ -337,6 +427,7 @@
       hideOverlay: !!hideOverlayEl.checked,
       showLogo: !!showLogoEl.checked,
       showProgressBar: showProgressEl ? !!showProgressEl.checked : false,
+      panelWidthPx: panelWidthEl ? Number(panelWidthEl.value) : 400,
       notifyBackground: notifyBackgroundEl ? !!notifyBackgroundEl.checked : false,
       notifyPlugins: notifyPluginsEl ? !!notifyPluginsEl.checked : false,
       notifySquads: !!notifySquadsEl.checked,
@@ -358,6 +449,7 @@
       screenshotPopupsEnabled: screenshotPopupsEl ? !!screenshotPopupsEl.checked : true,
       backgroundShotPopupEnabled: bgShotPopupEl ? !!bgShotPopupEl.checked : true,
       shotPopupSec: Number(shotSecEl.value),
+      donePopupSec: doneSecEl ? Number(doneSecEl.value) : 12.0,
       autoUpdate: autoUpdateEl ? !!autoUpdateEl.checked : true,
     };
   }
@@ -365,11 +457,13 @@
   let saveTimer = null;
   function pushPreferenceUpdate(immediate) {
     const prefs = collectPreferencesFromInputs();
+    if (valPanelWidth) valPanelWidth.textContent = Math.round(prefs.panelWidthPx) + "px";
     valPulseDur.textContent = prefs.stagePulseDurationSec.toFixed(1) + "s";
     valBlurRadius.textContent = prefs.blurRadiusPx + "px";
     valFlashCount.textContent = prefs.flashCount + "×";
     valFlashSpeed.textContent = prefs.flashSpeedMs + "ms";
     valShotSec.textContent = prefs.shotPopupSec.toFixed(1) + "s";
+    if (valDoneSec) valDoneSec.textContent = prefs.donePopupSec.toFixed(1) + "s";
     syncPresetChips(prefs);
     applyPreviewCssVars(prefs);
 
@@ -428,14 +522,18 @@
     });
   });
 
-  [pulseDurEl, blurRadiusEl, flashCountEl, flashSpeedEl, shotSecEl].forEach((el) => {
-    el.addEventListener("input", () => pushPreferenceUpdate(false));
-    el.addEventListener("change", () => pushPreferenceUpdate(true));
-  });
+  [panelWidthEl, pulseDurEl, blurRadiusEl, flashCountEl, flashSpeedEl, shotSecEl, doneSecEl]
+    .filter(Boolean)
+    .forEach((el) => {
+      el.addEventListener("input", () => pushPreferenceUpdate(false));
+      el.addEventListener("change", () => pushPreferenceUpdate(true));
+    });
 
-  resetBlinkBtn.addEventListener("click", async () => {
-    const snap = await bridge.resetBlinkSettings();
-    populateForm(snap);
+  resetBlinkBtns.forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const snap = await bridge.resetBlinkSettings();
+      populateForm(snap);
+    });
   });
 
   let localAnimTimer = null;

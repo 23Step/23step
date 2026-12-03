@@ -46,20 +46,20 @@ func defaultClaudeProjectsDir(opt Options) string {
 	return dir
 }
 
-func collectClaudeSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) []contract.ReconcileSession {
+func collectClaudeSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) ([]contract.ReconcileSession, bool) {
 	root := defaultClaudeProjectsDir(opt)
 	if root == "" {
-		return nil
+		return nil, false
 	}
 	fi, err := os.Stat(root)
 	if err != nil || !fi.IsDir() {
-		return nil
+		return nil, false
 	}
 
 	now := time.Now().UTC()
 	projectDirs, err := os.ReadDir(root)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	var out []contract.ReconcileSession
@@ -107,7 +107,7 @@ func collectClaudeSessions(ctx context.Context, opt Options, cutoff time.Time, f
 			}
 		}
 	}
-	return out
+	return out, true
 }
 
 func readClaudeSessionsIndex(projDir string) map[string]claudeIndexMeta {

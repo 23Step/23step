@@ -26,14 +26,15 @@ const (
 
 // Config configures the standalone local 23step server.
 type Config struct {
-	DataDir      string
-	PublicBase   string // optional override; auto-derived from request Host when empty
-	Token        string // optional bearer token; empty allows keyless loopback access
-	RedactPII    bool   // redact secrets + PII by default
-	Retain       time.Duration
-	MaxDiskBytes int64
-	Version      string
-	PrefsFile    string // optional shared ~/.config/23step/preferences.json path for syncing showProgressBar
+	DataDir         string
+	PublicBase      string // optional override; auto-derived from request Host when empty
+	Token           string // optional bearer token; empty allows keyless loopback access
+	RedactPII       bool   // redact secrets + PII by default
+	Retain          time.Duration
+	MaxDiskBytes    int64
+	StaleRunTimeout time.Duration // inactivity timeout before auto-finalizing open runs (0 = default 30m, <0 = disabled)
+	Version         string
+	PrefsFile       string // optional shared ~/.config/23step/preferences.json path for syncing showProgressBar
 }
 
 // Server serves the local single-user 23step API, OTLP receiver, SSE hub, MCP server, and embedded replay UI.
@@ -42,6 +43,9 @@ type Server struct {
 	cfg            Config
 	hub            *liveHub
 	mux            *http.ServeMux
+	staleTimeout   time.Duration
+	staleReapMu    sync.Mutex
+	lastStaleReap  time.Time
 	mcpFenceOnce   sync.Once
 	mcpFenceKey    [32]byte
 	mcpFPCache     sync.Map
@@ -62,10 +66,11 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
-		store: store,
-		cfg:   cfg,
-		hub:   newLiveHub(),
-		mux:   http.NewServeMux(),
+		store:        store,
+		cfg:          cfg,
+		hub:          newLiveHub(),
+		mux:          http.NewServeMux(),
+		staleTimeout: ResolveStaleRunTimeout(cfg.StaleRunTimeout, resolveLocalStaleEnv()),
 	}
 	s.routes()
 	return s, nil
@@ -847,6 +852,7 @@ func (s *Server) handleOpenReconcile(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
 	}
+	s.maybeReapStale(r.Context())
 	runs, err := s.store.OpenReconcileRuns(r.Context(), r.URL.Query().Get("hostname"))
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
@@ -930,6 +936,7 @@ func (s *Server) handleLiveSnapshot(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
 	}
+	s.maybeReapStale(r.Context())
 	snap, err := s.buildLiveSnapshot(r.Context(), s.baseURL(r))
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())

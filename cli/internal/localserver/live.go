@@ -903,38 +903,50 @@ func resolveServerLocalHostname() string {
 	return ""
 }
 
+func extractLiveWaitingQuestion(evs []StoredEvent) string {
+	for i := len(evs) - 1; i >= 0; i-- {
+		ev := evs[i]
+		if ev.Kind == "session" && !contract.IsWaitingForUserStatus(ev.Status) {
+			continue
+		}
+		if contract.IsWaitingForUserEvent(contract.TraceEvent{
+			Kind:     ev.Kind,
+			ToolName: ev.ToolName,
+			Status:   ev.Status,
+		}) {
+			if extracted := contract.ExtractAskUserQuestionSummary(ev.Args, ev.Text); extracted != "" {
+				return extracted
+			}
+		}
+		break
+	}
+	return "Awaiting input"
+}
+
 func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, stepStatus string) (stage, label, color, activity string) {
 	if r.Finalized {
 		if r.Killed {
-			return "stopped", "Stopped", "#f59e0b", ""
+			return "stopped", "Stopped", "#94a3b8", firstNonEmpty(r.OutcomeDetail, "Killed")
 		}
-		if stepStatus == contract.StepStatusError || strings.Contains(strings.ToLower(r.Status), "fail") || strings.Contains(strings.ToLower(r.Outcome), "error") {
+		switch stepStatus {
+		case contract.StepStatusWaitingForUser:
+			return "waiting_for_user", "Waiting for you", "#f59e0b", extractLiveWaitingQuestion(evs)
+		case contract.StepStatusQuotaExceeded:
+			return "quota", "Out of quota", "#fbbf24", r.OutcomeDetail
+		case contract.StepStatusError:
+			return "failed", "Failed", "#ef4444", r.OutcomeDetail
+		case contract.StepStatusStoppedByUser:
+			return "stopped", "Stopped", "#94a3b8", r.OutcomeDetail
+		case contract.StepStatusInactive:
+			return "stopped", "Inactive", "#94a3b8", r.OutcomeDetail
+		}
+		if strings.Contains(strings.ToLower(r.Status), "fail") || strings.Contains(strings.ToLower(r.Outcome), "error") {
 			return "failed", "Failed", "#ef4444", r.OutcomeDetail
 		}
 		return "completed", "Done", "#34d399", ""
 	}
 	if stepStatus == contract.StepStatusWaitingForUser || contract.IsWaitingForUserStatus(r.Status) {
-		q := ""
-		for i := len(evs) - 1; i >= 0; i-- {
-			ev := evs[i]
-			if ev.Kind == "session" && !contract.IsWaitingForUserStatus(ev.Status) {
-				continue
-			}
-			if contract.IsWaitingForUserEvent(contract.TraceEvent{
-				Kind:     ev.Kind,
-				ToolName: ev.ToolName,
-				Status:   ev.Status,
-			}) {
-				if extracted := contract.ExtractAskUserQuestionSummary(ev.Args, ev.Text); extracted != "" {
-					q = extracted
-					break
-				}
-			}
-		}
-		if q == "" {
-			q = "Awaiting input"
-		}
-		return "waiting_for_user", "Waiting for you", "#f59e0b", q
+		return "waiting_for_user", "Waiting for you", "#f59e0b", extractLiveWaitingQuestion(evs)
 	}
 	var lastEv *StoredEvent
 	if len(evs) > 0 {

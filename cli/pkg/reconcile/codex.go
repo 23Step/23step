@@ -94,10 +94,10 @@ func resolveCodexDirs(opt Options) (codexRoot string, sessionRoots []string) {
 	}
 }
 
-func collectCodexSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) []contract.ReconcileSession {
+func collectCodexSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) ([]contract.ReconcileSession, bool) {
 	root, sessRoots := resolveCodexDirs(opt)
 	if root == "" && len(sessRoots) == 0 {
-		return nil
+		return nil, false
 	}
 
 	now := time.Now().UTC()
@@ -130,11 +130,13 @@ func collectCodexSessions(ctx context.Context, opt Options, cutoff time.Time, fo
 		candidateFiles = append(candidateFiles, clean)
 	}
 
+	storeInspected := false
 	for _, sessRoot := range sessRoots {
 		sfi, serr := os.Stat(sessRoot)
 		if serr != nil || !sfi.IsDir() {
 			continue
 		}
+		storeInspected = true
 		_ = filepath.WalkDir(sessRoot, func(p string, d fs.DirEntry, werr error) error {
 			if werr != nil || ctx.Err() != nil {
 				return nil
@@ -191,7 +193,7 @@ func collectCodexSessions(ctx context.Context, opt Options, cutoff time.Time, fo
 			out = append(out, sess)
 		}
 	}
-	return out
+	return out, storeInspected
 }
 
 func codexThreadIDFromPath(path string) string {

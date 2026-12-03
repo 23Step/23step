@@ -502,6 +502,7 @@ func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.maybeReapStale(r.Context())
 	base := s.baseURL(r)
 	doc, detail, err := s.buildStepDocument(r.Context(), base, id)
 	if errors.Is(err, ErrNotFound) {

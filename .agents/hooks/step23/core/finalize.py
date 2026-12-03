@@ -157,6 +157,8 @@ def extract_stop_outcome(payload: dict, steps: list) -> tuple:
         return "quota_exceeded", raw_status, reason
     if st_low in _STOP_CODES or any(p in st_low or p in rs_low for p in _STOP_PHRASES):
         return "stopped_by_user", raw_status, reason
+    if st_low == "inactive_timeout":
+        return "inactive_timeout", raw_status, (reason or "Inactive timeout")
     if st_low in _ERROR_CODES or (not st_low and rs_low):
         return "error", raw_status, reason
     return "completed", raw_status, reason

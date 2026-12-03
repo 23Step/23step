@@ -74,6 +74,7 @@ func serveCmd(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	srv.StartPruner(ctx)
+	srv.StartStaleRunReaper(ctx)
 
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),

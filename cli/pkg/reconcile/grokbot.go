@@ -98,14 +98,14 @@ func decodeGrokBlobKey(filename string) (string, bool) {
 	return key, true
 }
 
-func collectGrokBotSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool) []contract.ReconcileSession {
+func collectGrokBotSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool) ([]contract.ReconcileSession, bool) {
 	persistDir, daemonJSON := defaultGrokBotPaths(opt)
 	if persistDir == "" {
-		return nil
+		return nil, false
 	}
 	entries, err := os.ReadDir(persistDir)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	cutoffMs := cutoff.UnixMilli()
@@ -256,7 +256,7 @@ func collectGrokBotSessions(ctx context.Context, opt Options, cutoff time.Time, 
 		}
 	}
 
-	return out
+	return out, true
 }
 
 func readGrokDaemonInflight(daemonJSON string, now time.Time) int {

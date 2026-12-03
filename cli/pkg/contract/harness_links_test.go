@@ -1,0 +1,286 @@
+package contract
+
+import "testing"
+
+func TestResolveLiveHarnessLink(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		harness   string
+		sessionID string
+		convID    string
+		workspace string
+		isMine    bool
+		want      LiveHarnessLink
+	}{
+		{
+			name:      "cursor local workspace encodes spaces and special chars",
+			harness:   "cursor",
+			sessionID: "cursor-agent-abc123",
+			convID:    "abc123",
+			workspace: "/Users/alice/My Projects/23step #1/",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "cursor",
+				Label: "Cursor",
+				URL:   "cursor://file/Users/alice/My%20Projects/23step%20%231",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "cursor cloud agent available to owner and teammates",
+			harness:   "cursor",
+			sessionID: "cursor-agent-bc-e39a7c9c-5321-47a5-9440-7783e721d04f",
+			convID:    "bc-e39a7c9c-5321-47a5-9440-7783e721d04f",
+			isMine:    false,
+			want: LiveHarnessLink{
+				ID:     "cursor",
+				Label:  "Cursor",
+				URL:    "cursor://anysphere.cursor-deeplink/background-agent?bcId=bc-e39a7c9c-5321-47a5-9440-7783e721d04f",
+				WebURL: "https://cursor.com/agents/bc-e39a7c9c-5321-47a5-9440-7783e721d04f",
+				Scope:  "cloud",
+			},
+		},
+		{
+			name:      "cursor local hidden for non-owner",
+			harness:   "cursor",
+			sessionID: "cursor-agent-local-1",
+			workspace: "/Users/alice/secret-repo",
+			isMine:    false,
+			want:      LiveHarnessLink{},
+		},
+		{
+			name:      "codex thread deep link plus cli resume command",
+			harness:   "codex",
+			sessionID: "codex-agent-019abc12-3456-7890-abcd-ef0123456789",
+			convID:    "019abc12-3456-7890-abcd-ef0123456789",
+			workspace: "/Users/alice/23step.com",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "codex",
+				Label: "Codex",
+				URL:   "codex://threads/019abc12-3456-7890-abcd-ef0123456789",
+				CLI:   "cd '/Users/alice/23step.com' && codex resume 019abc12-3456-7890-abcd-ef0123456789",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "codex workspace without conversation id",
+			harness:   "codex",
+			workspace: "/Users/alice/repo",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "codex",
+				Label: "Codex",
+				URL:   "codex://threads/new?path=%2FUsers%2Falice%2Frepo",
+				CLI:   "cd '/Users/alice/repo' && codex",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "claude code local desktop uri plus resume cli",
+			harness:   "claude-code",
+			sessionID: "claude-agent-550e8400-e29b-41d4-a716-446655440000",
+			convID:    "550e8400-e29b-41d4-a716-446655440000",
+			workspace: "/Users/alice/app",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "claude",
+				Label: "Claude Code",
+				URL:   "claude://",
+				CLI:   "cd '/Users/alice/app' && claude --resume 550e8400-e29b-41d4-a716-446655440000",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "claude code cloud session",
+			harness:   "claude",
+			convID:    "session_011234abc",
+			isMine:    false,
+			want: LiveHarnessLink{
+				ID:     "claude",
+				Label:  "Claude Code",
+				URL:    "claude://claude.ai/code/session_011234abc",
+				WebURL: "https://claude.ai/code/session_011234abc",
+				Scope:  "cloud",
+			},
+		},
+		{
+			name:      "antigravity from gemini reconciler with worktree workspace",
+			harness:   "gemini",
+			sessionID: "gemini-agent-ffabf416-669b-486a-a124-b48256216a96",
+			convID:    "ffabf416-669b-486a-a124-b48256216a96",
+			workspace: "/Users/alice/.gemini/antigravity/worktrees/23Step.com/feat",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "antigravity",
+				Label: "Antigravity",
+				URL:   "antigravity-ide://file/Users/alice/.gemini/antigravity/worktrees/23Step.com/feat",
+				CLI:   "cd '/Users/alice/.gemini/antigravity/worktrees/23Step.com/feat' && agy --conversation ffabf416-669b-486a-a124-b48256216a96",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "antigravity cli uses copyable resume command without desktop uri",
+			harness:   "antigravity-cli",
+			convID:    "conv-cli-77",
+			workspace: "/Users/alice/repo",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "antigravity",
+				Label: "Antigravity CLI",
+				CLI:   "cd '/Users/alice/repo' && agy --conversation conv-cli-77",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "antigravity app prefers antigravity scheme",
+			harness:   "antigravity-app",
+			convID:    "conv-app-88",
+			workspace: "/Users/alice/repo",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "antigravity",
+				Label: "Antigravity",
+				URL:   "antigravity://",
+				CLI:   "cd '/Users/alice/repo' && agy --conversation conv-app-88",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "antigravity without workspace falls back to antigravity scheme",
+			harness:   "antigravity",
+			convID:    "conv-agy-1",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "antigravity",
+				Label: "Antigravity",
+				URL:   "antigravity://",
+				CLI:   "agy --conversation conv-agy-1",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "gemini cli uses copyable resume command",
+			harness:   "gemini-cli",
+			convID:    "gem-sess-42",
+			workspace: "/Users/alice/cli-proj",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "gemini-cli",
+				Label: "Gemini CLI",
+				CLI:   "cd '/Users/alice/cli-proj' && gemini --resume gem-sess-42",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "grok bot desktop uri",
+			harness:   "grokbot",
+			sessionID: "grok-agent-conv-99",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "grokbot",
+				Label: "Grok Bot",
+				URL:   "grokbot://",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "cline opens workspace in vscode",
+			harness:   "openrouter",
+			sessionID: "openrouter-agent-task-1",
+			workspace: "C:\\Users\\alice\\repo",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "cline",
+				Label: "Cline",
+				URL:   "vscode://file/C:/Users/alice/repo",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "windsurf opens workspace",
+			harness:   "windsurf",
+			workspace: "/Users/alice/ws",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "windsurf",
+				Label: "Windsurf",
+				URL:   "windsurf://file/Users/alice/ws",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "zed opens workspace",
+			harness:   "zed",
+			workspace: "/Users/alice/zed-proj",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "zed",
+				Label: "Zed",
+				URL:   "zed://file/Users/alice/zed-proj",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "opencode cli resume command",
+			harness:   "opencode",
+			workspace: "/Users/alice/oc-proj",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "opencode",
+				Label: "OpenCode",
+				CLI:   "cd '/Users/alice/oc-proj' && opencode",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "control characters in workspace are stripped safely",
+			harness:   "cursor",
+			workspace: "/Users/alice/bad\npath",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "cursor",
+				Label: "Cursor",
+				URL:   "cursor://",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "unknown capture source yields no harness link",
+			harness:   "cdp",
+			workspace: "/Users/alice/repo",
+			isMine:    true,
+			want:      LiveHarnessLink{},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolveLiveHarnessLink(tc.harness, tc.sessionID, tc.convID, tc.workspace, tc.isMine)
+			if got != tc.want {
+				t.Fatalf("ResolveLiveHarnessLink(%q, %q, %q, %q, %t)\ngot:  %+v\nwant: %+v",
+					tc.harness, tc.sessionID, tc.convID, tc.workspace, tc.isMine, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNormalizeHostname(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in, want string
+	}{
+		{"Konrads-MacBook-Pro.local", "konrads-macbook-pro"},
+		{"  MyHost.LOCAL. ", "myhost"},
+		{"dev-box-01", "dev-box-01"},
+		{"bad\nhost", ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := NormalizeHostname(tc.in); got != tc.want {
+			t.Fatalf("NormalizeHostname(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

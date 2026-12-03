@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,16 @@ type LiveAgent struct {
 	Hostname        string    `json:"hostname,omitempty"`
 	Model           string    `json:"model,omitempty"`
 	Harness         string    `json:"harness,omitempty"`
+	ConversationID  string    `json:"conversation_id,omitempty"`
+	Workspace       string    `json:"workspace,omitempty"`
+	GitRepo         string    `json:"git_repo,omitempty"`
+	GitBranch       string    `json:"git_branch,omitempty"`
+	HarnessID       string    `json:"harness_id,omitempty"`
+	HarnessLabel    string    `json:"harness_label,omitempty"`
+	HarnessURL      string    `json:"harness_url,omitempty"`
+	HarnessWebURL   string    `json:"harness_web_url,omitempty"`
+	HarnessCLI      string    `json:"harness_cli,omitempty"`
+	HarnessScope    string    `json:"harness_scope,omitempty"`
 	CreatedAt       string    `json:"created_at"`
 	CreatedUnixMS   int64     `json:"created_unix_ms"`
 	LiveStartMS     int64     `json:"live_start_ms,omitempty"`
@@ -85,6 +96,7 @@ type LiveAgent struct {
 type LiveSnapshot struct {
 	Reason           string         `json:"reason,omitempty"`
 	Mode             string         `json:"mode"`
+	LocalHostname    string         `json:"local_hostname,omitempty"`
 	Ts               string         `json:"ts,omitempty"`
 	GeneratedAt      string         `json:"generated_at"`
 	ServerTimeMS     int64          `json:"server_time_ms"`
@@ -355,6 +367,9 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 		}
 
 		totTok := contract.ResolveTotalTokens(r.InputTokens, r.CacheReadTokens, r.OutputTokens, r.TotalTokens)
+		harness := firstNonEmpty(r.Harness, st.Harness)
+		harnessLink := contract.ResolveLiveHarnessLink(harness, r.SessionID, r.ConversationID, r.Workspace, true)
+		wsOut := contract.CleanLocalWorkspacePath(r.Workspace)
 		agents = append(agents, LiveAgent{
 			RunID:           r.ID,
 			ShareID:         r.ID,
@@ -379,7 +394,17 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 			OwnerEmail:      "local",
 			Hostname:        firstNonEmpty(r.Hostname, st.Hostname),
 			Model:           firstNonEmpty(r.Model, st.Model),
-			Harness:         firstNonEmpty(r.Harness, st.Harness),
+			Harness:         harness,
+			ConversationID:  r.ConversationID,
+			Workspace:       wsOut,
+			GitRepo:         r.GitRepo,
+			GitBranch:       r.GitBranch,
+			HarnessID:       harnessLink.ID,
+			HarnessLabel:    harnessLink.Label,
+			HarnessURL:      harnessLink.URL,
+			HarnessWebURL:   harnessLink.WebURL,
+			HarnessCLI:      harnessLink.CLI,
+			HarnessScope:    harnessLink.Scope,
 			CreatedAt:       r.CreatedAt,
 			CreatedUnixMS:   createdMS,
 			LiveStartMS:     liveStart,
@@ -424,6 +449,7 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 	return LiveSnapshot{
 		Reason:           "snapshot",
 		Mode:             "local",
+		LocalHostname:    resolveServerLocalHostname(),
 		Ts:               tsNow,
 		GeneratedAt:      tsNow,
 		ServerTimeMS:     now.UnixMilli(),
@@ -432,6 +458,21 @@ func (s *Server) buildLiveSnapshot(ctx context.Context, baseURL string) (LiveSna
 		UIPrefs:          prefs,
 		Agents:           agents,
 	}, nil
+}
+
+func resolveServerLocalHostname() string {
+	if env := strings.TrimSpace(os.Getenv("STEP23_HOSTNAME")); env != "" {
+		if contract.NormalizeHostname(env) != "" {
+			return env
+		}
+	}
+	if h, err := os.Hostname(); err == nil {
+		h = strings.TrimSpace(h)
+		if contract.NormalizeHostname(h) != "" {
+			return h
+		}
+	}
+	return ""
 }
 
 func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, stepStatus string) (stage, label, color, activity string) {

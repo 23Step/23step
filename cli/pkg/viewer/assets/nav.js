@@ -208,6 +208,7 @@
 (function () {
   var STORAGE_OVERLAY_OFF = "step23_web_overlay_off_v1";
   var STORAGE_UI_PREFS = "step23_web_ui_prefs_v1";
+  var STORAGE_LOCAL_HOST = "step23_web_local_host_v1";
   var STORAGE_EXPANDED = "step23_dock_expanded_v1";
   var STORAGE_DONE = "step23_done_agents_v1";
   var STORAGE_DONE_PLUGINS = "step23_done_plugins_v1";
@@ -441,6 +442,7 @@
       String(!!body.notify_background),
       String(!!body.notify_plugins),
       typeof body.show_progress_bar === "boolean" ? String(body.show_progress_bar) : "",
+      body.local_hostname || "",
       [q.plan_id || "", q.monthly_runs || 0, q.monthly_limit || 0, q.blocked_at || "", q.blocked_label || ""].join(":")
     ];
     var ags = Array.isArray(body.agents) ? body.agents : [];
@@ -761,6 +763,43 @@
     return s;
   }
 
+  function normalizeHostName(raw) {
+    var s = String(raw || "").trim();
+    if (!s || s.length > 255 || /[\u0000-\u001f\u007f]/.test(s)) return "";
+    return s.toLowerCase().replace(/\.+$/, "").replace(/\.local$/i, "");
+  }
+
+  function sanitizeHostDisplay(raw) {
+    var s = String(raw || "").trim();
+    if (!s || s.length > 255 || /[\u0000-\u001f\u007f]/.test(s)) return "";
+    return s;
+  }
+
+  function isLoopbackPageHost() {
+    try {
+      var h = String((window.location && window.location.hostname) || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+      return h === "localhost" || h === "127.0.0.1" || h === "::1";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function loadManualLocalHostname() {
+    try {
+      return sanitizeHostDisplay(localStorage.getItem(STORAGE_LOCAL_HOST) || "");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  var manualLocalHostname = loadManualLocalHostname();
+  var detectedLocalHostname = "";
+  var knownMineHosts = [];
+
+  function effectiveLocalHostname() {
+    return manualLocalHostname || detectedLocalHostname || "";
+  }
+
   function resolveWebHarnessAction(agent) {
     if (!agent || agent.is_preview) return null;
     var id = String(agent.harness_id || "").trim().toLowerCase();
@@ -773,12 +812,30 @@
     var displayLabel = label || (id ? (id.charAt(0).toUpperCase() + id.slice(1)) : "Harness");
     var shortLabel = compactHarnessLabel(displayLabel);
     var scope = String(agent.harness_scope || "local").trim().toLowerCase();
+    var agentHost = normalizeHostName(agent.hostname);
+    var myHost = normalizeHostName(effectiveLocalHostname());
+    var remoteHost = scope === "local" && !!agentHost && !!myHost && agentHost !== myHost;
+
+    if (remoteHost) {
+      if (!cli) return null;
+      return {
+        id: id,
+        label: displayLabel,
+        shortText: shortLabel + " \u29c9",
+        buttonText: "Copy " + shortLabel,
+        title: "Running on " + agent.hostname + " \u2014 copy resume command: " + cli,
+        mode: "copy",
+        href: "",
+        newTab: false,
+        cli: cli
+      };
+    }
 
     if (webHref || uriHref) {
       var useWeb = !!webHref;
       var href = useWeb ? webHref : uriHref;
       var detail = agent.workspace || (scope === "cloud" ? agent.conversation_id : "") || "";
-      var title = "Open in " + displayLabel + (detail ? (" \u00b7 " + detail) : "");
+      var title = "Open in " + displayLabel + (detail ? (" \u00b7 " + detail) : "") + (cli ? " (Alt-click to copy CLI)" : "");
       return {
         id: id,
         label: displayLabel,
@@ -829,12 +886,12 @@
     } catch (e) {}
   }
 
-  function flashHarnessCopied(el, origText) {
+  function flashHarnessCopied(el, origText, copiedText) {
     if (!el) return;
     var orig = origText || el.getAttribute("data-orig-label") || el.textContent || "";
     el.setAttribute("data-orig-label", orig);
     el.classList.add("is-copied");
-    el.textContent = "Copied cmd \u2713";
+    el.textContent = copiedText || "Copied cmd \u2713";
     if (el._copyTimer) clearTimeout(el._copyTimer);
     el._copyTimer = setTimeout(function () {
       el.classList.remove("is-copied");
@@ -864,14 +921,17 @@
     el.setAttribute("aria-label", action.title);
     el.setAttribute("data-harness-id", action.id || "");
     el.setAttribute("data-harness-mode", action.mode || "open");
+    if (action.cli) {
+      el.setAttribute("data-harness-cli", action.cli);
+    } else {
+      el.removeAttribute("data-harness-cli");
+    }
     if (action.mode === "copy") {
       el.href = "#";
-      el.setAttribute("data-harness-cli", action.cli || "");
       el.removeAttribute("target");
       el.removeAttribute("rel");
     } else {
       el.href = action.href;
-      el.removeAttribute("data-harness-cli");
       if (action.newTab) {
         el.target = "_blank";
         el.rel = "noopener noreferrer";
@@ -883,14 +943,34 @@
     el.hidden = false;
   }
 
+  function applyWebHarnessCliCopyBtn(el, action) {
+    if (!el) return;
+    if (!action || action.mode !== "open" || !action.cli) {
+      el.hidden = true;
+      el.removeAttribute("data-harness-cli");
+      el.removeAttribute("data-harness-id");
+      return;
+    }
+    var tip = "Copy CLI resume command for " + action.label + ": " + action.cli;
+    el.setAttribute("data-orig-label", "\u29c9");
+    if (!el.classList.contains("is-copied")) {
+      el.textContent = "\u29c9";
+    }
+    el.title = tip;
+    el.setAttribute("aria-label", tip);
+    el.setAttribute("data-harness-id", action.id || "");
+    el.setAttribute("data-harness-cli", action.cli);
+    el.hidden = false;
+  }
+
   function bindWebHarnessAnchorClick(el, onClick) {
     if (!el) return;
     el.addEventListener("click", function (ev) {
       if (typeof onClick === "function") onClick();
-      if (el.getAttribute("data-harness-mode") === "copy") {
+      var cmd = el.getAttribute("data-harness-cli") || "";
+      if (el.getAttribute("data-harness-mode") === "copy" || (ev.altKey && cmd)) {
         ev.preventDefault();
         ev.stopPropagation();
-        var cmd = el.getAttribute("data-harness-cli") || "";
         if (cmd) {
           copyHarnessCliText(cmd);
           flashHarnessCopied(el, el.getAttribute("data-orig-label") || "");
@@ -908,6 +988,7 @@
       btn.setAttribute("data-harness-link", "");
       btn.setAttribute("data-harness-id", action.id || "");
       btn.setAttribute("data-harness-mode", "copy");
+      btn.setAttribute("data-harness-cli", action.cli || "");
       btn.setAttribute("data-orig-label", action.shortText);
       btn.textContent = action.shortText;
       btn.title = action.title;
@@ -928,6 +1009,11 @@
     a.addEventListener("click", function (ev) {
       if (typeof onClick === "function") onClick();
       ev.stopPropagation();
+      if (ev.altKey && action.cli) {
+        ev.preventDefault();
+        copyHarnessCliText(action.cli);
+        flashHarnessCopied(a, a.getAttribute("data-orig-label") || "");
+      }
     });
     return a;
   }
@@ -1023,6 +1109,7 @@
       '<div class="agent-pop-actions">' +
         '<a class="agent-open-btn" data-pop-open href="/app/runs">Open run \u2192</a>' +
         '<a class="agent-harness-btn" data-pop-harness hidden></a>' +
+        '<button type="button" class="agent-harness-copy-btn" data-pop-harness-cli hidden aria-label="Copy resume command">\u29c9</button>' +
       '</div>' +
     '</div>' +
     '<div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>' +
@@ -1161,6 +1248,7 @@
   var popTokens = dock.querySelector("[data-pop-tokens]");
   var popOpen = dock.querySelector("[data-pop-open]");
   var popHarness = dock.querySelector("[data-pop-harness]");
+  var popHarnessCli = dock.querySelector("[data-pop-harness-cli]");
   var promptTooltip = dock.querySelector("[data-prompt-tooltip]");
   bindWebHarnessAnchorClick(shotHarness, function () {
     if (flashRunID) acknowledgeWaitingFlash(flashRunID);
@@ -1168,6 +1256,18 @@
   bindWebHarnessAnchorClick(popHarness, function () {
     if (activeHoverRunID) acknowledgeWaitingFlash(activeHoverRunID);
   });
+  if (popHarnessCli) {
+    popHarnessCli.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (activeHoverRunID) acknowledgeWaitingFlash(activeHoverRunID);
+      var cmd = popHarnessCli.getAttribute("data-harness-cli") || "";
+      if (cmd) {
+        copyHarnessCliText(cmd);
+        flashHarnessCopied(popHarnessCli, "\u29c9", "\u2713");
+      }
+    });
+  }
 
   var panel = dock.querySelector("[data-dock-panel]");
   var panelBody = dock.querySelector("[data-panel-body]");
@@ -2550,7 +2650,9 @@
     popTokens.title = agent.token_detail || "";
     popOpen.href = safeHref(agent.run_url || agent.step_url);
     popOpen.hidden = !!agent.is_preview;
-    applyWebHarnessAnchor(popHarness, resolveWebHarnessAction(agent), true);
+    var popAction = resolveWebHarnessAction(agent);
+    applyWebHarnessAnchor(popHarness, popAction, true);
+    applyWebHarnessCliCopyBtn(popHarnessCli, popAction);
   }
 
   function showDotPopover(runID, anchor) {
@@ -3161,7 +3263,12 @@
     if (payload.quota && typeof payload.quota === "object") {
       currentQuota = payload.quota;
     }
+    if (typeof payload.local_hostname === "string" && isLoopbackPageHost()) {
+      detectedLocalHostname = sanitizeHostDisplay(payload.local_hostname);
+    }
     var incoming = payload.agents;
+    updateKnownMineHosts(incoming);
+    syncLocalHostnameControls();
     var reason = payload.reason || "";
     var targetRunID = payload.run_id || "";
     var now = Date.now();
@@ -5184,6 +5291,10 @@
       uiSettingsCard: document.getElementById("live-overlay-settings"),
       showLogoEl: document.getElementById("pref-show-logo"),
       showProgressEl: document.getElementById("pref-show-progress"),
+      localHostEl: document.getElementById("pref-local-hostname"),
+      localHostListEl: document.getElementById("pref-local-hostname-list"),
+      localHostClearBtn: document.getElementById("pref-local-hostname-clear"),
+      localHostStatusEl: document.getElementById("local-hostname-status"),
       stagePulseEl: document.getElementById("pref-stage-pulse"),
       pulseDurEl: document.getElementById("pref-pulse-dur"),
       valPulseDur: document.getElementById("val-pulse-dur"),
@@ -5220,11 +5331,95 @@
     };
   }
 
+  function updateKnownMineHosts(agentsList) {
+    var byNorm = {};
+    var order = [];
+    var addHost = function (raw) {
+      var clean = sanitizeHostDisplay(raw);
+      var norm = normalizeHostName(clean);
+      if (!clean || !norm || byNorm[norm]) return;
+      byNorm[norm] = clean;
+      order.push(clean);
+    };
+    if (detectedLocalHostname) addHost(detectedLocalHostname);
+    if (manualLocalHostname) addHost(manualLocalHostname);
+    if (Array.isArray(agentsList)) {
+      for (var i = 0; i < agentsList.length; i++) {
+        var a = agentsList[i];
+        if (a && a.is_mine && a.hostname) addHost(a.hostname);
+      }
+    }
+    order.sort(function (a, b) {
+      return a.toLowerCase().localeCompare(b.toLowerCase());
+    });
+    knownMineHosts = order;
+  }
+
+  function syncLocalHostnameControls() {
+    var dom = getSettingsDom();
+    if (!dom.localHostEl && !dom.localHostListEl && !dom.localHostStatusEl) return;
+    if (dom.localHostEl) {
+      if (document.activeElement !== dom.localHostEl) {
+        dom.localHostEl.value = manualLocalHostname;
+      }
+      dom.localHostEl.placeholder = detectedLocalHostname
+        ? ("Auto: " + detectedLocalHostname)
+        : "All your machines";
+    }
+    if (dom.localHostClearBtn) {
+      dom.localHostClearBtn.hidden = !manualLocalHostname;
+    }
+    if (dom.localHostListEl) {
+      var curOpts = [];
+      for (var oi = 0; oi < dom.localHostListEl.options.length; oi++) {
+        curOpts.push(dom.localHostListEl.options[oi].value);
+      }
+      if (curOpts.join("\n") !== knownMineHosts.join("\n")) {
+        dom.localHostListEl.textContent = "";
+        for (var hi = 0; hi < knownMineHosts.length; hi++) {
+          var opt = document.createElement("option");
+          opt.value = knownMineHosts[hi];
+          dom.localHostListEl.appendChild(opt);
+        }
+      }
+    }
+    if (dom.localHostStatusEl) {
+      if (manualLocalHostname) {
+        dom.localHostStatusEl.textContent = "Scoped to " + manualLocalHostname + ".";
+      } else if (detectedLocalHostname) {
+        dom.localHostStatusEl.textContent = "Auto-detected: " + detectedLocalHostname + ".";
+      } else {
+        dom.localHostStatusEl.textContent = "Currently enabled for all your machines.";
+      }
+    }
+  }
+
+  function setManualLocalHostname(raw) {
+    var next = sanitizeHostDisplay(raw);
+    manualLocalHostname = next;
+    try {
+      if (next) localStorage.setItem(STORAGE_LOCAL_HOST, next);
+      else localStorage.removeItem(STORAGE_LOCAL_HOST);
+    } catch (e) {}
+    updateKnownMineHosts(Object.keys(agentsByID).map(function (k) { return agentsByID[k]; }));
+    syncLocalHostnameControls();
+    renderAll();
+    if (!dotPopover.hidden && activeHoverRunID) {
+      var hov = lookupAgent(activeHoverRunID);
+      if (hov) renderDotPopoverContent(hov);
+    }
+    if (!shotPop.hidden && flashRunID && flashRunID !== "__quota__" && flashRunID.indexOf("plugin:") !== 0) {
+      var fl = lookupAgent(flashRunID);
+      if (fl) applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(fl), false);
+    }
+  }
+
   function syncUISettingsInputs() {
     var dom = getSettingsDom();
     if (!dom.uiSettingsCard) return;
     if (dom.showLogoEl) dom.showLogoEl.checked = prefs.showLogo !== false;
     if (dom.showProgressEl) dom.showProgressEl.checked = prefs.showProgressBar === true;
+    syncLocalHostnameControls();
     if (dom.stagePulseEl) dom.stagePulseEl.checked = prefs.stagePulseEnabled !== false;
     if (dom.pulseDurEl) dom.pulseDurEl.value = String(prefs.stagePulseDurationSec);
     if (dom.valPulseDur) dom.valPulseDur.textContent = Number(prefs.stagePulseDurationSec).toFixed(1) + "s";
@@ -5401,6 +5596,24 @@
             });
           }
         }
+        if (dom.localHostEl) {
+          var commitLocalHost = function () {
+            setManualLocalHostname(dom.localHostEl.value);
+          };
+          dom.localHostEl.addEventListener("change", commitLocalHost);
+          dom.localHostEl.addEventListener("keydown", function (ev) {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              commitLocalHost();
+              dom.localHostEl.blur();
+            }
+          });
+        }
+        if (dom.localHostClearBtn) {
+          dom.localHostClearBtn.addEventListener("click", function () {
+            setManualLocalHostname("");
+          });
+        }
         if (dom.resetBlinkBtn) {
           dom.resetBlinkBtn.addEventListener("click", function () {
             updateUIPrefs({
@@ -5561,6 +5774,18 @@
       } catch (e) {}
     } else if (ev.key === STORAGE_OVERLAY_OFF) {
       setOverlayEnabled(ev.newValue !== "1");
+    } else if (ev.key === STORAGE_LOCAL_HOST) {
+      manualLocalHostname = loadManualLocalHostname();
+      syncLocalHostnameControls();
+      renderAll();
+      if (!dotPopover.hidden && activeHoverRunID) {
+        var hov = lookupAgent(activeHoverRunID);
+        if (hov) renderDotPopoverContent(hov);
+      }
+      if (!shotPop.hidden && flashRunID && flashRunID !== "__quota__" && flashRunID.indexOf("plugin:") !== 0) {
+        var fl = lookupAgent(flashRunID);
+        if (fl) applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(fl), false);
+      }
     }
   });
 
@@ -5586,6 +5811,9 @@
     getQuota: function () { return currentQuota; },
     getPrefs: function () { return sanitizeUIPrefs(prefs); },
     updatePrefs: function (patch) { updateUIPrefs(patch, true); },
+    getLocalHostname: function () { return effectiveLocalHostname(); },
+    getManualLocalHostname: function () { return manualLocalHostname; },
+    setLocalHostname: function (host) { setManualLocalHostname(host); },
     getNotifPreset: function () { return detectNotificationPreset(prefs); },
     isNotifDrawerOpen: function () { return notifDrawerOpen; },
     setNotifDrawerOpen: function (open) { setNotifDrawerOpen(open); },

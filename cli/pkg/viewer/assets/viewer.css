@@ -7016,6 +7016,36 @@ button.agent-harness-btn.is-copied {
   background: var(--accent-soft);
   border-color: var(--accent-border);
 }
+button.agent-harness-copy-btn {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 0;
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: rgb(96 165 250 / 0.1);
+  border: 1px solid rgb(96 165 250 / 0.28);
+  color: #93c5fd;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+button.agent-harness-copy-btn:hover {
+  background: rgb(96 165 250 / 0.22);
+  border-color: rgb(96 165 250 / 0.52);
+  color: #dbeafe;
+}
+button.agent-harness-copy-btn.is-copied {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
 
 /* Full Prompt Hover Tooltip */
 .agent-prompt-tooltip {
@@ -8878,6 +8908,32 @@ a.is-active-pill {
   justify-content: space-between;
   gap: 14px;
   padding: 3px 0;
+}
+.overlay-setting-row-wrap {
+  flex-wrap: wrap;
+}
+.overlay-host-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  max-width: 100%;
+}
+.overlay-host-control input[type="text"] {
+  width: 210px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+}
+.overlay-host-control input[type="text"]:focus {
+  outline: none;
+  border-color: rgb(96 165 250 / 0.55);
+  box-shadow: 0 0 0 2px rgb(96 165 250 / 0.16);
 }
 .overlay-setting-info {
   display: flex;

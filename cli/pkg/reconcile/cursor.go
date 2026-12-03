@@ -144,7 +144,7 @@ func cursorComposerActivity(status string, generatingCount int, unfinishedRunAt,
 	return generating, killed
 }
 
-func collectCursorSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) []contract.ReconcileSession {
+func collectCursorSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) ([]contract.ReconcileSession, bool) {
 	stateDB, searchDB, trackingDB, wsStorageDir, transcriptsDir := defaultCursorPaths(opt)
 	cutoffMs := cutoff.UnixMilli()
 	now := time.Now().UTC()
@@ -166,15 +166,28 @@ func collectCursorSessions(ctx context.Context, opt Options, cutoff time.Time, f
 		ensureMeta(fid)
 	}
 
+	storePresent := false
+	storeHealthy := true
+
 	// 1. Read conversation-search.db (`conversations`: both local composers and `bc-...` cloud agents).
 	if searchDB != "" {
-		readCursorSearchDB(ctx, searchDB, cutoffMs, forcedConvIDs, ensureMeta)
+		if fi, serr := os.Stat(searchDB); serr == nil && !fi.IsDir() {
+			storePresent = true
+			if !readCursorSearchDB(ctx, searchDB, cutoffMs, forcedConvIDs, ensureMeta) {
+				storeHealthy = false
+			}
+		}
 	}
 
 	// 2. Read state.vscdb (`composerHeaders`, `remoteAgentHeaders`, and indexed `cursorDiskKV` keys).
 	bubbleRunsByID := make(map[string][]contract.ReconcileRun)
 	if stateDB != "" {
-		readCursorStateDB(ctx, stateDB, wsStorageDir, cutoffMs, forcedConvIDs, byID, ensureMeta, bubbleRunsByID, gitCache, now)
+		if fi, serr := os.Stat(stateDB); serr == nil && !fi.IsDir() {
+			storePresent = true
+			if !readCursorStateDB(ctx, stateDB, wsStorageDir, cutoffMs, forcedConvIDs, byID, ensureMeta, bubbleRunsByID, gitCache, now) {
+				storeHealthy = false
+			}
+		}
 	}
 
 	// 3. Enrich titles & models from ~/.cursor/ai-tracking/ai-code-tracking.db (`conversation_summaries`).
@@ -185,6 +198,9 @@ func collectCursorSessions(ctx context.Context, opt Options, cutoff time.Time, f
 	// 4. Discover / fallback to ~/.cursor/projects/*/agent-transcripts/<cid>/<cid>.jsonl.
 	jsonlTranscripts := make(map[string]string)
 	if transcriptsDir != "" {
+		if fi, serr := os.Stat(transcriptsDir); serr == nil && fi.IsDir() {
+			storePresent = true
+		}
 		discoverCursorJSONLTranscripts(transcriptsDir, cutoff, forcedConvIDs, ensureMeta, jsonlTranscripts)
 	}
 
@@ -295,13 +311,13 @@ func collectCursorSessions(ctx context.Context, opt Options, cutoff time.Time, f
 		}
 		out = append(out, sess)
 	}
-	return out
+	return out, storePresent && storeHealthy
 }
 
-func readCursorSearchDB(ctx context.Context, dbPath string, cutoffMs int64, forcedIDs map[string]bool, ensureMeta func(string) *cursorConvMeta) {
+func readCursorSearchDB(ctx context.Context, dbPath string, cutoffMs int64, forcedIDs map[string]bool, ensureMeta func(string) *cursorConvMeta) bool {
 	db, err := openReadOnlySQLite(ctx, dbPath)
 	if err != nil {
-		return
+		return false
 	}
 	defer db.Close()
 
@@ -327,7 +343,7 @@ func readCursorSearchDB(ctx context.Context, dbPath string, cutoffMs int64, forc
 	defer cancel()
 	rows, err := db.QueryContext(qctx, q, args...)
 	if err != nil {
-		return
+		return false
 	}
 	defer rows.Close()
 
@@ -354,6 +370,7 @@ func readCursorSearchDB(ctx context.Context, dbPath string, cutoffMs int64, forc
 			m.GitBranch = parseCursorBranchesField(branches)
 		}
 	}
+	return true
 }
 
 func parseCursorBranchesField(raw string) string {
@@ -409,10 +426,10 @@ func readCursorStateDB(
 	bubbleRunsByID map[string][]contract.ReconcileRun,
 	gitCache map[string]gitMeta,
 	now time.Time,
-) {
+) bool {
 	db, err := openReadOnlySQLite(ctx, dbPath)
 	if err != nil {
-		return
+		return false
 	}
 	defer db.Close()
 
@@ -575,6 +592,7 @@ func readCursorStateDB(
 			bubbleRunsByID[cid] = runs
 		}
 	}
+	return true
 }
 
 type cursorConvHeader struct {

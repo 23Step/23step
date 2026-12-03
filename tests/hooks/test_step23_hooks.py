@@ -589,5 +589,292 @@ class SyncAndBundleToolTests(unittest.TestCase):
                 os.environ["ANTIGRAVITY_APP_DATA_DIR"] = old_app_data
 
 
+class WaitingForUserDeletionTests(unittest.TestCase):
+    def _setup_mock_api(self):
+        finalized = []
+        event = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                if self.path == "/health":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length > 0 else b""
+                if self.path.endswith("/finalize"):
+                    try:
+                        finalized.append(json.loads(body.decode("utf-8")))
+                    except Exception:
+                        finalized.append({"raw": body.decode("utf-8", errors="replace")})
+                    event.set()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        return srv, finalized, event
+
+    def _create_agy_db(self, db_path: Path, conv_id: str, status: str) -> None:
+        import sqlite3
+
+        conn = sqlite3.connect(str(db_path))
+        conn.execute(
+            """CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                step_count INTEGER,
+                last_modified_time TEXT,
+                workspace_uris TEXT,
+                status TEXT,
+                agent_name TEXT,
+                parent_conversation_id TEXT,
+                nesting_depth INTEGER,
+                not_fully_idle INTEGER,
+                killed INTEGER,
+                last_user_input_step_index INTEGER,
+                raw_summary BLOB
+            )"""
+        )
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?, ?, 3, ?, '[]', ?, '', '', 0, 0, 0, 0, NULL)",
+            (conv_id, "Interactive Question Prompting", "2026-12-03T19:10:29Z", status),
+        )
+        conn.commit()
+        conn.close()
+
+    def test_watcher_holds_waiting_for_user_across_db_idle_and_finalizes_on_delete(self):
+        import sqlite3
+        import time
+
+        if str(REPO_ROOT / ".agents" / "hooks") not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT / ".agents" / "hooks"))
+        from step23.core.markers import save_active_run_id, save_turn_phase
+        from step23.core.state import daemon_state_dir, save_conv_info, write_json_file_atomic
+        from step23.core.watcher import watch_turn_loop
+
+        srv, finalized, fin_event = self._setup_mock_api()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        api_base = f"http://127.0.0.1:{srv.server_port}"
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state_root = root / "state_root"
+            state_root.mkdir()
+            conv_id = "289eaf95-8a5d-43f9-a086-0e51a5d475db"
+            sess_id = f"gemini-agent-{conv_id}"
+            run_id = "35faff04-d13e-45f2-8e64-7a1ef8cea4e5"
+
+            agy_dir = root / "antigravity"
+            conv_brain = agy_dir / "brain" / conv_id
+            logs_dir = conv_brain / ".system_generated" / "logs"
+            logs_dir.mkdir(parents=True)
+            tp = logs_dir / "transcript_full.jsonl"
+            tp.write_text(
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "Ask me a question"})
+                + "\n"
+                + json.dumps(
+                    {
+                        "step_index": 1,
+                        "type": "PLANNER_RESPONSE",
+                        "status": "DONE",
+                        "tool_calls": [{"name": "ask_question", "args": {"questions": [{"question": "Pick one"}]}}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            db_path = agy_dir / "conversation_summaries.db"
+            self._create_agy_db(db_path, conv_id, "CASCADE_RUN_STATUS_IDLE")
+
+            saved_env = {}
+            overrides = {
+                "STEP23_STATE_ROOT": str(state_root),
+                "STEP23_OTEL_KEY": "test-key",
+                "STEP23_TURN_POLL_SECONDS": "0.05",
+                "STEP23_TURN_MAX_SECONDS": "15",
+                "STEP23_WAITING_IDLE_MAX_SECONDS": "60",
+            }
+            for k, v in overrides.items():
+                saved_env[k] = os.environ.get(k)
+                os.environ[k] = v
+            try:
+                st_dir = Path(daemon_state_dir(sess_id))
+                st_dir.mkdir(parents=True, exist_ok=True)
+                save_active_run_id(str(st_dir), run_id, api_base=api_base)
+                save_turn_phase(str(st_dir), "waiting_for_user")
+                save_conv_info(
+                    conv_id,
+                    {
+                        "run_id": run_id,
+                        "session_id": sess_id,
+                        "conversation_id": conv_id,
+                        "transcript_path": str(tp),
+                        "finalized": False,
+                        "harness": "gemini",
+                        "harness_pid": os.getpid(),
+                    },
+                    api_base=api_base,
+                )
+                spec_path = st_dir / "turn_watch.json"
+                write_json_file_atomic(
+                    str(spec_path),
+                    {
+                        "raw_session": conv_id,
+                        "session_id": sess_id,
+                        "state_dir": str(st_dir),
+                        "transcript_path": str(tp),
+                        "endpoint": api_base,
+                        "api_base": api_base,
+                        "harness": "gemini",
+                        "harness_pid": os.getpid(),
+                        "db_path": str(db_path),
+                        "started_at": time.time() - 5.0,
+                    },
+                )
+
+                worker = threading.Thread(target=watch_turn_loop, args=(str(spec_path),), daemon=True)
+                worker.start()
+
+                # While brain/<cid> and DB row still exist, DB IDLE must NOT prematurely finalize waiting_for_user!
+                self.assertFalse(fin_event.wait(0.45), f"watcher prematurely finalized waiting_for_user: {finalized}")
+                self.assertEqual(finalized, [])
+
+                # Now simulate deleting the conversation in Antigravity (remove brain/<cid> + delete SQLite row).
+                shutil.rmtree(conv_brain)
+                conn = sqlite3.connect(str(db_path))
+                conn.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (conv_id,))
+                conn.commit()
+                conn.close()
+
+                self.assertTrue(fin_event.wait(3.0), "watcher did not finalize deleted waiting_for_user conversation")
+                worker.join(timeout=3.0)
+                self.assertEqual(len(finalized), 1)
+                self.assertEqual(finalized[0].get("outcome"), "stopped_by_user")
+                self.assertEqual(finalized[0].get("reason"), "Conversation deleted")
+            finally:
+                for k, old in saved_env.items():
+                    if old is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = old
+
+    def test_watcher_waiting_for_user_timeout_finalizes_as_inactive_timeout(self):
+        import time
+
+        if str(REPO_ROOT / ".agents" / "hooks") not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT / ".agents" / "hooks"))
+        from step23.core.markers import save_active_run_id
+        from step23.core.state import daemon_state_dir, save_conv_info, write_json_file_atomic
+        from step23.core.watcher import watch_turn_loop
+
+        srv, finalized, fin_event = self._setup_mock_api()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        api_base = f"http://127.0.0.1:{srv.server_port}"
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state_root = root / "state_root"
+            state_root.mkdir()
+            conv_id = "abandoned-wait-conv-1"
+            sess_id = f"gemini-agent-{conv_id}"
+            run_id = "55faff04-d13e-45f2-8e64-7a1ef8cea4e9"
+
+            agy_dir = root / "antigravity"
+            logs_dir = agy_dir / "brain" / conv_id / ".system_generated" / "logs"
+            logs_dir.mkdir(parents=True)
+            tp = logs_dir / "transcript_full.jsonl"
+            tp.write_text(
+                json.dumps({"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "Ask me"})
+                + "\n"
+                + json.dumps(
+                    {
+                        "step_index": 1,
+                        "type": "PLANNER_RESPONSE",
+                        "status": "DONE",
+                        "tool_calls": [{"name": "ask_question", "args": {"questions": [{"question": "Still there?"}]}}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            old_ts = time.time() - 30.0
+            os.utime(tp, (old_ts, old_ts))
+            db_path = agy_dir / "conversation_summaries.db"
+            self._create_agy_db(db_path, conv_id, "CASCADE_RUN_STATUS_IDLE")
+
+            saved_env = {}
+            overrides = {
+                "STEP23_STATE_ROOT": str(state_root),
+                "STEP23_OTEL_KEY": "test-key",
+                "STEP23_TURN_POLL_SECONDS": "0.05",
+                "STEP23_TURN_MAX_SECONDS": "10",
+                "STEP23_WAITING_IDLE_MAX_SECONDS": "1",
+            }
+            for k, v in overrides.items():
+                saved_env[k] = os.environ.get(k)
+                os.environ[k] = v
+            try:
+                st_dir = Path(daemon_state_dir(sess_id))
+                st_dir.mkdir(parents=True, exist_ok=True)
+                save_active_run_id(str(st_dir), run_id, api_base=api_base)
+                write_json_file_atomic(
+                    str(st_dir / "turn_phase.json"),
+                    {"phase": "waiting_for_user", "updated_at": old_ts},
+                )
+                save_conv_info(
+                    conv_id,
+                    {
+                        "run_id": run_id,
+                        "session_id": sess_id,
+                        "conversation_id": conv_id,
+                        "transcript_path": str(tp),
+                        "finalized": False,
+                        "harness": "gemini",
+                        "harness_pid": os.getpid(),
+                    },
+                    api_base=api_base,
+                )
+                spec_path = st_dir / "turn_watch.json"
+                write_json_file_atomic(
+                    str(spec_path),
+                    {
+                        "raw_session": conv_id,
+                        "session_id": sess_id,
+                        "state_dir": str(st_dir),
+                        "transcript_path": str(tp),
+                        "endpoint": api_base,
+                        "api_base": api_base,
+                        "harness": "gemini",
+                        "harness_pid": os.getpid(),
+                        "db_path": str(db_path),
+                        "started_at": old_ts,
+                    },
+                )
+
+                watch_turn_loop(str(spec_path))
+                self.assertTrue(fin_event.wait(2.0), "watcher did not finalize timed-out waiting_for_user run")
+                self.assertEqual(len(finalized), 1)
+                self.assertEqual(finalized[0].get("outcome"), "inactive_timeout")
+            finally:
+                for k, old in saved_env.items():
+                    if old is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = old
+
+
 if __name__ == "__main__":
     unittest.main()

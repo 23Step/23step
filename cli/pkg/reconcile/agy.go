@@ -274,11 +274,25 @@ func defaultAgyStores(opt Options) ([]agyStorePaths, string) {
 }
 
 func collectAntigravitySessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) []contract.ReconcileSession {
+	sessions, _ := collectAntigravitySessionsChecked(ctx, opt, cutoff, forcedConvIDs, gitCache)
+	return sessions
+}
+
+func collectAntigravitySessionsChecked(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) ([]contract.ReconcileSession, bool) {
 	stores, geminiTmpDir := defaultAgyStores(opt)
 	var out []contract.ReconcileSession
 	seenSessions := make(map[string]bool)
+	anyStorePresent := false
+	allStoresHealthy := true
 	for _, st := range stores {
-		for _, sess := range collectAntigravityStoreSessions(ctx, st.SummaryDB, st.BrainDir, cutoff, forcedConvIDs, gitCache) {
+		sessList, present, healthy := collectAntigravityStoreSessions(ctx, st.SummaryDB, st.BrainDir, cutoff, forcedConvIDs, gitCache)
+		if present {
+			anyStorePresent = true
+			if !healthy {
+				allStoresHealthy = false
+			}
+		}
+		for _, sess := range sessList {
 			if seenSessions[sess.SessionID] {
 				continue
 			}
@@ -288,9 +302,16 @@ func collectAntigravitySessions(ctx context.Context, opt Options, cutoff time.Ti
 	}
 	if geminiTmpDir != "" {
 		now := time.Now().UTC()
-		out = append(out, collectGeminiCLISessions(geminiTmpDir, cutoff, forcedConvIDs, now)...)
+		gcliSessions, gcliPresent, gcliHealthy := collectGeminiCLISessions(geminiTmpDir, cutoff, forcedConvIDs, now)
+		if gcliPresent {
+			anyStorePresent = true
+			if !gcliHealthy {
+				allStoresHealthy = false
+			}
+		}
+		out = append(out, gcliSessions...)
 	}
-	return out
+	return out, anyStorePresent && allStoresHealthy
 }
 
 func inferAgyStoreHarness(summaryDB, brainDir string) string {
@@ -306,7 +327,7 @@ func inferAgyStoreHarness(summaryDB, brainDir string) string {
 	return "gemini"
 }
 
-func collectAntigravityStoreSessions(ctx context.Context, summaryDB, brainDir string, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) []contract.ReconcileSession {
+func collectAntigravityStoreSessions(ctx context.Context, summaryDB, brainDir string, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) ([]contract.ReconcileSession, bool, bool) {
 	storeHarness := inferAgyStoreHarness(summaryDB, brainDir)
 	byConv := make(map[string]*agySummaryRow)
 	var parentTitleLookup []string
@@ -318,53 +339,66 @@ func collectAntigravityStoreSessions(ctx context.Context, summaryDB, brainDir st
 		}
 	}
 
+	present := false
+	healthy := true
+
 	// 1. Discover brain/<conv_id>/.system_generated/logs/transcript.jsonl modified since cutoff or forced,
 	// so we also fetch their exact metadata row from conversation_summaries.db even if last_modified_time lags.
 	transcriptPaths := make(map[string]string)
 	transcriptModISO := make(map[string]string)
 	if brainDir != "" {
-		if entries, err := os.ReadDir(brainDir); err == nil {
-			for _, ent := range entries {
-				if !ent.IsDir() {
-					continue
+		if bfi, berr := os.Stat(brainDir); berr == nil && bfi.IsDir() {
+			present = true
+			if entries, err := os.ReadDir(brainDir); err == nil {
+				for _, ent := range entries {
+					if !ent.IsDir() {
+						continue
+					}
+					cid := strings.TrimSpace(ent.Name())
+					if cid == "" || strings.HasPrefix(cid, ".") {
+						continue
+					}
+					tp := filepath.Join(brainDir, cid, ".system_generated", "logs", "transcript.jsonl")
+					fi, serr := os.Stat(tp)
+					if serr != nil || fi.IsDir() {
+						continue
+					}
+					if lookupIDs[cid] || fi.ModTime().After(cutoff) {
+						transcriptPaths[cid] = tp
+						transcriptModISO[cid] = fi.ModTime().UTC().Format(time.RFC3339Nano)
+						lookupIDs[cid] = true
+					}
 				}
-				cid := strings.TrimSpace(ent.Name())
-				if cid == "" || strings.HasPrefix(cid, ".") {
-					continue
-				}
-				tp := filepath.Join(brainDir, cid, ".system_generated", "logs", "transcript.jsonl")
-				fi, serr := os.Stat(tp)
-				if serr != nil || fi.IsDir() {
-					continue
-				}
-				if lookupIDs[cid] || fi.ModTime().After(cutoff) {
-					transcriptPaths[cid] = tp
-					transcriptModISO[cid] = fi.ModTime().UTC().Format(time.RFC3339Nano)
-					lookupIDs[cid] = true
-				}
+			} else {
+				healthy = false
 			}
 		}
 	}
 
 	// 2. Query conversation_summaries.db for rows modified since cutoff OR in lookupIDs.
 	if summaryDB != "" {
-		if rows, err := readAgySummaryRows(ctx, summaryDB, cutoff, lookupIDs); err == nil {
-			for i := range rows {
-				r := rows[i]
-				byConv[r.ConversationID] = &r
-				if r.ParentConversationID != "" && r.Title == "" {
-					parentTitleLookup = append(parentTitleLookup, r.ParentConversationID)
+		if sfi, serr := os.Stat(summaryDB); serr == nil && !sfi.IsDir() {
+			present = true
+			if rows, err := readAgySummaryRows(ctx, summaryDB, cutoff, lookupIDs); err == nil {
+				for i := range rows {
+					r := rows[i]
+					byConv[r.ConversationID] = &r
+					if r.ParentConversationID != "" && r.Title == "" {
+						parentTitleLookup = append(parentTitleLookup, r.ParentConversationID)
+					}
 				}
-			}
-			if len(parentTitleLookup) > 0 {
-				parentTitles := readAgyTitlesByIDs(ctx, summaryDB, parentTitleLookup)
-				for _, r := range byConv {
-					if r.Title == "" && r.ParentConversationID != "" {
-						if pt := parentTitles[r.ParentConversationID]; pt != "" {
-							r.Title = pt
+				if len(parentTitleLookup) > 0 {
+					parentTitles := readAgyTitlesByIDs(ctx, summaryDB, parentTitleLookup)
+					for _, r := range byConv {
+						if r.Title == "" && r.ParentConversationID != "" {
+							if pt := parentTitles[r.ParentConversationID]; pt != "" {
+								r.Title = pt
+							}
 						}
 					}
 				}
+			} else {
+				healthy = false
 			}
 		}
 	}
@@ -474,7 +508,7 @@ func collectAntigravityStoreSessions(ctx context.Context, summaryDB, brainDir st
 		}
 		out = append(out, sess)
 	}
-	return out
+	return out, present, healthy
 }
 
 func readAgySummaryRows(ctx context.Context, dbPath string, cutoff time.Time, forcedIDs map[string]bool) ([]agySummaryRow, error) {
@@ -493,19 +527,25 @@ func readAgySummaryRows(ctx context.Context, dbPath string, cutoff time.Time, fo
 	      FROM conversation_summaries
 	      WHERE REPLACE(COALESCE(last_modified_time, ''), ' ', 'T') >= ?`
 	args := []any{cutoffISO}
+	forcedOrder := ""
 	if len(forcedIDs) > 0 {
 		placeholders := make([]string, 0, len(forcedIDs))
+		forcedArgs := make([]any, 0, len(forcedIDs))
 		for id := range forcedIDs {
 			if id != "" {
 				placeholders = append(placeholders, "?")
-				args = append(args, id)
+				forcedArgs = append(forcedArgs, id)
 			}
 		}
 		if len(placeholders) > 0 {
-			q += ` OR conversation_id IN (` + strings.Join(placeholders, ",") + `)`
+			inClause := strings.Join(placeholders, ",")
+			q += ` OR conversation_id IN (` + inClause + `)`
+			args = append(args, forcedArgs...)
+			forcedOrder = `CASE WHEN conversation_id IN (` + inClause + `) THEN 0 ELSE 1 END, `
+			args = append(args, forcedArgs...)
 		}
 	}
-	q += ` ORDER BY REPLACE(COALESCE(last_modified_time, ''), ' ', 'T') DESC LIMIT 150`
+	q += ` ORDER BY ` + forcedOrder + `REPLACE(COALESCE(last_modified_time, ''), ' ', 'T') DESC LIMIT 150`
 
 	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -1077,11 +1117,18 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 	return runs, idle, idleAt, killed || dbKilled
 }
 
-func collectGeminiCLISessions(geminiTmpDir string, cutoff time.Time, forcedIDs map[string]bool, now time.Time) []contract.ReconcileSession {
+func collectGeminiCLISessions(geminiTmpDir string, cutoff time.Time, forcedIDs map[string]bool, now time.Time) ([]contract.ReconcileSession, bool, bool) {
+	fiDir, dirErr := os.Stat(geminiTmpDir)
+	if dirErr != nil || !fiDir.IsDir() {
+		return nil, false, true
+	}
 	pattern := filepath.Join(geminiTmpDir, "*", "chats", "session-*.json")
 	matches, err := filepath.Glob(pattern)
-	if err != nil || len(matches) == 0 {
-		return nil
+	if err != nil {
+		return nil, true, false
+	}
+	if len(matches) == 0 {
+		return nil, true, true
 	}
 	var out []contract.ReconcileSession
 	for _, p := range matches {
@@ -1098,7 +1145,7 @@ func collectGeminiCLISessions(geminiTmpDir string, cutoff time.Time, forcedIDs m
 			out = append(out, sess)
 		}
 	}
-	return out
+	return out, true, true
 }
 
 func parseGeminiCLISessionFile(path string, modTime time.Time, forcedIDs map[string]bool, cutoff time.Time, now time.Time) (contract.ReconcileSession, bool) {

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1535,7 +1537,13 @@ func (s *Store) reopenRunLocked(ctx context.Context, runID string, now time.Time
 		return false
 	}
 	n, _ := res.RowsAffected()
-	return n > 0
+	if n > 0 {
+		if p, perr := s.safePath(fmt.Sprintf("runs/%s/manifest.json", runID)); perr == nil {
+			_ = os.Remove(p)
+		}
+		return true
+	}
+	return false
 }
 
 // mergeLiveDuplicateTraceEventLocked checks whether an incoming live OTLP event duplicates

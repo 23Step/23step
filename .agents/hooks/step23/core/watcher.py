@@ -8,7 +8,7 @@ import time
 
 from step23.core.auth import api_base_url, resolve_otel_key
 from step23.core.daemon import maybe_spawn_reconciler_daemon
-from step23.core.finalize import finalize_unfinalized_turn
+from step23.core.finalize import extract_stop_outcome, finalize_unfinalized_turn
 from step23.core.markers import (
     _turn_markers_dir,
     read_active_run_id,
@@ -40,6 +40,8 @@ from step23.core.transcript import (
     collect_pending_posttool_spans,
     extract_prev_turn_steps,
     read_transcript_tail,
+    turn_steps_completed,
+    turn_steps_waiting_for_user,
 )
 from step23.core.utils import first_str, sanitize_id
 from step23.harnesses import read_harness_conv_summary
@@ -194,6 +196,98 @@ def _hydrate_live_pending_posttools(
         pass
 
 
+def _transcript_deleted(tp: str) -> bool:
+    """Return True when tp points to a conversation transcript whose directory or file was removed."""
+    if not tp:
+        return False
+    exp = os.path.expanduser(tp.strip())
+    if not exp or os.path.exists(exp):
+        return False
+    norm = os.path.normpath(exp).replace("\\", "/")
+    if "/brain/" in norm:
+        prefix, rest = norm.split("/brain/", 1)
+        conv_seg = rest.split("/", 1)[0]
+        if conv_seg:
+            brain_root = prefix + "/brain"
+            conv_dir = os.path.join(brain_root, conv_seg)
+            if os.path.isdir(brain_root) and not os.path.exists(conv_dir):
+                return True
+    parent = os.path.dirname(exp)
+    if parent and os.path.isdir(parent):
+        return True
+    return False
+
+
+def _conversation_deleted(
+    tp: str,
+    db_path: str,
+    db_meta: dict,
+    saw_tp: bool,
+    saw_db_row: bool,
+    started_at: float,
+) -> bool:
+    """Detect when a conversation was deleted from both its summary DB and transcript store."""
+    if db_meta:
+        return False
+    exp_tp = os.path.expanduser(tp.strip()) if tp else ""
+    if exp_tp and os.path.isfile(exp_tp):
+        return False
+    if exp_tp:
+        if not _transcript_deleted(exp_tp):
+            return False
+        if saw_tp or saw_db_row:
+            return True
+        norm = os.path.normpath(exp_tp).replace("\\", "/")
+        if "/brain/" in norm:
+            # Antigravity brain/<cid> directory existed when hooks fired; its removal is unambiguous.
+            return True
+        return started_at > 0 and (time.time() - started_at) >= 10.0
+    return bool(saw_db_row and db_path and os.path.isfile(os.path.expanduser(db_path.strip())))
+
+
+def _waiting_idle_max_seconds(max_sec: float) -> float:
+    try:
+        raw = float(os.environ.get("STEP23_WAITING_IDLE_MAX_SECONDS", "1800"))
+    except ValueError:
+        raw = 1800.0
+    if raw <= 0:
+        raw = 1800.0
+    return min(max(1.0, raw), max(1.0, max_sec))
+
+
+def _waiting_for_user_still_pending(
+    tp: str,
+    state_dir: str,
+    phase_obj: dict,
+    started_at: float,
+    max_wait_sec: float,
+) -> bool:
+    """Keep waiting_for_user runs live across transient DB IDLE status until answered, deleted, or timed out."""
+    if first_str(phase_obj, ("phase",)) != "waiting_for_user":
+        return False
+    last_act = max(float(phase_obj.get("updated_at") or 0.0), started_at, read_turn_start(state_dir))
+    if tp and os.path.isfile(tp):
+        try:
+            last_act = max(last_act, os.path.getmtime(tp))
+        except Exception:
+            pass
+        try:
+            steps = read_transcript_tail(tp)
+            turn_steps = extract_prev_turn_steps(steps, read_turn_start(state_dir))
+            if turn_steps:
+                if turn_steps_completed(turn_steps):
+                    return False
+                if not turn_steps_waiting_for_user(turn_steps):
+                    outcome, _, _ = extract_stop_outcome({}, turn_steps)
+                    if outcome != "completed":
+                        return False
+        except Exception:
+            pass
+    if last_act > 0 and (time.time() - last_act) >= max_wait_sec:
+        return False
+    return True
+
+
 def watch_turn_loop(spec_path: str) -> int:
     if not spec_path or not os.path.isfile(spec_path):
         return 0
@@ -217,8 +311,11 @@ def watch_turn_loop(spec_path: str) -> int:
             max_sec = float(os.environ.get("STEP23_TURN_MAX_SECONDS", "3600"))
         except ValueError:
             max_sec = 3600.0
+        waiting_max = _waiting_idle_max_seconds(max_sec)
 
         deadline = time.time() + max(5.0, max_sec)
+        saw_tp = False
+        saw_db_row = False
         while time.time() < deadline:
             spec = read_json_file(spec_path)
             state_dir = first_str(spec, ("state_dir",))
@@ -258,14 +355,37 @@ def watch_turn_loop(spec_path: str) -> int:
             )
 
             should_finalize = False
+            finalize_payload = {}
             s_meta = resolve_session_meta(raw_session, transcript_path=tp, existing_conv_info=cinfo, harness=harness)
             db_meta = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
+            phase_obj = read_json_file(os.path.join(state_dir, "turn_phase.json"))
+            phase = first_str(phase_obj, ("phase",))
+            if tp and os.path.isfile(os.path.expanduser(tp.strip())):
+                saw_tp = True
+            if db_meta:
+                saw_db_row = True
 
             if db_meta.get("killed"):
                 s_meta.update(db_meta)
                 s_meta["killed"] = True
                 should_finalize = True
+            elif _conversation_deleted(tp, db_path, db_meta, saw_tp, saw_db_row, started_at):
+                time.sleep(min(0.5, poll_sec * 2))
+                cinfo2 = load_conv_info(raw_session, api_base=api_base) if raw_session and raw_session != "unknown" else {}
+                cinfo2_rid = first_str(cinfo2, ("run_id",))
+                active_rid2 = read_active_run_id(state_dir, api_base=api_base) or (
+                    cinfo2_rid if (is_fg_state and cinfo2.get("finalized") is False) else ""
+                )
+                fin2 = bool(active_rid2 and cinfo2_rid == active_rid2 and cinfo2.get("finalized") is True)
+                db_meta2 = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
+                if active_rid2 and not fin2 and _conversation_deleted(tp, db_path, db_meta2, saw_tp, saw_db_row, started_at):
+                    active_rid = active_rid2
+                    finalize_payload = {"status": "USER_CANCELED", "reason": "Conversation deleted"}
+                    should_finalize = True
             elif db_meta.get("status") and not _db_meta_is_running(db_meta, started_at):
+                if _waiting_for_user_still_pending(tp, state_dir, phase_obj, started_at, waiting_max):
+                    time.sleep(poll_sec)
+                    continue
                 if (time.time() - started_at) >= min(0.8, poll_sec * 2):
                     time.sleep(min(0.5, poll_sec * 2))
                     cinfo2 = load_conv_info(raw_session, api_base=api_base) if raw_session and raw_session != "unknown" else {}
@@ -275,11 +395,17 @@ def watch_turn_loop(spec_path: str) -> int:
                     )
                     fin2 = bool(active_rid2 and cinfo2_rid == active_rid2 and cinfo2.get("finalized") is True)
                     db_meta2 = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
+                    phase_obj2 = read_json_file(os.path.join(state_dir, "turn_phase.json"))
                     if active_rid2 and not fin2 and not _db_meta_is_running(db_meta2, started_at):
+                        if _waiting_for_user_still_pending(tp, state_dir, phase_obj2, started_at, waiting_max):
+                            time.sleep(poll_sec)
+                            continue
                         active_rid = active_rid2
                         s_meta.update(db_meta2)
                         if db_meta2.get("killed"):
                             s_meta["killed"] = True
+                        elif first_str(phase_obj2, ("phase",)) == "waiting_for_user":
+                            finalize_payload = {"status": "INACTIVE_TIMEOUT", "reason": "Inactive timeout"}
                         should_finalize = True
             elif h_pid > 1 and not pid_alive(h_pid):
                 if harness == "cursor" and _wait_for_cursor_queue_drain(state_dir):
@@ -296,8 +422,6 @@ def watch_turn_loop(spec_path: str) -> int:
                     active_rid = active_rid2
                     should_finalize = True
             elif not db_meta.get("status"):
-                phase_obj = read_json_file(os.path.join(state_dir, "turn_phase.json"))
-                phase = first_str(phase_obj, ("phase",))
                 if phase not in ("in_tool", "waiting_for_user"):
                     last_act = max(float(phase_obj.get("updated_at") or 0.0), started_at, read_turn_start(state_dir))
                     if tp and os.path.isfile(tp):
@@ -307,10 +431,17 @@ def watch_turn_loop(spec_path: str) -> int:
                             pass
                     if last_act > 0 and (time.time() - last_act) >= max(5.0, turn_idle_seconds(harness, h_pid)):
                         should_finalize = True
+                elif phase == "waiting_for_user" and not _waiting_for_user_still_pending(tp, state_dir, phase_obj, started_at, waiting_max):
+                    finalize_payload = {"status": "INACTIVE_TIMEOUT", "reason": "Inactive timeout"}
+                    should_finalize = True
 
             if should_finalize and active_rid:
                 steps = read_transcript_tail(tp) if tp else []
                 prev_turn_steps = extract_prev_turn_steps(steps, read_turn_start(state_dir))
+                if finalize_payload.get("status") == "INACTIVE_TIMEOUT" and (
+                    turn_steps_completed(prev_turn_steps) or extract_stop_outcome({}, prev_turn_steps)[0] != "completed"
+                ):
+                    finalize_payload = {}
                 finalize_unfinalized_turn(
                     endpoint,
                     api_base,
@@ -320,7 +451,7 @@ def watch_turn_loop(spec_path: str) -> int:
                     state_dir,
                     active_rid,
                     prev_turn_steps,
-                    {},
+                    finalize_payload,
                     harness,
                     3.0,
                     has_transcript=bool(tp and os.path.isfile(tp)),
@@ -347,6 +478,7 @@ def watch_turn_loop(spec_path: str) -> int:
         harness = first_str(spec, ("harness",)) or "gemini"
         tp = first_str(spec, ("transcript_path",))
         db_path = first_str(spec, ("db_path",))
+        started_at = float(spec.get("started_at") or 0.0)
         active_rid = read_active_run_id(state_dir, api_base=api_base) if state_dir else ""
         if active_rid:
             db_meta = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
@@ -361,6 +493,11 @@ def watch_turn_loop(spec_path: str) -> int:
                 s_meta = resolve_session_meta(raw_session, transcript_path=tp, existing_conv_info=cinfo, harness=harness)
                 steps = read_transcript_tail(tp) if tp else []
                 prev_turn_steps = extract_prev_turn_steps(steps, read_turn_start(state_dir))
+                end_payload = {}
+                if _conversation_deleted(tp, db_path, db_meta, saw_tp, saw_db_row, started_at):
+                    end_payload = {"status": "USER_CANCELED", "reason": "Conversation deleted"}
+                elif not turn_steps_completed(prev_turn_steps) and extract_stop_outcome({}, prev_turn_steps)[0] == "completed":
+                    end_payload = {"status": "INACTIVE_TIMEOUT", "reason": "Inactive timeout"}
                 finalize_unfinalized_turn(
                     endpoint,
                     api_base,
@@ -370,7 +507,7 @@ def watch_turn_loop(spec_path: str) -> int:
                     state_dir,
                     active_rid,
                     prev_turn_steps,
-                    {},
+                    end_payload,
                     harness,
                     3.0,
                     has_transcript=bool(tp and os.path.isfile(tp)),
@@ -439,16 +576,24 @@ def sweep_idle_conversations(
             db_meta = read_harness_conv_summary(conv_id, harness=conv_harness, transcript_path=tp)
             h_pid = int(data.get("harness_pid") or 0)
 
-            def _target_is_dead(target_dir: str, fallback_ts: float) -> bool:
+            waiting_max = _waiting_idle_max_seconds(max_sec)
+
+            def _target_dead_reason(target_dir: str, fallback_ts: float) -> str:
                 if db_meta.get("killed"):
-                    return True
+                    return "idle"
+                if _conversation_deleted(tp, "", db_meta, False, False, fallback_ts):
+                    return "deleted"
+                phase_obj = read_json_file(os.path.join(target_dir, "turn_phase.json"))
+                phase = first_str(phase_obj, ("phase",))
                 if db_meta.get("status") and not _db_meta_is_running(db_meta, fallback_ts):
-                    return True
+                    if _waiting_for_user_still_pending(tp, target_dir, phase_obj, fallback_ts, waiting_max):
+                        return ""
+                    if phase == "waiting_for_user":
+                        return "timeout"
+                    return "idle"
                 if h_pid > 1 and not pid_alive(h_pid):
-                    return True
+                    return "idle"
                 if not db_meta.get("status"):
-                    phase_obj = read_json_file(os.path.join(target_dir, "turn_phase.json"))
-                    phase = first_str(phase_obj, ("phase",))
                     last_act = max(
                         float(phase_obj.get("updated_at") or 0.0),
                         fallback_ts,
@@ -460,15 +605,25 @@ def sweep_idle_conversations(
                         except Exception:
                             pass
                     if phase not in ("in_tool", "waiting_for_user") and last_act > 0 and (now - last_act) >= max(5.0, turn_idle_seconds(conv_harness, h_pid)):
-                        return True
+                        return "idle"
+                    if phase == "waiting_for_user" and not _waiting_for_user_still_pending(tp, target_dir, phase_obj, fallback_ts, waiting_max):
+                        return "timeout"
                     if last_act > 0 and (now - last_act) >= max(30.0, max_sec):
-                        return True
-                return False
+                        return "timeout"
+                return ""
+
+            def _payload_for_reason(reason: str, turn_steps: list) -> dict:
+                if reason == "deleted":
+                    return {"status": "USER_CANCELED", "reason": "Conversation deleted"}
+                if reason == "timeout" and not turn_steps_completed(turn_steps) and extract_stop_outcome({}, turn_steps)[0] == "completed":
+                    return {"status": "INACTIVE_TIMEOUT", "reason": "Inactive timeout"}
+                return {}
 
             s_meta = None
             steps = None
 
-            if w_rid and w_dir and _target_is_dead(w_dir, float(w_info.get("started_at") or upd)):
+            w_reason = _target_dead_reason(w_dir, float(w_info.get("started_at") or upd)) if (w_rid and w_dir) else ""
+            if w_reason:
                 s_meta = resolve_session_meta(conv_id, transcript_path=tp, existing_conv_info=data, harness=conv_harness)
                 if db_meta:
                     s_meta.update(db_meta)
@@ -483,7 +638,7 @@ def sweep_idle_conversations(
                     w_dir,
                     w_rid,
                     w_turn_steps,
-                    {},
+                    _payload_for_reason(w_reason, w_turn_steps),
                     conv_harness,
                     min(timeout, 1.5),
                     has_transcript=bool(tp and os.path.isfile(tp)),
@@ -494,7 +649,8 @@ def sweep_idle_conversations(
                 except Exception:
                     pass
 
-            if fg_unfinalized and _target_is_dead(st_dir, upd):
+            fg_reason = _target_dead_reason(st_dir, upd) if fg_unfinalized else ""
+            if fg_reason:
                 rid = first_str(data, ("run_id",))
                 if s_meta is None:
                     s_meta = resolve_session_meta(conv_id, transcript_path=tp, existing_conv_info=data, harness=conv_harness)
@@ -512,7 +668,7 @@ def sweep_idle_conversations(
                     st_dir,
                     rid,
                     prev_turn_steps,
-                    {},
+                    _payload_for_reason(fg_reason, prev_turn_steps),
                     conv_harness,
                     min(timeout, 1.5),
                     has_transcript=bool(tp and os.path.isfile(tp)),

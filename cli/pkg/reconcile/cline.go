@@ -87,14 +87,15 @@ func resolveClineRoots(opt Options) []string {
 	return out
 }
 
-func collectClineSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) []contract.ReconcileSession {
+func collectClineSessions(ctx context.Context, opt Options, cutoff time.Time, forcedConvIDs map[string]bool, gitCache map[string]gitMeta) ([]contract.ReconcileSession, bool) {
 	roots := resolveClineRoots(opt)
 	if len(roots) == 0 {
-		return nil
+		return nil, false
 	}
 	now := time.Now().UTC()
 	seenTaskIDs := make(map[string]bool)
 	var out []contract.ReconcileSession
+	storeInspected := false
 
 	for _, root := range roots {
 		if ctx.Err() != nil {
@@ -106,6 +107,7 @@ func collectClineSessions(ctx context.Context, opt Options, cutoff time.Time, fo
 		if err != nil {
 			continue
 		}
+		storeInspected = true
 		var taskNames []string
 		for _, e := range entries {
 			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
@@ -133,7 +135,7 @@ func collectClineSessions(ctx context.Context, opt Options, cutoff time.Time, fo
 			}
 		}
 	}
-	return out
+	return out, storeInspected
 }
 
 func clineTaskDirModTime(taskDir string, d os.DirEntry) time.Time {

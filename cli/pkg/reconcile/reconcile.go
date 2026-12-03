@@ -28,6 +28,10 @@ const (
 	maxBatchSessions           = 4
 	stateRetentionDays         = 7
 	stateSchemaVersion         = 2
+	// Grace windows before finalizing an open server run whose local conversation
+	// store no longer contains it (e.g. deleted from Antigravity/IDE without a Stop hook).
+	deletedConvMinAge  = 15 * time.Second
+	vanishedConvMinAge = 2 * time.Minute
 )
 
 // Options configures one reconciliation pass or a continuous watch loop.
@@ -279,6 +283,10 @@ func runOnceLocked(ctx context.Context, opt Options, stateDir, epHash string) (S
 	localRunBySession := make(map[string]string)
 	activeLocalSessions := make(map[string]bool)
 	activeLocalConvs := make(map[string]bool)
+	localKnownSessions := make(map[string]bool)
+	localKnownConvs := make(map[string]bool)
+	deletedLocalSessions := make(map[string]bool)
+	deletedLocalConvs := make(map[string]bool)
 
 	// 1. Fetch currently open (finalized=0) runs on the server so we ALWAYS reconcile
 	// stuck/open runs even if they were created hours or days before `cutoff`.
@@ -301,22 +309,48 @@ func runOnceLocked(ctx context.Context, opt Options, stateDir, epHash string) (S
 	}
 
 	// 2. Also inspect local hook `s23-<uid>-conv-*.json` files in /tmp (or HookTempDir)
-	// for any unfinalized local turns and known session -> run_id mappings.
-	discoverLocalHookConvFiles(opt, now, cutoff, forcedConvIDs, localRunBySession, activeLocalSessions, activeLocalConvs)
+	// for any unfinalized local turns, known session -> run_id mappings, and deleted transcripts.
+	discoverLocalHookConvState(
+		opt, now, cutoff, openSessionIDs, openConvIDs,
+		forcedConvIDs, localRunBySession, activeLocalSessions, activeLocalConvs,
+		localKnownSessions, localKnownConvs, deletedLocalSessions, deletedLocalConvs,
+	)
 
 	gitCache := make(map[string]gitMeta)
 
-	// 3. Collect local ground-truth sessions from all 6 harness families.
+	// 3. Collect local ground-truth sessions from all 6 harness families and track
+	// which harness stores were present and inspected cleanly without read errors.
 	var allSessions []contract.ReconcileSession
-	allSessions = append(allSessions, collectAntigravitySessions(ctx, opt, cutoff, forcedConvIDs, gitCache)...)
-	allSessions = append(allSessions, collectCursorSessions(ctx, opt, cutoff, forcedConvIDs, gitCache)...)
-	allSessions = append(allSessions, collectClaudeSessions(ctx, opt, cutoff, forcedConvIDs, gitCache)...)
-	allSessions = append(allSessions, collectCodexSessions(ctx, opt, cutoff, forcedConvIDs, gitCache)...)
-	allSessions = append(allSessions, collectClineSessions(ctx, opt, cutoff, forcedConvIDs, gitCache)...)
-	allSessions = append(allSessions, collectGrokBotSessions(ctx, opt, cutoff, forcedConvIDs)...)
+	storeHealthy := make(map[string]bool, 6)
+	if list, ok := collectAntigravitySessionsChecked(ctx, opt, cutoff, forcedConvIDs, gitCache); true {
+		allSessions = append(allSessions, list...)
+		storeHealthy["gemini"] = ok
+	}
+	if list, ok := collectCursorSessions(ctx, opt, cutoff, forcedConvIDs, gitCache); true {
+		allSessions = append(allSessions, list...)
+		storeHealthy["cursor"] = ok
+	}
+	if list, ok := collectClaudeSessions(ctx, opt, cutoff, forcedConvIDs, gitCache); true {
+		allSessions = append(allSessions, list...)
+		storeHealthy["claude"] = ok
+	}
+	if list, ok := collectCodexSessions(ctx, opt, cutoff, forcedConvIDs, gitCache); true {
+		allSessions = append(allSessions, list...)
+		storeHealthy["codex"] = ok
+	}
+	if list, ok := collectClineSessions(ctx, opt, cutoff, forcedConvIDs, gitCache); true {
+		allSessions = append(allSessions, list...)
+		storeHealthy["cline"] = ok
+	}
+	if list, ok := collectGrokBotSessions(ctx, opt, cutoff, forcedConvIDs); true {
+		allSessions = append(allSessions, list...)
+		storeHealthy["grokbot"] = ok
+	}
 
-	// 3b. Reconcile orphaned synthetic child background sessions (`-bg-task-*`, `-wakeup-*`)
-	// whose parent conversation is already idle (or when the synthetic run is > 10m old).
+	// 3b. Reconcile open server runs whose local conversation was deleted from the
+	// harness store (e.g. deleted in Antigravity while waiting for ask_question without
+	// firing a Stop hook). Only finalize when the harness store was cleanly inspected
+	// on this host and the run is past the creation grace period.
 	idleConvByID := make(map[string]contract.ReconcileSession)
 	collectedSessionIDs := make(map[string]bool, len(allSessions))
 	for _, s := range allSessions {
@@ -325,6 +359,87 @@ func runOnceLocked(ctx context.Context, opt Options, stateDir, epHash string) (S
 			idleConvByID[s.ConversationID] = s
 		}
 	}
+	missingBySession := make(map[string][]contract.OpenReconcileRun)
+	var missingSessionOrder []string
+	for _, or := range openRunsList {
+		if or.SessionID == "" || collectedSessionIDs[or.SessionID] {
+			continue
+		}
+		if strings.Contains(or.SessionID, "-bg-task-") || strings.Contains(or.SessionID, "-wakeup-") {
+			continue
+		}
+		if _, seen := missingBySession[or.SessionID]; !seen {
+			missingSessionOrder = append(missingSessionOrder, or.SessionID)
+		}
+		missingBySession[or.SessionID] = append(missingBySession[or.SessionID], or)
+	}
+	for _, sessionID := range missingSessionOrder {
+		orList := missingBySession[sessionID]
+		family := sessionHarnessFamily(sessionID)
+		if family == "" || !storeHealthy[family] {
+			continue
+		}
+		cid := firstNonEmpty(orList[0].ConversationID, extractConvIDFromSessionID(sessionID))
+		if cid == "" || strings.HasPrefix(cid, "bc-") {
+			continue
+		}
+		if activeLocalSessions[sessionID] || activeLocalConvs[cid] {
+			continue
+		}
+		sameHost := false
+		var newestCreated time.Time
+		allHaveCreated := true
+		for _, or := range orList {
+			if or.Hostname != "" && host != "" && strings.EqualFold(or.Hostname, host) {
+				sameHost = true
+			}
+			ct, ok := contract.ParseStepTime(or.CreatedAt)
+			if !ok {
+				allHaveCreated = false
+				break
+			}
+			if newestCreated.IsZero() || ct.After(newestCreated) {
+				newestCreated = ct
+			}
+		}
+		locallyKnown := localKnownSessions[sessionID] || localKnownConvs[cid] || deletedLocalSessions[sessionID] || deletedLocalConvs[cid]
+		if (!sameHost && !locallyKnown) || !allHaveCreated {
+			continue
+		}
+		minAge := vanishedConvMinAge
+		if deletedLocalSessions[sessionID] || deletedLocalConvs[cid] {
+			minAge = deletedConvMinAge
+		}
+		if now.Sub(newestCreated) < minAge {
+			continue
+		}
+		runs := make([]contract.ReconcileRun, 0, len(orList))
+		for _, or := range orList {
+			runs = append(runs, contract.ReconcileRun{
+				RunID:        or.RunID,
+				CreatedAt:    or.CreatedAt,
+				Finalized:    true,
+				Outcome:      contract.StepStatusStoppedByUser,
+				Status:       "USER_CANCELED",
+				Reason:       "Conversation deleted",
+				IsBackground: or.IsBackground,
+			})
+		}
+		deletedSess := contract.ReconcileSession{
+			Harness:        firstNonEmpty(orList[0].Harness, family),
+			SessionID:      sessionID,
+			ConversationID: cid,
+			Hostname:       firstNonEmpty(orList[0].Hostname, host),
+			Idle:           true,
+			Runs:           runs,
+		}
+		collectedSessionIDs[sessionID] = true
+		idleConvByID[cid] = deletedSess
+		allSessions = append(allSessions, deletedSess)
+	}
+
+	// 3c. Reconcile orphaned synthetic child background sessions (`-bg-task-*`, `-wakeup-*`)
+	// whose parent conversation is already idle or deleted (or when the synthetic run is > 10m old).
 	syntheticAdded := 0
 	for _, or := range openRunsList {
 		if syntheticAdded >= 6 {
@@ -491,6 +606,25 @@ func extractConvIDFromSessionID(sessionID string) string {
 	return ""
 }
 
+func sessionHarnessFamily(sessionID string) string {
+	switch {
+	case strings.HasPrefix(sessionID, "gemini-agent-"):
+		return "gemini"
+	case strings.HasPrefix(sessionID, "cursor-agent-"):
+		return "cursor"
+	case strings.HasPrefix(sessionID, "claude-agent-"):
+		return "claude"
+	case strings.HasPrefix(sessionID, "codex-agent-"):
+		return "codex"
+	case strings.HasPrefix(sessionID, "openrouter-agent-"):
+		return "cline"
+	case strings.HasPrefix(sessionID, "grok-agent-"):
+		return "grokbot"
+	default:
+		return ""
+	}
+}
+
 // stampRunCreatePolicy marks individual recent turns (`CreatedAt >= cutoff`) eligible
 // for backfill creation when missing on the server, while ensuring older historical
 // turns (`CreatedAt < cutoff`) never resurrect deleted runs and active hooked turns
@@ -535,21 +669,91 @@ func stampRunCreatePolicy(sess *contract.ReconcileSession, cutoff, now time.Time
 	}
 }
 
-func discoverLocalHookConvFiles(opt Options, now, cutoff time.Time, forcedConvIDs map[string]bool, localRunBySession map[string]string, activeLocalSessions, activeLocalConvs map[string]bool) {
-	tmpDir := strings.TrimSpace(opt.HookTempDir)
-	if tmpDir == "" {
-		if envRoot := strings.TrimSpace(os.Getenv("STEP23_STATE_ROOT")); envRoot != "" {
-			tmpDir = envRoot
-		} else if !opt.Hermetic {
-			tmpDir = os.TempDir()
+func localTranscriptDeleted(tp string) bool {
+	tp = strings.TrimSpace(tp)
+	if tp == "" {
+		return false
+	}
+	if _, err := os.Stat(tp); err == nil {
+		return false
+	} else if !os.IsNotExist(err) {
+		return false
+	}
+	// Antigravity: ~/.gemini/<root>/brain/<cid>/.system_generated/logs/transcript*.jsonl.
+	// Confirm the outer brain/ directory still exists while the <cid> directory is gone.
+	norm := filepath.ToSlash(filepath.Clean(tp))
+	if idx := strings.Index(norm, "/brain/"); idx >= 0 {
+		brainRoot := filepath.FromSlash(norm[:idx+len("/brain")])
+		rest := norm[idx+len("/brain/"):]
+		if slash := strings.IndexByte(rest, '/'); slash > 0 {
+			convDir := filepath.Join(brainRoot, filepath.FromSlash(rest[:slash]))
+			if rfi, rerr := os.Stat(brainRoot); rerr == nil && rfi.IsDir() {
+				if _, cerr := os.Stat(convDir); os.IsNotExist(cerr) {
+					return true
+				}
+			}
 		}
 	}
-	if tmpDir == "" {
+	// Other harnesses (Claude, Codex, Gemini CLI, Cursor JSONL): parent store dir exists, file is gone.
+	parent := filepath.Dir(tp)
+	if pfi, perr := os.Stat(parent); perr == nil && pfi.IsDir() {
+		return true
+	}
+	return false
+}
+
+func discoverLocalHookConvFiles(opt Options, now, cutoff time.Time, forcedConvIDs map[string]bool, localRunBySession map[string]string, activeLocalSessions, activeLocalConvs map[string]bool) {
+	discoverLocalHookConvState(
+		opt, now, cutoff, nil, nil,
+		forcedConvIDs, localRunBySession, activeLocalSessions, activeLocalConvs,
+		nil, nil, nil, nil,
+	)
+}
+
+func discoverLocalHookConvState(
+	opt Options,
+	now, cutoff time.Time,
+	openSessionIDs, openConvIDs map[string]bool,
+	forcedConvIDs map[string]bool,
+	localRunBySession map[string]string,
+	activeLocalSessions, activeLocalConvs map[string]bool,
+	localKnownSessions, localKnownConvs map[string]bool,
+	deletedLocalSessions, deletedLocalConvs map[string]bool,
+) {
+	var tmpDirs []string
+	addDir := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			return
+		}
+		clean := filepath.Clean(d)
+		for _, prev := range tmpDirs {
+			if prev == clean {
+				return
+			}
+		}
+		tmpDirs = append(tmpDirs, clean)
+	}
+	if explicit := strings.TrimSpace(opt.HookTempDir); explicit != "" {
+		addDir(explicit)
+	} else if envRoot := strings.TrimSpace(os.Getenv("STEP23_STATE_ROOT")); envRoot != "" {
+		addDir(envRoot)
+	} else if !opt.Hermetic {
+		// Python hooks default to /tmp on Unix (macOS os.TempDir() returns /var/folders/...).
+		addDir("/tmp")
+		addDir(os.TempDir())
+	}
+	if len(tmpDirs) == 0 {
 		return
 	}
-	pattern := filepath.Join(tmpDir, fmt.Sprintf("s23-%d-conv-*.json", os.Getuid()))
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
+	var matches []string
+	for _, tmpDir := range tmpDirs {
+		pattern := filepath.Join(tmpDir, fmt.Sprintf("s23-%d-conv-*.json", os.Getuid()))
+		if m, err := filepath.Glob(pattern); err == nil {
+			matches = append(matches, m...)
+		}
+	}
+	if len(matches) == 0 {
 		return
 	}
 	normOptAPI := strings.ToLower(strings.TrimRight(strings.TrimSpace(opt.API), "/"))
@@ -568,29 +772,48 @@ func discoverLocalHookConvFiles(opt Options, now, cutoff time.Time, forcedConvID
 			SessionID      string `json:"session_id"`
 			ConversationID string `json:"conversation_id"`
 			APIBase        string `json:"api_base"`
+			TranscriptPath string `json:"transcript_path"`
 			Finalized      *bool  `json:"finalized"`
 			HarnessPID     int    `json:"harness_pid"`
 		}
 		if json.Unmarshal(raw, &info) != nil {
 			continue
 		}
+		cid := firstNonEmpty(info.ConversationID, extractConvIDFromSessionID(info.SessionID))
 		isOpen := info.Finalized != nil && !*info.Finalized
-		if !isOpen && !fi.ModTime().After(cutoff) {
+		matchesOpenOnServer := (info.SessionID != "" && openSessionIDs[info.SessionID]) || (cid != "" && openConvIDs[cid])
+		if !isOpen && !matchesOpenOnServer && !fi.ModTime().After(cutoff) {
 			continue
 		}
 		normInfoAPI := strings.ToLower(strings.TrimRight(strings.TrimSpace(info.APIBase), "/"))
 		apiMatches := normOptAPI == "" || normInfoAPI == "" || normInfoAPI == normOptAPI
+		if apiMatches {
+			if localKnownSessions != nil && info.SessionID != "" {
+				localKnownSessions[info.SessionID] = true
+			}
+			if localKnownConvs != nil && cid != "" {
+				localKnownConvs[cid] = true
+			}
+		}
 		if apiMatches && info.SessionID != "" && contract.ValidRunID(info.RunID) {
 			if prevT, hasPrev := hintMTime[info.SessionID]; !hasPrev || fi.ModTime().After(prevT) {
 				localRunBySession[info.SessionID] = info.RunID
 				hintMTime[info.SessionID] = fi.ModTime()
 			}
 		}
-		cid := firstNonEmpty(info.ConversationID, extractConvIDFromSessionID(info.SessionID))
+		tpDeleted := localTranscriptDeleted(info.TranscriptPath)
+		if tpDeleted && apiMatches {
+			if deletedLocalSessions != nil && info.SessionID != "" {
+				deletedLocalSessions[info.SessionID] = true
+			}
+			if deletedLocalConvs != nil && cid != "" {
+				deletedLocalConvs[cid] = true
+			}
+		}
 		if cid != "" && isOpen {
 			forcedConvIDs[cid] = true
 		}
-		if isOpen {
+		if isOpen && !tpDeleted {
 			age := now.Sub(fi.ModTime())
 			activelyRunning := false
 			if info.HarnessPID > 1 {

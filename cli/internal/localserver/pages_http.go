@@ -1010,6 +1010,7 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
 	}
+	s.maybeReapStale(r.Context())
 	// Support legacy /?session=<id> deep links by redirecting to /app/sessions/<id>.
 	if r.URL.Path == "/" {
 		if legacySess := strings.TrimSpace(r.URL.Query().Get("session")); legacySess != "" {
@@ -1162,6 +1163,7 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
 	}
+	s.maybeReapStale(r.Context())
 	q := r.URL.Query()
 	query := strings.TrimSpace(q.Get("q"))
 	scope := q.Get("in")

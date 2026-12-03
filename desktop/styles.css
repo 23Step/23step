@@ -1520,6 +1520,149 @@ button.agent-session-link:hover {
   font-size: 0.78rem;
   color: var(--mute);
 }
+.agent-plugins-upsell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 1px 4px;
+}
+.agent-upsell-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 0;
+}
+.agent-upsell-kicker {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(52 211 153 / 0.12);
+  border: 1px solid rgb(52 211 153 / 0.34);
+  color: var(--accent-hover);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.agent-upsell-title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: #fff;
+  line-height: 1.25;
+}
+.agent-upsell-copy {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--mute);
+}
+.agent-upsell-options {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.agent-upsell-option {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgb(17 24 39 / 0.78);
+  border: 1px solid var(--line-soft);
+}
+.agent-upsell-option.is-cloud {
+  border-color: rgb(52 211 153 / 0.32);
+  background: linear-gradient(160deg, rgb(52 211 153 / 0.08), rgb(17 24 39 / 0.85) 60%);
+}
+.agent-upsell-option.is-selfhost {
+  border-color: rgb(167 139 250 / 0.32);
+  background: linear-gradient(160deg, rgb(167 139 250 / 0.08), rgb(17 24 39 / 0.85) 60%);
+}
+.agent-upsell-opt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.agent-upsell-opt-head strong {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: #fff;
+}
+.agent-upsell-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--line-soft);
+  color: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.agent-upsell-option p {
+  margin: 0;
+  font-size: 0.7rem;
+  line-height: 1.38;
+  color: var(--ink-soft);
+}
+button.agent-upsell-btn {
+  appearance: none;
+  margin-top: 2px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 650;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+button.agent-upsell-btn.is-cloud {
+  background: var(--accent);
+  border: 1px solid var(--accent-border);
+  color: #06090f;
+}
+button.agent-upsell-btn.is-cloud:hover {
+  background: var(--accent-hover);
+}
+button.agent-upsell-btn.is-selfhost {
+  background: rgb(167 139 250 / 0.14);
+  border: 1px solid rgb(167 139 250 / 0.44);
+  color: #e9d5ff;
+}
+button.agent-upsell-btn.is-selfhost:hover {
+  background: rgb(167 139 250 / 0.24);
+  border-color: rgb(196 181 253 / 0.65);
+  color: #fff;
+}
+.agent-upsell-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px 0;
+  font-size: 0.69rem;
+  color: var(--mute);
+}
+button.agent-upsell-link {
+  appearance: none;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.agent-upsell-link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
 .agent-status-banner {
   padding: 8px 10px;
   border-radius: 9px;

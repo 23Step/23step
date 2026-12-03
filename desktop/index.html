@@ -141,6 +141,35 @@
             </div>
             <ul class="agent-list" data-done-list></ul>
           </div>
+          <div class="agent-plugins-upsell" data-plugins-upsell hidden>
+            <div class="agent-upsell-head">
+              <span class="agent-upsell-kicker">Local mode &middot; Plugins</span>
+              <h3 class="agent-upsell-title">Run AI plugins on every session</h3>
+              <p class="agent-upsell-copy">Local mode keeps traces strictly on this machine. Connect 23step Cloud or a Self-Hosted server for automated reviews and PR badges.</p>
+            </div>
+            <div class="agent-upsell-options">
+              <div class="agent-upsell-option is-cloud">
+                <div class="agent-upsell-opt-head">
+                  <strong>23step Cloud</strong>
+                  <span class="agent-upsell-tag">Managed</span>
+                </div>
+                <p>11+ AI plugins (Catch, Aegis, Attest, Lore, Stride&hellip;), Team Brain &amp; hosted PR badges.</p>
+                <button type="button" class="agent-upsell-btn is-cloud" data-upsell-cloud>Try 23step Cloud &rarr;</button>
+              </div>
+              <div class="agent-upsell-option is-selfhost">
+                <div class="agent-upsell-opt-head">
+                  <strong>Self-Host</strong>
+                  <span class="agent-upsell-tag">AGPLv3 &middot; Docker</span>
+                </div>
+                <p>1-container Docker server in your VPC with Catch (BYOK), OIDC/SSO &amp; free Badge Relay.</p>
+                <button type="button" class="agent-upsell-btn is-selfhost" data-upsell-selfhost>Self-Host Guide &rarr;</button>
+              </div>
+            </div>
+            <div class="agent-upsell-foot">
+              <span>Already have a server?</span>
+              <button type="button" class="agent-upsell-link" data-upsell-settings>Connect in Settings &rarr;</button>
+            </div>
+          </div>
           <p class="agent-empty" data-dock-empty>No active agents right now. Cloud &amp; local runs flash here live.</p>
         </div>
         <footer class="agent-quota-bar" data-dock-quota hidden>

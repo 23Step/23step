@@ -1063,6 +1063,9 @@
     }
   } catch (e) {}
 
+  var isCloudPluginsEnabled = !!(window.__step23CloudNav && window.__step23CloudNav.enablePluginsTab);
+  var pluginsTabTipText = (window.__step23CloudNav && window.__step23CloudNav.pluginsTabTitle)
+    || "Plugins \u2014 Connect 23step Cloud or Self-Host to run automated AI review plugins and PR badges";
   var dockSettingsHref = (window.__step23CloudNav && typeof window.__step23CloudNav.settingsHref === "string")
     ? window.__step23CloudNav.settingsHref
     : "/app/settings#live-overlay-settings";
@@ -1137,7 +1140,7 @@
         '<div class="agent-panel-tabs" data-dock-tabs role="tablist" aria-label="Live agent tabs">' +
           '<button type="button" class="agent-tab-btn is-active" role="tab" aria-selected="true" data-dock-tab="live" title="Live \u2014 Foreground user-prompted agent runs"><span>Live</span><span class="agent-tab-count" data-tab-live-count>0</span></button>' +
           '<button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="background" title="Background \u2014 Subagents, background commands, schedules, and workflows"><span>Background</span><span class="agent-tab-count" data-tab-bg-count>0</span></button>' +
-          ((window.__step23CloudNav && window.__step23CloudNav.enablePluginsTab) ? ('<button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="plugins" title="' + (window.__step23CloudNav.pluginsTabTitle || "Plugins") + '" data-plugin-tip="' + (window.__step23CloudNav.pluginsTabTitle || "Plugins") + '"><span>Plugins</span><span class="agent-tab-count" data-tab-plugins-count>0</span></button>') : '') +
+          '<button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="plugins" title="' + pluginsTabTipText + '" data-plugin-tip="' + pluginsTabTipText + '"><span>Plugins</span><span class="agent-tab-count" data-tab-plugins-count>0</span></button>' +
           ((window.__step23CloudNav && window.__step23CloudNav.enableMutedTab) ? '<button type="button" class="agent-tab-btn" role="tab" aria-selected="false" data-dock-tab="muted" title="Muted \u2014 Shared runs with live notifications muted" hidden><span>Muted</span><span class="agent-tab-count" data-tab-muted-count>0</span></button>' : '') +
         '</div>' +
         '<div class="agent-notif-drawer" id="agent-notif-drawer" data-notif-drawer hidden>' +
@@ -1189,6 +1192,35 @@
               '<button type="button" class="agent-clear-btn" data-clear-done hidden>Clear</button>' +
             '</div>' +
             '<ul class="agent-list" data-done-list></ul>' +
+          '</div>' +
+          '<div class="agent-plugins-upsell" data-plugins-upsell hidden>' +
+            '<div class="agent-upsell-head">' +
+              '<span class="agent-upsell-kicker">Local mode \u00b7 Plugins</span>' +
+              '<h3 class="agent-upsell-title">Run AI plugins on every session</h3>' +
+              '<p class="agent-upsell-copy">Local mode keeps traces strictly on this machine. Connect 23step Cloud or a Self-Hosted server for automated reviews and PR badges.</p>' +
+            '</div>' +
+            '<div class="agent-upsell-options">' +
+              '<div class="agent-upsell-option is-cloud">' +
+                '<div class="agent-upsell-opt-head">' +
+                  '<strong>23step Cloud</strong>' +
+                  '<span class="agent-upsell-tag">Managed</span>' +
+                '</div>' +
+                '<p>Managed workspace with 11+ automated AI review plugins, shared search &amp; hosted PR badges.</p>' +
+                '<a class="agent-upsell-btn is-cloud" data-upsell-cloud href="https://23step.com" target="_blank" rel="noopener">Try 23step Cloud \u2192</a>' +
+              '</div>' +
+              '<div class="agent-upsell-option is-selfhost">' +
+                '<div class="agent-upsell-opt-head">' +
+                  '<strong>Self-Host</strong>' +
+                  '<span class="agent-upsell-tag">AGPLv3 \u00b7 Docker</span>' +
+                '</div>' +
+                '<p>1-container Docker server in your VPC with Catch (BYOK), OIDC/SSO &amp; free Badge Relay.</p>' +
+                '<a class="agent-upsell-btn is-selfhost" data-upsell-selfhost href="https://open.23step.com/#self-host" target="_blank" rel="noopener">Self-Host Guide \u2192</a>' +
+              '</div>' +
+            '</div>' +
+            '<div class="agent-upsell-foot">' +
+              '<span>Compare options?</span>' +
+              '<a class="agent-upsell-link" data-upsell-compare href="/app/plugins">Open Plugins \u2192</a>' +
+            '</div>' +
           '</div>' +
           '<p class="agent-empty" data-dock-empty>No active agents right now. New runs flash here in real time.</p>' +
         '</div>' +
@@ -1303,6 +1335,7 @@
   var doneSection = dock.querySelector("[data-done-section]");
   var doneList = dock.querySelector("[data-done-list]");
   var clearDoneBtn = dock.querySelector("[data-clear-done]");
+  var pluginsUpsellEl = dock.querySelector("[data-plugins-upsell]");
   var emptyEl = dock.querySelector("[data-dock-empty]");
   var toggleBtn = dock.querySelector("[data-dock-toggle]");
   var dockRail = dock.querySelector("[data-dock-rail]");
@@ -1553,6 +1586,11 @@
     if (k === "swarm") return "Swarm";
     if (k === "wakeup") return "Wakeup";
     return "Background";
+  }
+
+  var serverMode = "";
+  function isLocalPluginsUpsell() {
+    return !isCloudPluginsEnabled || serverMode === "local";
   }
 
   function setActiveTab(tab) {
@@ -3268,6 +3306,9 @@
 
   function applyPayload(payload) {
     if (!payload || !Array.isArray(payload.agents)) return;
+    if (typeof payload.mode === "string") {
+      serverMode = payload.mode.trim().toLowerCase();
+    }
     if (typeof payload.notify_squads === "boolean") notifySquads = payload.notify_squads;
     if (typeof payload.notify_teams === "boolean") notifyTeams = payload.notify_teams;
     if (typeof payload.notify_background === "boolean") {
@@ -5080,6 +5121,11 @@
     else { doneList.textContent = ""; doneList.appendChild(doneFrag); }
     if (panelBody && prevPanelTop > 0) panelBody.scrollTop = prevPanelTop;
 
+    var hasVisibleItems = (runningGroups.length + doneGroups.length + runningPluginGroups.length + donePluginGroups.length) > 0;
+    var showPluginsUpsell = (activeTab === "plugins" && isLocalPluginsUpsell() && !hasVisibleItems);
+    if (pluginsUpsellEl) {
+      pluginsUpsellEl.hidden = !showPluginsUpsell;
+    }
     if (activeTab === "muted") {
       emptyEl.textContent = "No muted squad or team runs right now.";
     } else if (activeTab === "background") {
@@ -5089,7 +5135,7 @@
     } else {
       emptyEl.textContent = "No active agents right now. New runs flash here in real time.";
     }
-    emptyEl.hidden = (runningGroups.length + doneGroups.length + runningPluginGroups.length + donePluginGroups.length) > 0;
+    emptyEl.hidden = hasVisibleItems || showPluginsUpsell;
   }
 
   if (railQuota) {
@@ -5951,6 +5997,7 @@
     if (p === "/app/sessions") return "Loading Sessions\u2026";
     if (p.indexOf("/app/sessions/") === 0) return "Loading Session\u2026";
     if (p === "/app/runs" || p === "/app/steps") return "Loading Runs\u2026";
+    if (p === "/app/plugins") return "Loading Plugins\u2026";
     if (p === "/app/settings") return "Loading Settings\u2026";
     if (isStepViewerPath(p) || p.indexOf("/app/runs/") === 0 || p.indexOf("/app/steps/") === 0 || (p.indexOf("/runs/") === 0 && p.slice(-5) === "/view")) {
       return "Loading Run\u2026";
@@ -6196,7 +6243,7 @@
 
   function isSoftNavPath(pathname) {
     if (!pathname) return false;
-    if (pathname === "/" || pathname === "/app/dashboard" || pathname === "/app/runs" || pathname === "/app/steps" || pathname === "/app/sessions" || pathname === "/app/settings") {
+    if (pathname === "/" || pathname === "/app/dashboard" || pathname === "/app/runs" || pathname === "/app/steps" || pathname === "/app/sessions" || pathname === "/app/plugins" || pathname === "/app/settings") {
       return true;
     }
     if (pathname.indexOf("/app/sessions/") === 0) {
@@ -6427,6 +6474,7 @@
       if (targetPathname === "/" || targetPathname === "/app" || targetPathname === "/app/dashboard") activeNavHref = "/app/dashboard";
       else if (targetPathname === "/app/sessions" || targetPathname.indexOf("/app/sessions/") === 0) activeNavHref = "/app/sessions";
       else if (targetPathname === "/app/runs" || targetPathname === "/app/steps") activeNavHref = "/app/runs";
+      else if (targetPathname === "/app/plugins") activeNavHref = "/app/plugins";
       else if (targetPathname === "/app/settings") activeNavHref = "/app/settings";
     }
 

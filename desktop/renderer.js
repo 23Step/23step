@@ -319,6 +319,10 @@
   const doneSection = document.querySelector("[data-done-section]");
   const doneList = document.querySelector("[data-done-list]");
   const clearDoneBtn = document.querySelector("[data-clear-done]");
+  const pluginsUpsellEl = document.querySelector("[data-plugins-upsell]");
+  const upsellCloudBtn = document.querySelector("[data-upsell-cloud]");
+  const upsellSelfHostBtn = document.querySelector("[data-upsell-selfhost]");
+  const upsellSettingsBtn = document.querySelector("[data-upsell-settings]");
   const emptyEl = document.querySelector("[data-dock-empty]");
   const toggleBtn = document.querySelector("[data-dock-toggle]");
   const dockRail = document.querySelector("[data-dock-rail]");
@@ -344,6 +348,11 @@
   let serverNotifySquads = true;
   let serverNotifyTeams = true;
   let activeTab = "live";
+  let serverMode = "";
+  let hasReceivedPayload = false;
+  let connectedApiUrl = "";
+  let connectedHasToken = false;
+  let connectedIsLoopbackApi = false;
   let currentQuota = null;
   let quotaPulseUntil = 0;
   let agentsByID = {};
@@ -863,6 +872,75 @@
   }
   if (tabMutedBtn) {
     tabMutedBtn.addEventListener("click", () => setActiveTab("muted"));
+  }
+  if (upsellCloudBtn) {
+    upsellCloudBtn.addEventListener("click", () => {
+      bridge.openExternal("https://23step.com");
+    });
+  }
+  if (upsellSelfHostBtn) {
+    upsellSelfHostBtn.addEventListener("click", () => {
+      bridge.openExternal("https://open.23step.com/#self-host");
+    });
+  }
+  if (upsellSettingsBtn) {
+    upsellSettingsBtn.addEventListener("click", () => {
+      bridge.openSettingsWindow();
+    });
+  }
+
+  function isLoopbackUrlString(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || "").trim());
+      if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+      const host = String(u.hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+      return host === "localhost" || host === "127.0.0.1" || host === "::1";
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function isLocalServerMode() {
+    if (serverMode === "local") return true;
+    if (hasReceivedPayload) return false;
+    return connectedIsLoopbackApi && !connectedHasToken;
+  }
+
+  function applyConnectionMeta(meta) {
+    if (!meta || typeof meta !== "object") return false;
+    let changed = false;
+    if (typeof meta.apiUrl === "string") {
+      const nextApi = meta.apiUrl.trim();
+      if (nextApi !== connectedApiUrl) {
+        connectedApiUrl = nextApi;
+        hasReceivedPayload = false;
+        serverMode = "";
+        currentQuota = null;
+        pluginsRunningByID = {};
+        pluginsRunningOrder = [];
+        pluginsDoneByID = {};
+        pluginsDoneOrder = [];
+        changed = true;
+      }
+      const nextLoopback =
+        typeof meta.isLoopbackApi === "boolean"
+          ? meta.isLoopbackApi
+          : isLoopbackUrlString(nextApi);
+      if (nextLoopback !== connectedIsLoopbackApi) {
+        connectedIsLoopbackApi = nextLoopback;
+        changed = true;
+      }
+    } else if (typeof meta.isLoopbackApi === "boolean") {
+      if (meta.isLoopbackApi !== connectedIsLoopbackApi) {
+        connectedIsLoopbackApi = meta.isLoopbackApi;
+        changed = true;
+      }
+    }
+    if (typeof meta.hasToken === "boolean" && meta.hasToken !== connectedHasToken) {
+      connectedHasToken = meta.hasToken;
+      changed = true;
+    }
+    return changed;
   }
 
   clearDoneBtn.addEventListener("click", () => {
@@ -2419,12 +2497,24 @@
     bindPromptTooltipTarget(el, tipID, "plugin-tip");
   }
 
+  const CLOUD_PLUGINS_TAB_TIP =
+    (tabPluginsBtn && tabPluginsBtn.getAttribute("data-plugin-tip")) ||
+    "Plugins — View live and completed Session Marketplace plugin runs";
+  const LOCAL_PLUGINS_TAB_TIP =
+    "Plugins — Connect 23step Cloud or Self-Host to run automated AI review plugins and PR badges";
+
+  function syncPluginsTabTooltip() {
+    if (!tabPluginsBtn) return;
+    const tip = isLocalServerMode() ? LOCAL_PLUGINS_TAB_TIP : CLOUD_PLUGINS_TAB_TIP;
+    if (tabPluginsBtn.getAttribute("data-plugin-tip") !== tip) {
+      tabPluginsBtn.setAttribute("data-plugin-tip", tip);
+      tabPluginsBtn.title = tip;
+    }
+  }
+
   if (tabPluginsBtn) {
-    const plugTabTip =
-      tabPluginsBtn.getAttribute("data-plugin-tip") ||
-      "Plugins — View live and completed Session Marketplace plugin runs";
     bindPromptTooltipTarget(tabPluginsBtn, "tab:plugins", "plugin-tip");
-    tabPluginsBtn.setAttribute("data-plugin-tip", plugTabTip);
+    syncPluginsTabTooltip();
   }
 
   promptTooltip.addEventListener("mouseenter", () => {
@@ -2530,6 +2620,18 @@
 
   function applyPayload(payload) {
     if (!payload || !Array.isArray(payload.agents)) return;
+    hasReceivedPayload = true;
+    serverMode =
+      typeof payload.mode === "string"
+        ? payload.mode.trim().toLowerCase()
+        : "";
+    if (serverMode === "local") {
+      currentQuota = null;
+      pluginsRunningByID = {};
+      pluginsRunningOrder = [];
+      pluginsDoneByID = {};
+      pluginsDoneOrder = [];
+    }
     if (typeof payload.notify_squads === "boolean") {
       serverNotifySquads = payload.notify_squads;
     }
@@ -4413,6 +4515,18 @@
     doneList.replaceChildren(doneFrag);
     if (panelBody && prevPanelTop > 0) panelBody.scrollTop = prevPanelTop;
 
+    syncPluginsTabTooltip();
+    const hasVisibleItems =
+      runningGroups.length +
+        doneGroups.length +
+        runningPluginGroups.length +
+        donePluginGroups.length >
+      0;
+    const showPluginsUpsell =
+      activeTab === "plugins" && isLocalServerMode() && !hasVisibleItems;
+    if (pluginsUpsellEl) {
+      pluginsUpsellEl.hidden = !showPluginsUpsell;
+    }
     emptyEl.textContent =
       activeTab === "muted"
         ? "No muted squad or team runs right now."
@@ -4421,12 +4535,7 @@
           : activeTab === "plugins"
             ? "No plugin activity right now. Catch, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog runs appear here."
             : "No active agents right now. Cloud & local runs flash here live.";
-    emptyEl.hidden =
-      runningGroups.length +
-        doneGroups.length +
-        runningPluginGroups.length +
-        donePluginGroups.length >
-      0;
+    emptyEl.hidden = hasVisibleItems || showPluginsUpsell;
   }
 
   function renderQuota(now) {
@@ -4669,12 +4778,16 @@
 
   bridge.onConnectionState((info) => {
     if (!info) return;
+    let shouldRender = applyConnectionMeta(info);
     if (typeof info.hostname === "string" && info.hostname.trim()) {
       const nextHost = info.hostname.trim();
       if (nextHost !== localHostname) {
         localHostname = nextHost;
-        renderAll();
+        shouldRender = true;
       }
+    }
+    if (shouldRender) {
+      renderAll();
     }
     if (info.state === "live") {
       livePip.removeAttribute("data-state");
@@ -4700,6 +4813,7 @@
   bridge.onToggleExpand(() => setExpanded(!expanded));
 
   bridge.getSettings().then((snap) => {
+    applyConnectionMeta(snap);
     if (snap && typeof snap.hostname === "string" && snap.hostname.trim()) {
       localHostname = snap.hostname.trim();
     }
@@ -4717,6 +4831,7 @@
     collapse: () => setExpanded(false),
     getTab: () => activeTab,
     setTab: (tab) => setActiveTab(tab),
+    isLocalMode: () => isLocalServerMode(),
     isSessionExpanded: (sessionKey, tab) => isSessionExpanded(sessionKey, tab),
     setSessionExpanded: (sessionKey, on, tab) =>
       setSessionExpandedState(sessionKey, on, tab),

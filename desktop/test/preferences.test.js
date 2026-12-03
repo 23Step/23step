@@ -35,6 +35,10 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(indexHtml, /data-dock-tab="muted"/);
   assert.match(indexHtml, /data-tab-bg-count/);
   assert.match(indexHtml, /data-tab-plugins-count/);
+  assert.match(indexHtml, /data-plugins-upsell/);
+  assert.match(indexHtml, /data-upsell-cloud/);
+  assert.match(indexHtml, /data-upsell-selfhost/);
+  assert.match(indexHtml, /data-upsell-settings/);
   assert.match(indexHtml, /data-prompt-tooltip/);
   assert.match(indexHtml, /data-notif-toggle/);
   assert.match(indexHtml, /data-notif-drawer/);
@@ -68,10 +72,14 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(rendererSrc, /data-session-toggle/);
   assert.match(rendererSrc, /isSessionExpanded\(/);
   assert.match(rendererSrc, /isProgressBarEnabled\(/);
+  assert.match(rendererSrc, /isLocalServerMode\(/);
+  assert.match(rendererSrc, /https:\/\/23step\.com/);
+  assert.match(rendererSrc, /https:\/\/open\.23step\.com\/#self-host/);
   assert.match(rendererSrc, /computeLiveProgressPct\(/);
   assert.match(rendererSrc, /syncProgressTicks\(/);
   assert.match(rendererSrc, /data-pop-prog-meta/);
   assert.match(mainSrc, /resolveExternalSessionUrl\(/);
+  assert.match(mainSrc, /isLoopbackApi:\s*isLoopbackApiUrl\(/);
   assert.match(mainSrc, /isImmutableImg/);
 
   const settingsHtml = fs.readFileSync(path.join(DESKTOP_DIR, "settings.html"), "utf8");

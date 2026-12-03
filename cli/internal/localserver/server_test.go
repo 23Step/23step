@@ -926,3 +926,71 @@ func TestLocalServerLiveSnapshotHarnessLinksAndHostname(t *testing.T) {
 		t.Fatalf("non-harness CDP run should have empty harness link fields, got %+v", a)
 	}
 }
+
+func TestLocalServerOpenHarnessEndpoint(t *testing.T) {
+	srv, err := New(Config{
+		DataDir: filepath.Join(t.TempDir(), "local"),
+		Version: "test",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	var opened []string
+	srv.openHarnessURL = func(_ context.Context, safeURL string) error {
+		opened = append(opened, safeURL)
+		return nil
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. Valid same-origin loopback harness URL launches cleanly.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/app/live/open-harness", strings.NewReader(`{"url":"cursor://file/Users/alice/repo"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", ts.URL)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid open-harness err=%v status=%v", err, resp)
+	}
+	resp.Body.Close()
+	if len(opened) != 1 || opened[0] != "cursor://file/Users/alice/repo" {
+		t.Fatalf("expected opener called once with cursor URI, got %+v", opened)
+	}
+
+	// 2. Disallowed URL schemes are rejected with 400.
+	for _, bad := range []string{"javascript:alert(1)", "file:///etc/passwd", "https://evil.example.com/x"} {
+		badReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/app/live/open-harness", strings.NewReader(`{"url":"`+bad+`"}`))
+		badReq.Header.Set("Content-Type", "application/json")
+		badResp, err := http.DefaultClient.Do(badReq)
+		if err != nil || badResp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("bad url %q: expected 400, got err=%v status=%v", bad, err, badResp)
+		}
+		badResp.Body.Close()
+	}
+
+	// 3. Cross-origin / cross-site CSRF requests are rejected with 403.
+	csrfReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/app/live/open-harness", strings.NewReader(`{"url":"antigravity://"}`))
+	csrfReq.Header.Set("Content-Type", "application/json")
+	csrfReq.Header.Set("Origin", "https://evil.example.com")
+	csrfResp, err := http.DefaultClient.Do(csrfReq)
+	if err != nil || csrfResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin request expected 403, got err=%v status=%v", err, csrfResp)
+	}
+	csrfResp.Body.Close()
+
+	// 4. Non-loopback RemoteAddr is rejected with 403.
+	rec := httptest.NewRecorder()
+	lanReq := httptest.NewRequest(http.MethodPost, "/app/live/open-harness", strings.NewReader(`{"url":"antigravity://"}`))
+	lanReq.RemoteAddr = "192.168.1.50:54321"
+	srv.Handler().ServeHTTP(rec, lanReq)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback request expected 403, got %d", rec.Code)
+	}
+
+	if len(opened) != 1 {
+		t.Fatalf("rejected requests must never invoke opener, got %+v", opened)
+	}
+}

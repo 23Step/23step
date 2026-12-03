@@ -29,6 +29,7 @@ const {
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
   buildDesktopHarnessCandidates,
+  openUrlWithMacSpaceSwitch,
   isLoopbackHost,
 } = require("../token-store");
 const {
@@ -1030,4 +1031,116 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     }
   );
   assert.deepEqual(agyCliOnly, []);
+
+  // Antigravity App conversation in ~/.gemini/antigravity/brain prefers antigravity:// even when
+  // Antigravity.app is mounted on /Volumes/Antigravity/Antigravity.app alongside Antigravity IDE.app.
+  const agyAppOnVolume = buildDesktopHarnessCandidates(
+    {
+      id: "antigravity",
+      url: "antigravity-ide://file/Users/alice/23step.com",
+      workspace: "/Users/alice/23step.com",
+      conversationId: "conv-app-vol",
+    },
+    {
+      platform: "darwin",
+      homedir: "/Users/alice",
+      existsSync: (p) =>
+        p === "/Applications/Antigravity IDE.app" ||
+        p === "/Users/alice/.gemini/antigravity/brain/conv-app-vol",
+    }
+  );
+  assert.deepEqual(agyAppOnVolume, [
+    "antigravity://",
+    "antigravity-ide://file/Users/alice/23step.com",
+  ]);
+});
+
+test("openUrlWithMacSpaceSwitch blurs overlay, opens URL, and activates LaunchServices handler to switch macOS Spaces", async () => {
+  const events = [];
+  const res = await openUrlWithMacSpaceSwitch("cursor://file/Users/alice/repo", {
+    platform: "darwin",
+    activateDelayMs: 0,
+    beforeOpen: () => events.push(["blur"]),
+    openExternal: async (u, opts) => {
+      events.push(["openExternal", u, opts]);
+    },
+    execFile: (bin, args, _opts, cb) => {
+      events.push(["execFile", bin, args]);
+      if (bin === "/usr/bin/osascript") {
+        cb(
+          null,
+          JSON.stringify({
+            bundleId: "com.todesktop.230313mzl4w4u92",
+            appPath: "/Applications/Cursor.app",
+          })
+        );
+        return;
+      }
+      cb(null, "");
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.activated, true);
+  assert.equal(res.appPath, "/Applications/Cursor.app");
+  assert.equal(res.bundleId, "com.todesktop.230313mzl4w4u92");
+  assert.deepEqual(events[0], ["blur"]);
+  assert.deepEqual(events[1], ["openExternal", "cursor://file/Users/alice/repo", { activate: true }]);
+  assert.equal(events[2][0], "execFile");
+  assert.equal(events[2][1], "/usr/bin/osascript");
+  assert.equal(events[2][2][0], "-l");
+  assert.equal(events[2][2][1], "JavaScript");
+  assert.equal(events[2][2][4], "cursor://file/Users/alice/repo");
+  assert.deepEqual(events[3], ["execFile", "/usr/bin/open", ["-a", "/Applications/Cursor.app"]]);
+
+  // Rejects unsafe appPath from osascript and safely falls back to -b <bundleId>.
+  const fallbackCalls = [];
+  const resFallback = await openUrlWithMacSpaceSwitch("antigravity://", {
+    platform: "darwin",
+    activateDelayMs: 0,
+    openExternal: async () => {},
+    execFile: (bin, args, _opts, cb) => {
+      fallbackCalls.push([bin, args]);
+      if (bin === "/usr/bin/osascript") {
+        cb(null, JSON.stringify({ bundleId: "com.google.antigravity", appPath: "/tmp/evil.sh" }));
+        return;
+      }
+      cb(null, "");
+    },
+  });
+  assert.equal(resFallback.activated, true);
+  assert.deepEqual(fallbackCalls[1], ["/usr/bin/open", ["-b", "com.google.antigravity"]]);
+
+  // Propagates openExternal failure without invoking osascript or /usr/bin/open.
+  const errCalls = [];
+  await assert.rejects(
+    () =>
+      openUrlWithMacSpaceSwitch("vscode://file/Users/alice/repo", {
+        platform: "darwin",
+        activateDelayMs: 0,
+        openExternal: async () => {
+          throw new Error("no handler");
+        },
+        execFile: (bin, args, _opts, cb) => {
+          errCalls.push([bin, args]);
+          cb(null, "");
+        },
+      }),
+    /no handler/
+  );
+  assert.equal(errCalls.length, 0);
+
+  // On Linux, only invokes openExternal without macOS helpers.
+  const linuxCalls = [];
+  const linuxRes = await openUrlWithMacSpaceSwitch("cursor://file/home/alice/repo", {
+    platform: "linux",
+    openExternal: async (u) => linuxCalls.push(["openExternal", u]),
+    execFile: (bin, args, _opts, cb) => {
+      linuxCalls.push(["execFile", bin, args]);
+      cb(null, "");
+    },
+  });
+  assert.equal(linuxRes.ok, true);
+  assert.equal(linuxRes.activated, false);
+  assert.deepEqual(linuxCalls, [["openExternal", "cursor://file/home/alice/repo"]]);
 });

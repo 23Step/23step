@@ -37,13 +37,14 @@ type Config struct {
 
 // Server serves the local single-user 23step API, OTLP receiver, SSE hub, MCP server, and embedded replay UI.
 type Server struct {
-	store        *Store
-	cfg          Config
-	hub          *liveHub
-	mux          *http.ServeMux
-	mcpFenceOnce sync.Once
-	mcpFenceKey  [32]byte
-	mcpFPCache   sync.Map
+	store          *Store
+	cfg            Config
+	hub            *liveHub
+	mux            *http.ServeMux
+	mcpFenceOnce   sync.Once
+	mcpFenceKey    [32]byte
+	mcpFPCache     sync.Map
+	openHarnessURL func(ctx context.Context, safeURL string) error
 }
 
 // New opens the local store and builds the HTTP server handler.
@@ -161,6 +162,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /app/live/events", s.handleLiveEvents)
 	m.HandleFunc("GET /app/live/preferences", s.handleGetLivePreferences)
 	m.HandleFunc("POST /app/live/preferences", s.handlePostLivePreferences)
+	m.HandleFunc("POST /app/live/open-harness", s.handlePostOpenHarness)
 
 	// Step Viewer interactive APIs (trace hydration, comments, annotations).
 	m.HandleFunc("GET /s/{id}/trace-events", s.handleStepTraceEvents)

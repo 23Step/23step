@@ -186,4 +186,47 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(stylesCss, /button\.agent-harness-copy-btn/);
   const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
   assert.match(preloadSrc, /openHarness:/);
+
+  // Progress bar opt-in preference stays synced across Desktop Overlay, shared preferences.json, and live server.
+  assert.match(mainSrc, /writeSharedShowProgressBarSafe\(/);
+  assert.match(mainSrc, /syncShowProgressBarToServer\(/);
+  assert.match(mainSrc, /showProgressBarExplicit/);
+  assert.match(mainSrc, /progressBarChanged/);
+  assert.match(mainSrc, /payload\.reason === "settings_changed"/);
+  assert.match(rendererSrc, /payload\.reason === "settings_changed"/);
+
+  const navSrc = fs.readFileSync(path.resolve(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "nav.js"), "utf8");
+  assert.doesNotThrow(() => new vm.Script(navSrc, { filename: "nav.js" }), "nav.js must be valid JS");
+  assert.match(navSrc, /lastServerShowProgressBar/);
+  assert.match(navSrc, /showProgressBarExplicit/);
+  assert.match(navSrc, /addEventListener\("storage"/);
+});
+
+test("serializeConfig preserves explicit showProgressBarExplicit flag only when boolean", () => {
+  const { serializeConfig } = require(path.join(DESKTOP_DIR, "token-store.js"));
+  const withoutFlag = serializeConfig({
+    apiUrl: "http://127.0.0.1:8787",
+    appUrl: "http://127.0.0.1:8787",
+    token: "",
+    preferences: { showProgressBar: false },
+  });
+  assert.equal("showProgressBarExplicit" in withoutFlag, false);
+
+  const withFalse = serializeConfig({
+    apiUrl: "http://127.0.0.1:8787",
+    appUrl: "http://127.0.0.1:8787",
+    token: "",
+    preferences: { showProgressBar: false },
+    showProgressBarExplicit: false,
+  });
+  assert.equal(withFalse.showProgressBarExplicit, false);
+
+  const withTrue = serializeConfig({
+    apiUrl: "http://127.0.0.1:8787",
+    appUrl: "http://127.0.0.1:8787",
+    token: "",
+    preferences: { showProgressBar: true },
+    showProgressBarExplicit: true,
+  });
+  assert.equal(withTrue.showProgressBarExplicit, true);
 });

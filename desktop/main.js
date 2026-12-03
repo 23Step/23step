@@ -314,25 +314,63 @@ function readTokenFileSafe(filePath) {
   }
 }
 
-function readSharedPreferencesSafe() {
+function sharedPreferencesFilePath() {
   const explicit = String(process.env.STEP23_PREFS_FILE || "").trim();
-  const filePath =
-    explicit ||
-    (!cliArgs.hasUserDataDir
-      ? path.join(os.homedir(), ".config", "23step", "preferences.json")
-      : "");
-  if (!filePath) return {};
+  if (explicit) return explicit;
+  if (!cliArgs.hasUserDataDir) {
+    return path.join(os.homedir(), ".config", "23step", "preferences.json");
+  }
+  return "";
+}
+
+function extractSharedShowProgressBar(doc) {
+  if (!doc || typeof doc !== "object") return undefined;
+  for (const k of ["showProgressBar", "show_progress_bar", "progressBar", "progress_bar"]) {
+    if (typeof doc[k] === "boolean") return doc[k];
+  }
+  return undefined;
+}
+
+function readSharedPreferencesWithMetaSafe() {
+  const filePath = sharedPreferencesFilePath();
+  if (!filePath) return { prefs: {}, mtimeMs: 0 };
   try {
     if (fs.existsSync(filePath)) {
+      const stat = fs.statSync(filePath);
       const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      if (parsed && typeof parsed === "object") return parsed;
+      if (parsed && typeof parsed === "object") {
+        return { prefs: parsed, mtimeMs: Number(stat.mtimeMs) || 0 };
+      }
     }
   } catch (_e) {}
-  return {};
+  return { prefs: {}, mtimeMs: 0 };
+}
+
+function writeSharedShowProgressBarSafe(enabled) {
+  const filePath = sharedPreferencesFilePath();
+  if (!filePath) return;
+  try {
+    let doc = {};
+    if (fs.existsSync(filePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          doc = parsed;
+        }
+      } catch (_e) {}
+    }
+    doc.showProgressBar = !!enabled;
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, `.preferences-${process.pid}-${Date.now()}.tmp`);
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n", { mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch (_e) {}
 }
 
 function loadConfig() {
   let stored = {};
+  let configMtimeMs = 0;
   const candidates = [configFilePath()];
   try {
     candidates.push(path.join(app.getPath("appData"), "23step Overlay", "config.json"));
@@ -340,22 +378,32 @@ function loadConfig() {
   for (const cand of candidates) {
     try {
       if (fs.existsSync(cand)) {
+        const stat = fs.statSync(cand);
         const raw = fs.readFileSync(cand, "utf8");
         stored = JSON.parse(raw) || {};
+        configMtimeMs = Number(stat.mtimeMs) || 0;
         break;
       }
     } catch (_e) {}
   }
 
-  const sharedPrefs = readSharedPreferencesSafe();
+  const { prefs: sharedPrefs, mtimeMs: sharedMtimeMs } = readSharedPreferencesWithMetaSafe();
+  const sharedShowProg = extractSharedShowProgressBar(sharedPrefs);
   const rawPrefs =
     stored.preferences && typeof stored.preferences === "object"
       ? { ...stored.preferences }
       : {};
-  let hasLocalShowProgressBar = typeof rawPrefs.showProgressBar === "boolean";
-  if (!hasLocalShowProgressBar && typeof sharedPrefs.showProgressBar === "boolean") {
-    rawPrefs.showProgressBar = sharedPrefs.showProgressBar;
-    hasLocalShowProgressBar = true;
+  let hasLocalShowProgressBar =
+    typeof stored.showProgressBarExplicit === "boolean"
+      ? stored.showProgressBarExplicit
+      : rawPrefs.showProgressBar === true;
+  if (typeof sharedShowProg === "boolean") {
+    if (!hasLocalShowProgressBar || (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs)) {
+      rawPrefs.showProgressBar = sharedShowProg;
+      if (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs) {
+        hasLocalShowProgressBar = false;
+      }
+    }
   }
 
   const envApi = process.env.STEP23_API || process.env.STEP23_OTEL_ENDPOINT || "";
@@ -417,11 +465,17 @@ function saveConfigToDisk(next) {
   const hasLocalShowProgressBar =
     typeof next.hasLocalShowProgressBar === "boolean"
       ? next.hasLocalShowProgressBar
-      : true;
+      : false;
   const dir = path.dirname(configFilePath());
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const serialized = serializeConfig(
-    { apiUrl, appUrl, token: staticTokenToPersist, preferences },
+    {
+      apiUrl,
+      appUrl,
+      token: staticTokenToPersist,
+      preferences,
+      showProgressBarExplicit: hasLocalShowProgressBar,
+    },
     safeStorage
   );
   const payload = JSON.stringify(serialized, null, 2);
@@ -910,12 +964,86 @@ function transformPayload(payload) {
     }
   }
   lastTransformedPayload = out;
+  if (typeof payload.show_progress_bar === "boolean" && currentConfig) {
+    const serverProg = payload.show_progress_bar;
+    const serverProgChanged =
+      lastServerShowProgressBar !== null &&
+      serverProg !== lastServerShowProgressBar;
+    lastServerShowProgressBar = serverProg;
+    if (
+      Date.now() >= localShowProgressMutatedUntil &&
+      (payload.reason === "settings_changed" ||
+        serverProgChanged ||
+        !currentConfig.hasLocalShowProgressBar)
+    ) {
+      if (currentConfig.preferences.showProgressBar !== serverProg) {
+        currentConfig = saveConfigToDisk({
+          ...currentConfig,
+          preferences: {
+            ...currentConfig.preferences,
+            showProgressBar: serverProg,
+          },
+          hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+        });
+        broadcastSettings();
+      }
+    }
+  }
   rebuildTrayMenu();
   notifyReconcilerActivity(runningCount, payload.reason);
   if (overlayUpdater && runningCount === 0) {
     overlayUpdater.notifyIdleStateChanged();
   }
   return out;
+}
+
+let lastServerShowProgressBar = null;
+let localShowProgressMutatedUntil = 0;
+
+async function syncShowProgressBarToServer(enabled) {
+  if (!currentConfig || !currentConfig.apiUrl) return;
+  const allowLocalNoAuth = isLoopbackApiUrl(currentConfig.apiUrl);
+  const bearer = await ensureFreshOverlayToken(false);
+  if (!bearer && !allowLocalNoAuth) return;
+  let target;
+  try {
+    target = new URL(
+      "/app/live/preferences",
+      currentConfig.apiUrl.replace(/\/+$/, "") + "/"
+    );
+  } catch (_e) {
+    return;
+  }
+  const bodyBuf = Buffer.from(
+    JSON.stringify({ show_progress_bar: !!enabled }),
+    "utf8"
+  );
+  const mod = target.protocol === "https:" ? https : http;
+  const headers = {
+    "Content-Type": "application/json",
+    "Content-Length": String(bodyBuf.length),
+    Accept: "application/json",
+  };
+  if (bearer) {
+    headers.Authorization = "Bearer " + bearer;
+  }
+  await new Promise((resolve) => {
+    const req = mod.request(
+      target,
+      { method: "POST", headers, timeout: 5000 },
+      (res) => {
+        res.resume();
+        res.on("end", resolve);
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      resolve();
+    });
+    req.on("error", () => resolve());
+    req.write(bodyBuf);
+    req.end();
+  });
 }
 
 let cachedFallbackQuota = null;
@@ -1676,9 +1804,18 @@ app.whenReady().then(async () => {
   ipcMain.handle("get-settings", () => buildSettingsSnapshot());
 
   ipcMain.handle("update-settings", (_ev, patch) => {
+    const prevShowProg = !!(
+      currentConfig &&
+      currentConfig.preferences &&
+      currentConfig.preferences.showProgressBar
+    );
+    const progressBarChanged = !!(
+      patch &&
+      typeof patch.showProgressBar === "boolean" &&
+      patch.showProgressBar !== prevShowProg
+    );
     const nextHasLocalProg =
-      (patch && typeof patch.showProgressBar === "boolean") ||
-      !!currentConfig.hasLocalShowProgressBar;
+      progressBarChanged || !!currentConfig.hasLocalShowProgressBar;
     const mergedPrefs = sanitizePreferences({
       ...currentConfig.preferences,
       ...(patch || {}),
@@ -1688,6 +1825,12 @@ app.whenReady().then(async () => {
       preferences: mergedPrefs,
       hasLocalShowProgressBar: nextHasLocalProg,
     });
+    if (progressBarChanged) {
+      localShowProgressMutatedUntil = Date.now() + 3000;
+      lastServerShowProgressBar = mergedPrefs.showProgressBar;
+      writeSharedShowProgressBarSafe(mergedPrefs.showProgressBar);
+      syncShowProgressBarToServer(mergedPrefs.showProgressBar).catch(() => {});
+    }
     broadcastSettings();
     return buildSettingsSnapshot();
   });
@@ -1737,8 +1880,10 @@ app.whenReady().then(async () => {
       authKind: nextAuthKind,
       authEmail: newStaticToken ? "" : currentConfig.authEmail,
       preferences: currentConfig.preferences,
+      hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
     };
     currentConfig = saveConfigToDisk(merged);
+    lastServerShowProgressBar = null;
     cachedFallbackQuota = null;
     fallbackQuotaFetchedAt = 0;
     backoffMs = 1500;
@@ -1778,8 +1923,9 @@ app.whenReady().then(async () => {
         authKind: "oauth",
         authEmail: saved.email || "",
         preferences: currentConfig.preferences,
-        hasLocalShowProgressBar: currentConfig.hasLocalShowProgressBar,
+        hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
       });
+      lastServerShowProgressBar = null;
       cachedFallbackQuota = null;
       fallbackQuotaFetchedAt = 0;
       backoffMs = 1500;

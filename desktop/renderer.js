@@ -2754,7 +2754,14 @@
       serverNotifyTeams = payload.notify_teams;
     }
     if (typeof payload.show_progress_bar === "boolean") {
+      const prevServerProg = serverShowProgressBar;
       serverShowProgressBar = payload.show_progress_bar;
+      if (
+        payload.reason === "settings_changed" ||
+        (prevServerProg !== null && serverShowProgressBar !== prevServerProg)
+      ) {
+        prefs.showProgressBar = serverShowProgressBar;
+      }
     }
     if (payload.quota && typeof payload.quota === "object") {
       currentQuota = payload.quota;

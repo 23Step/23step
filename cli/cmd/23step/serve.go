@@ -57,6 +57,7 @@ func serveCmd(args []string) int {
 		Retain:       retain,
 		MaxDiskBytes: maxDisk,
 		Version:      selfupdate.Version,
+		PrefsFile:    localserver.DefaultSharedPrefsFile(),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "23step serve: %v\n", err)

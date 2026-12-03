@@ -89,12 +89,15 @@ function decryptToken(stored, safeStorage) {
   return { token: "", storage: "none", shouldMigrate: false };
 }
 
-function serializeConfig({ apiUrl, appUrl, token, preferences }, safeStorage) {
+function serializeConfig({ apiUrl, appUrl, token, preferences, showProgressBarExplicit }, safeStorage) {
   const out = {
     apiUrl,
     appUrl,
     preferences,
   };
+  if (typeof showProgressBarExplicit === "boolean") {
+    out.showProgressBarExplicit = showProgressBarExplicit;
+  }
   const protectedToken = encryptToken(token, safeStorage);
   if (protectedToken.tokenEnc) {
     out.tokenEnc = protectedToken.tokenEnc;

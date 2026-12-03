@@ -24,6 +24,8 @@ const {
   DEFAULT_UPDATE_URL,
   createOverlayUpdater,
   detectPackagedBundle,
+  normalizeReleaseKey,
+  shouldPromptForUpdate,
   resolveLocalHostname,
 } = require("./updater");
 const {
@@ -87,6 +89,7 @@ const DEFAULT_PREFERENCES = Object.freeze({
   shotPopupSec: 4.8,
   donePopupSec: 12.0,
   autoUpdate: true,
+  skippedUpdateVersion: "",
 });
 
 protocol.registerSchemesAsPrivileged([
@@ -295,6 +298,10 @@ function sanitizePreferences(raw) {
       typeof src.autoUpdate === "boolean"
         ? src.autoUpdate
         : DEFAULT_PREFERENCES.autoUpdate,
+    skippedUpdateVersion:
+      typeof src.skippedUpdateVersion === "string"
+        ? normalizeReleaseKey(src.skippedUpdateVersion)
+        : DEFAULT_PREFERENCES.skippedUpdateVersion,
   };
 }
 
@@ -634,6 +641,8 @@ function createTrayImage() {
 let currentConfig = null;
 let mainWindow = null;
 let settingsWindow = null;
+let updatePromptWindow = null;
+let dismissedUpdatePromptKey = "";
 let tray = null;
 let overlayUpdater = null;
 let currentLayout = { expanded: false, popover: false, flash: false, resizing: false, dragging: false };
@@ -722,6 +731,9 @@ function buildSettingsSnapshot() {
 function broadcastUpdateState(snap) {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.webContents.send("update-state", snap);
+  }
+  if (updatePromptWindow && !updatePromptWindow.isDestroyed()) {
+    updatePromptWindow.webContents.send("update-state", snap);
   }
 }
 
@@ -1545,6 +1557,85 @@ function openSettingsWindow() {
   });
 }
 
+function isAutoUpdateEnvDisabled() {
+  return ["1", "true", "yes", "on"].includes(
+    String(process.env.STEP23_NO_AUTO_UPDATE || "").trim().toLowerCase()
+  );
+}
+
+function closeUpdatePromptWindow() {
+  if (updatePromptWindow && !updatePromptWindow.isDestroyed()) {
+    updatePromptWindow.close();
+  }
+}
+
+function openUpdatePromptWindow() {
+  if (updatePromptWindow && !updatePromptWindow.isDestroyed()) {
+    updatePromptWindow.show();
+    updatePromptWindow.focus();
+    const snap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+    if (snap) {
+      updatePromptWindow.webContents.send("update-state", snap);
+    }
+    return;
+  }
+
+  const wa = primaryWorkArea();
+  const winW = 436;
+  const winH = 292;
+  const x = Math.round(wa.x + (wa.width - winW) / 2);
+  const y = Math.round(wa.y + Math.max(40, (wa.height - winH) / 3));
+
+  updatePromptWindow = new BrowserWindow({
+    width: winW,
+    height: winH,
+    x,
+    y,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: "23step Update Available",
+    backgroundColor: "#0b0f17",
+    titleBarStyle: IS_MAC ? "hiddenInset" : "default",
+    autoHideMenuBar: true,
+    alwaysOnTop: true,
+    icon: path.join(__dirname, "assets", "icon.png"),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  hardenWebContents(updatePromptWindow.webContents);
+  updatePromptWindow.loadFile(path.join(__dirname, "update-prompt.html"));
+  updatePromptWindow.on("closed", () => {
+    const snap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+    if (snap && (snap.state === "ready" || snap.state === "available")) {
+      const key =
+        String(snap.releaseKey || "").trim() ||
+        normalizeReleaseKey(snap.availableVersion, snap.availableCommit);
+      if (key) {
+        dismissedUpdatePromptKey = key;
+      }
+    }
+    updatePromptWindow = null;
+  });
+}
+
+function maybeOpenUpdatePrompt(snap) {
+  if (!snap || isAutoUpdateEnvDisabled()) return;
+  const skipped =
+    currentConfig && currentConfig.preferences
+      ? currentConfig.preferences.skippedUpdateVersion
+      : "";
+  if (shouldPromptForUpdate(snap, skipped, dismissedUpdatePromptKey)) {
+    openUpdatePromptWindow();
+  }
+}
+
 function rebuildTrayMenu() {
   if (!tray) return;
   let statusLabel = "23step Overlay";
@@ -1589,21 +1680,40 @@ function rebuildTrayMenu() {
             } catch (_e) {}
           },
         }
-      : {
-          label:
-            updSnap && updSnap.state === "checking"
-              ? "Checking for Updates…"
-              : updSnap && updSnap.state === "downloading"
-                ? "Downloading Update…"
-                : "Check for Updates…",
-          enabled: !updSnap || (updSnap.state !== "checking" && updSnap.state !== "downloading"),
-          click: () => {
-            if (overlayUpdater) {
-              const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
-              overlayUpdater.checkForUpdates({ download: true, applyNow: autoOn }).catch(() => {});
-            }
-          },
-        };
+      : updSnap && (updSnap.state === "available" || updSnap.state === "skipped")
+        ? {
+            label:
+              updSnap.state === "skipped"
+                ? `Update Available (${availTag}, skipped)…`
+                : `Update Available (${availTag})…`,
+            click: () => {
+              dismissedUpdatePromptKey = "";
+              openUpdatePromptWindow();
+            },
+          }
+        : {
+            label:
+              updSnap && updSnap.state === "checking"
+                ? "Checking for Updates…"
+                : updSnap && updSnap.state === "downloading"
+                  ? "Downloading Update…"
+                  : "Check for Updates…",
+            enabled: !updSnap || (updSnap.state !== "checking" && updSnap.state !== "downloading"),
+            click: () => {
+              if (overlayUpdater) {
+                dismissedUpdatePromptKey = "";
+                const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
+                overlayUpdater
+                  .checkForUpdates({ download: autoOn, applyNow: false, interactive: true })
+                  .then((snap) => {
+                    if (snap && (snap.state === "ready" || snap.state === "available")) {
+                      openUpdatePromptWindow();
+                    }
+                  })
+                  .catch(() => {});
+              }
+            },
+          };
 
   const quota =
     lastTransformedPayload && lastTransformedPayload.quota
@@ -1844,8 +1954,13 @@ app.whenReady().then(async () => {
       String(process.env.STEP23_UPDATE_URL || "").trim() || DEFAULT_UPDATE_URL,
     isAutoUpdateEnabled: () =>
       !currentConfig || currentConfig.preferences.autoUpdate !== false,
-    canAutoRestartNow: () =>
-      !currentLayout.expanded && !currentLayout.popover,
+    getSkippedVersion: () =>
+      (currentConfig &&
+        currentConfig.preferences &&
+        currentConfig.preferences.skippedUpdateVersion) ||
+      "",
+    promptBeforeRestart: true,
+    canAutoRestartNow: () => false,
     onRelaunch: (plan) => {
       const hadSettingsOpen = !!(settingsWindow && !settingsWindow.isDestroyed());
       stopBackgroundReconciler();
@@ -1887,6 +2002,7 @@ app.whenReady().then(async () => {
     onStatusChange: (snap) => {
       broadcastUpdateState(snap);
       rebuildTrayMenu();
+      maybeOpenUpdatePrompt(snap);
     },
   });
   setupAppMenu();
@@ -1967,6 +2083,7 @@ app.whenReady().then(async () => {
       notifySquads: currentConfig.preferences.notifySquads,
       notifyTeams: currentConfig.preferences.notifyTeams,
       autoUpdate: currentConfig.preferences.autoUpdate,
+      skippedUpdateVersion: currentConfig.preferences.skippedUpdateVersion,
     });
     currentConfig = saveConfigToDisk({
       ...currentConfig,
@@ -1977,15 +2094,144 @@ app.whenReady().then(async () => {
     return buildSettingsSnapshot();
   });
 
+  ipcMain.handle("get-update-state", () => ({
+    updateStatus: overlayUpdater ? overlayUpdater.getSnapshot() : null,
+    skippedUpdateVersion:
+      (currentConfig &&
+        currentConfig.preferences &&
+        currentConfig.preferences.skippedUpdateVersion) ||
+      "",
+    autoUpdate: !currentConfig || currentConfig.preferences.autoUpdate !== false,
+  }));
+
   ipcMain.handle("check-for-updates", async () => {
     if (!overlayUpdater) return null;
+    dismissedUpdatePromptKey = "";
     const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
-    return overlayUpdater.checkForUpdates({ download: true, applyNow: autoOn });
+    const snap = await overlayUpdater.checkForUpdates({
+      download: autoOn,
+      applyNow: false,
+      interactive: true,
+    });
+    if (snap && (snap.state === "ready" || snap.state === "available")) {
+      openUpdatePromptWindow();
+    }
+    return snap;
   });
 
   ipcMain.handle("apply-update", () => {
     if (!overlayUpdater) return false;
     return overlayUpdater.applyStagedUpdate({ relaunch: true });
+  });
+
+  ipcMain.handle("install-update-now", async () => {
+    if (!overlayUpdater) return { ok: false, applied: false };
+    const snap = overlayUpdater.getSnapshot();
+    const key =
+      (snap && snap.releaseKey) ||
+      normalizeReleaseKey(snap && snap.availableVersion, snap && snap.availableCommit);
+    if (
+      key &&
+      currentConfig &&
+      currentConfig.preferences &&
+      currentConfig.preferences.skippedUpdateVersion === key
+    ) {
+      currentConfig = saveConfigToDisk({
+        ...currentConfig,
+        preferences: sanitizePreferences({
+          ...currentConfig.preferences,
+          skippedUpdateVersion: "",
+        }),
+      });
+      broadcastSettings();
+    }
+    if (overlayUpdater.hasStagedUpdate()) {
+      const applied = overlayUpdater.applyStagedUpdate({ relaunch: true });
+      return { ok: applied, applied };
+    }
+    const nextSnap = await overlayUpdater.checkForUpdates({
+      download: true,
+      applyNow: true,
+      interactive: true,
+    });
+    return {
+      ok: nextSnap && nextSnap.state !== "error",
+      applied: !!(nextSnap && nextSnap.state === "up_to_date"),
+      status: nextSnap,
+    };
+  });
+
+  ipcMain.handle("defer-update", () => {
+    const snap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+    const key =
+      (snap && snap.releaseKey) ||
+      normalizeReleaseKey(snap && snap.availableVersion, snap && snap.availableCommit);
+    if (key) {
+      dismissedUpdatePromptKey = key;
+    }
+    closeUpdatePromptWindow();
+    return true;
+  });
+
+  ipcMain.handle("skip-update-version", (_ev, rawVersion) => {
+    const snap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+    const key =
+      normalizeReleaseKey(rawVersion) ||
+      (snap && snap.releaseKey) ||
+      normalizeReleaseKey(snap && snap.availableVersion, snap && snap.availableCommit);
+    if (key && currentConfig) {
+      const mergedPrefs = sanitizePreferences({
+        ...currentConfig.preferences,
+        skippedUpdateVersion: key,
+      });
+      currentConfig = saveConfigToDisk({
+        ...currentConfig,
+        preferences: mergedPrefs,
+        hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+      });
+      dismissedUpdatePromptKey = key;
+      if (overlayUpdater) {
+        overlayUpdater.discardStagedUpdate({ reason: "skipped", skippedVersion: key });
+      }
+      broadcastSettings();
+    }
+    closeUpdatePromptWindow();
+    return buildSettingsSnapshot();
+  });
+
+  ipcMain.handle("clear-skipped-update", async () => {
+    if (currentConfig) {
+      const mergedPrefs = sanitizePreferences({
+        ...currentConfig.preferences,
+        skippedUpdateVersion: "",
+      });
+      currentConfig = saveConfigToDisk({
+        ...currentConfig,
+        preferences: mergedPrefs,
+        hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+      });
+      dismissedUpdatePromptKey = "";
+      broadcastSettings();
+    }
+    if (!overlayUpdater) return buildSettingsSnapshot();
+    const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
+    const snap = await overlayUpdater.checkForUpdates({
+      download: autoOn,
+      applyNow: false,
+      interactive: true,
+    });
+    if (snap && (snap.state === "ready" || snap.state === "available")) {
+      openUpdatePromptWindow();
+    }
+    return buildSettingsSnapshot();
+  });
+
+  ipcMain.handle("copy-upgrade-command", () => {
+    const snap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+    const cmd = snap && typeof snap.upgradeCommand === "string" ? snap.upgradeCommand.trim() : "";
+    if (!cmd) return false;
+    clipboard.writeText(cmd);
+    return true;
   });
 
   ipcMain.handle("save-connection", (_ev, incoming) => {

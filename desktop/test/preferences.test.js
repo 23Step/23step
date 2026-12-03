@@ -9,12 +9,35 @@ const vm = require("node:vm");
 const DESKTOP_DIR = path.resolve(__dirname, "..");
 
 test("desktop overlay JS files parse cleanly and default background notifications to off with separate Background tab", () => {
-  for (const rel of ["main.js", "preload.js", "renderer.js", "settings.js", "updater.js", "token-store.js"]) {
+  for (const rel of ["main.js", "preload.js", "renderer.js", "settings.js", "update-prompt.js", "updater.js", "token-store.js"]) {
     const src = fs.readFileSync(path.join(DESKTOP_DIR, rel), "utf8");
     assert.doesNotThrow(() => new vm.Script(src, { filename: rel }), `${rel} must be valid JS`);
   }
 
   const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
+  assert.match(mainSrc, /skippedUpdateVersion:\s*""/, "DEFAULT_PREFERENCES must include skippedUpdateVersion");
+  assert.match(mainSrc, /promptBeforeRestart:\s*true/, "main.js must prompt before restarting on updates");
+  assert.match(mainSrc, /function openUpdatePromptWindow\(/);
+  assert.match(mainSrc, /ipcMain\.handle\("skip-update-version"/);
+  assert.match(mainSrc, /ipcMain\.handle\("defer-update"/);
+  assert.match(mainSrc, /ipcMain\.handle\("install-update-now"/);
+  assert.match(mainSrc, /ipcMain\.handle\("clear-skipped-update"/);
+
+  const updatePromptHtml = fs.readFileSync(path.join(DESKTOP_DIR, "update-prompt.html"), "utf8");
+  for (const id of [
+    "upd-prompt-title",
+    "upd-ver-current",
+    "upd-ver-next",
+    "upd-prompt-detail",
+    "upd-cmd-box",
+    "btn-release-notes",
+    "btn-skip-version",
+    "btn-later",
+    "btn-install-now",
+  ]) {
+    assert.ok(updatePromptHtml.includes(`id="${id}"`), `update-prompt.html must include #${id}`);
+  }
+  assert.match(updatePromptHtml, /Content-Security-Policy/);
   assert.match(mainSrc, /showProgressBar:\s*false/, "DEFAULT_PREFERENCES must have showProgressBar: false (opt-in)");
   assert.match(mainSrc, /panelWidthPx:\s*DEFAULT_PANEL_WIDTH/, "DEFAULT_PREFERENCES must include panelWidthPx");
   assert.match(mainSrc, /dockEdge:\s*"right"/, "DEFAULT_PREFERENCES must default dockEdge to right");
@@ -156,6 +179,8 @@ test("desktop overlay JS files parse cleanly and default background notification
     "btn-use-cloud-server",
     "btn-restart-apply",
     "btn-check-updates",
+    "upd-skipped-row",
+    "btn-clear-skip",
     "tab-updates-dot",
   ]) {
     assert.ok(settingsHtml.includes(`id="${id}"`), `settings.html must include UI tuning control #${id}`);
@@ -241,6 +266,10 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(preloadSrc, /openHarness:/);
   assert.match(preloadSrc, /completeLiveSession:/);
   assert.match(preloadSrc, /setLiveSessionBackground:/);
+  assert.match(preloadSrc, /skipUpdateVersion:/);
+  assert.match(preloadSrc, /deferUpdate:/);
+  assert.match(preloadSrc, /installUpdateNow:/);
+  assert.match(preloadSrc, /clearSkippedUpdate:/);
 
   // Progress bar opt-in preference stays synced across Desktop Overlay, shared preferences.json, and live server.
   assert.match(mainSrc, /writeSharedShowProgressBarSafe\(/);

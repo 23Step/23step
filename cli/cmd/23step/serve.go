@@ -71,6 +71,9 @@ func serveCmd(args []string) int {
 		return 1
 	}
 
+	serveStatePath := writeServeState(srv.Store().Root(), ln.Addr().String(), args)
+	defer cleanupServeState(serveStatePath, os.Getpid())
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	srv.StartPruner(ctx)

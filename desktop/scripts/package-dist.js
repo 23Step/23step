@@ -17,13 +17,16 @@ const APP_FILES = [
   "preload.js",
   "renderer.js",
   "settings.js",
+  "update-prompt.js",
   "updater.js",
   "token-store.js",
   "oauth-store.js",
   "index.html",
   "settings.html",
+  "update-prompt.html",
   "styles.css",
   "settings.css",
+  "update-prompt.css",
 ];
 
 const ASSET_FILES = ["assets/icon.png", "assets/icon.icns"];

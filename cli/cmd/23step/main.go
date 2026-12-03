@@ -73,7 +73,7 @@ func main() {
 	case "redact":
 		os.Exit(redactCmd(os.Args[2:]))
 	case "update":
-		os.Exit(selfupdate.RunUpdateCLI("23step", os.Args[2:]))
+		os.Exit(updateCmd(os.Args[2:]))
 	case "version", "-v", "--version":
 		os.Exit(selfupdate.RunVersionCLI("23step", os.Args[2:]))
 	case selfupdate.InternalAutoUpdateSubcommand:
@@ -109,7 +109,7 @@ Usage:
   23step pause [--repo|--global] [--reason TEXT]
   23step resume [--repo|--global]
   23step redact [--no-pii] [--json] [TEXT|-]
-  23step update [--url URL] [--check] [--json]
+  23step update [--url URL] [--check] [--restart|--no-restart] [--json]
   23step version [--json]
 
 Authentication uses OAuth 2.1 tokens from '23step login' (~/.config/23step/credentials.json) by default,
@@ -281,6 +281,9 @@ func stop(args []string) int {
 	}
 	if err := agent.Stop(dir); err != nil {
 		fmt.Fprintf(os.Stderr, "23step: %s\n", err)
+		if strings.Contains(err.Error(), "no lock file") {
+			printStopOtherServicesHint(os.Stderr, dir)
+		}
 		return 1
 	}
 	return 0

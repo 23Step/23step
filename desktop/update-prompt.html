@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>23step Update Available</title>
+  <link rel="stylesheet" href="./update-prompt.css">
+</head>
+<body>
+  <header class="prompt-titlebar">
+    <div class="titlebar-brand">
+      <img class="titlebar-logo" src="./assets/icon.png" width="18" height="18" alt="">
+      <span class="titlebar-label">Software Update</span>
+    </div>
+    <span class="verified-pill" id="upd-verified-pill">Verified</span>
+  </header>
+
+  <main class="prompt-body">
+    <div class="prompt-hero">
+      <img class="prompt-app-icon" src="./assets/icon.png" width="44" height="44" alt="23step">
+      <div class="prompt-copy">
+        <h1 id="upd-prompt-title">New 23step release available</h1>
+        <div class="version-row">
+          <span class="ver-chip ver-current" id="upd-ver-current">v—</span>
+          <span class="ver-arrow" aria-hidden="true">&rarr;</span>
+          <span class="ver-chip ver-next" id="upd-ver-next">v—</span>
+        </div>
+      </div>
+    </div>
+
+    <p class="prompt-detail" id="upd-prompt-detail">
+      A new verified release of 23step Overlay is ready to install.
+    </p>
+
+    <div class="cmd-box" id="upd-cmd-box" hidden>
+      <code id="upd-cmd-text"></code>
+      <button type="button" class="btn-copy-cmd" id="btn-copy-cmd">Copy</button>
+    </div>
+
+    <div class="progress-row" id="upd-progress-row" hidden>
+      <div class="progress-track"><div class="progress-fill"></div></div>
+      <span class="progress-label" id="upd-progress-label">Downloading &amp; verifying…</span>
+    </div>
+
+    <p class="error-note" id="upd-error-note" role="alert" hidden></p>
+
+    <div class="meta-row">
+      <button type="button" class="link-btn" id="btn-release-notes">Release notes &#8599;</button>
+      <span class="meta-hint" id="upd-meta-hint">Ed25519 &amp; SHA-256 signed</span>
+    </div>
+  </main>
+
+  <footer class="prompt-actions">
+    <button type="button" class="btn-skip" id="btn-skip-version">Skip This Version</button>
+    <div class="prompt-actions-right">
+      <button type="button" class="btn-later" id="btn-later">Later</button>
+      <button type="button" class="btn-primary" id="btn-install-now">Restart &amp; Update</button>
+    </div>
+  </footer>
+
+  <script src="./update-prompt.js"></script>
+</body>
+</html>

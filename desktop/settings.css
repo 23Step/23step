@@ -569,6 +569,16 @@ button.btn-sm-ghost:hover {
   gap: 8px;
   flex-shrink: 0;
 }
+.upd-skipped-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.03);
+  border: 1px solid var(--line-soft);
+}
 button[hidden] {
   display: none !important;
 }

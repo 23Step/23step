@@ -23,6 +23,7 @@
   --stage-pulse-duration: 2.3s;
   --flash-step-duration: 0.56s;
   --flash-iterations: 3;
+  --dock-panel-width: 400px;
 }
 
 * {
@@ -398,9 +399,9 @@ button.agent-dot-btn:focus-visible {
 .agent-shot-pop {
   pointer-events: auto;
   flex: none;
-  width: 264px;
+  width: min(var(--dock-panel-width, 400px), calc(100vw - 16px));
   margin-right: 8px;
-  padding: 9px;
+  padding: 10px 11px;
   border-radius: 12px;
   background: rgb(13 19 31 / 0.96);
   backdrop-filter: blur(18px) saturate(1.4);
@@ -456,61 +457,15 @@ button.agent-dot-btn:focus-visible {
 .agent-shot-title {
   flex: 1;
   min-width: 0;
-  font-size: 0.76rem;
+  font-size: 0.8rem;
   font-weight: 600;
   color: #fff;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-button.agent-shot-open {
-  appearance: none;
-  flex: none;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--accent);
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  cursor: pointer;
-}
-button.agent-shot-open:hover {
-  background: rgb(52 211 153 / 0.24);
-  color: var(--accent-hover);
-}
-button.agent-harness-link {
-  appearance: none;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font: inherit;
-  font-size: 0.67rem;
-  font-weight: 600;
-  line-height: 1.25;
-  color: #93c5fd;
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: rgb(96 165 250 / 0.12);
-  border: 1px solid rgb(96 165 250 / 0.3);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-button.agent-harness-link:hover {
-  background: rgb(96 165 250 / 0.22);
-  border-color: rgb(96 165 250 / 0.52);
-  color: #dbeafe;
-}
-button.agent-harness-link.is-copied {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-}
-button.agent-shot-harness {
-  font-size: 0.69rem;
-  padding: 2px 6px;
+.agent-shot-actions {
+  margin-top: 1px;
 }
 button.agent-shot-close {
   appearance: none;
@@ -537,6 +492,7 @@ button.agent-shot-close:hover {
   border: 1px solid var(--line);
   background: #06090f;
   aspect-ratio: 16 / 10;
+  max-height: min(340px, 42vh);
   cursor: pointer;
 }
 .agent-shot-img {
@@ -591,7 +547,7 @@ button.agent-shot-close:hover {
   position: fixed;
   right: 42px;
   top: 50%;
-  width: 256px;
+  width: min(var(--dock-panel-width, 400px), calc(100vw - 56px));
   padding: 11px 12px;
   border-radius: 12px;
   background: rgb(13 19 31 / 0.96);
@@ -698,6 +654,7 @@ button.agent-open-btn {
   appearance: none;
   flex: 1;
   min-width: 0;
+  min-height: 29px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -709,6 +666,7 @@ button.agent-open-btn {
   color: var(--accent);
   font-size: 0.76rem;
   font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -720,6 +678,7 @@ button.agent-harness-btn {
   appearance: none;
   flex: 1;
   min-width: 0;
+  min-height: 29px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -731,6 +690,7 @@ button.agent-harness-btn {
   color: #93c5fd;
   font-size: 0.74rem;
   font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -753,7 +713,8 @@ button.agent-harness-copy-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
+  min-width: 29px;
+  min-height: 29px;
   padding: 6px 7px;
   border-radius: 8px;
   background: rgb(96 165 250 / 0.1);
@@ -783,7 +744,7 @@ button.agent-harness-copy-btn.is-copied {
   position: fixed;
   z-index: 70;
   width: max-content;
-  max-width: min(316px, calc(100vw - 16px));
+  max-width: min(var(--dock-panel-width, 400px), calc(100vw - 16px));
   max-height: min(240px, calc(100vh - 32px));
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -803,8 +764,9 @@ button.agent-harness-copy-btn.is-copied {
 
 /* Expanded Drawer Panel */
 .agent-dock-panel {
+  position: relative;
   pointer-events: auto;
-  width: 332px;
+  width: min(var(--dock-panel-width, 400px), calc(100vw - 52px));
   max-height: min(74vh, 100%);
   min-height: 0;
   display: flex;
@@ -815,6 +777,41 @@ button.agent-harness-copy-btn.is-copied {
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow);
   overflow: hidden;
+}
+.agent-panel-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  cursor: ew-resize;
+  z-index: 25;
+  touch-action: none;
+}
+.agent-panel-resize::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.14);
+  opacity: 0;
+  transition: opacity 0.16s ease, background 0.16s ease, height 0.16s ease;
+}
+.agent-dock-panel:hover .agent-panel-resize::before {
+  opacity: 0.7;
+}
+.agent-panel-resize:hover::before,
+.agent-dock-panel.is-resizing .agent-panel-resize::before {
+  opacity: 1;
+  height: 52px;
+  background: var(--accent);
+}
+.agent-dock-panel.is-resizing {
+  border-color: var(--accent-border);
 }
 .agent-panel-head {
   display: flex;
@@ -1120,6 +1117,10 @@ button.agent-clear-btn:hover {
   background: rgb(255 255 255 / 0.025);
   border-bottom: 1px solid var(--line-soft);
 }
+.agent-session.is-running:has(> .agent-session-actions) > .agent-session-head {
+  border-bottom: 0;
+  padding-bottom: 5px;
+}
 button.agent-session-toggle,
 button.agent-session-label-link,
 span.agent-session-label-link {
@@ -1191,32 +1192,27 @@ button.agent-session-toggle:hover .agent-session-chevron {
   color: var(--accent);
 }
 .agent-session-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 0 9px 8px;
 }
-button.agent-session-link {
-  appearance: none;
-  border: 0;
-  margin: 0;
-  padding: 1px 4px;
-  min-height: 0;
-  border-radius: 5px;
-  background: transparent;
-  font: inherit;
-  flex: none;
-  font-size: 0.69rem;
+.agent-session.is-running > .agent-session-actions {
+  padding: 2px 9px 8px;
+  background: rgb(255 255 255 / 0.025);
+  border-bottom: 1px solid var(--line-soft);
+}
+.agent-session-actions:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.agent-session-actions button.agent-catch-pill {
+  flex: 1;
+  min-width: 0;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.74rem;
   font-weight: 600;
-  color: var(--mute);
-  text-decoration: none;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease;
-}
-button.agent-session-link:hover {
-  color: var(--accent-hover);
-  background: rgb(255 255 255 / 0.06);
 }
 .agent-session-foot {
   display: flex;
@@ -1291,10 +1287,13 @@ button.agent-session-link:hover {
   font-weight: 600;
 }
 .agent-item.is-waiting .agent-step-link {
-  color: #fbbf24;
+  color: #fde68a;
+  background: rgb(245 158 11 / 0.18);
+  border-color: rgb(245 158 11 / 0.48);
 }
 .agent-item.is-waiting .agent-step-link:hover {
-  color: #fde68a;
+  color: #fef3c7;
+  background: rgb(245 158 11 / 0.28);
 }
 .agent-item.is-waiting .agent-item-activity {
   color: #fef3c7;
@@ -1306,10 +1305,13 @@ button.agent-session-link:hover {
   color: #fecaca;
 }
 .agent-item.is-flash-red .agent-step-link {
-  color: #fca5a5;
+  color: #fecaca;
+  background: rgb(239 68 68 / 0.2);
+  border-color: rgb(248 113 113 / 0.52);
 }
 .agent-item.is-flash-red .agent-step-link:hover {
   color: #fee2e2;
+  background: rgb(239 68 68 / 0.32);
 }
 .agent-item.is-flash-red .agent-item-activity {
   color: #fee2e2;
@@ -1341,27 +1343,13 @@ button.agent-session-link:hover {
   color: var(--accent-hover);
 }
 .agent-item-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 2px;
 }
-.agent-step-link {
-  appearance: none;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  font: inherit;
-  flex: none;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--accent);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.agent-step-link:hover {
-  color: var(--accent-hover);
-  text-decoration: underline;
+.agent-item-actions:not(:has(> :not([hidden]))) {
+  display: none;
 }
 .agent-item-stage {
   display: flex;

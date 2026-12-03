@@ -8,6 +8,7 @@
     hideOverlay: false,
     showLogo: true,
     showProgressBar: false,
+    panelWidthPx: 400,
     notifyBackground: false,
     notifyPlugins: false,
     notifySquads: true,
@@ -29,6 +30,7 @@
     screenshotPopupsEnabled: true,
     backgroundShotPopupEnabled: true,
     shotPopupSec: 4.8,
+    donePopupSec: 12.0,
   };
 
   const NOTIFICATION_PRESETS = {
@@ -126,8 +128,26 @@
   function shotBlinkMs() {
     return prefs.shotBlinkEnabled ? 980 : 0;
   }
+  const DEFAULT_PANEL_WIDTH = 400;
+  const MIN_PANEL_WIDTH = 320;
+  const MAX_PANEL_WIDTH = 640;
+
+  function clampPanelWidth(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return DEFAULT_PANEL_WIDTH;
+    return Math.round(Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, n)));
+  }
+
   function shotPopMs() {
     return Math.max(1500, Math.round((prefs.shotPopupSec || 4.8) * 1000));
+  }
+  function donePopMs() {
+    return Math.max(2000, Math.round((prefs.donePopupSec || 12.0) * 1000));
+  }
+  function popupDurationMs(kind) {
+    const k = kind || (shotPop && shotPop.getAttribute("data-flash-kind")) || "";
+    if (k === "done") return donePopMs();
+    return shotPopMs();
   }
   function canShowStartPopup() {
     return !!prefs.shotPopupEnabled && prefs.startPopupsEnabled !== false;
@@ -211,6 +231,9 @@
       "--flash-iterations",
       String(Math.max(1, Math.round(Number(prefs.flashCount) || 3)))
     );
+    const panelW = clampPanelWidth(prefs.panelWidthPx);
+    prefs.panelWidthPx = panelW;
+    root.style.setProperty("--dock-panel-width", panelW + "px");
     dock.setAttribute("data-show-logo", prefs.showLogo ? "true" : "false");
     dock.setAttribute(
       "data-stage-pulse",
@@ -246,6 +269,7 @@
   const shotDot = document.querySelector("[data-shot-dot]");
   const shotTitle = document.querySelector("[data-shot-title]");
   const shotHarnessBtn = document.querySelector("[data-shot-harness]");
+  const shotHarnessCliBtn = document.querySelector("[data-shot-harness-cli]");
   const shotLinkBtn = document.querySelector("[data-shot-link]");
   const shotClose = document.querySelector("[data-shot-close]");
   const shotThumbWrap = document.querySelector("[data-shot-thumb-wrap]");
@@ -289,6 +313,7 @@
   const promptTooltip = document.querySelector("[data-prompt-tooltip]");
 
   const panel = document.querySelector("[data-dock-panel]");
+  const panelResizeHandle = document.querySelector("[data-panel-resize]");
   const panelBody = document.querySelector("[data-panel-body]");
   const dockTabs = document.querySelector("[data-dock-tabs]");
   const tabLiveBtn = document.querySelector('[data-dock-tab="live"]');
@@ -576,11 +601,85 @@
     btnEl.hidden = false;
   }
 
+  let isResizingPanel = false;
+
   function reportLayoutState() {
     bridge.setLayoutState({
       expanded: expanded,
       popover: !dotPopover.hidden,
       flash: !shotPop.hidden,
+      resizing: isResizingPanel,
+    });
+  }
+
+  if (panelResizeHandle && panel) {
+    let resizeStartScreenX = 0;
+    let resizeStartWidth = DEFAULT_PANEL_WIDTH;
+    let resizeCurrentWidth = DEFAULT_PANEL_WIDTH;
+
+    panelResizeHandle.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      resizeStartScreenX = ev.screenX;
+      resizeStartWidth = clampPanelWidth(prefs.panelWidthPx);
+      resizeCurrentWidth = resizeStartWidth;
+      isResizingPanel = true;
+      panel.classList.add("is-resizing");
+      if (typeof panelResizeHandle.setPointerCapture === "function") {
+        try {
+          panelResizeHandle.setPointerCapture(ev.pointerId);
+        } catch (_e) {}
+      }
+      lastInteractive = true;
+      bridge.setInteractive(true);
+      reportLayoutState();
+    });
+
+    panelResizeHandle.addEventListener("pointermove", (ev) => {
+      if (!isResizingPanel) return;
+      const delta = resizeStartScreenX - ev.screenX;
+      const nextW = clampPanelWidth(resizeStartWidth + delta);
+      if (nextW !== resizeCurrentWidth) {
+        resizeCurrentWidth = nextW;
+        prefs.panelWidthPx = nextW;
+        document.documentElement.style.setProperty("--dock-panel-width", nextW + "px");
+      }
+    });
+
+    const finishPanelResize = (ev) => {
+      if (!isResizingPanel) return;
+      isResizingPanel = false;
+      panel.classList.remove("is-resizing");
+      if (ev && typeof panelResizeHandle.releasePointerCapture === "function") {
+        try {
+          panelResizeHandle.releasePointerCapture(ev.pointerId);
+        } catch (_e) {}
+      }
+      const finalW = clampPanelWidth(resizeCurrentWidth);
+      prefs.panelWidthPx = finalW;
+      document.documentElement.style.setProperty("--dock-panel-width", finalW + "px");
+      if (bridge && typeof bridge.updateSettings === "function") {
+        bridge.updateSettings({ panelWidthPx: finalW });
+      }
+      reportLayoutState();
+      if (ev && typeof ev.clientX === "number" && typeof ev.clientY === "number") {
+        const hit = checkInteractiveAt(ev.clientX, ev.clientY);
+        lastInteractive = hit;
+        bridge.setInteractive(hit);
+      }
+    };
+
+    panelResizeHandle.addEventListener("pointerup", finishPanelResize);
+    panelResizeHandle.addEventListener("pointercancel", finishPanelResize);
+    panelResizeHandle.addEventListener("dblclick", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      prefs.panelWidthPx = DEFAULT_PANEL_WIDTH;
+      document.documentElement.style.setProperty("--dock-panel-width", DEFAULT_PANEL_WIDTH + "px");
+      if (bridge && typeof bridge.updateSettings === "function") {
+        bridge.updateSettings({ panelWidthPx: DEFAULT_PANEL_WIDTH });
+      }
     });
   }
 
@@ -1030,6 +1129,7 @@
   }
 
   window.addEventListener("mousemove", (e) => {
+    if (isResizingPanel) return;
     const hit = checkInteractiveAt(e.clientX, e.clientY);
     if (hit !== lastInteractive) {
       lastInteractive = hit;
@@ -1038,6 +1138,7 @@
   });
 
   window.addEventListener("mouseleave", () => {
+    if (isResizingPanel) return;
     if (lastInteractive) {
       lastInteractive = false;
       bridge.setInteractive(false);
@@ -1331,12 +1432,12 @@
     return "Agent started · Waiting for first action…";
   }
 
-  function scheduleShotPopHide() {
+  function scheduleShotPopHide(kind) {
     if (flashHideTimer) clearTimeout(flashHideTimer);
     if (flashHovered) return;
     flashHideTimer = setTimeout(() => {
       if (!flashHovered) hideShotPop();
-    }, shotPopMs());
+    }, popupDurationMs(kind));
   }
 
   let shotUpgradeTimer = null;
@@ -1435,7 +1536,8 @@
     flashRunID = "";
     flashOpenUrl = "";
     flashHarnessAction = null;
-    applyHarnessButton(shotHarnessBtn, null, false);
+    applyHarnessButton(shotHarnessBtn, null, true);
+    applyHarnessCliCopyBtn(shotHarnessCliBtn, null);
     shotPop.classList.remove("is-flash-red");
     shotPop.hidden = true;
     reportLayoutState();
@@ -1452,6 +1554,15 @@
     shotHarnessBtn.addEventListener("click", (ev) => {
       if (flashRunID) acknowledgeWaitingFlash(flashRunID);
       if (flashHarnessAction) triggerHarnessAction(flashHarnessAction, shotHarnessBtn, { forceCopy: !!ev.altKey });
+    });
+  }
+  if (shotHarnessCliBtn) {
+    shotHarnessCliBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (flashRunID) acknowledgeWaitingFlash(flashRunID);
+      if (flashHarnessAction && flashHarnessAction.cli) {
+        triggerHarnessAction(flashHarnessAction, shotHarnessCliBtn, { forceCopy: true, copiedText: "\u2713" });
+      }
     });
   }
   shotLinkBtn.addEventListener("click", () => {
@@ -1492,14 +1603,15 @@
       ? ""
       : agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
     shotPop.setAttribute("data-flash-kind", kind || "shot");
-    shotTitle.textContent = agent.label || "Agent run";
+    shotTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     const shotPromptTxt = agentPromptTooltipText(agent);
     if (shotPromptTxt) shotTitle.setAttribute("data-full-prompt", shotPromptTxt);
     else shotTitle.removeAttribute("data-full-prompt");
-    shotLinkBtn.textContent = kind === "question" ? "Answer \u2192" : "Run \u2192";
+    shotLinkBtn.textContent = kind === "question" ? "Answer \u2192" : "Open run \u2192";
     shotLinkBtn.hidden = !!agent.is_preview;
     flashHarnessAction = resolveAgentHarnessAction(agent);
-    applyHarnessButton(shotHarnessBtn, flashHarnessAction, false);
+    applyHarnessButton(shotHarnessBtn, flashHarnessAction, true);
+    applyHarnessCliCopyBtn(shotHarnessCliBtn, flashHarnessAction);
 
     let dotColor = agent.stage_color || "#a78bfa";
     shotDot.className = "agent-dot";
@@ -1818,7 +1930,8 @@
     flashOpenUrl =
       p.open_url || p.plugin_web_url || p.plugin_url || "/app/marketplace";
     flashHarnessAction = null;
-    applyHarnessButton(shotHarnessBtn, null, false);
+    applyHarnessButton(shotHarnessBtn, null, true);
+    applyHarnessCliCopyBtn(shotHarnessCliBtn, null);
     shotPop.classList.remove("is-flash-red");
     shotPop.setAttribute("data-flash-kind", isReady ? "done" : "start");
     shotTitle.textContent =
@@ -1872,7 +1985,8 @@
     flashRunID = "__quota__";
     flashOpenUrl = quota.open_url || quota.upgrade_url || "/app/billing";
     flashHarnessAction = null;
-    applyHarnessButton(shotHarnessBtn, null, false);
+    applyHarnessButton(shotHarnessBtn, null, true);
+    applyHarnessCliCopyBtn(shotHarnessCliBtn, null);
     shotPop.classList.remove("is-flash-red");
     shotPop.setAttribute("data-flash-kind", "quota");
     shotTitle.textContent = quota.blocked_label
@@ -1904,14 +2018,15 @@
     shotTokens.textContent = agent.token_summary || "0 tokens";
     shotTokens.title = agent.token_detail || "";
     if (!agent.is_preview) {
-      shotTitle.textContent = agent.label || "Agent run";
+      shotTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
       const nextShotPrompt = agentPromptTooltipText(agent);
       if (nextShotPrompt) shotTitle.setAttribute("data-full-prompt", nextShotPrompt);
       else shotTitle.removeAttribute("data-full-prompt");
       flashOpenUrl =
         agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
       flashHarnessAction = resolveAgentHarnessAction(agent);
-      applyHarnessButton(shotHarnessBtn, flashHarnessAction, false);
+      applyHarnessButton(shotHarnessBtn, flashHarnessAction, true);
+      applyHarnessCliCopyBtn(shotHarnessCliBtn, flashHarnessAction);
     }
     shotDot.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
     const curFlashKind = shotPop.getAttribute("data-flash-kind");
@@ -1938,7 +2053,7 @@
           return;
         }
         shotPop.setAttribute("data-flash-kind", "start");
-        shotLinkBtn.textContent = "Run \u2192";
+        shotLinkBtn.textContent = "Open run \u2192";
         shotDot.className = "agent-dot";
         shotCaption.textContent = formatStartCaption(agent);
         shotCaption.title = shotCaption.textContent;
@@ -2037,7 +2152,7 @@
     );
     dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
 
-    popTitle.textContent = agent.label || "Agent run";
+    popTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     const popPromptTxt = agentPromptTooltipText(agent);
     if (popPromptTxt) popTitle.setAttribute("data-full-prompt", popPromptTxt);
     else popTitle.removeAttribute("data-full-prompt");
@@ -3262,10 +3377,21 @@
     if (nl >= 0) s = s.slice(0, nl).trim();
     if (!s) return "";
     const chars = Array.from(s);
-    if (chars.length > 80) {
-      return chars.slice(0, 80).join("") + "\u2026";
+    if (chars.length > 180) {
+      return chars.slice(0, 180).join("") + "\u2026";
     }
     return s;
+  }
+
+  function expandedPromptTitle(label, prompt) {
+    const lbl = String(label || "").trim();
+    const pr = firstLinePrompt(prompt);
+    if (!lbl) return pr;
+    if (pr && pr.length > lbl.length && lbl.endsWith("\u2026")) {
+      const stem = lbl.slice(0, -1).trim();
+      if (stem && pr.startsWith(stem)) return pr;
+    }
+    return lbl;
   }
 
   function agentRunPromptLabel(agent) {
@@ -3387,8 +3513,8 @@
         if (!fg.is_background) {
           const fgLbl = String(fg.label || "").trim();
           if (fgLbl && fgLbl !== "Agent run" && fgLbl !== "Agent step") {
-            title = fgLbl;
-            tooltip = agentPromptTooltipText(fg) || fgLbl;
+            title = expandedPromptTitle(fgLbl, fg.prompt);
+            tooltip = agentPromptTooltipText(fg) || title;
             break;
           }
           const fgPr = firstLinePrompt(fg.prompt);
@@ -3405,7 +3531,7 @@
       const r0Lbl = String(r0.label || "").trim();
       title =
         r0Lbl && r0Lbl !== "Agent run" && r0Lbl !== "Agent step"
-          ? r0Lbl
+          ? expandedPromptTitle(r0Lbl, r0.prompt)
           : firstLinePrompt(r0.prompt);
       tooltip = agentPromptTooltipText(r0) || title;
     }
@@ -3587,36 +3713,6 @@
     titleBtn.addEventListener("click", () => openAgentStep(agent));
     top.appendChild(titleBtn);
 
-    if (!agent.is_preview) {
-      const rowActions = document.createElement("span");
-      rowActions.className = "agent-item-actions";
-      const rowHarness = resolveAgentHarnessAction(agent);
-      if (rowHarness && harnessActionSignature(rowHarness) !== (sessionHarnessSig || "")) {
-        const hBtn = document.createElement("button");
-        hBtn.type = "button";
-        hBtn.className = "agent-harness-link";
-        hBtn.setAttribute("data-harness-link", "");
-        applyHarnessButton(hBtn, rowHarness, false);
-        hBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          acknowledgeWaitingFlash(agent.run_id);
-          triggerHarnessAction(rowHarness, hBtn, { forceCopy: !!ev.altKey });
-        });
-        rowActions.appendChild(hBtn);
-      }
-      const stepBtn = document.createElement("button");
-      stepBtn.type = "button";
-      stepBtn.className = "agent-step-link";
-      stepBtn.textContent = waitingForUser
-        ? "Answer \u2192"
-        : isRunning
-          ? "Live \u2192"
-          : "Open run \u2192";
-      stepBtn.addEventListener("click", () => openAgentStep(agent));
-      rowActions.appendChild(stepBtn);
-      top.appendChild(rowActions);
-    }
-
     li.appendChild(top);
 
     if (isRunning) {
@@ -3750,6 +3846,50 @@
     foot.appendChild(rightMeta);
 
     li.appendChild(foot);
+
+    if (!agent.is_preview) {
+      const rowActions = document.createElement("div");
+      rowActions.className = "agent-pop-actions agent-item-actions";
+      const stepBtn = document.createElement("button");
+      stepBtn.type = "button";
+      stepBtn.className = "agent-open-btn agent-step-link";
+      stepBtn.textContent = waitingForUser
+        ? "Answer \u2192"
+        : isRunning
+          ? "Live \u2192"
+          : "Open run \u2192";
+      stepBtn.addEventListener("click", () => openAgentStep(agent));
+      rowActions.appendChild(stepBtn);
+
+      const rowHarness = resolveAgentHarnessAction(agent);
+      if (rowHarness && harnessActionSignature(rowHarness) !== (sessionHarnessSig || "")) {
+        const hBtn = document.createElement("button");
+        hBtn.type = "button";
+        hBtn.className = "agent-harness-btn agent-harness-link";
+        hBtn.setAttribute("data-harness-link", "");
+        applyHarnessButton(hBtn, rowHarness, true);
+        hBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          acknowledgeWaitingFlash(agent.run_id);
+          triggerHarnessAction(rowHarness, hBtn, { forceCopy: !!ev.altKey });
+        });
+        rowActions.appendChild(hBtn);
+        if (rowHarness.mode === "open" && rowHarness.cli) {
+          const cliBtn = document.createElement("button");
+          cliBtn.type = "button";
+          cliBtn.className = "agent-harness-copy-btn";
+          applyHarnessCliCopyBtn(cliBtn, rowHarness);
+          cliBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            acknowledgeWaitingFlash(agent.run_id);
+            triggerHarnessAction(rowHarness, cliBtn, { forceCopy: true, copiedText: "\u2713" });
+          });
+          rowActions.appendChild(cliBtn);
+        }
+      }
+      li.appendChild(rowActions);
+    }
+
     return li;
   }
 
@@ -3864,30 +4004,6 @@
 
     const sessHarness = !group.isPreview ? group.harnessAction : null;
     const sessHarnessSig = harnessActionSignature(sessHarness);
-    if (!group.isPreview) {
-      const sessActions = document.createElement("span");
-      sessActions.className = "agent-session-actions";
-      if (sessHarness) {
-        const hBtn = document.createElement("button");
-        hBtn.type = "button";
-        hBtn.className = "agent-harness-link";
-        hBtn.setAttribute("data-harness-link", "");
-        applyHarnessButton(hBtn, sessHarness, false);
-        hBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          acknowledgeSessionWaitingFlashes(group);
-          triggerHarnessAction(sessHarness, hBtn, { forceCopy: !!ev.altKey });
-        });
-        sessActions.appendChild(hBtn);
-      }
-      const sessBtn = document.createElement("button");
-      sessBtn.type = "button";
-      sessBtn.className = "agent-session-link";
-      sessBtn.textContent = "Session \u2192";
-      sessBtn.addEventListener("click", () => openAgentSession(group));
-      sessActions.appendChild(sessBtn);
-      head.appendChild(sessActions);
-    }
 
     sessLi.appendChild(head);
 
@@ -3948,6 +4064,43 @@
 
       sFoot.appendChild(sMeta);
       sessLi.appendChild(sFoot);
+    }
+
+    if (!group.isPreview) {
+      const sessActions = document.createElement("div");
+      sessActions.className = "agent-pop-actions agent-session-actions";
+      const sessBtn = document.createElement("button");
+      sessBtn.type = "button";
+      sessBtn.className = "agent-open-btn agent-session-link";
+      sessBtn.textContent = "Session \u2192";
+      sessBtn.addEventListener("click", () => openAgentSession(group));
+      sessActions.appendChild(sessBtn);
+      if (sessHarness) {
+        const hBtn = document.createElement("button");
+        hBtn.type = "button";
+        hBtn.className = "agent-harness-btn agent-harness-link";
+        hBtn.setAttribute("data-harness-link", "");
+        applyHarnessButton(hBtn, sessHarness, true);
+        hBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          acknowledgeSessionWaitingFlashes(group);
+          triggerHarnessAction(sessHarness, hBtn, { forceCopy: !!ev.altKey });
+        });
+        sessActions.appendChild(hBtn);
+        if (sessHarness.mode === "open" && sessHarness.cli) {
+          const cliBtn = document.createElement("button");
+          cliBtn.type = "button";
+          cliBtn.className = "agent-harness-copy-btn";
+          applyHarnessCliCopyBtn(cliBtn, sessHarness);
+          cliBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            acknowledgeSessionWaitingFlashes(group);
+            triggerHarnessAction(sessHarness, cliBtn, { forceCopy: true, copiedText: "\u2713" });
+          });
+          sessActions.appendChild(cliBtn);
+        }
+      }
+      sessLi.appendChild(sessActions);
     }
 
     if (isRunningSess) {
@@ -4253,31 +4406,6 @@
       head.appendChild(lblBtn);
     }
 
-    if (!isRunningSess && group.donePlugins.length > 0) {
-      const rep = group.donePlugins[0];
-      const repKey = pluginItemKey(rep);
-      const quickBtn = document.createElement("button");
-      quickBtn.type = "button";
-      quickBtn.className = "agent-catch-pill is-ready";
-      quickBtn.setAttribute("data-dock-plugin", repKey);
-      quickBtn.setAttribute("data-plugin-status", rep.status);
-      if (rep.plugin_id === "catch") {
-        quickBtn.setAttribute("data-dock-catch", rep.session_id);
-        quickBtn.setAttribute("data-catch-status", rep.status);
-      }
-      quickBtn.textContent = formatPluginActionPillText(rep, true);
-      bindPluginTipElement(quickBtn, "pill:" + repKey, pluginTooltipForItem(rep));
-      quickBtn.addEventListener("click", () => openPluginItem(rep));
-      head.appendChild(quickBtn);
-    }
-
-    const sessBtn = document.createElement("button");
-    sessBtn.type = "button";
-    sessBtn.className = "agent-session-link";
-    sessBtn.textContent = "Session \u2192";
-    sessBtn.addEventListener("click", () => openAgentSession(group));
-    head.appendChild(sessBtn);
-
     sessLi.appendChild(head);
 
     if (!isRunningSess && group.donePlugins.length > 0) {
@@ -4319,6 +4447,33 @@
       sFoot.appendChild(sMeta);
       sessLi.appendChild(sFoot);
     }
+
+    const pluginSessActions = document.createElement("div");
+    pluginSessActions.className = "agent-pop-actions agent-session-actions";
+    const sessBtn = document.createElement("button");
+    sessBtn.type = "button";
+    sessBtn.className = "agent-open-btn agent-session-link";
+    sessBtn.textContent = "Session \u2192";
+    sessBtn.addEventListener("click", () => openAgentSession(group));
+    pluginSessActions.appendChild(sessBtn);
+    if (!isRunningSess && group.donePlugins.length > 0) {
+      const rep = group.donePlugins[0];
+      const repKey = pluginItemKey(rep);
+      const quickBtn = document.createElement("button");
+      quickBtn.type = "button";
+      quickBtn.className = "agent-catch-pill is-ready";
+      quickBtn.setAttribute("data-dock-plugin", repKey);
+      quickBtn.setAttribute("data-plugin-status", rep.status);
+      if (rep.plugin_id === "catch") {
+        quickBtn.setAttribute("data-dock-catch", rep.session_id);
+        quickBtn.setAttribute("data-catch-status", rep.status);
+      }
+      quickBtn.textContent = formatPluginActionPillText(rep, true);
+      bindPluginTipElement(quickBtn, "pill:" + repKey, pluginTooltipForItem(rep));
+      quickBtn.addEventListener("click", () => openPluginItem(rep));
+      pluginSessActions.appendChild(quickBtn);
+    }
+    sessLi.appendChild(pluginSessActions);
 
     if (isRunningSess) {
       const runUl = document.createElement("ul");

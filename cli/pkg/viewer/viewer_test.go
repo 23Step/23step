@@ -97,8 +97,10 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 
 	// Shared Live Overlay settings CSS & nav.js /app/settings + local Plugins upsell support.
 	for _, needle := range []string{
-		".overlay-tuning-card", ".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
+		".overlay-tuning-card", ".overlay-settings-tabs", "button.overlay-settings-tab",
+		".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
 		".p-dot.is-red", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
+		".agent-panel-resize", "--dock-panel-width", ".agent-shot-actions",
 		".agent-harness-copy-btn", ".overlay-host-control",
 		".agent-plugins-upsell", ".local-plugins-hero", ".local-plugins-grid", ".local-btn-selfhost",
 		".sessions-list", ".session-card", ".session-runs-mini", ".session-hero-meta",
@@ -113,7 +115,8 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`data-plugins-upsell`, `isLocalPluginsUpsell`, `https://23step.com`, `https://open.23step.com/#self-host`,
 		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`,
 		`acknowledgeWaitingFlash`, `data-notif-option="question_surface_flash"`, `is-flash-red`,
-		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `setLocalHostname`,
+		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `setLocalHostname`,
+		`data-panel-resize`, `panelWidthPx`, `donePopupSec`, `donePopMs`, `expandedPromptTitle`, `data-overlay-tab`,
 	} {
 		if !strings.Contains(string(NavJS), needle) {
 			t.Errorf("nav.js missing expected live widget/settings token %s", needle)
@@ -130,14 +133,24 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 	for _, want := range []string{
 		`id="live-overlay-settings"`,
 		`data-ui-endpoint="/app/live/preferences"`,
+		`data-overlay-tab="display"`,
+		`data-overlay-tab="popups"`,
+		`data-overlay-tab="animations"`,
+		`data-overlay-panel="display"`,
+		`data-overlay-panel="popups"`,
+		`data-overlay-panel="animations"`,
 		`id="web-overlay-toggle"`,
 		`id="pref-show-logo"`,
 		`id="pref-show-progress"`,
+		`id="pref-panel-width"`,
+		`id="val-panel-width"`,
 		`id="pref-local-hostname"`,
 		`id="pref-local-hostname-list"`,
 		`id="pref-local-hostname-clear"`,
 		`id="local-hostname-status"`,
 		`id="pref-blur-radius"`,
+		`id="pref-done-sec"`,
+		`id="val-done-sec"`,
 		`id="pref-question-flash"`,
 		`id="pref-question-surface-flash"`,
 		`id="pref-flash-count"`,

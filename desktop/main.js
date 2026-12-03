@@ -46,14 +46,17 @@ const {
 const IS_MAC = process.platform === "darwin";
 const IS_LINUX = process.platform === "linux";
 
-const MAX_WIN_WIDTH = 392;
-const POPOVER_WIN_WIDTH = 324;
+const DEFAULT_PANEL_WIDTH = 400;
+const MIN_PANEL_WIDTH = 320;
+const MAX_PANEL_WIDTH = 640;
+const PANEL_CHROME_EXTRA = 64;
 const RAIL_WIN_WIDTH = 50;
 
 const DEFAULT_PREFERENCES = Object.freeze({
   hideOverlay: false,
   showLogo: true,
   showProgressBar: false,
+  panelWidthPx: DEFAULT_PANEL_WIDTH,
   notifyBackground: false,
   notifyPlugins: false,
   notifySquads: true,
@@ -75,6 +78,7 @@ const DEFAULT_PREFERENCES = Object.freeze({
   screenshotPopupsEnabled: true,
   backgroundShotPopupEnabled: true,
   shotPopupSec: 4.8,
+  donePopupSec: 12.0,
   autoUpdate: true,
 });
 
@@ -173,6 +177,14 @@ function sanitizePreferences(raw) {
       typeof src.showProgressBar === "boolean"
         ? src.showProgressBar
         : DEFAULT_PREFERENCES.showProgressBar,
+    panelWidthPx: Math.round(
+      clampNum(
+        src.panelWidthPx,
+        MIN_PANEL_WIDTH,
+        MAX_PANEL_WIDTH,
+        DEFAULT_PREFERENCES.panelWidthPx
+      )
+    ),
     notifyBackground:
       typeof src.notifyBackground === "boolean"
         ? src.notifyBackground
@@ -258,6 +270,10 @@ function sanitizePreferences(raw) {
     shotPopupSec:
       Math.round(
         clampNum(src.shotPopupSec, 1.5, 12.0, DEFAULT_PREFERENCES.shotPopupSec) * 10
+      ) / 10,
+    donePopupSec:
+      Math.round(
+        clampNum(src.donePopupSec, 2.0, 60.0, DEFAULT_PREFERENCES.donePopupSec) * 10
       ) / 10,
     autoUpdate:
       typeof src.autoUpdate === "boolean"
@@ -550,7 +566,7 @@ let mainWindow = null;
 let settingsWindow = null;
 let tray = null;
 let overlayUpdater = null;
-let currentLayout = { expanded: false, popover: false, flash: false };
+let currentLayout = { expanded: false, popover: false, flash: false, resizing: false };
 
 let activeStreamReq = null;
 let reconnectTimer = null;
@@ -561,15 +577,29 @@ let runningCount = 0;
 let waitingCount = 0;
 let lastTransformedPayload = null;
 
+function desiredPanelWidth() {
+  const w =
+    currentConfig && currentConfig.preferences
+      ? currentConfig.preferences.panelWidthPx
+      : DEFAULT_PANEL_WIDTH;
+  return Math.round(
+    clampNum(w, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH, DEFAULT_PANEL_WIDTH)
+  );
+}
+
 function computeWindowBounds() {
   const primary = screen.getPrimaryDisplay();
   const wa = primary.workArea;
-  let width = MAX_WIN_WIDTH;
+  const maxAllowedW = Math.max(360, wa.width - 16);
+  const panelW = desiredPanelWidth();
+  const curExpandedW = Math.min(maxAllowedW, panelW + PANEL_CHROME_EXTRA);
+  const maxExpandedW = Math.min(maxAllowedW, MAX_PANEL_WIDTH + PANEL_CHROME_EXTRA);
+  let width = currentLayout.resizing ? maxExpandedW : curExpandedW;
   if (IS_LINUX) {
-    if (currentLayout.expanded) {
-      width = MAX_WIN_WIDTH;
-    } else if (currentLayout.popover || currentLayout.flash) {
-      width = POPOVER_WIN_WIDTH;
+    if (currentLayout.resizing) {
+      width = maxExpandedW;
+    } else if (currentLayout.expanded || currentLayout.popover || currentLayout.flash) {
+      width = curExpandedW;
     } else {
       width = RAIL_WIN_WIDTH;
     }
@@ -632,6 +662,7 @@ function broadcastSettings() {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.webContents.send("settings-updated", snap);
   }
+  updateWindowGeometry();
   applyOverlayVisibility();
   rebuildTrayMenu();
 }
@@ -1252,9 +1283,9 @@ function openSettingsWindow() {
   }
 
   settingsWindow = new BrowserWindow({
-    width: 500,
-    height: 690,
-    minWidth: 440,
+    width: 548,
+    height: 700,
+    minWidth: 460,
     minHeight: 520,
     title: "23step Overlay Settings",
     backgroundColor: "#0b0f17",
@@ -1667,6 +1698,7 @@ app.whenReady().then(async () => {
       hideOverlay: currentConfig.preferences.hideOverlay,
       showLogo: currentConfig.preferences.showLogo,
       showProgressBar: currentConfig.preferences.showProgressBar,
+      panelWidthPx: currentConfig.preferences.panelWidthPx,
       notifyBackground: currentConfig.preferences.notifyBackground,
       notifyPlugins: currentConfig.preferences.notifyPlugins,
       notifySquads: currentConfig.preferences.notifySquads,
@@ -1846,12 +1878,14 @@ app.whenReady().then(async () => {
 
   ipcMain.on("set-layout-state", (_ev, layout) => {
     if (!layout || typeof layout !== "object") return;
+    const prevResizing = !!currentLayout.resizing;
     currentLayout = {
       expanded: !!layout.expanded,
       popover: !!layout.popover,
       flash: !!layout.flash,
+      resizing: !!layout.resizing,
     };
-    if (IS_LINUX) {
+    if (IS_LINUX || prevResizing !== currentLayout.resizing) {
       updateWindowGeometry();
     }
     if (!currentLayout.expanded && !currentLayout.popover && overlayUpdater) {

@@ -16,6 +16,8 @@ test("desktop overlay JS files parse cleanly and default background notification
 
   const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
   assert.match(mainSrc, /showProgressBar:\s*false/, "DEFAULT_PREFERENCES must have showProgressBar: false (opt-in)");
+  assert.match(mainSrc, /panelWidthPx:\s*DEFAULT_PANEL_WIDTH/, "DEFAULT_PREFERENCES must include panelWidthPx");
+  assert.match(mainSrc, /donePopupSec:\s*12\.0/, "DEFAULT_PREFERENCES must default donePopupSec to 12.0s");
   assert.match(mainSrc, /notifyBackground:\s*false/, "DEFAULT_PREFERENCES must have notifyBackground: false");
   assert.match(mainSrc, /notifyPlugins:\s*false/, "DEFAULT_PREFERENCES must have notifyPlugins: false");
   assert.match(mainSrc, /notifySquads:\s*true/, "DEFAULT_PREFERENCES must have notifySquads: true");
@@ -110,6 +112,8 @@ test("desktop overlay JS files parse cleanly and default background notification
   for (const id of [
     "pref-show-logo",
     "pref-show-progress",
+    "pref-panel-width",
+    "val-panel-width",
     "pref-stage-pulse",
     "pref-pulse-dur",
     "pref-blur-radius",
@@ -127,18 +131,35 @@ test("desktop overlay JS files parse cleanly and default background notification
     "pref-screenshot-popups",
     "pref-bg-shot-popup",
     "pref-shot-sec",
+    "pref-done-sec",
+    "val-done-sec",
     "notif-preset-summary",
     "btn-reset-blink",
     "btn-restart-apply",
     "btn-check-updates",
+    "tab-updates-dot",
   ]) {
     assert.ok(settingsHtml.includes(`id="${id}"`), `settings.html must include UI tuning control #${id}`);
+  }
+  for (const tab of ["general", "popups", "animations", "connection", "updates"]) {
+    assert.ok(settingsHtml.includes(`data-settings-tab="${tab}"`), `settings.html must include menu tab ${tab}`);
+    assert.ok(settingsHtml.includes(`data-settings-panel="${tab}"`), `settings.html must include menu tab panel ${tab}`);
   }
   for (const preset of ["all", "question", "done", "shot", "question_done", "quiet"]) {
     assert.ok(settingsHtml.includes(`data-notif-preset="${preset}"`), `settings.html must include preset button ${preset}`);
   }
   assert.ok(settingsHtml.includes(`data-test="question"`), "settings.html must include Test Question preview button");
 
+  assert.match(indexHtml, /data-panel-resize/);
+  assert.match(indexHtml, /data-shot-harness-cli/);
+  assert.match(indexHtml, /agent-pop-actions agent-shot-actions/);
+  assert.match(rendererSrc, /donePopMs\(/);
+  assert.match(rendererSrc, /popupDurationMs\(/);
+  assert.match(rendererSrc, /expandedPromptTitle\(/);
+  assert.match(rendererSrc, /--dock-panel-width/);
+  assert.match(rendererSrc, /agent-open-btn agent-step-link/);
+  assert.match(rendererSrc, /agent-open-btn agent-session-link/);
+  assert.match(rendererSrc, /agent-harness-btn agent-harness-link/);
   assert.match(rendererSrc, /isWaitingFlashActive\(/);
   assert.match(rendererSrc, /isWaitingSurfaceFlashActive\(/);
   assert.match(rendererSrc, /acknowledgeWaitingFlash\(/);

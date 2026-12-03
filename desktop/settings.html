@@ -15,388 +15,439 @@
     <span class="conn-pill" id="conn-pill"><span class="conn-dot"></span><span id="conn-label">Connecting…</span></span>
   </header>
 
+  <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
+    <button type="button" class="settings-tab is-active" role="tab" id="tab-general" aria-selected="true" aria-controls="panel-general" data-settings-tab="general">General</button>
+    <button type="button" class="settings-tab" role="tab" id="tab-popups" aria-selected="false" aria-controls="panel-popups" data-settings-tab="popups">Popups</button>
+    <button type="button" class="settings-tab" role="tab" id="tab-animations" aria-selected="false" aria-controls="panel-animations" data-settings-tab="animations">Animations</button>
+    <button type="button" class="settings-tab" role="tab" id="tab-connection" aria-selected="false" aria-controls="panel-connection" data-settings-tab="connection">Connection</button>
+    <button type="button" class="settings-tab" role="tab" id="tab-updates" aria-selected="false" aria-controls="panel-updates" data-settings-tab="updates">Updates<span class="tab-dot" id="tab-updates-dot" hidden></span></button>
+  </nav>
+
   <main class="settings-main">
-    <!-- 1. Overlay Visibility & Branding -->
-    <section class="settings-card" aria-labelledby="sec-overlay">
-      <div class="card-head">
-        <h2 id="sec-overlay">Overlay &amp; Appearance</h2>
-      </div>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Hide overlay</span>
-          <span class="setting-desc">Hide the floating right-edge dock on your screen (keeps Settings accessible from the menu bar).</span>
+    <!-- Tab 1: General (Overlay Appearance, Width & Notification Sources) -->
+    <div class="settings-tab-panel" id="panel-general" role="tabpanel" aria-labelledby="tab-general" data-settings-panel="general">
+      <section class="settings-card" aria-labelledby="sec-overlay">
+        <div class="card-head">
+          <h2 id="sec-overlay">Overlay &amp; Layout</h2>
         </div>
-        <label class="switch">
-          <input id="pref-hide-overlay" type="checkbox">
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="divider"></div>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Show logo on overlay</span>
-          <span class="setting-desc">Display the stepping-stairs mark on the right-edge rail and Live Agents header.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Hide overlay</span>
+            <span class="setting-desc">Hide the floating right-edge dock on your screen (keeps Settings accessible from the menu bar).</span>
+          </div>
+          <label class="switch">
+            <input id="pref-hide-overlay" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-show-logo" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="divider"></div>
+        <div class="divider"></div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Show live progress bar (opt-in)</span>
-          <span class="setting-desc">Display estimated progress bars and step/ETA badges on active runs. Off by default because progress calibration uses extra tokens and can slow down agent turns.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Show logo on overlay</span>
+            <span class="setting-desc">Display the stepping-stairs mark on the right-edge rail and Live Agents header.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-show-logo" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-show-progress" type="checkbox">
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="divider"></div>
+        <div class="divider"></div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Background agent notifications</span>
-          <span class="setting-desc">Blink, pop up start/done previews, and show rail dots for background agents (subagents, background commands, and schedules). Background screenshots still pop up unless disabled below; background agents always appear in the separate Background tab.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Show live progress bar (opt-in)</span>
+            <span class="setting-desc">Display estimated progress bars and step/ETA badges on active runs. Off by default because progress calibration uses extra tokens and can slow down agent turns.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-show-progress" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-notify-background" type="checkbox">
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Plugin notifications</span>
-          <span class="setting-desc">Blink, pop up previews, and show rail dots for Session Marketplace plugins (Catch, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog). Plugin runs always appear in the separate Plugins tab.</span>
+        <div class="divider"></div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label class="slider-label" for="pref-panel-width">Expanded view &amp; card width</label>
+            <span class="slider-val" id="val-panel-width">400px</span>
+          </div>
+          <input id="pref-panel-width" type="range" min="320" max="640" step="8" value="400">
+          <span class="setting-desc">Applies to the expanded drawer, completed state cards, screenshot cards, and hover cards for longer session titles. You can also drag the left edge of the expanded view.</span>
         </div>
-        <label class="switch">
-          <input id="pref-notify-plugins" type="checkbox">
-          <span class="switch-track"></span>
-        </label>
-      </div>
+      </section>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Squad notifications</span>
-          <span class="setting-desc">Blink, pop up previews, and show rail dots for squad runs. When off, squad runs move to the Muted tab when expanded.</span>
+      <section class="settings-card" aria-labelledby="sec-sources">
+        <div class="card-head">
+          <h2 id="sec-sources">Notification Sources</h2>
         </div>
-        <label class="switch">
-          <input id="pref-notify-squads" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Team notifications</span>
-          <span class="setting-desc">Blink, pop up previews, and show rail dots for team runs. When off, team runs move to the Muted tab when expanded.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Background agent notifications</span>
+            <span class="setting-desc">Blink, pop up start/done previews, and show rail dots for background agents (subagents, background commands, and schedules). Background screenshots still pop up unless disabled in Popups; background agents always appear in the Background tab.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-background" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-notify-teams" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
-    </section>
 
-    <!-- 2. Blinking & Animation Tuning -->
-    <section class="settings-card" aria-labelledby="sec-blink">
-      <div class="card-head">
-        <h2 id="sec-blink">Notifications, Blinking &amp; Animations</h2>
-        <button type="button" class="btn-sm-ghost" id="btn-reset-blink">Reset defaults</button>
-      </div>
-      <p class="card-sub">Choose which live stages trigger popups or blinks — such as Ask a question only, Completed only, or Screenshots only — and tune animations live.</p>
-
-      <div class="preset-box">
-        <div class="preset-head">
-          <span class="preset-label">Quick notification presets</span>
-          <span class="preset-active-label" id="notif-preset-summary">All events</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Plugin notifications</span>
+            <span class="setting-desc">Blink, pop up previews, and show rail dots for Session Marketplace plugins (Catch, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog). Plugin runs always appear in the Plugins tab.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-plugins" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <div class="preset-chips" role="group" aria-label="Notification event presets">
-          <button type="button" class="preset-chip" data-notif-preset="all">All events</button>
-          <button type="button" class="preset-chip" data-notif-preset="question">Questions only</button>
-          <button type="button" class="preset-chip" data-notif-preset="done">Completed only</button>
-          <button type="button" class="preset-chip" data-notif-preset="shot">Screenshots only</button>
-          <button type="button" class="preset-chip" data-notif-preset="question_done">Questions &amp; Done</button>
-          <button type="button" class="preset-chip" data-notif-preset="quiet">Quiet</button>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Squad notifications</span>
+            <span class="setting-desc">Blink, pop up previews, and show rail dots for squad runs. When off, squad runs move to the Muted tab when expanded.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-squads" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-      </div>
 
-      <div class="preview-box">
-        <div class="preview-dot-item">
-          <span class="p-dot" id="preview-dot"></span>
-          <span id="preview-caption">Live dot preview</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Team notifications</span>
+            <span class="setting-desc">Blink, pop up previews, and show rail dots for team runs. When off, team runs move to the Muted tab when expanded.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-teams" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <div class="preview-btns">
-          <button type="button" class="btn-sm-ghost" data-test="start">Test Start</button>
-          <button type="button" class="btn-sm-ghost" data-test="question">Test Question</button>
-          <button type="button" class="btn-sm-ghost" data-test="stage">Test Blur</button>
-          <button type="button" class="btn-sm-ghost" data-test="shot">Test Shot</button>
-          <button type="button" class="btn-sm-ghost" data-test="done">Test Done</button>
+      </section>
+    </div>
+
+    <!-- Tab 2: Popups & Timing -->
+    <div class="settings-tab-panel" id="panel-popups" role="tabpanel" aria-labelledby="tab-popups" data-settings-panel="popups" hidden>
+      <section class="settings-card" aria-labelledby="sec-popups">
+        <div class="card-head">
+          <h2 id="sec-popups">Notification Popups &amp; Timing</h2>
+          <button type="button" class="btn-sm-ghost" id="btn-reset-popups" data-reset-blink>Reset defaults</button>
         </div>
-      </div>
+        <p class="card-sub">Choose which live stages trigger popup cards and how long completed and screenshot cards stay visible (hovering pauses the timer).</p>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Thinking stage radial-blur pulse</span>
-          <span class="setting-desc">Smoothly breathe the dot halo color while an agent is working.</span>
+        <div class="preset-box">
+          <div class="preset-head">
+            <span class="preset-label">Quick notification presets</span>
+            <span class="preset-active-label" id="notif-preset-summary">All events</span>
+          </div>
+          <div class="preset-chips" role="group" aria-label="Notification event presets">
+            <button type="button" class="preset-chip" data-notif-preset="all">All events</button>
+            <button type="button" class="preset-chip" data-notif-preset="question">Questions only</button>
+            <button type="button" class="preset-chip" data-notif-preset="done">Completed only</button>
+            <button type="button" class="preset-chip" data-notif-preset="shot">Screenshots only</button>
+            <button type="button" class="preset-chip" data-notif-preset="question_done">Questions &amp; Done</button>
+            <button type="button" class="preset-chip" data-notif-preset="quiet">Quiet</button>
+          </div>
         </div>
-        <label class="switch">
-          <input id="pref-stage-pulse" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="slider-row">
-        <div class="slider-head">
-          <span class="slider-label">Stage pulse cycle speed</span>
-          <span class="slider-val" id="val-pulse-dur">2.3s</span>
+        <div class="slider-row">
+          <div class="slider-head">
+            <label class="slider-label" for="pref-done-sec">Completed card duration</label>
+            <span class="slider-val" id="val-done-sec">12.0s</span>
+          </div>
+          <input id="pref-done-sec" type="range" min="2.0" max="60.0" step="0.5" value="12.0">
+          <span class="setting-desc">How long completed run cards stay up so you can click their harness or run links.</span>
         </div>
-        <input id="pref-pulse-dur" type="range" min="0.6" max="6.0" step="0.1" value="2.3">
-      </div>
 
-      <div class="slider-row">
-        <div class="slider-head">
-          <span class="slider-label">Blur glow radius</span>
-          <span class="slider-val" id="val-blur-radius">6px</span>
+        <div class="slider-row">
+          <div class="slider-head">
+            <label class="slider-label" for="pref-shot-sec">Screenshot &amp; start popup duration</label>
+            <span class="slider-val" id="val-shot-sec">4.8s</span>
+          </div>
+          <input id="pref-shot-sec" type="range" min="1.5" max="12.0" step="0.1" value="4.8">
         </div>
-        <input id="pref-blur-radius" type="range" min="0" max="16" step="1" value="6">
-      </div>
 
-      <div class="divider"></div>
+        <div class="divider"></div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Yellow blink when agent starts</span>
-          <span class="setting-desc">Flash bright yellow when a new run starts.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Expand live preview popup</span>
+            <span class="setting-desc">Master toggle for live notification &amp; token usage cards above the overlay. Turn off for blinks only.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-shot-popup" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-start-flash" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Red blink while waiting for you</span>
-          <span class="setting-desc">Continuously blink the status light red while an agent is waiting for your input until clicked or resumed.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Run started preview popups</span>
+            <span class="setting-desc">Pop open a notification card when an agent or plugin run starts.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-start-popups" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-question-flash" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Flash whole widget red while waiting</span>
-          <span class="setting-desc">Also flash the rail, cards, and popups red while waiting for you. Off by default to blink only the red light.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Ask a question preview popups</span>
+            <span class="setting-desc">Pop open an &ldquo;Answer &rarr;&rdquo; card when an agent is waiting for your input.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-question-popups" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-question-surface-flash" type="checkbox">
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Green blink when agent finishes</span>
-          <span class="setting-desc">Flash emerald green when a run completes.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Completion preview popups</span>
+            <span class="setting-desc">Pop open a notification card when an agent or plugin run finishes.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-done-popups" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-done-flash" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="slider-row">
-        <div class="slider-head">
-          <span class="slider-label">Start &amp; done blink count</span>
-          <span class="slider-val" id="val-flash-count">3×</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Screenshot preview popups</span>
+            <span class="setting-desc">Show live screenshot popups and thumbnails when any agent captures a screen. Turn off to disable all screenshot popups.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-screenshot-popups" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <input id="pref-flash-count" type="range" min="1" max="8" step="1" value="3">
-      </div>
 
-      <div class="slider-row">
-        <div class="slider-head">
-          <span class="slider-label">Blink speed (per flash)</span>
-          <span class="slider-val" id="val-flash-speed">560ms</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Background agent screenshot popups</span>
+            <span class="setting-desc">Show live screenshot popups from background agents (such as browser subagents) even when background agent notifications are off.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-bg-shot-popup" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <input id="pref-flash-speed" type="range" min="200" max="1200" step="20" value="560">
-      </div>
+      </section>
+    </div>
 
-      <div class="divider"></div>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Screenshot shutter blink over dot</span>
-          <span class="setting-desc">Ring flash over the agent dot whenever a screenshot is captured.</span>
+    <!-- Tab 3: Animations & Blinks -->
+    <div class="settings-tab-panel" id="panel-animations" role="tabpanel" aria-labelledby="tab-animations" data-settings-panel="animations" hidden>
+      <section class="settings-card" aria-labelledby="sec-blink">
+        <div class="card-head">
+          <h2 id="sec-blink">Blinking &amp; Animations</h2>
+          <button type="button" class="btn-sm-ghost" id="btn-reset-blink" data-reset-blink>Reset defaults</button>
         </div>
-        <label class="switch">
-          <input id="pref-shot-blink" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
+        <p class="card-sub">Tune dot halo pulse, stage blinks, and test each animation live on the dock.</p>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Expand live preview popup</span>
-          <span class="setting-desc">Master toggle for live notification &amp; token usage cards above the overlay. Turn off for blinks only.</span>
+        <div class="preview-box">
+          <div class="preview-dot-item">
+            <span class="p-dot" id="preview-dot"></span>
+            <span id="preview-caption">Live dot preview</span>
+          </div>
+          <div class="preview-btns">
+            <button type="button" class="btn-sm-ghost" data-test="start">Test Start</button>
+            <button type="button" class="btn-sm-ghost" data-test="question">Test Question</button>
+            <button type="button" class="btn-sm-ghost" data-test="stage">Test Blur</button>
+            <button type="button" class="btn-sm-ghost" data-test="shot">Test Shot</button>
+            <button type="button" class="btn-sm-ghost" data-test="done">Test Done</button>
+          </div>
         </div>
-        <label class="switch">
-          <input id="pref-shot-popup" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Run started preview popups</span>
-          <span class="setting-desc">Pop open a notification card when an agent or plugin run starts.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Thinking stage radial-blur pulse</span>
+            <span class="setting-desc">Smoothly breathe the dot halo color while an agent is working.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-stage-pulse" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-start-popups" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Ask a question preview popups</span>
-          <span class="setting-desc">Pop open an &ldquo;Answer &rarr;&rdquo; card when an agent is waiting for your input.</span>
+        <div class="slider-row">
+          <div class="slider-head">
+            <span class="slider-label">Stage pulse cycle speed</span>
+            <span class="slider-val" id="val-pulse-dur">2.3s</span>
+          </div>
+          <input id="pref-pulse-dur" type="range" min="0.6" max="6.0" step="0.1" value="2.3">
         </div>
-        <label class="switch">
-          <input id="pref-question-popups" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Completion preview popups</span>
-          <span class="setting-desc">Pop open a notification card when an agent or plugin run finishes.</span>
+        <div class="slider-row">
+          <div class="slider-head">
+            <span class="slider-label">Blur glow radius</span>
+            <span class="slider-val" id="val-blur-radius">6px</span>
+          </div>
+          <input id="pref-blur-radius" type="range" min="0" max="16" step="1" value="6">
         </div>
-        <label class="switch">
-          <input id="pref-done-popups" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Screenshot preview popups</span>
-          <span class="setting-desc">Show live screenshot popups and thumbnails when any agent captures a screen. Turn off to disable all screenshot popups.</span>
+        <div class="divider"></div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Yellow blink when agent starts</span>
+            <span class="setting-desc">Flash bright yellow when a new run starts.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-start-flash" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-screenshot-popups" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Background agent screenshot popups</span>
-          <span class="setting-desc">Show live screenshot popups from background agents (such as browser subagents) even when background agent notifications are off.</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Red blink while waiting for you</span>
+            <span class="setting-desc">Continuously blink the status light red while an agent is waiting for your input until clicked or resumed.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-question-flash" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="pref-bg-shot-popup" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
 
-      <div class="slider-row">
-        <div class="slider-head">
-          <span class="slider-label">Popup auto-hide duration</span>
-          <span class="slider-val" id="val-shot-sec">4.8s</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Flash whole widget red while waiting</span>
+            <span class="setting-desc">Also flash the rail, cards, and popups red while waiting for you. Off by default to blink only the red light.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-question-surface-flash" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <input id="pref-shot-sec" type="range" min="1.5" max="12.0" step="0.1" value="4.8">
-      </div>
-    </section>
 
-    <!-- 3. API Connection -->
-    <form class="settings-card" id="conn-form" aria-labelledby="sec-conn">
-      <div class="card-head">
-        <h2 id="sec-conn">23step API Connection</h2>
-        <span class="slider-val" id="cfg-hostname-badge" hidden></span>
-      </div>
-      <p class="card-sub">Streams cloud &amp; local runs directly over SSE (independent of the local capture daemon).</p>
-
-      <div class="field">
-        <div class="field-head">
-          <label for="cfg-api">API URL</label>
-          <button type="button" class="btn-sm-ghost" id="btn-use-local-server">Use local 23step serve (127.0.0.1:8787)</button>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Green blink when agent finishes</span>
+            <span class="setting-desc">Flash emerald green when a run completes.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-done-flash" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <input id="cfg-api" type="url" placeholder="https://api.23step.com" required>
-      </div>
 
-      <div class="field">
-        <label for="cfg-app">Web App URL</label>
-        <input id="cfg-app" type="url" placeholder="https://app.23step.com">
-      </div>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Sign in with Browser (OAuth 2.1)</span>
-          <span class="setting-desc" id="oauth-status-desc">Recommended — uses short-lived, auto-refreshing OAuth tokens shared with <code>23step login</code> (no static API key needed).</span>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Screenshot shutter blink over dot</span>
+            <span class="setting-desc">Ring flash over the agent dot whenever a screenshot is captured.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-shot-blink" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
-        <button type="button" class="btn-primary" id="btn-oauth-login">Sign in with Browser</button>
-      </div>
 
-      <div class="divider"></div>
-
-      <div class="field">
-        <div class="field-head">
-          <label for="cfg-token">Optional static API Key (<code>runs:read</code>)</label>
-          <button type="button" class="btn-sm-ghost" id="btn-create-key">Create API key ↗</button>
+        <div class="slider-row">
+          <div class="slider-head">
+            <span class="slider-label">Start &amp; done blink count</span>
+            <span class="slider-val" id="val-flash-count">3×</span>
+          </div>
+          <input id="pref-flash-count" type="range" min="1" max="8" step="1" value="3">
         </div>
-        <input id="cfg-token" type="password" placeholder="st_... (optional fallback)" autocomplete="off">
-      </div>
 
-      <div class="form-foot">
-        <span class="save-note" id="conn-saved-note"></span>
-        <button type="submit" class="btn-primary">Save Connection</button>
-      </div>
-    </form>
-
-    <!-- 4. Software Updates -->
-    <section class="settings-card" aria-labelledby="sec-updates">
-      <div class="card-head">
-        <h2 id="sec-updates">Software Updates</h2>
-        <span class="slider-val" id="upd-version-badge">—</span>
-      </div>
-      <p class="card-sub">Signed SHA-256 &amp; Ed25519 updates delivered from 23step GitHub Releases.</p>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">Automatically install updates</span>
-          <span class="setting-desc">Download and apply verified overlay updates in the background when idle.</span>
+        <div class="slider-row">
+          <div class="slider-head">
+            <span class="slider-label">Blink speed (per flash)</span>
+            <span class="slider-val" id="val-flash-speed">560ms</span>
+          </div>
+          <input id="pref-flash-speed" type="range" min="200" max="1200" step="20" value="560">
         </div>
-        <label class="switch">
-          <input id="pref-auto-update" type="checkbox" checked>
-          <span class="switch-track"></span>
-        </label>
-      </div>
+      </section>
+    </div>
 
-      <div class="form-foot">
-        <span class="setting-desc" id="upd-status-text">Up to date</span>
-        <div class="update-actions">
-          <button type="button" class="btn-primary" id="btn-restart-apply" hidden>Restart to Apply</button>
-          <button type="button" class="btn-sm-ghost" id="btn-check-updates">Check for Updates</button>
+    <!-- Tab 4: API Connection -->
+    <div class="settings-tab-panel" id="panel-connection" role="tabpanel" aria-labelledby="tab-connection" data-settings-panel="connection" hidden>
+      <form class="settings-card" id="conn-form" aria-labelledby="sec-conn">
+        <div class="card-head">
+          <h2 id="sec-conn">23step API Connection</h2>
+          <span class="slider-val" id="cfg-hostname-badge" hidden></span>
         </div>
-      </div>
-    </section>
+        <p class="card-sub">Streams cloud &amp; local runs directly over SSE (independent of the local capture daemon).</p>
 
-    <footer class="settings-footer" aria-label="Support">
-      <span>Need help? Email <code class="support-email" id="support-email-addr">support@23step.com</code></span>
-      <button type="button" class="btn-sm-ghost" id="btn-copy-support">Copy email</button>
-    </footer>
+        <div class="field">
+          <div class="field-head">
+            <label for="cfg-api">API URL</label>
+            <button type="button" class="btn-sm-ghost" id="btn-use-local-server">Use local 23step serve (127.0.0.1:8787)</button>
+          </div>
+          <input id="cfg-api" type="url" placeholder="https://api.23step.com" required>
+        </div>
+
+        <div class="field">
+          <label for="cfg-app">Web App URL</label>
+          <input id="cfg-app" type="url" placeholder="https://app.23step.com">
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Sign in with Browser (OAuth 2.1)</span>
+            <span class="setting-desc" id="oauth-status-desc">Recommended — uses short-lived, auto-refreshing OAuth tokens shared with <code>23step login</code> (no static API key needed).</span>
+          </div>
+          <button type="button" class="btn-primary" id="btn-oauth-login">Sign in with Browser</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="cfg-token">Optional static API Key (<code>runs:read</code>)</label>
+            <button type="button" class="btn-sm-ghost" id="btn-create-key">Create API key ↗</button>
+          </div>
+          <input id="cfg-token" type="password" placeholder="st_... (optional fallback)" autocomplete="off">
+        </div>
+
+        <div class="form-foot">
+          <span class="save-note" id="conn-saved-note"></span>
+          <button type="submit" class="btn-primary">Save Connection</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Tab 5: Software Updates & Support -->
+    <div class="settings-tab-panel" id="panel-updates" role="tabpanel" aria-labelledby="tab-updates" data-settings-panel="updates" hidden>
+      <section class="settings-card" aria-labelledby="sec-updates">
+        <div class="card-head">
+          <h2 id="sec-updates">Software Updates</h2>
+          <span class="slider-val" id="upd-version-badge">—</span>
+        </div>
+        <p class="card-sub">Signed SHA-256 &amp; Ed25519 updates delivered from 23step GitHub Releases.</p>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Automatically install updates</span>
+            <span class="setting-desc">Download and apply verified overlay updates in the background when idle.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-auto-update" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="form-foot">
+          <span class="setting-desc" id="upd-status-text">Up to date</span>
+          <div class="update-actions">
+            <button type="button" class="btn-primary" id="btn-restart-apply" hidden>Restart to Apply</button>
+            <button type="button" class="btn-sm-ghost" id="btn-check-updates">Check for Updates</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="settings-footer" aria-label="Support">
+        <span>Need help? Email <code class="support-email" id="support-email-addr">support@23step.com</code></span>
+        <button type="button" class="btn-sm-ghost" id="btn-copy-support">Copy email</button>
+      </footer>
+    </div>
   </main>
 
   <script src="./settings.js"></script>

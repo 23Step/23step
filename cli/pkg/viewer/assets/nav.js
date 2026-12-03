@@ -215,9 +215,14 @@
   var STORAGE_EXPANDED_SESSIONS = "step23_expanded_sessions_v1";
   var STORAGE_WAITING_ACK = "step23_waiting_flash_acked_v1";
 
+  var MIN_PANEL_WIDTH = 320;
+  var MAX_PANEL_WIDTH = 640;
+  var DEFAULT_PANEL_WIDTH = 400;
+
   var DEFAULT_UI_PREFS = {
     showLogo: true,
     showProgressBar: false,
+    panelWidthPx: DEFAULT_PANEL_WIDTH,
     stagePulseEnabled: true,
     stagePulseDurationSec: 2.3,
     blurRadiusPx: 6,
@@ -234,7 +239,8 @@
     donePopupsEnabled: true,
     screenshotPopupsEnabled: true,
     backgroundShotPopupEnabled: true,
-    shotPopupSec: 4.8
+    shotPopupSec: 4.8,
+    donePopupSec: 12.0
   };
 
   var NOTIFICATION_PRESETS = {
@@ -361,6 +367,7 @@
     return {
       showLogo: typeof src.showLogo === "boolean" ? src.showLogo : DEFAULT_UI_PREFS.showLogo,
       showProgressBar: typeof src.showProgressBar === "boolean" ? src.showProgressBar : DEFAULT_UI_PREFS.showProgressBar,
+      panelWidthPx: Math.round(clampNum(src.panelWidthPx, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH, DEFAULT_UI_PREFS.panelWidthPx)),
       stagePulseEnabled: typeof src.stagePulseEnabled === "boolean" ? src.stagePulseEnabled : DEFAULT_UI_PREFS.stagePulseEnabled,
       stagePulseDurationSec: Math.round(clampNum(src.stagePulseDurationSec, 0.6, 6.0, DEFAULT_UI_PREFS.stagePulseDurationSec) * 10) / 10,
       blurRadiusPx: Math.round(clampNum(src.blurRadiusPx, 0, 16, DEFAULT_UI_PREFS.blurRadiusPx)),
@@ -377,7 +384,8 @@
       donePopupsEnabled: typeof src.donePopupsEnabled === "boolean" ? src.donePopupsEnabled : DEFAULT_UI_PREFS.donePopupsEnabled,
       screenshotPopupsEnabled: typeof src.screenshotPopupsEnabled === "boolean" ? src.screenshotPopupsEnabled : DEFAULT_UI_PREFS.screenshotPopupsEnabled,
       backgroundShotPopupEnabled: typeof src.backgroundShotPopupEnabled === "boolean" ? src.backgroundShotPopupEnabled : DEFAULT_UI_PREFS.backgroundShotPopupEnabled,
-      shotPopupSec: Math.round(clampNum(src.shotPopupSec, 1.5, 12.0, DEFAULT_UI_PREFS.shotPopupSec) * 10) / 10
+      shotPopupSec: Math.round(clampNum(src.shotPopupSec, 1.5, 12.0, DEFAULT_UI_PREFS.shotPopupSec) * 10) / 10,
+      donePopupSec: Math.round(clampNum(src.donePopupSec, 2.0, 60.0, DEFAULT_UI_PREFS.donePopupSec) * 10) / 10
     };
   }
 
@@ -705,6 +713,12 @@
   function shotPopMs() {
     return Math.max(1500, Math.round((prefs.shotPopupSec || 4.8) * 1000));
   }
+  function donePopMs() {
+    return Math.max(2000, Math.round((prefs.donePopupSec || 12.0) * 1000));
+  }
+  function popupDurationMs(kind) {
+    return kind === "done" ? donePopMs() : shotPopMs();
+  }
   function canShowStartPopup() {
     return !!prefs.shotPopupEnabled && prefs.startPopupsEnabled !== false;
   }
@@ -1008,8 +1022,9 @@
     });
   }
 
-  function createWebHarnessControl(action, clsName, onClick) {
+  function createWebHarnessControl(action, clsName, onClick, useFullLabel) {
     if (!action) return null;
+    var labelTxt = useFullLabel ? (action.fullText || action.shortText) : action.shortText;
     if (action.mode === "copy") {
       var btn = document.createElement("button");
       btn.type = "button";
@@ -1018,8 +1033,8 @@
       btn.setAttribute("data-harness-id", action.id || "");
       btn.setAttribute("data-harness-mode", "copy");
       btn.setAttribute("data-harness-cli", action.cli || "");
-      btn.setAttribute("data-orig-label", action.shortText);
-      btn.textContent = action.shortText;
+      btn.setAttribute("data-orig-label", labelTxt);
+      btn.textContent = labelTxt;
       btn.title = action.title;
       btn.setAttribute("aria-label", action.title);
       btn.addEventListener("click", function (ev) {
@@ -1027,14 +1042,14 @@
         ev.preventDefault();
         ev.stopPropagation();
         copyHarnessCliText(action.cli);
-        flashHarnessCopied(btn, action.shortText);
+        flashHarnessCopied(btn, labelTxt);
       });
       return btn;
     }
     var a = document.createElement("a");
     a.className = clsName;
     a.setAttribute("data-harness-link", "");
-    applyWebHarnessAnchor(a, action, false);
+    applyWebHarnessAnchor(a, action, !!useFullLabel);
     a.addEventListener("click", function (ev) {
       if (typeof onClick === "function") onClick();
       ev.stopPropagation();
@@ -1049,6 +1064,22 @@
       }
     });
     return a;
+  }
+
+  function createWebHarnessCliCopyBtn(action, onClick) {
+    if (!action || action.mode !== "open" || !action.cli) return null;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "agent-harness-copy-btn";
+    applyWebHarnessCliCopyBtn(btn, action);
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof onClick === "function") onClick();
+      copyHarnessCliText(action.cli);
+      flashHarnessCopied(btn, "\u29c9", "\u2713");
+    });
+    return btn;
   }
 
   function safeImgSrc(u) {
@@ -1114,8 +1145,6 @@
       '<div class="agent-shot-head">' +
         '<span class="agent-dot" data-shot-dot></span>' +
         '<span class="agent-shot-title" data-shot-title></span>' +
-        '<a class="agent-harness-link agent-shot-harness" data-shot-harness hidden></a>' +
-        '<a class="agent-shot-open" data-shot-link href="/app/runs">Run \u2192</a>' +
         '<button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss notification">\u00d7</button>' +
       '</div>' +
       '<a class="agent-shot-thumb-wrap" data-shot-thumb-link href="/app/runs" hidden>' +
@@ -1125,6 +1154,11 @@
       '<div class="agent-shot-foot">' +
         '<span class="agent-shot-caption" data-shot-caption></span>' +
         '<span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>' +
+      '</div>' +
+      '<div class="agent-pop-actions agent-shot-actions">' +
+        '<a class="agent-open-btn agent-shot-open" data-shot-link href="/app/runs">Open run \u2192</a>' +
+        '<a class="agent-harness-btn agent-harness-link agent-shot-harness" data-shot-harness hidden></a>' +
+        '<button type="button" class="agent-harness-copy-btn" data-shot-harness-cli hidden aria-label="Copy resume command">\u29c9</button>' +
       '</div>' +
     '</div>' +
     '<div class="agent-dot-popover" data-dot-popover hidden>' +
@@ -1151,6 +1185,7 @@
     '<div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>' +
     '<div class="agent-dock-main">' +
       '<section class="agent-dock-panel" id="agent-dock-panel" data-dock-panel' + (expanded ? '' : ' hidden') + '>' +
+        '<div class="agent-panel-resize" data-panel-resize role="separator" aria-orientation="vertical" aria-label="Resize live agents panel" title="Drag to resize width (double-click to reset)"></div>' +
         '<header class="agent-panel-head">' +
           '<div class="agent-panel-title-wrap">' +
             '<img class="agent-brand-mark" src="/app/mark.png" width="20" height="20" alt="">' +
@@ -1276,6 +1311,7 @@
   var shotDot = dock.querySelector("[data-shot-dot]");
   var shotTitle = dock.querySelector("[data-shot-title]");
   var shotHarness = dock.querySelector("[data-shot-harness]");
+  var shotHarnessCli = dock.querySelector("[data-shot-harness-cli]");
   var shotLink = dock.querySelector("[data-shot-link]");
   var shotClose = dock.querySelector("[data-shot-close]");
   var shotThumbLink = dock.querySelector("[data-shot-thumb-link]");
@@ -1322,6 +1358,18 @@
   bindWebHarnessAnchorClick(shotHarness, function () {
     if (flashRunID) acknowledgeWaitingFlash(flashRunID);
   });
+  if (shotHarnessCli) {
+    shotHarnessCli.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (flashRunID) acknowledgeWaitingFlash(flashRunID);
+      var cmd = shotHarnessCli.getAttribute("data-harness-cli") || "";
+      if (cmd) {
+        copyHarnessCliText(cmd);
+        flashHarnessCopied(shotHarnessCli, "\u29c9", "\u2713");
+      }
+    });
+  }
   bindWebHarnessAnchorClick(popHarness, function () {
     if (activeHoverRunID) acknowledgeWaitingFlash(activeHoverRunID);
   });
@@ -1339,6 +1387,67 @@
   }
 
   var panel = dock.querySelector("[data-dock-panel]");
+  var panelResizeHandle = dock.querySelector("[data-panel-resize]");
+  if (panelResizeHandle && panel) {
+    var resizeActive = false;
+    var resizeStartScreenX = 0;
+    var resizeStartWidth = DEFAULT_PANEL_WIDTH;
+    var resizeCurrentWidth = DEFAULT_PANEL_WIDTH;
+
+    var finishPanelResize = function (commit) {
+      if (!resizeActive) return;
+      resizeActive = false;
+      panel.classList.remove("is-resizing");
+      window.removeEventListener("pointermove", onPanelResizeMove);
+      window.removeEventListener("pointerup", onPanelResizeEnd);
+      window.removeEventListener("pointercancel", onPanelResizeCancel);
+      if (commit) {
+        updateUIPrefs({ panelWidthPx: resizeCurrentWidth }, true);
+      }
+    };
+
+    var onPanelResizeMove = function (ev) {
+      if (!resizeActive) return;
+      var dx = resizeStartScreenX - ev.screenX;
+      var maxAllowed = Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, (window.innerWidth || 1024) - 54));
+      resizeCurrentWidth = Math.round(clampNum(resizeStartWidth + dx, MIN_PANEL_WIDTH, maxAllowed, DEFAULT_PANEL_WIDTH));
+      document.documentElement.style.setProperty("--dock-panel-width", resizeCurrentWidth + "px");
+      var d = getSettingsDom();
+      if (d.panelWidthEl) d.panelWidthEl.value = String(resizeCurrentWidth);
+      if (d.valPanelWidth) d.valPanelWidth.textContent = resizeCurrentWidth + "px";
+    };
+
+    var onPanelResizeEnd = function () {
+      finishPanelResize(true);
+    };
+
+    var onPanelResizeCancel = function () {
+      finishPanelResize(false);
+    };
+
+    panelResizeHandle.addEventListener("pointerdown", function (ev) {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      resizeActive = true;
+      resizeStartScreenX = ev.screenX;
+      resizeStartWidth = Math.round(panel.getBoundingClientRect().width) || prefs.panelWidthPx || DEFAULT_PANEL_WIDTH;
+      resizeCurrentWidth = resizeStartWidth;
+      panel.classList.add("is-resizing");
+      if (panelResizeHandle.setPointerCapture) {
+        try { panelResizeHandle.setPointerCapture(ev.pointerId); } catch (e) {}
+      }
+      window.addEventListener("pointermove", onPanelResizeMove);
+      window.addEventListener("pointerup", onPanelResizeEnd);
+      window.addEventListener("pointercancel", onPanelResizeCancel);
+    });
+
+    panelResizeHandle.addEventListener("dblclick", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      updateUIPrefs({ panelWidthPx: DEFAULT_PANEL_WIDTH }, true);
+    });
+  }
   var panelBody = dock.querySelector("[data-panel-body]");
   var dockTabs = dock.querySelector("[data-dock-tabs]");
   var tabLiveBtn = dock.querySelector('[data-dock-tab="live"]');
@@ -1489,6 +1598,9 @@
     root.style.setProperty("--stage-pulse-duration", (Number(prefs.stagePulseDurationSec) || 2.3) + "s");
     root.style.setProperty("--flash-step-duration", (Number(prefs.flashSpeedMs) || 560) + "ms");
     root.style.setProperty("--flash-iterations", String(Math.max(1, Math.round(Number(prefs.flashCount) || 3))));
+    var panelW = Math.round(clampNum(prefs.panelWidthPx, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH, DEFAULT_PANEL_WIDTH));
+    prefs.panelWidthPx = panelW;
+    root.style.setProperty("--dock-panel-width", panelW + "px");
     dock.setAttribute("data-show-logo", prefs.showLogo ? "true" : "false");
     dock.setAttribute("data-stage-pulse", prefs.stagePulseEnabled ? "true" : "false");
     dock.setAttribute("data-question-surface-flash", prefs.questionSurfaceFlashEnabled === true ? "true" : "false");
@@ -2125,12 +2237,13 @@
     return "Agent started \u00b7 Waiting for first action\u2026";
   }
 
-  function scheduleShotPopHide() {
+  function scheduleShotPopHide(kind) {
     if (flashHideTimer) clearTimeout(flashHideTimer);
     if (flashHovered) return;
+    var effectiveKind = kind || shotPop.getAttribute("data-flash-kind") || "shot";
     flashHideTimer = setTimeout(function () {
       if (!flashHovered) hideShotPop();
-    }, shotPopMs());
+    }, popupDurationMs(effectiveKind));
   }
 
   var shotUpgradeTimer = null;
@@ -2205,7 +2318,8 @@
     }
     flashHovered = false;
     flashRunID = "";
-    applyWebHarnessAnchor(shotHarness, null, false);
+    applyWebHarnessAnchor(shotHarness, null, true);
+    applyWebHarnessCliCopyBtn(shotHarnessCli, null);
     shotPop.classList.remove("is-flash-red");
     shotPop.hidden = true;
   }
@@ -2245,14 +2359,16 @@
     flashRunID = agent.run_id;
     shotPop.setAttribute("data-flash-kind", kind || "shot");
     var href = safeHref(agent.run_url || agent.step_url);
-    shotTitle.textContent = agent.label || "Agent run";
+    shotTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     var shotPromptTxt = agentPromptTooltipText(agent);
     if (shotPromptTxt) shotTitle.setAttribute("data-full-prompt", shotPromptTxt);
     else shotTitle.removeAttribute("data-full-prompt");
-    shotLink.textContent = kind === "question" ? "Answer \u2192" : "Run \u2192";
+    shotLink.textContent = kind === "question" ? "Answer \u2192" : "Open run \u2192";
     shotLink.href = href;
     shotLink.hidden = !!agent.is_preview;
-    applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(agent), false);
+    var shotAction = resolveWebHarnessAction(agent);
+    applyWebHarnessAnchor(shotHarness, shotAction, true);
+    applyWebHarnessCliCopyBtn(shotHarnessCli, shotAction);
 
     var dotColor = agent.stage_color || "#a78bfa";
     shotDot.className = "agent-dot";
@@ -2323,7 +2439,7 @@
     shotTokens.title = agent.token_detail || "";
 
     shotPop.hidden = false;
-    scheduleShotPopHide();
+    scheduleShotPopHide(kind || "shot");
   }
 
   var catchesBySession = {};
@@ -2534,7 +2650,7 @@
     cancelShotFullUpgrade();
     flashRunID = "plugin:" + pluginItemKey(p);
     shotPop.classList.remove("is-flash-red");
-    shotPop.setAttribute("data-flash-kind", isReady ? "done" : "start");
+    shotPop.setAttribute("data-flash-kind", (isReady || isErr) ? "done" : "start");
     var href = safeHref(p.plugin_url);
     shotTitle.textContent = (isReady
       ? ((p.plugin_icon || "\u2726") + " " + p.plugin_name + " ready: ")
@@ -2546,7 +2662,8 @@
     shotLink.textContent = isReady ? (p.plugin_name + " \u2192") : (isErr ? "Inspect \u2192" : "Ready soon\u2026");
     shotLink.href = href;
     shotLink.hidden = false;
-    applyWebHarnessAnchor(shotHarness, null, false);
+    applyWebHarnessAnchor(shotHarness, null, true);
+    applyWebHarnessCliCopyBtn(shotHarnessCli, null);
     shotDot.className = "agent-dot" + (isErr ? " is-error" : (isReady ? (prefs.doneFlashEnabled ? " is-flash-green" : "") : (prefs.startFlashEnabled ? " is-flash-yellow" : "")));
     shotDot.style.setProperty("--dot-color", isErr ? "#f87171" : (isReady ? "#34d399" : "#a78bfa"));
     shotThumbLink.hidden = true;
@@ -2558,7 +2675,7 @@
     shotTokens.textContent = isReady ? (vs || p.plugin_name) : p.stage_label;
     shotTokens.title = "";
     shotPop.hidden = false;
-    scheduleShotPopHide();
+    scheduleShotPopHide((isReady || isErr) ? "done" : "start");
   }
 
   function showQuotaFlashPop(quota) {
@@ -2573,7 +2690,9 @@
     if (tipSlot === "shot-title") hidePromptTooltip(true);
     shotLink.textContent = "Upgrade \u2192";
     shotLink.href = href;
-    applyWebHarnessAnchor(shotHarness, null, false);
+    shotLink.hidden = false;
+    applyWebHarnessAnchor(shotHarness, null, true);
+    applyWebHarnessCliCopyBtn(shotHarnessCli, null);
     shotDot.className = "agent-dot is-error";
     shotDot.style.setProperty("--dot-color", "#f87171");
     shotThumbLink.hidden = true;
@@ -2582,20 +2701,22 @@
     shotTokens.textContent = "0 runs left";
     shotTokens.title = "";
     shotPop.hidden = false;
-    scheduleShotPopHide();
+    scheduleShotPopHide("quota");
   }
 
   function syncOpenFlashPop(agent) {
     if (shotPop.hidden || !agent || flashRunID !== agent.run_id) return;
     shotTokens.textContent = agent.token_summary || "0 tokens";
     shotTokens.title = agent.token_detail || "";
-    shotTitle.textContent = agent.label || "Agent run";
+    shotTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     var nextShotPrompt = agentPromptTooltipText(agent);
     if (nextShotPrompt) shotTitle.setAttribute("data-full-prompt", nextShotPrompt);
     else shotTitle.removeAttribute("data-full-prompt");
     var href = safeHref(agent.run_url || agent.step_url);
     shotLink.href = href;
-    applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(agent), false);
+    var syncAction = resolveWebHarnessAction(agent);
+    applyWebHarnessAnchor(shotHarness, syncAction, true);
+    applyWebHarnessCliCopyBtn(shotHarnessCli, syncAction);
     if (!shotThumbLink.hidden) shotThumbLink.href = href;
     shotDot.style.setProperty("--dot-color", agent.stage_color || "#a78bfa");
     var curFlashKind = shotPop.getAttribute("data-flash-kind");
@@ -2619,11 +2740,11 @@
           return;
         }
         shotPop.setAttribute("data-flash-kind", "start");
-        shotLink.textContent = "Run \u2192";
+        shotLink.textContent = "Open run \u2192";
         shotDot.className = "agent-dot";
         shotCaption.textContent = formatStartCaption(agent);
         shotCaption.title = shotCaption.textContent;
-        scheduleShotPopHide();
+        scheduleShotPopHide("start");
       }
     } else if (curFlashKind === "start" && shotThumbLink.hidden) {
       if (isAgentWaitingForUser(agent)) {
@@ -2698,7 +2819,7 @@
     popDot.style.setProperty("--dot-color", waitFlashPop ? "#ef4444" : (agent.stage_color || "#a78bfa"));
     dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
 
-    popTitle.textContent = agent.label || "Agent run";
+    popTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     var popPromptTxt = agentPromptTooltipText(agent);
     if (popPromptTxt) popTitle.setAttribute("data-full-prompt", popPromptTxt);
     else popTitle.removeAttribute("data-full-prompt");
@@ -3952,10 +4073,21 @@
     if (nl >= 0) s = s.slice(0, nl).trim();
     if (!s) return "";
     var chars = typeof Array.from === "function" ? Array.from(s) : s.split("");
-    if (chars.length > 80) {
-      return chars.slice(0, 80).join("") + "\u2026";
+    if (chars.length > 180) {
+      return chars.slice(0, 180).join("") + "\u2026";
     }
     return s;
+  }
+
+  function expandedPromptTitle(label, prompt) {
+    var lbl = String(label || "").trim();
+    var pr = firstLinePrompt(prompt);
+    if (!lbl) return pr;
+    if (pr && pr.length > lbl.length && lbl.slice(-1) === "\u2026") {
+      var stem = lbl.slice(0, -1).trim();
+      if (stem && pr.indexOf(stem) === 0) return pr;
+    }
+    return lbl;
   }
 
   function agentRunPromptLabel(agent) {
@@ -4083,8 +4215,8 @@
         if (!fg.is_background) {
           var fgLbl = String(fg.label || "").trim();
           if (fgLbl && fgLbl !== "Agent run" && fgLbl !== "Agent step") {
-            title = fgLbl;
-            tooltip = agentPromptTooltipText(fg) || fgLbl;
+            title = expandedPromptTitle(fgLbl, fg.prompt);
+            tooltip = agentPromptTooltipText(fg) || title;
             break;
           }
           var fgPr = firstLinePrompt(fg.prompt);
@@ -4099,7 +4231,7 @@
     if (!title && members.length > 0) {
       var r0 = members[0];
       var r0Lbl = String(r0.label || "").trim();
-      title = (r0Lbl && r0Lbl !== "Agent run" && r0Lbl !== "Agent step") ? r0Lbl : firstLinePrompt(r0.prompt);
+      title = (r0Lbl && r0Lbl !== "Agent run" && r0Lbl !== "Agent step") ? expandedPromptTitle(r0Lbl, r0.prompt) : firstLinePrompt(r0.prompt);
       tooltip = agentPromptTooltipText(r0) || title;
     }
     if (!title) {
@@ -4292,23 +4424,6 @@
       if (fullPrompt) titleLink.setAttribute("data-full-prompt", fullPrompt);
       bindPromptTooltipTarget(titleLink, agent.run_id, "item-title");
       top.appendChild(titleLink);
-
-      var rowActions = document.createElement("span");
-      rowActions.className = "agent-item-actions";
-      var rowHarness = resolveWebHarnessAction(agent);
-      if (rowHarness && harnessActionSignature(rowHarness) !== (sessionHarnessSig || "")) {
-        var rowHarnessEl = createWebHarnessControl(rowHarness, "agent-harness-link", function () {
-          acknowledgeWaitingFlash(agent.run_id);
-        });
-        if (rowHarnessEl) rowActions.appendChild(rowHarnessEl);
-      }
-
-      var stepLink = document.createElement("a");
-      stepLink.className = "agent-step-link";
-      stepLink.href = safeHref(agent.run_url || agent.step_url);
-      stepLink.textContent = waitingForUser ? "Answer \u2192" : (isRunning ? "Live \u2192" : "Open run \u2192");
-      rowActions.appendChild(stepLink);
-      top.appendChild(rowActions);
     }
     li.appendChild(top);
 
@@ -4438,6 +4553,31 @@
     foot.appendChild(rightMeta);
 
     li.appendChild(foot);
+
+    if (!agent.is_preview) {
+      var rowActions = document.createElement("div");
+      rowActions.className = "agent-pop-actions agent-item-actions";
+
+      var stepLink = document.createElement("a");
+      stepLink.className = "agent-open-btn agent-step-link";
+      stepLink.href = safeHref(agent.run_url || agent.step_url);
+      stepLink.textContent = waitingForUser ? "Answer \u2192" : (isRunning ? "Open live \u2192" : "Open run \u2192");
+      rowActions.appendChild(stepLink);
+
+      var rowHarness = resolveWebHarnessAction(agent);
+      if (rowHarness && harnessActionSignature(rowHarness) !== (sessionHarnessSig || "")) {
+        var rowHarnessEl = createWebHarnessControl(rowHarness, "agent-harness-btn agent-harness-link", function () {
+          acknowledgeWaitingFlash(agent.run_id);
+        }, true);
+        if (rowHarnessEl) rowActions.appendChild(rowHarnessEl);
+        var rowHarnessCliEl = createWebHarnessCliCopyBtn(rowHarness, function () {
+          acknowledgeWaitingFlash(agent.run_id);
+        });
+        if (rowHarnessCliEl) rowActions.appendChild(rowHarnessCliEl);
+      }
+
+      li.appendChild(rowActions);
+    }
     return li;
   }
 
@@ -4547,24 +4687,31 @@
 
     var sessHarness = !group.isPreview ? group.harnessAction : null;
     var sessHarnessSig = harnessActionSignature(sessHarness);
+    var sessActions = null;
     if (!group.isPreview) {
-      var sessActions = document.createElement("span");
-      sessActions.className = "agent-session-actions";
+      sessActions = document.createElement("div");
+      sessActions.className = "agent-pop-actions agent-session-actions";
+      var sessLink = document.createElement("a");
+      sessLink.className = "agent-open-btn agent-session-link";
+      sessLink.href = group.href;
+      sessLink.textContent = "Open session \u2192";
+      sessActions.appendChild(sessLink);
       if (sessHarness) {
-        var sessHarnessEl = createWebHarnessControl(sessHarness, "agent-harness-link", function () {
+        var sessHarnessEl = createWebHarnessControl(sessHarness, "agent-harness-btn agent-harness-link", function () {
+          acknowledgeSessionWaitingFlashes(group);
+        }, true);
+        if (sessHarnessEl) sessActions.appendChild(sessHarnessEl);
+        var sessHarnessCliEl = createWebHarnessCliCopyBtn(sessHarness, function () {
           acknowledgeSessionWaitingFlashes(group);
         });
-        if (sessHarnessEl) sessActions.appendChild(sessHarnessEl);
+        if (sessHarnessCliEl) sessActions.appendChild(sessHarnessCliEl);
       }
-      var sessLink = document.createElement("a");
-      sessLink.className = "agent-session-link";
-      sessLink.href = group.href;
-      sessLink.textContent = "Session \u2192";
-      sessActions.appendChild(sessLink);
-      head.appendChild(sessActions);
     }
 
     sessLi.appendChild(head);
+    if (sessActions && isRunningSess) {
+      sessLi.appendChild(sessActions);
+    }
 
     if (!isRunningSess && group.doneRuns.length > 0) {
       var latestDone = group.doneRuns[0];
@@ -4622,6 +4769,10 @@
 
       sFoot.appendChild(sMeta);
       sessLi.appendChild(sFoot);
+    }
+
+    if (sessActions && !isRunningSess) {
+      sessLi.appendChild(sessActions);
     }
 
     if (isRunningSess) {
@@ -4756,23 +4907,6 @@
       titleLink.setAttribute("data-plugin-tip", rowTip);
     }
     top.appendChild(titleLink);
-
-    var pillLink = document.createElement("a");
-    pillLink.className = "agent-catch-pill " + (isRunning ? "is-pending" : "is-ready");
-    pillLink.setAttribute("data-dock-plugin", pKey);
-    pillLink.setAttribute("data-plugin-status", p.status);
-    if (p.plugin_id === "catch") {
-      pillLink.setAttribute("data-dock-catch", p.session_id);
-      pillLink.setAttribute("data-catch-status", p.status);
-    }
-    pillLink.href = href;
-    pillLink.textContent = formatPluginActionPillText(p, false);
-    if (rowTip) {
-      pillLink.title = rowTip;
-      pillLink.setAttribute("data-plugin-tip", rowTip);
-    }
-    top.appendChild(pillLink);
-
     li.appendChild(top);
 
     if (isRunning) {
@@ -4822,6 +4956,25 @@
 
     foot.appendChild(rightMeta);
     li.appendChild(foot);
+
+    var rowActions = document.createElement("div");
+    rowActions.className = "agent-pop-actions agent-item-actions";
+    var pillLink = document.createElement("a");
+    pillLink.className = "agent-catch-pill " + (isRunning ? "is-pending" : "is-ready");
+    pillLink.setAttribute("data-dock-plugin", pKey);
+    pillLink.setAttribute("data-plugin-status", p.status);
+    if (p.plugin_id === "catch") {
+      pillLink.setAttribute("data-dock-catch", p.session_id);
+      pillLink.setAttribute("data-catch-status", p.status);
+    }
+    pillLink.href = href;
+    pillLink.textContent = formatPluginActionPillText(p, false);
+    if (rowTip) {
+      pillLink.title = rowTip;
+      pillLink.setAttribute("data-plugin-tip", rowTip);
+    }
+    rowActions.appendChild(pillLink);
+    li.appendChild(rowActions);
     return li;
   }
 
@@ -4906,6 +5059,9 @@
       head.appendChild(lblLink);
     }
 
+    var sessActions = document.createElement("div");
+    sessActions.className = "agent-pop-actions agent-session-actions";
+
     if (!isRunningSess && group.donePlugins.length > 0) {
       var rep = group.donePlugins[0];
       var repKey = pluginItemKey(rep);
@@ -4924,16 +5080,19 @@
         quickLink.title = repTip;
         quickLink.setAttribute("data-plugin-tip", repTip);
       }
-      head.appendChild(quickLink);
+      sessActions.appendChild(quickLink);
     }
 
     var sessLink = document.createElement("a");
-    sessLink.className = "agent-session-link";
+    sessLink.className = "agent-open-btn agent-session-link";
     sessLink.href = group.href;
-    sessLink.textContent = "Session \u2192";
-    head.appendChild(sessLink);
+    sessLink.textContent = "Open session \u2192";
+    sessActions.appendChild(sessLink);
 
     sessLi.appendChild(head);
+    if (isRunningSess) {
+      sessLi.appendChild(sessActions);
+    }
 
     if (!isRunningSess && group.donePlugins.length > 0) {
       var latestDone = group.donePlugins[0];
@@ -4972,6 +5131,10 @@
 
       sFoot.appendChild(sMeta);
       sessLi.appendChild(sFoot);
+    }
+
+    if (sessActions && !isRunningSess) {
+      sessLi.appendChild(sessActions);
     }
 
     if (isRunningSess) {
@@ -5407,6 +5570,8 @@
       uiSettingsCard: document.getElementById("live-overlay-settings"),
       showLogoEl: document.getElementById("pref-show-logo"),
       showProgressEl: document.getElementById("pref-show-progress"),
+      panelWidthEl: document.getElementById("pref-panel-width"),
+      valPanelWidth: document.getElementById("val-panel-width"),
       localHostEl: document.getElementById("pref-local-hostname"),
       localHostListEl: document.getElementById("pref-local-hostname-list"),
       localHostClearBtn: document.getElementById("pref-local-hostname-clear"),
@@ -5433,6 +5598,8 @@
       bgShotPopupEl: document.getElementById("pref-bg-shot-popup"),
       shotSecEl: document.getElementById("pref-shot-sec"),
       valShotSec: document.getElementById("val-shot-sec"),
+      doneSecEl: document.getElementById("pref-done-sec"),
+      valDoneSec: document.getElementById("val-done-sec"),
       presetSummaryEl: document.getElementById("notif-preset-summary"),
       resetBlinkBtn: document.getElementById("btn-reset-blink"),
       previewDot: document.getElementById("preview-dot"),
@@ -5527,7 +5694,11 @@
     }
     if (!shotPop.hidden && flashRunID && flashRunID !== "__quota__" && flashRunID.indexOf("plugin:") !== 0) {
       var fl = lookupAgent(flashRunID);
-      if (fl) applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(fl), false);
+      if (fl) {
+        var flAct = resolveWebHarnessAction(fl);
+        applyWebHarnessAnchor(shotHarness, flAct, true);
+        applyWebHarnessCliCopyBtn(shotHarnessCli, flAct);
+      }
     }
   }
 
@@ -5536,6 +5707,8 @@
     if (!dom.uiSettingsCard) return;
     if (dom.showLogoEl) dom.showLogoEl.checked = prefs.showLogo !== false;
     if (dom.showProgressEl) dom.showProgressEl.checked = prefs.showProgressBar === true;
+    if (dom.panelWidthEl) dom.panelWidthEl.value = String(prefs.panelWidthPx);
+    if (dom.valPanelWidth) dom.valPanelWidth.textContent = String(Math.round(prefs.panelWidthPx)) + "px";
     syncLocalHostnameControls();
     if (dom.stagePulseEl) dom.stagePulseEl.checked = prefs.stagePulseEnabled !== false;
     if (dom.pulseDurEl) dom.pulseDurEl.value = String(prefs.stagePulseDurationSec);
@@ -5559,6 +5732,8 @@
     if (dom.bgShotPopupEl) dom.bgShotPopupEl.checked = prefs.backgroundShotPopupEnabled !== false;
     if (dom.shotSecEl) dom.shotSecEl.value = String(prefs.shotPopupSec);
     if (dom.valShotSec) dom.valShotSec.textContent = Number(prefs.shotPopupSec).toFixed(1) + "s";
+    if (dom.doneSecEl) dom.doneSecEl.value = String(prefs.donePopupSec);
+    if (dom.valDoneSec) dom.valDoneSec.textContent = Number(prefs.donePopupSec).toFixed(1) + "s";
     if (dom.previewDot) dom.previewDot.classList.toggle("no-pulse", !prefs.stagePulseEnabled);
     var activePreset = detectNotificationPreset(prefs);
     if (dom.presetSummaryEl) dom.presetSummaryEl.textContent = formatNotificationSummary(prefs);
@@ -5660,11 +5835,64 @@
       syncUISettingsInputs();
       if (dom.uiSettingsCard.getAttribute("data-dock-bound") !== "1") {
         dom.uiSettingsCard.setAttribute("data-dock-bound", "1");
+
+        var overlayTabBtns = Array.prototype.slice.call(dom.uiSettingsCard.querySelectorAll("[data-overlay-tab]"));
+        var overlayTabPanels = Array.prototype.slice.call(dom.uiSettingsCard.querySelectorAll("[data-overlay-panel]"));
+        if (overlayTabBtns.length > 0 && overlayTabPanels.length > 0) {
+          var setOverlaySettingsTab = function (name) {
+            var valid = false;
+            for (var vi = 0; vi < overlayTabBtns.length; vi++) {
+              if (overlayTabBtns[vi].getAttribute("data-overlay-tab") === name) {
+                valid = true;
+                break;
+              }
+            }
+            var target = valid ? name : overlayTabBtns[0].getAttribute("data-overlay-tab");
+            for (var bi = 0; bi < overlayTabBtns.length; bi++) {
+              var b = overlayTabBtns[bi];
+              var isAct = b.getAttribute("data-overlay-tab") === target;
+              b.classList.toggle("is-active", isAct);
+              b.setAttribute("aria-selected", isAct ? "true" : "false");
+              b.tabIndex = isAct ? 0 : -1;
+            }
+            for (var pi = 0; pi < overlayTabPanels.length; pi++) {
+              var p = overlayTabPanels[pi];
+              p.hidden = p.getAttribute("data-overlay-panel") !== target;
+            }
+          };
+          for (var oti = 0; oti < overlayTabBtns.length; oti++) {
+            (function (btn, idx) {
+              btn.addEventListener("click", function () {
+                var name = btn.getAttribute("data-overlay-tab");
+                if (name) setOverlaySettingsTab(name);
+              });
+              btn.addEventListener("keydown", function (ev) {
+                var nextIdx = -1;
+                if (ev.key === "ArrowRight") nextIdx = (idx + 1) % overlayTabBtns.length;
+                else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + overlayTabBtns.length) % overlayTabBtns.length;
+                else if (ev.key === "Home") nextIdx = 0;
+                else if (ev.key === "End") nextIdx = overlayTabBtns.length - 1;
+                if (nextIdx >= 0) {
+                  ev.preventDefault();
+                  var nextBtn = overlayTabBtns[nextIdx];
+                  var nextName = nextBtn && nextBtn.getAttribute("data-overlay-tab");
+                  if (nextName) {
+                    setOverlaySettingsTab(nextName);
+                    nextBtn.focus();
+                  }
+                }
+              });
+            })(overlayTabBtns[oti], oti);
+          }
+          setOverlaySettingsTab(overlayTabBtns[0].getAttribute("data-overlay-tab"));
+        }
+
         var collectUIPrefsFromInputs = function () {
           var d = getSettingsDom();
           return {
             showLogo: d.showLogoEl ? !!d.showLogoEl.checked : true,
             showProgressBar: d.showProgressEl ? !!d.showProgressEl.checked : prefs.showProgressBar,
+            panelWidthPx: d.panelWidthEl ? Number(d.panelWidthEl.value) : prefs.panelWidthPx,
             stagePulseEnabled: d.stagePulseEl ? !!d.stagePulseEl.checked : true,
             stagePulseDurationSec: d.pulseDurEl ? Number(d.pulseDurEl.value) : 2.3,
             blurRadiusPx: d.blurRadiusEl ? Number(d.blurRadiusEl.value) : 6,
@@ -5681,7 +5909,8 @@
             donePopupsEnabled: d.donePopupsEl ? !!d.donePopupsEl.checked : true,
             screenshotPopupsEnabled: d.screenshotPopupsEl ? !!d.screenshotPopupsEl.checked : true,
             backgroundShotPopupEnabled: d.bgShotPopupEl ? !!d.bgShotPopupEl.checked : true,
-            shotPopupSec: d.shotSecEl ? Number(d.shotSecEl.value) : 4.8
+            shotPopupSec: d.shotSecEl ? Number(d.shotSecEl.value) : 4.8,
+            donePopupSec: d.doneSecEl ? Number(d.doneSecEl.value) : prefs.donePopupSec
           };
         };
 
@@ -5704,7 +5933,7 @@
             });
           })(settingsPresetBtns[spb]);
         }
-        var rangeInputs = [dom.pulseDurEl, dom.blurRadiusEl, dom.flashCountEl, dom.flashSpeedEl, dom.shotSecEl];
+        var rangeInputs = [dom.panelWidthEl, dom.pulseDurEl, dom.blurRadiusEl, dom.flashCountEl, dom.flashSpeedEl, dom.shotSecEl, dom.doneSecEl];
         for (var ri = 0; ri < rangeInputs.length; ri++) {
           if (rangeInputs[ri]) {
             rangeInputs[ri].addEventListener("input", function () {
@@ -5738,6 +5967,7 @@
             updateUIPrefs({
               showLogo: prefs.showLogo,
               showProgressBar: prefs.showProgressBar,
+              panelWidthPx: prefs.panelWidthPx,
               stagePulseEnabled: DEFAULT_UI_PREFS.stagePulseEnabled,
               stagePulseDurationSec: DEFAULT_UI_PREFS.stagePulseDurationSec,
               blurRadiusPx: DEFAULT_UI_PREFS.blurRadiusPx,
@@ -5754,7 +5984,8 @@
               donePopupsEnabled: DEFAULT_UI_PREFS.donePopupsEnabled,
               screenshotPopupsEnabled: DEFAULT_UI_PREFS.screenshotPopupsEnabled,
               backgroundShotPopupEnabled: DEFAULT_UI_PREFS.backgroundShotPopupEnabled,
-              shotPopupSec: DEFAULT_UI_PREFS.shotPopupSec
+              shotPopupSec: DEFAULT_UI_PREFS.shotPopupSec,
+              donePopupSec: DEFAULT_UI_PREFS.donePopupSec
             }, true);
           });
         }

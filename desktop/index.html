@@ -13,8 +13,6 @@
       <div class="agent-shot-head">
         <span class="agent-dot" data-shot-dot></span>
         <span class="agent-shot-title" data-shot-title></span>
-        <button type="button" class="agent-harness-link agent-shot-harness" data-shot-harness hidden></button>
-        <button type="button" class="agent-shot-open" data-shot-link>Run &rarr;</button>
         <button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss">&times;</button>
       </div>
       <div class="agent-shot-thumb-wrap" data-shot-thumb-wrap hidden>
@@ -24,6 +22,11 @@
       <div class="agent-shot-foot">
         <span class="agent-shot-caption" data-shot-caption></span>
         <span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>
+      </div>
+      <div class="agent-pop-actions agent-shot-actions">
+        <button type="button" class="agent-open-btn agent-shot-open" data-shot-link>Run &rarr;</button>
+        <button type="button" class="agent-harness-btn agent-harness-link agent-shot-harness" data-shot-harness hidden></button>
+        <button type="button" class="agent-harness-copy-btn" data-shot-harness-cli hidden aria-label="Copy resume command">&#x29c9;</button>
       </div>
     </div>
 
@@ -57,6 +60,7 @@
     <!-- Main Horizontal Row: [Expanded Drawer] + [Right-Edge Rail] -->
     <div class="agent-dock-main">
       <section class="agent-dock-panel" id="agent-dock-panel" data-dock-panel hidden>
+        <div class="agent-panel-resize" data-panel-resize role="separator" aria-orientation="vertical" aria-label="Resize live widget width" title="Drag to resize width (double-click to reset)"></div>
         <header class="agent-panel-head">
           <div class="agent-panel-title-wrap">
             <img class="agent-brand-mark" src="./assets/icon.png" width="20" height="20" alt="">

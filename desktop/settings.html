@@ -185,11 +185,22 @@
 
       <div class="setting-row">
         <div class="setting-info">
-          <span class="setting-title">Red flash while waiting for you</span>
-          <span class="setting-desc">Continuously flash bright red while an agent is waiting for your input until clicked or resumed.</span>
+          <span class="setting-title">Red blink while waiting for you</span>
+          <span class="setting-desc">Continuously blink the status light red while an agent is waiting for your input until clicked or resumed.</span>
         </div>
         <label class="switch">
           <input id="pref-question-flash" type="checkbox" checked>
+          <span class="switch-track"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-title">Flash whole widget red while waiting</span>
+          <span class="setting-desc">Also flash the rail, cards, and popups red while waiting for you. Off by default to blink only the red light.</span>
+        </div>
+        <label class="switch">
+          <input id="pref-question-surface-flash" type="checkbox">
           <span class="switch-track"></span>
         </label>
       </div>
@@ -259,7 +270,7 @@
       <div class="setting-row">
         <div class="setting-info">
           <span class="setting-title">Ask a question preview popups</span>
-          <span class="setting-desc">Pop open a red &ldquo;Answer &rarr;&rdquo; card when an agent is waiting for your input.</span>
+          <span class="setting-desc">Pop open an &ldquo;Answer &rarr;&rdquo; card when an agent is waiting for your input.</span>
         </div>
         <label class="switch">
           <input id="pref-question-popups" type="checkbox" checked>

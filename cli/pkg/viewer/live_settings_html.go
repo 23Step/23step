@@ -177,7 +177,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
       <div class="overlay-setting-row">
         <div class="overlay-setting-info">
           <span class="overlay-setting-title">Ask a question preview popups</span>
-          <span class="overlay-setting-desc">Pop open a red &ldquo;Answer &rarr;&rdquo; card when an agent is waiting for your input.</span>
+          <span class="overlay-setting-desc">Pop open an &ldquo;Answer &rarr;&rdquo; card when an agent is waiting for your input.</span>
         </div>
         <label class="overlay-switch">
           <input id="pref-question-popups" type="checkbox" checked aria-label="Ask a question preview popups">
@@ -241,11 +241,22 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
       <div class="overlay-setting-row">
         <div class="overlay-setting-info">
-          <span class="overlay-setting-title">Red flash while waiting for you</span>
-          <span class="overlay-setting-desc">Continuously flash bright red while an agent is waiting for your input until clicked or resumed.</span>
+          <span class="overlay-setting-title">Red blink while waiting for you</span>
+          <span class="overlay-setting-desc">Continuously blink the status light red while an agent is waiting for your input until clicked or resumed.</span>
         </div>
         <label class="overlay-switch">
-          <input id="pref-question-flash" type="checkbox" checked aria-label="Red flash while waiting for you">
+          <input id="pref-question-flash" type="checkbox" checked aria-label="Red blink while waiting for you">
+          <span class="overlay-switch-track"></span>
+        </label>
+      </div>
+
+      <div class="overlay-setting-row">
+        <div class="overlay-setting-info">
+          <span class="overlay-setting-title">Flash whole widget red while waiting</span>
+          <span class="overlay-setting-desc">Also flash the rail, cards, and popups red while waiting for you. Off by default to blink only the red light.</span>
+        </div>
+        <label class="overlay-switch">
+          <input id="pref-question-surface-flash" type="checkbox" aria-label="Flash whole widget red while waiting">
           <span class="overlay-switch-track"></span>
         </label>
       </div>

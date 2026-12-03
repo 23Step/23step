@@ -109,7 +109,8 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	}
 	for _, needle := range []string{
 		`"/app/settings#live-overlay-settings"`, `"/app/settings"`,
-		`isWaitingFlashActive`, `acknowledgeWaitingFlash`, `is-flash-red`,
+		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`,
+		`acknowledgeWaitingFlash`, `data-notif-option="question_surface_flash"`, `is-flash-red`,
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `setLocalHostname`,
 	} {
 		if !strings.Contains(string(NavJS), needle) {
@@ -135,6 +136,8 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`id="pref-local-hostname-clear"`,
 		`id="local-hostname-status"`,
 		`id="pref-blur-radius"`,
+		`id="pref-question-flash"`,
+		`id="pref-question-surface-flash"`,
 		`id="pref-flash-count"`,
 		`id="pref-flash-speed"`,
 		`id="pref-screenshot-popups"`,

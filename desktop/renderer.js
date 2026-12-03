@@ -17,6 +17,7 @@
     blurRadiusPx: 6,
     startFlashEnabled: true,
     questionFlashEnabled: true,
+    questionSurfaceFlashEnabled: false,
     doneFlashEnabled: true,
     flashCount: 3,
     flashSpeedMs: 560,
@@ -215,6 +216,10 @@
       "data-stage-pulse",
       prefs.stagePulseEnabled ? "true" : "false"
     );
+    dock.setAttribute(
+      "data-question-surface-flash",
+      prefs.questionSurfaceFlashEnabled === true ? "true" : "false"
+    );
     syncNotifDrawerUi();
     reconcileOpenShotPopWithPrefs();
   }
@@ -302,6 +307,7 @@
   const notifSummaryEl = document.querySelector("[data-notif-summary]");
   const notifPresetBtns = Array.from(document.querySelectorAll("[data-notif-preset]"));
   const notifStageInputs = Array.from(document.querySelectorAll("[data-notif-stage]"));
+  const notifSurfaceFlashInput = document.querySelector('[data-notif-option="question_surface_flash"]');
   const notifOpenSettingsBtn = document.querySelector("[data-notif-open-settings]");
   const openSettingsBtn = document.querySelector("[data-open-settings]");
   const collapseBtn = document.querySelector("[data-dock-collapse]");
@@ -637,6 +643,9 @@
         inp.checked = !!stageState[stage];
       }
     }
+    if (notifSurfaceFlashInput) {
+      notifSurfaceFlashInput.checked = prefs.questionSurfaceFlashEnabled === true;
+    }
   }
 
   function pushQuickNotifPatch(patch) {
@@ -688,6 +697,13 @@
         patch.shotPopupEnabled = true;
       }
       pushQuickNotifPatch(patch);
+    });
+  }
+  if (notifSurfaceFlashInput) {
+    notifSurfaceFlashInput.addEventListener("change", () => {
+      pushQuickNotifPatch({
+        questionSurfaceFlashEnabled: !!notifSurfaceFlashInput.checked,
+      });
     });
   }
 
@@ -758,6 +774,10 @@
         if (animByID[id]) animByID[id].pendingStartPopUntil = 0;
       }
     }
+    if (dotPopover && !dotPopover.hidden && activeHoverRunID) {
+      const hoverAg = lookupAgent(activeHoverRunID);
+      if (hoverAg) renderDotPopoverContent(hoverAg);
+    }
     if (!shotPop || shotPop.hidden) return;
     if (!prefs.shotPopupEnabled) {
       hideShotPop();
@@ -774,9 +794,11 @@
       return;
     }
     if (curKind === "question" && curAgent) {
-      const qFlash = isWaitingFlashActive(curAgent, ensureAnim(curAgent.run_id));
+      const curAnim = ensureAnim(curAgent.run_id);
+      const qFlash = isWaitingFlashActive(curAgent, curAnim);
+      const qSurfaceFlash = isWaitingSurfaceFlashActive(curAgent, curAnim);
       shotDot.classList.toggle("is-flash-red", qFlash);
-      shotPop.classList.toggle("is-flash-red", qFlash);
+      shotPop.classList.toggle("is-flash-red", qSurfaceFlash);
       shotDot.style.setProperty("--dot-color", qFlash ? "#ef4444" : curAgent.stage_color || "#f59e0b");
     }
     if (curKind === "done" && !canShowDonePopup()) {
@@ -981,6 +1003,10 @@
     return true;
   }
 
+  function isWaitingSurfaceFlashActive(agent, anim) {
+    return isWaitingFlashActive(agent, anim) && prefs.questionSurfaceFlashEnabled === true;
+  }
+
   function clearWaitingAck(runID) {
     if (!runID || !animByID[runID]) return;
     animByID[runID].waitingFlashAcked = false;
@@ -992,7 +1018,7 @@
     let anyFlash = false;
     for (let i = 0; i < ids.length; i++) {
       const ag = lookupAgent(ids[i]);
-      if (ag && isWaitingFlashActive(ag, animByID[ids[i]])) {
+      if (ag && isWaitingSurfaceFlashActive(ag, animByID[ids[i]])) {
         anyFlash = true;
         break;
       }
@@ -1013,7 +1039,7 @@
     syncDockRailWaitingFlash(now);
     const rowEl = panel.querySelector(`[data-agent-row="${safeSel}"]`);
     if (rowEl) {
-      rowEl.classList.toggle("is-flash-red", isWaitingFlashActive(ag, anim));
+      rowEl.classList.toggle("is-flash-red", isWaitingSurfaceFlashActive(ag, anim));
       const rowDot = rowEl.querySelector(".agent-dot");
       if (rowDot && ag) {
         applyDotClasses(rowDot, ag, anim, now);
@@ -1035,8 +1061,9 @@
       shotPop.getAttribute("data-flash-kind") === "question"
     ) {
       const waitFlash = isWaitingFlashActive(ag, anim);
+      const waitSurfaceFlash = isWaitingSurfaceFlashActive(ag, anim);
       shotDot.classList.toggle("is-flash-red", waitFlash);
-      shotPop.classList.toggle("is-flash-red", waitFlash);
+      shotPop.classList.toggle("is-flash-red", waitSurfaceFlash);
       shotDot.style.setProperty(
         "--dot-color",
         waitFlash ? "#ef4444" : (ag && ag.stage_color) || "#f59e0b"
@@ -1400,10 +1427,14 @@
     shotDot.className = "agent-dot";
     shotPop.classList.remove("is-flash-red");
     if (kind === "question") {
-      const waitFlash = isWaitingFlashActive(agent, ensureAnim(agent.run_id));
+      const qAnim = ensureAnim(agent.run_id);
+      const waitFlash = isWaitingFlashActive(agent, qAnim);
+      const waitSurfaceFlash = isWaitingSurfaceFlashActive(agent, qAnim);
       shotDot.classList.add("is-waiting");
       if (waitFlash) {
         shotDot.classList.add("is-flash-red");
+      }
+      if (waitSurfaceFlash) {
         shotPop.classList.add("is-flash-red");
       }
       dotColor = waitFlash ? "#ef4444" : "#f59e0b";
@@ -1808,9 +1839,11 @@
     const curFlashKind = shotPop.getAttribute("data-flash-kind");
     if (curFlashKind === "question") {
       if (isAgentWaitingForUser(agent)) {
-        const waitFlashQ = isWaitingFlashActive(agent, ensureAnim(agent.run_id));
+        const qAnimSync = ensureAnim(agent.run_id);
+        const waitFlashQ = isWaitingFlashActive(agent, qAnimSync);
+        const waitSurfaceFlashQ = isWaitingSurfaceFlashActive(agent, qAnimSync);
         shotDot.classList.toggle("is-flash-red", waitFlashQ);
-        shotPop.classList.toggle("is-flash-red", waitFlashQ);
+        shotPop.classList.toggle("is-flash-red", waitSurfaceFlashQ);
         shotDot.style.setProperty(
           "--dot-color",
           waitFlashQ ? "#ef4444" : agent.stage_color || "#f59e0b"
@@ -1836,12 +1869,14 @@
     } else if (curFlashKind === "start" && shotThumbWrap.hidden) {
       if (isAgentWaitingForUser(agent)) {
         if (canShowQuestionPopup()) {
-          const waitFlashUp = isWaitingFlashActive(agent, ensureAnim(agent.run_id));
+          const upAnim = ensureAnim(agent.run_id);
+          const waitFlashUp = isWaitingFlashActive(agent, upAnim);
+          const waitSurfaceFlashUp = isWaitingSurfaceFlashActive(agent, upAnim);
           shotPop.setAttribute("data-flash-kind", "question");
           shotLinkBtn.textContent = "Answer \u2192";
           shotDot.className =
             "agent-dot is-waiting" + (waitFlashUp ? " is-flash-red" : "");
-          shotPop.classList.toggle("is-flash-red", waitFlashUp);
+          shotPop.classList.toggle("is-flash-red", waitSurfaceFlashUp);
           shotDot.style.setProperty(
             "--dot-color",
             waitFlashUp ? "#ef4444" : "#f59e0b"
@@ -1903,6 +1938,7 @@
     const now = Date.now();
     const waitingPop = isAgentWaitingForUser(agent);
     const waitFlashPop = isWaitingFlashActive(agent, anim);
+    const waitSurfaceFlashPop = isWaitingSurfaceFlashActive(agent, anim);
     popDot.className = "agent-dot";
     if (waitFlashPop) popDot.classList.add("is-waiting", "is-flash-red");
     else if (waitingPop) popDot.classList.add("is-waiting");
@@ -1921,7 +1957,7 @@
       "--dot-color",
       waitFlashPop ? "#ef4444" : agent.stage_color || "#a78bfa"
     );
-    dotPopover.classList.toggle("is-flash-red", waitFlashPop);
+    dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
 
     popTitle.textContent = agent.label || "Agent run";
     const popPromptTxt = agentPromptTooltipText(agent);
@@ -3408,12 +3444,12 @@
     const anim = ensureAnim(agent.run_id);
     const quiet = isAgentQuiet(agent);
     const waitingForUser = isAgentWaitingForUser(agent);
-    const waitFlash = isWaitingFlashActive(agent, anim);
+    const waitSurfaceFlash = isWaitingSurfaceFlashActive(agent, anim);
     const li = document.createElement("li");
     let rowCls = "agent-item";
     if (waitingForUser) rowCls += " is-waiting";
     if (!quiet) {
-      if (waitFlash) {
+      if (waitSurfaceFlash) {
         rowCls += " is-flash-red";
       } else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) {
         rowCls += " is-flash-yellow";
@@ -3628,7 +3664,7 @@
       const rAnim = ensureAnim(rAg.run_id);
       if (isAgentWaitingForUser(rAg)) hasWaitingSess = true;
       if (!isAgentQuiet(rAg)) {
-        if (isWaitingFlashActive(rAg, rAnim)) flashRed = true;
+        if (isWaitingSurfaceFlashActive(rAg, rAnim)) flashRed = true;
         else if (rAnim.flashYellowUntil > now && prefs.startFlashEnabled) {
           flashYellow = true;
         }

@@ -61,6 +61,7 @@ const DEFAULT_PREFERENCES = Object.freeze({
   blurRadiusPx: 6,
   startFlashEnabled: true,
   questionFlashEnabled: true,
+  questionSurfaceFlashEnabled: false,
   doneFlashEnabled: true,
   flashCount: 3,
   flashSpeedMs: 560,
@@ -210,6 +211,10 @@ function sanitizePreferences(raw) {
       typeof src.questionFlashEnabled === "boolean"
         ? src.questionFlashEnabled
         : DEFAULT_PREFERENCES.questionFlashEnabled,
+    questionSurfaceFlashEnabled:
+      typeof src.questionSurfaceFlashEnabled === "boolean"
+        ? src.questionSurfaceFlashEnabled
+        : DEFAULT_PREFERENCES.questionSurfaceFlashEnabled,
     doneFlashEnabled:
       typeof src.doneFlashEnabled === "boolean"
         ? src.doneFlashEnabled

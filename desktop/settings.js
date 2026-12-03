@@ -21,6 +21,7 @@
   const valBlurRadius = document.getElementById("val-blur-radius");
   const startFlashEl = document.getElementById("pref-start-flash");
   const questionFlashEl = document.getElementById("pref-question-flash");
+  const questionSurfaceFlashEl = document.getElementById("pref-question-surface-flash");
   const doneFlashEl = document.getElementById("pref-done-flash");
   const flashCountEl = document.getElementById("pref-flash-count");
   const valFlashCount = document.getElementById("val-flash-count");
@@ -263,6 +264,7 @@
 
     startFlashEl.checked = p.startFlashEnabled !== false;
     if (questionFlashEl) questionFlashEl.checked = p.questionFlashEnabled !== false;
+    if (questionSurfaceFlashEl) questionSurfaceFlashEl.checked = p.questionSurfaceFlashEnabled === true;
     doneFlashEl.checked = p.doneFlashEnabled !== false;
     flashCountEl.value = String(p.flashCount ?? 3);
     valFlashCount.textContent = String(p.flashCount ?? 3) + "×";
@@ -339,6 +341,7 @@
       blurRadiusPx: Number(blurRadiusEl.value),
       startFlashEnabled: !!startFlashEl.checked,
       questionFlashEnabled: questionFlashEl ? !!questionFlashEl.checked : true,
+      questionSurfaceFlashEnabled: questionSurfaceFlashEl ? !!questionSurfaceFlashEl.checked : false,
       doneFlashEnabled: !!doneFlashEl.checked,
       flashCount: Number(flashCountEl.value),
       flashSpeedMs: Number(flashSpeedEl.value),
@@ -386,6 +389,7 @@
     stagePulseEl,
     startFlashEl,
     questionFlashEl,
+    questionSurfaceFlashEl,
     doneFlashEl,
     shotBlinkEl,
     shotPopupEl,
@@ -450,9 +454,12 @@
       }, count * speed + 200);
     } else if (kind === "question") {
       const qFlashOn = questionFlashEl ? questionFlashEl.checked : true;
+      const qSurfOn = qFlashOn && questionSurfaceFlashEl ? questionSurfaceFlashEl.checked : false;
       previewCaption.textContent = qFlashOn
-        ? "Waiting flash (red until clicked/resumed)"
-        : "Waiting flash disabled";
+        ? qSurfOn
+          ? "Waiting flash (whole widget red until clicked/resumed)"
+          : "Waiting light blink (red dot until clicked/resumed)"
+        : "Waiting blink disabled";
       if (qFlashOn) previewDot.classList.add("is-red");
       localAnimTimer = setTimeout(() => {
         previewDot.classList.remove("is-red");

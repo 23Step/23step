@@ -596,6 +596,7 @@ function buildSettingsSnapshot() {
   return {
     apiUrl: currentConfig.apiUrl,
     appUrl: currentConfig.appUrl,
+    isLoopbackApi: isLoopbackApiUrl(currentConfig.apiUrl),
     hostname: resolveLocalHostname(),
     hasToken: !!currentConfig.token,
     authKind: currentConfig.authKind || "none",
@@ -634,12 +635,14 @@ function broadcastSettings() {
 }
 
 function broadcastConnectionState() {
+  const apiUrl = currentConfig ? currentConfig.apiUrl : "";
   const info = {
     ...connectionStatus,
     hostname: resolveLocalHostname(),
     hasToken: !!(currentConfig && currentConfig.token),
-    apiUrl: currentConfig ? currentConfig.apiUrl : "",
+    apiUrl,
     appUrl: currentConfig ? currentConfig.appUrl : "",
+    isLoopbackApi: isLoopbackApiUrl(apiUrl),
   };
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("connection-state", info);
@@ -844,26 +847,34 @@ function transformPayload(payload) {
       }))
     : [];
   const out = { ...payload, agents, catches, plugins };
-  const rawQuota =
-    (payload.quota && typeof payload.quota === "object" && payload.quota) ||
-    cachedFallbackQuota;
-  if (rawQuota) {
-    const base =
-      (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
-    const upPath =
-      typeof rawQuota.upgrade_url === "string" &&
-      rawQuota.upgrade_url.startsWith("/")
-        ? rawQuota.upgrade_url
-        : "/app/billing";
-    out.quota = {
-      ...rawQuota,
-      open_url: base.replace(/\/+$/, "") + upPath,
-    };
-  }
-  if (!payload.quota) {
-    maybeRefreshFallbackQuota(payload.reason === "run_started");
-  } else {
+  const isLocalPayload =
+    typeof payload.mode === "string" &&
+    payload.mode.trim().toLowerCase() === "local";
+  if (isLocalPayload) {
     cachedFallbackQuota = null;
+    delete out.quota;
+  } else {
+    const rawQuota =
+      (payload.quota && typeof payload.quota === "object" && payload.quota) ||
+      cachedFallbackQuota;
+    if (rawQuota) {
+      const base =
+        (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
+      const upPath =
+        typeof rawQuota.upgrade_url === "string" &&
+        rawQuota.upgrade_url.startsWith("/")
+          ? rawQuota.upgrade_url
+          : "/app/billing";
+      out.quota = {
+        ...rawQuota,
+        open_url: base.replace(/\/+$/, "") + upPath,
+      };
+    }
+    if (!payload.quota) {
+      maybeRefreshFallbackQuota(payload.reason === "run_started");
+    } else {
+      cachedFallbackQuota = null;
+    }
   }
   lastTransformedPayload = out;
   rebuildTrayMenu();
@@ -1700,6 +1711,7 @@ app.whenReady().then(async () => {
     startLiveStream();
     triggerBackgroundReconcileOnce();
     broadcastSettings();
+    broadcastConnectionState();
     if (overlayUpdater && (!currentConfig || currentConfig.preferences.autoUpdate !== false)) {
       overlayUpdater.checkForUpdates({ download: true }).catch(() => {});
     }
@@ -1740,6 +1752,7 @@ app.whenReady().then(async () => {
       startLiveStream();
       triggerBackgroundReconcileOnce();
       broadcastSettings();
+      broadcastConnectionState();
       return buildSettingsSnapshot();
     } catch (err) {
       return {

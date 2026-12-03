@@ -359,10 +359,10 @@ button.preset-chip.is-active {
   background: #fde047;
   animation: p-blink-yellow var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
-.p-dot.is-amber {
-  --dot-color: #f59e0b;
-  background: #fde68a;
-  animation: p-blink-amber var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
+.p-dot.is-red {
+  --dot-color: #ef4444;
+  background: #ef4444;
+  animation: p-blink-red var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
 .p-dot.is-green {
   --dot-color: #34d399;
@@ -387,9 +387,9 @@ button.preset-chip.is-active {
   0%, 100% { transform: scale(0.92); opacity: 0.55; }
   50% { transform: scale(1.34); box-shadow: 0 0 18px #facc15; opacity: 1; }
 }
-@keyframes p-blink-amber {
-  0%, 100% { transform: scale(0.92); opacity: 0.55; }
-  50% { transform: scale(1.34); box-shadow: 0 0 18px #f59e0b; opacity: 1; }
+@keyframes p-blink-red {
+  0%, 100% { transform: scale(0.92); background: #dc2626; opacity: 0.6; }
+  50% { transform: scale(1.38); background: #fecaca; box-shadow: 0 0 18px #ef4444; opacity: 1; }
 }
 @keyframes p-blink-green {
   0%, 100% { transform: scale(0.92); opacity: 0.55; }

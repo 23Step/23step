@@ -98,6 +98,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	// Shared Live Overlay settings CSS & nav.js /app/settings support.
 	for _, needle := range []string{
 		".overlay-tuning-card", ".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
+		".p-dot.is-red", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
 		".sessions-list", ".session-card", ".session-runs-mini", ".session-hero-meta",
 		".chip.chip-session", ".chip.chip-repo", ".chip.chip-agent", ".chip.chip-killed",
 	} {
@@ -105,9 +106,9 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 			t.Errorf("viewer.css missing expected shared CSS rule %q", needle)
 		}
 	}
-	for _, needle := range []string{`"/app/settings#live-overlay-settings"`, `"/app/settings"`} {
+	for _, needle := range []string{`"/app/settings#live-overlay-settings"`, `"/app/settings"`, `isWaitingFlashActive`, `acknowledgeWaitingFlash`, `is-flash-red`} {
 		if !strings.Contains(string(NavJS), needle) {
-			t.Errorf("nav.js missing local/shared settings link %s", needle)
+			t.Errorf("nav.js missing expected live widget/settings token %s", needle)
 		}
 	}
 }

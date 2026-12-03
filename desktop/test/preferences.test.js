@@ -122,7 +122,8 @@ test("desktop overlay JS files parse cleanly and default background notification
   }
   assert.ok(settingsHtml.includes(`data-test="question"`), "settings.html must include Test Question preview button");
 
-  assert.match(rendererSrc, /flashAmberMs\(/);
+  assert.match(rendererSrc, /isWaitingFlashActive\(/);
+  assert.match(rendererSrc, /acknowledgeWaitingFlash\(/);
   assert.match(rendererSrc, /canShowStartPopup\(/);
   assert.match(rendererSrc, /canShowQuestionPopup\(/);
   assert.match(rendererSrc, /canShowDonePopup\(/);
@@ -131,7 +132,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(rendererSrc, /isAgentWaitingForUser\(/);
   assert.match(rendererSrc, /waiting_for_user/);
   assert.match(rendererSrc, /is-waiting/);
-  assert.match(rendererSrc, /is-flash-amber/);
+  assert.match(rendererSrc, /is-flash-red/);
   assert.match(mainSrc, /waiting_for_user/);
   assert.match(mainSrc, /waiting for user/);
   assert.match(indexHtml, /data-shot-harness/);

@@ -86,6 +86,10 @@ html, body {
   border-radius: 14px 0 0 14px;
   box-shadow: -8px 12px 28px -8px rgb(0 0 0 / 0.72);
   min-width: 34px;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+.agent-dock-rail.is-flash-red {
+  animation: agent-rail-red-flash var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
 .agent-rail-logo {
   width: 20px;
@@ -271,15 +275,19 @@ button.agent-dot-btn:focus-visible {
   border-color: rgb(251 191 36 / 0.85);
   animation: agent-waiting-ring 2.1s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
-.agent-dot.is-flash-amber {
-  --dot-color: #f59e0b !important;
-  background: #fde68a !important;
-  animation: agent-blink-amber-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+.agent-dot.is-flash-red {
+  --dot-color: #ef4444 !important;
+  background: #ef4444;
+  animation: agent-blink-red-core var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
 }
-.agent-dot.is-flash-amber::before {
-  background: #f59e0b !important;
+.agent-dot.is-flash-red::before {
+  background: #ef4444 !important;
   filter: blur(calc(var(--dot-blur-radius, 6px) + 3px));
-  animation: agent-blink-yellow-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+  animation: agent-blink-red-halo var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
+}
+.agent-dot.is-flash-red::after {
+  border-color: rgb(248 113 113 / 0.9);
+  animation: agent-waiting-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
 .agent-dot.is-flash-yellow {
@@ -347,13 +355,39 @@ button.agent-dot-btn:focus-visible {
   0%, 100% { border-color: var(--line-strong); background: rgb(22 32 50 / 0.65); }
   50% { border-color: rgb(250 204 21 / 0.85); background: rgb(250 204 21 / 0.16); }
 }
-@keyframes agent-card-amber-flash {
-  0%, 100% { border-color: rgb(245 158 11 / 0.45); background: rgb(38 28 16 / 0.6); }
-  50% { border-color: rgb(251 191 36 / 0.95); background: rgb(245 158 11 / 0.22); }
+@keyframes agent-card-red-flash {
+  0%, 100% { border-color: rgb(239 68 68 / 0.48); background: rgb(42 15 20 / 0.65); }
+  50% { border-color: rgb(248 113 113 / 0.98); background: rgb(239 68 68 / 0.3); }
 }
-@keyframes agent-blink-amber-core {
-  0%, 100% { transform: scale(0.92); box-shadow: 0 0 5px rgb(245 158 11 / 0.45); opacity: 0.65; }
-  50% { transform: scale(1.36); box-shadow: 0 0 18px #f59e0b, 0 0 30px rgb(245 158 11 / 0.9); opacity: 1; }
+@keyframes agent-rail-red-flash {
+  0%, 100% {
+    border-color: rgb(239 68 68 / 0.52);
+    background: rgb(32 14 19 / 0.95);
+    box-shadow: -8px 12px 28px -8px rgb(0 0 0 / 0.72), 0 0 12px -4px rgb(239 68 68 / 0.35);
+  }
+  50% {
+    border-color: rgb(248 113 113 / 0.98);
+    background: rgb(69 16 24 / 0.97);
+    box-shadow: -8px 12px 28px -8px rgb(0 0 0 / 0.72), 0 0 26px -2px rgb(239 68 68 / 0.8), inset 0 0 14px rgb(239 68 68 / 0.28);
+  }
+}
+@keyframes agent-pop-red-flash {
+  0%, 100% {
+    border-color: rgb(239 68 68 / 0.55);
+    box-shadow: var(--shadow), 0 0 18px -6px rgb(239 68 68 / 0.38);
+  }
+  50% {
+    border-color: rgb(248 113 113 / 0.98);
+    box-shadow: var(--shadow), 0 0 30px -2px rgb(239 68 68 / 0.78);
+  }
+}
+@keyframes agent-blink-red-core {
+  0%, 100% { transform: scale(0.92); background: #dc2626; box-shadow: 0 0 6px rgb(239 68 68 / 0.5); opacity: 0.6; }
+  50% { transform: scale(1.38); background: #fecaca; box-shadow: 0 0 18px #ef4444, 0 0 32px rgb(239 68 68 / 0.95); opacity: 1; }
+}
+@keyframes agent-blink-red-halo {
+  0%, 100% { opacity: 0.18; transform: scale(0.78); }
+  50% { opacity: 1; transform: scale(1.95); }
 }
 @keyframes agent-waiting-ring {
   0% { transform: scale(0.72); opacity: 0.9; }
@@ -394,6 +428,20 @@ button.agent-dot-btn:focus-visible {
 .agent-shot-pop[data-flash-kind="question"] button.agent-shot-open:hover {
   color: #fef3c7;
   background: rgb(245 158 11 / 0.28);
+}
+.agent-shot-pop[data-flash-kind="question"].is-flash-red {
+  border-color: rgb(239 68 68 / 0.72);
+  box-shadow: var(--shadow), 0 0 26px -6px rgb(239 68 68 / 0.48);
+  animation: agent-pop-expand 0.25s cubic-bezier(0.22, 1, 0.36, 1), agent-pop-red-flash var(--flash-step-duration, 0.56s) ease-in-out 0.25s infinite;
+}
+.agent-shot-pop[data-flash-kind="question"].is-flash-red button.agent-shot-open {
+  color: #fecaca;
+  background: rgb(239 68 68 / 0.2);
+  border-color: rgb(248 113 113 / 0.52);
+}
+.agent-shot-pop[data-flash-kind="question"].is-flash-red button.agent-shot-open:hover {
+  color: #fee2e2;
+  background: rgb(239 68 68 / 0.32);
 }
 .agent-shot-pop[data-flash-kind="done"] {
   border-color: rgb(52 211 153 / 0.58);
@@ -554,6 +602,9 @@ button.agent-shot-close:hover {
   flex-direction: column;
   gap: 7px;
   z-index: 58;
+}
+.agent-dot-popover.is-flash-red {
+  animation: agent-pop-red-flash var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
 .agent-dot-popover::after {
   content: "";
@@ -936,7 +987,7 @@ button.agent-notif-preset.is-active {
   flex: none;
 }
 .agent-notif-dot.is-start { background: #facc15; box-shadow: 0 0 6px rgb(250 204 21 / 0.6); }
-.agent-notif-dot.is-question { background: #f59e0b; box-shadow: 0 0 6px rgb(245 158 11 / 0.65); }
+.agent-notif-dot.is-question { background: #ef4444; box-shadow: 0 0 6px rgb(239 68 68 / 0.72); }
 .agent-notif-dot.is-done { background: #34d399; box-shadow: 0 0 6px rgb(52 211 153 / 0.6); }
 .agent-notif-dot.is-shot { background: #60a5fa; box-shadow: 0 0 6px rgb(96 165 250 / 0.6); }
 .agent-notif-foot {
@@ -1022,8 +1073,8 @@ button.agent-clear-btn:hover {
 .agent-session.is-waiting {
   border-color: rgb(245 158 11 / 0.42);
 }
-.agent-session.is-flash-amber {
-  animation: agent-card-amber-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
+.agent-session.is-flash-red {
+  animation: agent-card-red-flash var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
 .agent-session-head {
   display: flex;
@@ -1216,8 +1267,20 @@ button.agent-session-link:hover {
 .agent-item.is-waiting .agent-item-activity {
   color: #fef3c7;
 }
-.agent-item.is-flash-amber {
-  animation: agent-card-amber-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
+.agent-item.is-flash-red {
+  animation: agent-card-red-flash var(--flash-step-duration, 0.56s) ease-in-out infinite;
+}
+.agent-item.is-flash-red .agent-stage-text {
+  color: #fecaca;
+}
+.agent-item.is-flash-red .agent-step-link {
+  color: #fca5a5;
+}
+.agent-item.is-flash-red .agent-step-link:hover {
+  color: #fee2e2;
+}
+.agent-item.is-flash-red .agent-item-activity {
+  color: #fee2e2;
 }
 .agent-item-top {
   display: flex;

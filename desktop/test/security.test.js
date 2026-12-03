@@ -845,7 +845,7 @@ test("package-dist APP_FILES includes every local JS module required by desktop 
   assert.ok(packagedSet.has("oauth-store.js"), "oauth-store.js must be packaged in APP_FILES");
 });
 
-test("macOS Homebrew Cask-managed overlay reports brew upgrade command instead of mutating /Applications in place", async (t) => {
+test("macOS Homebrew Cask overlay self-updates via signed full bundle when writable and falls back to brew hint when read-only", async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-mac-brew-test-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -859,12 +859,37 @@ test("macOS Homebrew Cask-managed overlay reports brew upgrade command instead o
   fs.mkdirSync(appDir, { recursive: true });
   fs.mkdirSync(path.dirname(macBin), { recursive: true });
   fs.mkdirSync(caskroomDir, { recursive: true });
-  fs.writeFileSync(macBin, "");
+  fs.writeFileSync(macBin, "old-bin");
   fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ version: "0.1.0" }));
   fs.writeFileSync(
     path.join(appDir, "build-info.json"),
     JSON.stringify({ version: "0.1.0", commit: "1111111", electron_version: "45.5.0" })
   );
+
+  // Build a realistic incoming signed macOS .zip bundle.
+  const zipStage = path.join(tmp, "zip-stage");
+  const incomingApp = path.join(zipStage, "23step Overlay.app");
+  const incomingResApp = path.join(incomingApp, "Contents", "Resources", "app");
+  fs.mkdirSync(path.join(incomingApp, "Contents", "MacOS"), { recursive: true });
+  fs.mkdirSync(incomingResApp, { recursive: true });
+  fs.writeFileSync(
+    path.join(incomingApp, "Contents", "Info.plist"),
+    "<plist><dict><key>CFBundleIdentifier</key><string>com.23step.overlay</string></dict></plist>"
+  );
+  fs.writeFileSync(path.join(incomingApp, "Contents", "MacOS", "23step Overlay"), "new-bin");
+  fs.writeFileSync(path.join(incomingResApp, "package.json"), JSON.stringify({ version: "0.2.0" }));
+  fs.writeFileSync(
+    path.join(incomingResApp, "build-info.json"),
+    JSON.stringify({ version: "0.2.0", commit: "2222222", electron_version: "45.5.0" })
+  );
+  const zipPath = path.join(tmp, "23step-overlay-darwin-arm64.zip");
+  if (process.platform === "darwin" && fs.existsSync("/usr/bin/ditto")) {
+    execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", incomingApp, zipPath]);
+  } else {
+    execFileSync("zip", ["-rq", zipPath, "23step Overlay.app"], { cwd: zipStage });
+  }
+  const zipBytes = fs.readFileSync(zipPath);
+  const zipSha = sha256Hex(zipBytes);
 
   let downloadCalls = 0;
   const server = http.createServer((req, res) => {
@@ -877,8 +902,8 @@ test("macOS Homebrew Cask-managed overlay reports brew upgrade command instead o
           electron_version: "45.5.0",
           assets: {
             "23step-overlay-darwin-arm64.zip": {
-              sha256: "e".repeat(64),
-              size: 123,
+              sha256: zipSha,
+              size: zipBytes.length,
               version: "0.2.0",
               commit: "2222222",
               electron_version: "45.5.0",
@@ -891,20 +916,78 @@ test("macOS Homebrew Cask-managed overlay reports brew upgrade command instead o
       );
       return;
     }
-    downloadCalls++;
-    res.statusCode = 500;
-    res.end("should not download");
+    if (req.url === "/dist/23step-overlay-darwin-arm64.zip.sha256") {
+      res.end(`${zipSha}  23step-overlay-darwin-arm64.zip\n`);
+      return;
+    }
+    if (req.url === "/dist/23step-overlay-darwin-arm64.zip") {
+      downloadCalls++;
+      res.end(zipBytes);
+      return;
+    }
+    res.statusCode = 404;
+    res.end("not found");
   });
 
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const apiUrl = `http://127.0.0.1:${server.address().port}`;
 
-  const updater = createOverlayUpdater({
+  // 1. Read-only / MDM /Applications: must NOT download or mutate; reports brew update && brew upgrade.
+  const readOnlyDiskFs = {
+    ...fs,
+    constants: fs.constants,
+    accessSync(p, mode) {
+      if (path.resolve(p) === path.resolve(fakeAppsDir)) {
+        const err = new Error("EACCES: permission denied");
+        err.code = "EACCES";
+        throw err;
+      }
+      return fs.accessSync(p, mode);
+    },
+  };
+  const roUpdater = createOverlayUpdater({
     appDir,
     resourcesPath: resDir,
     execPath: macBin,
-    userDataDir: path.join(tmp, "userdata"),
+    userDataDir: path.join(tmp, "userdata-ro"),
+    isPackaged: true,
+    platform: "darwin",
+    arch: "arm64",
+    diskFs: readOnlyDiskFs,
+    homebrewAppsDir: fakeAppsDir,
+    homebrewCaskroomDirs: [caskroomDir],
+    inspectMacBundleSignature: () => "developer_id",
+    getApiUrl: () => apiUrl,
+    isAutoUpdateEnabled: () => true,
+  });
+
+  const roSnap = await roUpdater.checkForUpdates({ download: true });
+  assert.equal(roSnap.state, "available");
+  assert.equal(roSnap.managedBy, "homebrew");
+  assert.equal(roSnap.upgradeCommand, "brew update && brew upgrade --cask 23step-overlay");
+  assert.match(roSnap.detail, /managed by homebrew/i);
+  assert.ok(roSnap.detail.includes("brew update && brew upgrade --cask 23step-overlay"));
+  assert.equal(downloadCalls, 0);
+
+  // 2. Running directly inside /Caskroom/23step-overlay/: still reports brew command even when writable.
+  const caskApp = path.join(caskroomDir, "0.1.0", "23step Overlay.app");
+  const caskResDir = path.join(caskApp, "Contents", "Resources");
+  const caskAppDir = path.join(caskResDir, "app");
+  const caskBin = path.join(caskApp, "Contents", "MacOS", "23step Overlay");
+  fs.mkdirSync(caskAppDir, { recursive: true });
+  fs.mkdirSync(path.dirname(caskBin), { recursive: true });
+  fs.writeFileSync(caskBin, "old-cask-bin");
+  fs.writeFileSync(path.join(caskAppDir, "package.json"), JSON.stringify({ version: "0.1.0" }));
+  fs.writeFileSync(
+    path.join(caskAppDir, "build-info.json"),
+    JSON.stringify({ version: "0.1.0", commit: "1111111", electron_version: "45.5.0" })
+  );
+  const caskroomUpdater = createOverlayUpdater({
+    appDir: caskAppDir,
+    resourcesPath: caskResDir,
+    execPath: caskBin,
+    userDataDir: path.join(tmp, "userdata-caskroom"),
     isPackaged: true,
     platform: "darwin",
     arch: "arm64",
@@ -914,13 +997,46 @@ test("macOS Homebrew Cask-managed overlay reports brew upgrade command instead o
     getApiUrl: () => apiUrl,
     isAutoUpdateEnabled: () => true,
   });
-
-  const snap = await updater.checkForUpdates({ download: true });
-  assert.equal(snap.state, "available");
-  assert.equal(snap.managedBy, "homebrew");
-  assert.equal(snap.upgradeCommand, "brew upgrade --cask 23step-overlay");
-  assert.match(snap.detail, /managed by homebrew/i);
+  const caskroomSnap = await caskroomUpdater.checkForUpdates({ download: true });
+  assert.equal(caskroomSnap.state, "available");
+  assert.equal(caskroomSnap.managedBy, "homebrew");
+  assert.equal(caskroomSnap.upgradeCommand, "brew update && brew upgrade --cask 23step-overlay");
   assert.equal(downloadCalls, 0);
+
+  // 3. Writable /Applications/23step Overlay.app (standard Homebrew Cask auto_updates true install):
+  // verifies Developer ID signature, downloads full bundle, atomically swaps .app, and relaunches.
+  let verifiedBundles = 0;
+  let relaunchPlan = null;
+  const rwUpdater = createOverlayUpdater({
+    appDir,
+    resourcesPath: resDir,
+    execPath: macBin,
+    userDataDir: path.join(tmp, "userdata-rw"),
+    isPackaged: true,
+    platform: "darwin",
+    arch: "arm64",
+    homebrewAppsDir: fakeAppsDir,
+    homebrewCaskroomDirs: [caskroomDir],
+    inspectMacBundleSignature: () => "developer_id",
+    verifyMacBundleSignature: () => {
+      verifiedBundles += 1;
+    },
+    onRelaunch: (plan) => {
+      relaunchPlan = plan;
+    },
+    getApiUrl: () => apiUrl,
+    isAutoUpdateEnabled: () => true,
+  });
+
+  const rwSnap = await rwUpdater.checkForUpdates({ download: true, applyNow: true });
+  assert.equal(downloadCalls, 1);
+  assert.equal(verifiedBundles, 1);
+  assert.equal(rwSnap.state, "up_to_date");
+  assert.deepEqual(relaunchPlan, {
+    kind: "full_bundle",
+    bundleTargetDir: macApp,
+  });
+  assert.equal(fs.readFileSync(macBin, "utf8"), "new-bin");
 });
 
 test("harness link validator allowlists vetted harness schemes & cloud origins and rejects unsafe URLs", () => {

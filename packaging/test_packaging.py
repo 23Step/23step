@@ -243,6 +243,7 @@ class TestHomebrewFormula(unittest.TestCase):
             self.assertIn('verified: "github.com/23Step/23step/"', cask)
             self.assertIn('homepage "https://open.23step.com/"', cask)
             self.assertIn("strategy :github_latest", cask)
+            self.assertIn("auto_updates true", cask)
             self.assertIn("depends_on macos: :ventura", cask)
             self.assertIn('app "23step Overlay.app"', cask)
 

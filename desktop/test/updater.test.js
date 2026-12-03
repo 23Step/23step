@@ -13,6 +13,9 @@ const {
   createOverlayUpdater,
   detectPackagedBundle,
   APP_PAYLOAD_ASSET,
+  DEFAULT_UPDATE_URL,
+  resolveUpdateFeedUrls,
+  resolveAssetDownloadUrl,
   compareSemver,
   cleanHostname,
   resolveLocalHostname,
@@ -743,4 +746,207 @@ test("updater does not downgrade a newer tagged release to an older manifest ver
   const snap = await updater.checkForUpdates({ download: true, applyNow: true });
   assert.equal(snap.state, "up_to_date");
   assert.equal(downloadRequests, 0);
+});
+
+test("resolveUpdateFeedUrls and resolveAssetDownloadUrl handle GitHub Releases, /dist, and direct manifests", () => {
+  assert.equal(
+    DEFAULT_UPDATE_URL,
+    "https://github.com/23Step/23step/releases/latest/download"
+  );
+
+  const gh = resolveUpdateFeedUrls();
+  assert.equal(gh.isLegacyDist, false);
+  assert.equal(
+    gh.manifestUrl,
+    "https://github.com/23Step/23step/releases/latest/download/manifest.json"
+  );
+  assert.equal(
+    gh.signatureUrl,
+    "https://github.com/23Step/23step/releases/latest/download/manifest.json.sig"
+  );
+
+  const tagged = resolveUpdateFeedUrls("https://github.com/23Step/23step/releases/download/v0.3.3/");
+  assert.equal(tagged.isLegacyDist, false);
+  assert.equal(
+    tagged.manifestUrl,
+    "https://github.com/23Step/23step/releases/download/v0.3.3/manifest.json"
+  );
+
+  const legacyOrigin = resolveUpdateFeedUrls("https://dev.23step.com/");
+  assert.equal(legacyOrigin.isLegacyDist, true);
+  assert.equal(legacyOrigin.manifestUrl, "https://dev.23step.com/dist/manifest.json");
+
+  const direct = resolveUpdateFeedUrls("https://mirror.example.com/23step/manifest.json");
+  assert.equal(direct.isLegacyDist, false);
+  assert.equal(direct.manifestUrl, "https://mirror.example.com/23step/manifest.json");
+  assert.equal(direct.signatureUrl, "https://mirror.example.com/23step/manifest.json.sig");
+
+  assert.equal(
+    resolveAssetDownloadUrl(
+      tagged.manifestUrl,
+      { url: "https://github.com/23Step/23step/releases/download/v0.3.3/23step-overlay_0.3.3_darwin_arm64.zip" },
+      "23step-overlay-darwin-arm64.zip",
+      tagged.feedBase
+    ),
+    "https://github.com/23Step/23step/releases/download/v0.3.3/23step-overlay_0.3.3_darwin_arm64.zip"
+  );
+  assert.throws(
+    () =>
+      resolveAssetDownloadUrl(
+        tagged.manifestUrl,
+        { url: "http://evil.example.com/23step.zip" },
+        "23step-overlay-darwin-arm64.zip",
+        tagged.feedBase
+      ),
+    /Refusing insecure update URL/i
+  );
+});
+
+test("updater follows GitHub Releases latest redirects, pins sig to resolved tag, and skips .sha256 sidecar", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-gh-release-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const pubHex = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+
+  const installedAppDir = path.join(tmp, "Resources", "app");
+  fs.mkdirSync(installedAppDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(installedAppDir, "package.json"),
+    JSON.stringify({ name: "23step-desktop-overlay", version: "0.3.2" })
+  );
+  fs.writeFileSync(
+    path.join(installedAppDir, "build-info.json"),
+    JSON.stringify({
+      version: "0.3.2",
+      commit: "cc8faaa",
+      electron_version: "45.5.0",
+      manifest_public_key: pubHex,
+    })
+  );
+  fs.writeFileSync(path.join(installedAppDir, "main.js"), "// v0.3.2\n");
+
+  const tgzBytes = makeAppTarGz(tmp, "0.3.3", "9999999");
+  // Align electron_version in tgz build-info to match running 45.5.0
+  const stageV3 = path.join(tmp, "stage-0.3.3");
+  const appV3 = path.join(stageV3, "app");
+  fs.mkdirSync(appV3, { recursive: true });
+  fs.writeFileSync(path.join(appV3, "package.json"), JSON.stringify({ name: "23step-desktop-overlay", version: "0.3.3" }));
+  fs.writeFileSync(
+    path.join(appV3, "build-info.json"),
+    JSON.stringify({ version: "0.3.3", commit: "9999999", electron_version: "45.5.0", manifest_public_key: pubHex })
+  );
+  fs.writeFileSync(path.join(appV3, "main.js"), "// v0.3.3 from github\n");
+  const versionedTgzPath = path.join(tmp, "23step-overlay_0.3.3_app.tar.gz");
+  execFileSync("tar", ["-czf", versionedTgzPath, "-C", stageV3, "app"]);
+  const versionedBytes = fs.readFileSync(versionedTgzPath);
+  const versionedSha = sha256Hex(versionedBytes);
+  assert.ok(tgzBytes.length > 0);
+
+  const requestedPaths = [];
+  let serverPort = 0;
+
+  const server = http.createServer((req, res) => {
+    requestedPaths.push(req.url);
+    const origin = `http://127.0.0.1:${serverPort}`;
+    const manifestBody = Buffer.from(
+      JSON.stringify({
+        version: "0.3.3",
+        commit: "9999999",
+        electron_version: "45.5.0",
+        assets: {
+          [APP_PAYLOAD_ASSET]: {
+            sha256: versionedSha,
+            size: versionedBytes.length,
+            version: "0.3.3",
+            commit: "9999999",
+            electron_version: "45.5.0",
+            url: `${origin}/23Step/23step/releases/download/v0.3.3/23step-overlay_0.3.3_app.tar.gz`,
+          },
+        },
+      }),
+      "utf8"
+    );
+    const sigHex = crypto.sign(null, manifestBody, privateKey).toString("hex") + "\n";
+
+    if (req.url === "/23Step/23step/releases/latest/download/manifest.json") {
+      res.statusCode = 302;
+      res.setHeader("Location", "/23Step/23step/releases/download/v0.3.3/manifest.json");
+      res.end();
+      return;
+    }
+    if (req.url === "/23Step/23step/releases/download/v0.3.3/manifest.json") {
+      res.statusCode = 302;
+      res.setHeader("Location", "/cdn/objects/manifest-blob-123");
+      res.end();
+      return;
+    }
+    if (req.url === "/cdn/objects/manifest-blob-123") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(manifestBody);
+      return;
+    }
+    if (req.url === "/23Step/23step/releases/download/v0.3.3/manifest.json.sig") {
+      res.statusCode = 302;
+      res.setHeader("Location", "/cdn/objects/sig-blob-123");
+      res.end();
+      return;
+    }
+    if (req.url === "/cdn/objects/sig-blob-123") {
+      res.setHeader("Content-Type", "text/plain");
+      res.end(sigHex);
+      return;
+    }
+    if (req.url === "/23Step/23step/releases/download/v0.3.3/23step-overlay_0.3.3_app.tar.gz") {
+      res.statusCode = 302;
+      res.setHeader("Location", "/cdn/objects/overlay-app-123");
+      res.end();
+      return;
+    }
+    if (req.url === "/cdn/objects/overlay-app-123") {
+      res.end(versionedBytes);
+      return;
+    }
+    res.statusCode = 404;
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  serverPort = server.address().port;
+
+  const prevTarget = process.env.STEP23_OVERLAY_APP_TARGET;
+  process.env.STEP23_OVERLAY_APP_TARGET = installedAppDir;
+  t.after(() => {
+    if (prevTarget === undefined) delete process.env.STEP23_OVERLAY_APP_TARGET;
+    else process.env.STEP23_OVERLAY_APP_TARGET = prevTarget;
+  });
+
+  let relaunched = false;
+  const updater = createOverlayUpdater({
+    appDir: installedAppDir,
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "linux",
+    arch: "x64",
+    getUpdateUrl: () => `http://127.0.0.1:${serverPort}/23Step/23step/releases/latest/download`,
+    isAutoUpdateEnabled: () => true,
+    onRelaunch: () => {
+      relaunched = true;
+    },
+  });
+
+  const snap = await updater.checkForUpdates({ download: true, applyNow: true });
+  assert.equal(snap.state, "up_to_date");
+  assert.equal(relaunched, true);
+  assert.match(fs.readFileSync(path.join(installedAppDir, "main.js"), "utf8"), /v0\.3\.3 from github/);
+  assert.ok(
+    requestedPaths.includes("/23Step/23step/releases/download/v0.3.3/manifest.json.sig"),
+    `expected signature pinned to resolved v0.3.3 tag, saw: ${requestedPaths.join(", ")}`
+  );
+  assert.equal(
+    requestedPaths.some((p) => p.endsWith(".sha256")),
+    false,
+    `GitHub Releases feed should not probe nonexistent .sha256 sidecars, saw: ${requestedPaths.join(", ")}`
+  );
 });

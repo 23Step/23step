@@ -36,19 +36,19 @@ func main() {
 	case "start":
 		os.Exit(start(os.Args[2:]))
 	case "stop":
-		selfupdate.MaybeSpawnBackgroundUpdate("23step", backgroundUpdateAPI(os.Args[2:]))
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(stop(os.Args[2:]))
 	case "status":
-		selfupdate.MaybeSpawnBackgroundUpdate("23step", backgroundUpdateAPI(os.Args[2:]))
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(status(os.Args[2:]))
 	case "note":
-		selfupdate.MaybeSpawnBackgroundUpdate("23step", backgroundUpdateAPI(os.Args[2:]))
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(note(os.Args[2:]))
 	case "feedback":
-		selfupdate.MaybeSpawnBackgroundUpdate("23step", backgroundUpdateAPI(os.Args[2:]))
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(feedback(os.Args[2:]))
 	case "finalize":
-		selfupdate.MaybeSpawnBackgroundUpdate("23step", backgroundUpdateAPI(os.Args[2:]))
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(finalize(os.Args[2:]))
 	case "reconcile":
 		os.Exit(reconcileCmd(os.Args[2:]))
@@ -73,7 +73,7 @@ func main() {
 	case "redact":
 		os.Exit(redactCmd(os.Args[2:]))
 	case "update":
-		os.Exit(selfupdate.RunUpdateCLI("23step", updateArgs(os.Args[2:])))
+		os.Exit(selfupdate.RunUpdateCLI("23step", os.Args[2:]))
 	case "version", "-v", "--version":
 		os.Exit(selfupdate.RunVersionCLI("23step", os.Args[2:]))
 	case selfupdate.InternalAutoUpdateSubcommand:
@@ -109,7 +109,7 @@ Usage:
   23step pause [--repo|--global] [--reason TEXT]
   23step resume [--repo|--global]
   23step redact [--no-pii] [--json] [TEXT|-]
-  23step update [--api URL] [--check] [--json]
+  23step update [--url URL] [--check] [--json]
   23step version [--json]
 
 Authentication uses OAuth 2.1 tokens from '23step login' (~/.config/23step/credentials.json) by default,
@@ -443,64 +443,6 @@ func reconcileCmd(args []string) int {
 		stats.RunsCreated, stats.RunsUpdated, stats.RunsFinalized,
 		stats.StepsInserted, stats.StepsEnriched)
 	return 0
-}
-
-// backgroundUpdateAPI is the API the running daemon was started with.
-// An empty return leaves ResolveAPIBase free to use STEP23_UPDATE_URL and
-// STEP23_API. Passing DefaultAPI here would hide those and force prod.
-func backgroundUpdateAPI(args []string) string {
-	return recordedDaemonAPI(args)
-}
-
-// updateArgs pins `23step update` to the running daemon's API unless --api
-// was passed explicitly.
-func updateArgs(args []string) []string {
-	if flagValue(args, "api") != "" {
-		return args
-	}
-	if api := recordedDaemonAPI(args); api != "" {
-		return append([]string{"--api", api}, args...)
-	}
-	return args
-}
-
-func recordedDaemonAPI(args []string) string {
-	dir := flagValue(args, "state-dir")
-	if dir == "" {
-		var err error
-		dir, err = agent.DefaultStateDir()
-		if err != nil {
-			return ""
-		}
-	}
-	st, err := agent.ReadStatus(dir)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(st.API)
-}
-
-func flagValue(args []string, name string) string {
-	longFlag := "--" + name
-	shortFlag := "-" + name
-	longPrefix := longFlag + "="
-	shortPrefix := shortFlag + "="
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			break
-		}
-		if (a == longFlag || a == shortFlag) && i+1 < len(args) {
-			return args[i+1]
-		}
-		if strings.HasPrefix(a, longPrefix) {
-			return strings.TrimPrefix(a, longPrefix)
-		}
-		if strings.HasPrefix(a, shortPrefix) {
-			return strings.TrimPrefix(a, shortPrefix)
-		}
-	}
-	return ""
 }
 
 func stateDirFlag(args []string) (string, error) {

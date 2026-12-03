@@ -8,11 +8,13 @@ import csv
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -268,6 +270,146 @@ class TestHomebrewFormula(unittest.TestCase):
                     "--out-dir", str(out_dir),
                     "--require-cask",
                 ])
+
+
+class TestReleaseManifest(unittest.TestCase):
+    def test_build_and_ed25519_sign_release_manifest(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node not installed")
+
+        # Generate an Ed25519 seed + public key pair via Node crypto.
+        key_proc = subprocess.run(
+            [
+                "node",
+                "-e",
+                (
+                    "const crypto = require('crypto');"
+                    "const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');"
+                    "const seed = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32).toString('hex');"
+                    "const pub = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');"
+                    "console.log(JSON.stringify({ seed, pub }));"
+                ),
+            ],
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        keys = json.loads(key_proc.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            assets_dir = tmp_path / "assets"
+            bins_dir = tmp_path / "bins"
+            out_dir = tmp_path / "out"
+            assets_dir.mkdir()
+            bins_dir.mkdir()
+
+            # Build fake macOS arm64 CLI binary & tarball
+            cli_bytes = b"\xcf\xfa\xed\xfe" + b"fake-darwin-arm64-cli" * 16
+            (bins_dir / "23step-darwin-arm64").write_bytes(cli_bytes)
+            (bins_dir / ".macos-signed").write_text("true\n", encoding="utf-8")
+            cli_tar = assets_dir / "23step_0.3.3_darwin_arm64.tar.gz"
+            with tarfile.open(cli_tar, "w:gz") as tf:
+                ti = tarfile.TarInfo("23step")
+                ti.size = len(cli_bytes)
+                ti.mode = 0o755
+                tf.addfile(ti, io.BytesIO(cli_bytes))
+
+            # Build fake overlay delta & macOS/Linux bundles
+            app_delta = assets_dir / "23step-overlay_0.3.3_app.tar.gz"
+            app_delta.write_bytes(b"fake-overlay-app-delta")
+            mac_zip = assets_dir / "23step-overlay_0.3.3_darwin_arm64.zip"
+            mac_zip.write_bytes(b"PK\x03\x04fake-mac-overlay-zip")
+            linux_tar = assets_dir / "23step-overlay_0.3.3_linux_amd64.tar.gz"
+            linux_tar.write_bytes(b"fake-linux-overlay-tar")
+
+            env = os.environ.copy()
+            env["STEP23_MANIFEST_SIGNING_KEY"] = keys["seed"]
+            env["STEP23_MANIFEST_PUBKEY"] = keys["pub"]
+
+            subprocess.run(
+                [
+                    "node",
+                    str(PACKAGING_DIR / "build-release-manifest.js"),
+                    "--assets-dir", str(assets_dir),
+                    "--bins-dir", str(bins_dir),
+                    "--out-dir", str(out_dir),
+                    "--version", "0.3.3",
+                    "--tag", "v0.3.3",
+                    "--commit", "1234567",
+                    "--published-at", "2026-12-03T01:00:00Z",
+                    "--electron-version", "45.5.0",
+                    "--macos-overlay-signed", "true",
+                    "--require-signature",
+                ],
+                check=True,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+            man_bytes = (out_dir / "manifest.json").read_bytes()
+            sig_text = (out_dir / "manifest.json.sig").read_text(encoding="utf-8")
+            man = json.loads(man_bytes.decode("utf-8"))
+
+            self.assertEqual(man["version"], "0.3.3")
+            self.assertEqual(man["commit"], "1234567")
+            self.assertEqual(man["electron_version"], "45.5.0")
+
+            cli_meta = man["assets"]["23step-darwin-arm64"]
+            self.assertEqual(cli_meta["sha256"], hashlib.sha256(cli_bytes).hexdigest())
+            self.assertEqual(cli_meta["archive_sha256"], hashlib.sha256(cli_tar.read_bytes()).hexdigest())
+            self.assertEqual(
+                cli_meta["url"],
+                "https://github.com/23Step/23step/releases/download/v0.3.3/23step_0.3.3_darwin_arm64.tar.gz",
+            )
+            self.assertTrue(cli_meta["signed"])
+            self.assertTrue(cli_meta["notarized"])
+
+            ov_app = man["assets"]["23step-overlay-app.tar.gz"]
+            self.assertEqual(ov_app["sha256"], hashlib.sha256(app_delta.read_bytes()).hexdigest())
+            self.assertEqual(
+                ov_app["url"],
+                "https://github.com/23Step/23step/releases/download/v0.3.3/23step-overlay_0.3.3_app.tar.gz",
+            )
+
+            ov_mac = man["assets"]["23step-overlay-darwin-arm64.zip"]
+            self.assertTrue(ov_mac["signed"])
+            self.assertTrue(ov_mac["notarized"])
+            self.assertEqual(
+                ov_mac["url"],
+                "https://github.com/23Step/23step/releases/download/v0.3.3/23step-overlay_0.3.3_darwin_arm64.zip",
+            )
+
+            # Cross-verify signature with pure-Python hook verifier.
+            sys.path.insert(0, str(REPO_ROOT / ".agents" / "hooks"))
+            try:
+                from step23.core.crypto import verify_manifest_signature
+
+                self.assertTrue(verify_manifest_signature(man_bytes, sig_text, keys["pub"]))
+                self.assertFalse(verify_manifest_signature(man_bytes + b" ", sig_text, keys["pub"]))
+            finally:
+                sys.path.pop(0)
+
+            # Fail closed when --require-signature is set without a signing key.
+            env_unsigned = os.environ.copy()
+            env_unsigned.pop("STEP23_MANIFEST_SIGNING_KEY", None)
+            env_unsigned.pop("STEP23_MANIFEST_SIGNING_KEY_FILE", None)
+            bad = subprocess.run(
+                [
+                    "node",
+                    str(PACKAGING_DIR / "build-release-manifest.js"),
+                    "--assets-dir", str(assets_dir),
+                    "--out-dir", str(tmp_path / "out-unsigned"),
+                    "--version", "0.3.3",
+                    "--commit", "1234567",
+                    "--require-signature",
+                ],
+                env=env_unsigned,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.assertNotEqual(bad.returncode, 0)
 
 
 if __name__ == "__main__":

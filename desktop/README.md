@@ -58,8 +58,8 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
      sudo dnf install -y 23step 23step-overlay
      ```
    - **macOS direct download (Apple Silicon & Intel):**
-     - Apple Silicon (`arm64`): https://api.23step.com/dist/23step-overlay-darwin-arm64.zip
-     - Intel (`amd64`): https://api.23step.com/dist/23step-overlay-darwin-amd64.zip
+     - GitHub Releases (`23Step/23step`): https://github.com/23Step/23step/releases/latest
+     - Homebrew Cask (macOS 13+): `brew install --cask 23step/tap/23step-overlay`
    - **macOS & Linux one-line installer (CLI + MCP + Overlay):**
      ```bash
      curl -fsSL https://api.23step.com/install.sh | sh -s -- --overlay
@@ -90,7 +90,7 @@ npm start
 
 ### Automatic Updates
 
-Packaged builds automatically check `GET <API_URL>/dist/manifest.json` in the background, verify SHA-256 digests against `.sha256` sidecars (plus Ed25519 manifest signatures when pinned, and Apple Developer ID code signatures on macOS—refusing downgrades to unsigned builds), stage full-bundle or delta updates, and apply them when idle (configurable under **Settings → Software Updates** or the tray menu's **Check for Updates…**).
+Packaged builds automatically check `https://github.com/23Step/23step/releases/latest/download/manifest.json` in the background (overridable via `STEP23_UPDATE_URL`), verify Ed25519 manifest signatures when pinned, SHA-256 digests, and Apple Developer ID code signatures on macOS (refusing downgrades to unsigned or older builds), stage full-bundle or delta updates, and apply them when idle (configurable under **Settings → Software Updates** or the tray menu's **Check for Updates…**). Homebrew, APT, and RPM managed installs report the package-manager upgrade command instead of mutating managed files in place.
 
 ### Configuration
 

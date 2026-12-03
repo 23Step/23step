@@ -101,7 +101,7 @@ func TestBuiltDaemonSelfUpdateAndDetachedAutoUpdate(t *testing.T) {
 	}
 
 	// 2. Verify `23step update --check` detects v2 without replacing v1 yet.
-	chkOut, err := exec.Command(binV1, "update", "--check", "--api", ts.URL).CombinedOutput()
+	chkOut, err := exec.Command(binV1, "update", "--check", "--url", ts.URL).CombinedOutput()
 	if err != nil {
 		t.Fatalf("update --check: %v\n%s", err, chkOut)
 	}
@@ -110,11 +110,11 @@ func TestBuiltDaemonSelfUpdateAndDetachedAutoUpdate(t *testing.T) {
 	}
 
 	// 3. Trigger automatic detached background update via `23step status`.
-	// The daemon's recorded API wins over STEP23_API so a dev daemon is not
-	// replaced from prod.
+	// STEP23_UPDATE_URL controls the update feed independently of STEP23_API
+	// and the running daemon's telemetry endpoint (e.g. local 127.0.0.1:8787).
 	stateDir := t.TempDir()
 	daemonDir := t.TempDir()
-	statusRaw, err := json.Marshal(map[string]any{"state": "running", "api": ts.URL, "pid": 1})
+	statusRaw, err := json.Marshal(map[string]any{"state": "running", "api": "http://127.0.0.1:8787", "pid": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,8 @@ func TestBuiltDaemonSelfUpdateAndDetachedAutoUpdate(t *testing.T) {
 	}
 	statusCmd := exec.Command(binV1, "status", "--state-dir", daemonDir)
 	statusCmd.Env = append(os.Environ(),
-		"STEP23_API=https://api.23step.com",
+		"STEP23_API=http://127.0.0.1:8787",
+		"STEP23_UPDATE_URL="+ts.URL,
 		"STEP23_UPDATE_STATE_DIR="+stateDir,
 		"STEP23_UPDATE_CHECK_INTERVAL=0s",
 	)

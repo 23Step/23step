@@ -116,7 +116,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`"/app/settings#live-overlay-settings"`, `"/app/settings"`, `"/app/plugins"`,
 		`data-plugins-upsell`, `isLocalPluginsUpsell`, `https://23step.com`, `https://open.23step.com/#self-host`,
 		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`,
-		`acknowledgeWaitingFlash`, `data-notif-option="question_surface_flash"`, `is-flash-red`,
+		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-red`,
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,
 		`data-panel-resize`, `panelWidthPx`, `donePopupSec`, `donePopMs`, `expandedPromptTitle`, `data-overlay-tab`,
 		`dockEdge`, `dockOffsetPct`, `dockLocked`, `computeDockDragPlacement`, `data-dock-drag`, `pref-dock-locked`, `btn-reset-dock-pos`, `data-dock-edge-btn`,

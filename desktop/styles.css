@@ -325,13 +325,20 @@ button.agent-dot-btn:focus-visible {
   opacity: 0.32;
 }
 .agent-dot.is-waiting {
-  --dot-color: #f59e0b;
-  background: #fbbf24;
-  box-shadow: 0 0 10px rgb(245 158 11 / 0.85);
+  --dot-color: #ef4444 !important;
+  background: #ef4444;
+  box-shadow: 0 0 10px rgb(239 68 68 / 0.85);
+}
+.agent-dot.is-waiting::before {
+  background: #ef4444;
+  animation: none;
+  opacity: 0.55;
+  transform: scale(1);
 }
 .agent-dot.is-waiting::after {
-  border-color: rgb(251 191 36 / 0.85);
-  animation: agent-waiting-ring 2.1s cubic-bezier(0, 0, 0.2, 1) infinite;
+  border-color: transparent;
+  animation: none;
+  opacity: 0;
 }
 .agent-dot.is-flash-red {
   --dot-color: #ef4444 !important;

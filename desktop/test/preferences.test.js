@@ -194,6 +194,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(rendererSrc, /isWaitingFlashActive\(/);
   assert.match(rendererSrc, /isWaitingSurfaceFlashActive\(/);
   assert.match(rendererSrc, /acknowledgeWaitingFlash\(/);
+  assert.match(rendererSrc, /acknowledgeAllWaitingFlashes\(/);
   assert.match(rendererSrc, /canShowStartPopup\(/);
   assert.match(rendererSrc, /canShowQuestionPopup\(/);
   assert.match(rendererSrc, /canShowDonePopup\(/);

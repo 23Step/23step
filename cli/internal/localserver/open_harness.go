@@ -187,33 +187,62 @@ func openLocalHarnessURL(ctx context.Context, safeURL string) error {
 	}
 }
 
-// refineLocalHarnessLink inspects local Antigravity brain directories when
-// serving from the user's own machine so Antigravity App sessions prefer
-// antigravity:// instead of antigravity-ide://file/...
-func refineLocalHarnessLink(link contract.LiveHarnessLink, convID string) contract.LiveHarnessLink {
-	if link.ID != "antigravity" || link.Scope != "local" {
-		return link
-	}
-	cid := strings.TrimSpace(convID)
-	if len(cid) < 3 || len(cid) > 128 || strings.ContainsAny(cid, `/\..`) {
-		return link
-	}
+// refineLocalHarnessLink inspects local Antigravity conversation stores
+// (~/.gemini/antigravity, ~/.gemini/antigravity-ide, ~/.gemini/antigravity-cli)
+// when serving from the user's own machine so App, IDE, and CLI sessions route
+// to the exact store where the conversation lives — and only CLI conversations
+// expose `agy --conversation <id>`.
+func refineLocalHarnessLink(link contract.LiveHarnessLink, convID, workspace string) contract.LiveHarnessLink {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return link
 	}
-	inApp := dirExists(filepath.Join(home, ".gemini", "antigravity", "brain", cid))
-	inIDE := dirExists(filepath.Join(home, ".gemini", "antigravity-ide", "brain", cid))
-	inCLI := dirExists(filepath.Join(home, ".gemini", "antigravity-cli", "brain", cid))
+	return refineLocalHarnessLinkInHome(link, convID, workspace, home)
+}
+
+func refineLocalHarnessLinkInHome(link contract.LiveHarnessLink, convID, workspace, home string) contract.LiveHarnessLink {
+	if link.ID != "antigravity" || link.Scope != "local" || home == "" {
+		return link
+	}
+	cid := strings.TrimSpace(convID)
+	if len(cid) < 3 || len(cid) > 128 || strings.Contains(cid, "..") || strings.ContainsAny(cid, `/\`) {
+		return link
+	}
+	inApp := antigravityConvExists(home, "antigravity", cid)
+	inIDE := antigravityConvExists(home, "antigravity-ide", cid)
+	inCLI := antigravityConvExists(home, "antigravity-cli", cid)
 	if inApp && !inIDE {
+		link.Label = "Antigravity"
 		link.URL = "antigravity://"
+		link.CLI = ""
+	} else if inIDE && !inApp {
+		ide := contract.ResolveLiveHarnessLink("antigravity-ide", "", cid, workspace, true)
+		link.Label = ide.Label
+		if ide.URL != "" {
+			link.URL = ide.URL
+		}
+		link.CLI = ""
 	} else if inCLI && !inApp && !inIDE {
+		cli := contract.ResolveLiveHarnessLink("antigravity-cli", "", cid, workspace, true)
+		link.Label = cli.Label
 		link.URL = ""
+		link.CLI = cli.CLI
 	}
 	return link
+}
+
+func antigravityConvExists(home, root, cid string) bool {
+	base := filepath.Join(home, ".gemini", root)
+	return dirExists(filepath.Join(base, "brain", cid)) ||
+		fileExists(filepath.Join(base, "conversations", cid+".db"))
 }
 
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
+}
+
+func fileExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir()
 }

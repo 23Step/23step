@@ -290,3 +290,22 @@ func TestAgyAndGeminiCLIWaitingForUserReconciliation(t *testing.T) {
 		t.Fatalf("expected awaiting_approval tool_call to carry waiting_for_user status, got %+v", gLast)
 	}
 }
+
+func TestInferAgyStoreHarness(t *testing.T) {
+	cases := []struct {
+		summaryDB string
+		brainDir  string
+		want      string
+	}{
+		{"/Users/alice/.gemini/antigravity/conversation_summaries.db", "/Users/alice/.gemini/antigravity/brain", "gemini"},
+		{"/Users/alice/.gemini/antigravity-cli/conversation_summaries.db", "/Users/alice/.gemini/antigravity-cli/brain", "antigravity-cli"},
+		{"/Users/alice/.gemini/antigravity-ide/conversation_summaries.db", "/Users/alice/.gemini/antigravity-ide/brain", "antigravity-ide"},
+		{"C:\\Users\\alice\\.gemini\\antigravity-cli\\conversation_summaries.db", "", "antigravity-cli"},
+		{"/tmp/test/conversation_summaries.db", "/tmp/test/brain", "gemini"},
+	}
+	for _, tc := range cases {
+		if got := inferAgyStoreHarness(tc.summaryDB, tc.brainDir); got != tc.want {
+			t.Fatalf("inferAgyStoreHarness(%q, %q) = %q, want %q", tc.summaryDB, tc.brainDir, got, tc.want)
+		}
+	}
+}

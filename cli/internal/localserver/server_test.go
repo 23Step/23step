@@ -994,3 +994,66 @@ func TestLocalServerOpenHarnessEndpoint(t *testing.T) {
 		t.Fatalf("rejected requests must never invoke opener, got %+v", opened)
 	}
 }
+
+func TestRefineLocalHarnessLinkAntigravityStores(t *testing.T) {
+	home := t.TempDir()
+	for _, rel := range []string{
+		filepath.Join(".gemini", "antigravity", "brain", "conv-app-brain"),
+		filepath.Join(".gemini", "antigravity", "conversations"),
+		filepath.Join(".gemini", "antigravity-ide", "brain", "conv-ide-1"),
+		filepath.Join(".gemini", "antigravity-cli", "conversations"),
+	} {
+		if err := os.MkdirAll(filepath.Join(home, rel), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+	}
+	// App conversation with only conversations/<id>.db (before brain dir exists)
+	if err := os.WriteFile(filepath.Join(home, ".gemini", "antigravity", "conversations", "conv-app-db.db"), []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// CLI conversation with only conversations/<id>.db
+	if err := os.WriteFile(filepath.Join(home, ".gemini", "antigravity-cli", "conversations", "conv-cli-db.db"), []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// App conversation (even if caller passed a stale CLI command) clears CLI and opens antigravity://.
+	staleApp := contract.LiveHarnessLink{
+		ID:    "antigravity",
+		Label: "Antigravity",
+		URL:   "antigravity://",
+		CLI:   "cd '/Users/alice/repo' && agy --conversation conv-app-brain",
+		Scope: "local",
+	}
+	gotApp := refineLocalHarnessLinkInHome(staleApp, "conv-app-brain", "/Users/alice/repo", home)
+	if gotApp.URL != "antigravity://" || gotApp.Label != "Antigravity" || gotApp.CLI != "" {
+		t.Fatalf("app brain refined = %+v, want antigravity:// with empty CLI", gotApp)
+	}
+
+	// App DB-only conversation also clears CLI and routes to antigravity://.
+	gotAppDB := refineLocalHarnessLinkInHome(
+		contract.ResolveLiveHarnessLink("gemini", "", "conv-app-db", "/Users/alice/repo", true),
+		"conv-app-db", "/Users/alice/repo", home,
+	)
+	if gotAppDB.URL != "antigravity://" || gotAppDB.CLI != "" {
+		t.Fatalf("app db refined = %+v, want antigravity:// with empty CLI", gotAppDB)
+	}
+
+	// IDE conversation routes to antigravity-ide://file/... with empty CLI.
+	gotIDE := refineLocalHarnessLinkInHome(
+		contract.ResolveLiveHarnessLink("gemini", "", "conv-ide-1", "/Users/alice/repo", true),
+		"conv-ide-1", "/Users/alice/repo", home,
+	)
+	if gotIDE.URL != "antigravity-ide://file/Users/alice/repo" || gotIDE.Label != "Antigravity IDE" || gotIDE.CLI != "" {
+		t.Fatalf("ide refined = %+v, want antigravity-ide://file/Users/alice/repo with empty CLI", gotIDE)
+	}
+
+	// CLI conversation (detected via conversations/<id>.db) gets Antigravity CLI resume command and no desktop URI.
+	gotCLI := refineLocalHarnessLinkInHome(
+		contract.ResolveLiveHarnessLink("gemini", "", "conv-cli-db", "/Users/alice/repo", true),
+		"conv-cli-db", "/Users/alice/repo", home,
+	)
+	wantCLI := "cd '/Users/alice/repo' && agy --conversation conv-cli-db"
+	if gotCLI.URL != "" || gotCLI.Label != "Antigravity CLI" || gotCLI.CLI != wantCLI {
+		t.Fatalf("cli refined = %+v, want empty URL and CLI=%q", gotCLI, wantCLI)
+	}
+}

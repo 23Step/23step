@@ -539,6 +539,55 @@ class SyncAndBundleToolTests(unittest.TestCase):
             )
             self.assertEqual(cursor_probe.stdout.strip(), "BUNDLE_CURSOR_OK")
 
+    def test_resolve_otlp_client_name_distinguishes_antigravity_stores(self):
+        from step23.core.otlp import resolve_otlp_client_name
+
+        old_app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR")
+        try:
+            os.environ["ANTIGRAVITY_APP_DATA_DIR"] = "/Users/alice/.gemini/antigravity-cli"
+            # Transcript path wins over env when present.
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {"transcriptPath": "/Users/alice/.gemini/antigravity/brain/c1/.system_generated/logs/transcript.jsonl"},
+                ),
+                "gemini",
+            )
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {"transcriptPath": "/Users/alice/.gemini/antigravity-cli/brain/c2/.system_generated/logs/transcript.jsonl"},
+                ),
+                "antigravity-cli",
+            )
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {"transcriptPath": "/Users/alice/.gemini/antigravity-ide/brain/c3/.system_generated/logs/transcript.jsonl"},
+                ),
+                "antigravity-ide",
+            )
+            # Non-Antigravity temp transcript path does not leak parent env.
+            self.assertEqual(
+                resolve_otlp_client_name("gemini", {"transcriptPath": "/tmp/test/transcript.jsonl"}),
+                "gemini",
+            )
+            # Without transcriptPath, ANTIGRAVITY_APP_DATA_DIR identifies antigravity-cli / antigravity-ide.
+            self.assertEqual(resolve_otlp_client_name("gemini", {"hookEventName": "SessionStart"}), "antigravity-cli")
+            os.environ["ANTIGRAVITY_APP_DATA_DIR"] = "/Users/alice/.gemini/antigravity"
+            self.assertEqual(resolve_otlp_client_name("gemini", {"hookEventName": "SessionStart"}), "gemini")
+            # Gemini CLI payloads stay on "gemini" even if ANTIGRAVITY_APP_DATA_DIR is set.
+            os.environ["ANTIGRAVITY_APP_DATA_DIR"] = "/Users/alice/.gemini/antigravity-cli"
+            self.assertEqual(
+                resolve_otlp_client_name("gemini", {"hook_event_name": "BeforeAgent"}, ["--gemini-cli"]),
+                "gemini",
+            )
+        finally:
+            if old_app_data is None:
+                os.environ.pop("ANTIGRAVITY_APP_DATA_DIR", None)
+            else:
+                os.environ["ANTIGRAVITY_APP_DATA_DIR"] = old_app_data
+
 
 if __name__ == "__main__":
     unittest.main()

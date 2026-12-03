@@ -203,12 +203,17 @@ func ResolveLiveHarnessLink(rawHarness, sessionID, conversationID, workspace str
 		}
 	}
 
-	// 6. Antigravity (App, IDE, CLI) and generic Gemini-agent sessions
+	// 6. Antigravity (App, IDE, CLI) and generic Gemini-agent sessions.
+	// Note: Antigravity App (~/.gemini/antigravity), Antigravity IDE (~/.gemini/antigravity-ide),
+	// and Antigravity CLI (~/.gemini/antigravity-cli) each maintain isolated conversation stores.
+	// `agy --conversation <id>` only reads ~/.gemini/antigravity-cli and fails with
+	// `not_found: trajectory not found` for App/IDE IDs, so CLI resume commands are only emitted
+	// when the session is explicitly identified as Antigravity CLI (or refined locally via brain/db).
 	if strings.Contains(h, "antigravity") || h == "agy" || h == "agy-cli" || h == "gemini" || strings.HasPrefix(sidLow, "gemini-agent-") {
 		if !isMine {
 			return LiveHarnessLink{}
 		}
-		isCLI := strings.Contains(h, "antigravity-cli") || h == "agy-cli" || strings.Contains(wsLow, "/.gemini/antigravity-cli/")
+		isCLI := strings.Contains(h, "antigravity-cli") || h == "agy-cli" || h == "agy" || strings.Contains(wsLow, "/.gemini/antigravity-cli/")
 		if isCLI {
 			cli := "agy"
 			if isSafeHarnessID(convID) {
@@ -221,7 +226,7 @@ func ResolveLiveHarnessLink(rawHarness, sessionID, conversationID, workspace str
 				Scope: "local",
 			}
 		}
-		isApp := strings.Contains(h, "antigravity-app")
+		isApp := strings.Contains(h, "antigravity-app") || strings.Contains(wsLow, "/.gemini/antigravity/")
 		isIDE := !isApp && (strings.Contains(h, "antigravity-ide") || strings.Contains(wsLow, "/.gemini/antigravity-ide/"))
 		out := LiveHarnessLink{
 			ID:    "antigravity",
@@ -236,15 +241,6 @@ func ResolveLiveHarnessLink(rawHarness, sessionID, conversationID, workspace str
 			} else {
 				out.URL = "antigravity-ide://"
 			}
-		} else if !isApp {
-			if enc := encodeFileURIPath(ws); enc != "" {
-				out.URL = "antigravity-ide://file" + enc
-			}
-		}
-		if isSafeHarnessID(convID) {
-			out.CLI = formatWorkspaceCLICommand(ws, "agy --conversation "+convID)
-		} else if ws != "" {
-			out.CLI = formatWorkspaceCLICommand(ws, "agy")
 		}
 		return out
 	}

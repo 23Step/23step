@@ -21,7 +21,7 @@ from step23.core.markers import (
     record_turn_response,
     save_turn_meta,
 )
-from step23.core.otlp import _stamp_span_hostname, make_span
+from step23.core.otlp import _stamp_span_hostname, make_span, resolve_otlp_client_name
 from step23.core.prompts import clean_user_prompt
 from step23.core.transcript import (
     collect_pending_posttool_spans,
@@ -667,7 +667,7 @@ def _build_spans_impl(
 ) -> list:
     explicit_ts = first_str(payload, ("timestamp", "created_at", "createdAt"))
     now_ns = parse_iso_ns(explicit_ts)
-    harness = first_str(payload, ("ide_name", "ideName", "client_name", "source")) or default_harness
+    harness = resolve_otlp_client_name(default_harness, payload)
     model = first_str(payload, ("modelName", "model_name", "model", "request_model", "requestModel"))
     llm_req = payload.get("llm_request")
     if not model and isinstance(llm_req, dict):

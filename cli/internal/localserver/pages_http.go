@@ -44,8 +44,19 @@ func localNavHTML(active string) string {
 	return b.String()
 }
 
-func localPageHeader(active string) template.HTML {
-	return template.HTML(`<header class="topbar">` + localBrandHTML + localNavHTML(active) + localModePillHTML + `</header>` + localNavScript)
+func (s *Server) localAccountSlotHTML(ctx context.Context) string {
+	autoAttr := ""
+	if s.shouldAutoStartTour(ctx) {
+		autoAttr = ` data-tour-auto="1"`
+	}
+	return `<div id="account" class="account local-topbar-actions" data-local-tour="1"` + autoAttr + `>` +
+		`<button type="button" class="ghost btn btn-xs local-tour-btn" data-start-tour>Product tour</button>` +
+		localModePillHTML +
+		`</div>`
+}
+
+func (s *Server) localPageHeader(ctx context.Context, active string) template.HTML {
+	return template.HTML(`<header class="topbar">` + localBrandHTML + localNavHTML(active) + s.localAccountSlotHTML(ctx) + `</header>` + localNavScript + localTourScript)
 }
 
 type localPreviewCard struct {
@@ -1092,7 +1103,7 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 		"Models":    models,
 		"Hostnames": hostnames,
 		"Filter":    filter,
-		"Header":    localPageHeader("sessions"),
+		"Header":    s.localPageHeader(r.Context(), "sessions"),
 	})
 }
 
@@ -1143,7 +1154,7 @@ func (s *Server) handleSessionDetailPage(w http.ResponseWriter, r *http.Request)
 		"Query":          query,
 		"SessionsFilter": localSessionsFilter{},
 		"RunsFilter":     localRunsFilter{},
-		"Header":         localPageHeader("sessions"),
+		"Header":         s.localPageHeader(r.Context(), "sessions"),
 	})
 }
 
@@ -1319,7 +1330,7 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 		"Models":         models,
 		"Hostnames":      hostnames,
 		"Filter":         filter,
-		"Header":         localPageHeader("runs"),
+		"Header":         s.localPageHeader(r.Context(), "runs"),
 	})
 }
 

@@ -74,7 +74,7 @@ __LOCAL_HEAD__
 
 {{.LiveOverlayCard}}
 
-<section class="card">
+<section class="card" id="local-server-mcp">
   <h2>Local Server &amp; MCP</h2>
   <p class="muted">All runs, thoughts, screenshots, and preferences are stored locally on this machine with zero cloud dependencies.</p>
   <div class="overlay-setting-row">
@@ -126,7 +126,7 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := localSettingsPageData{
-		Header:           localPageHeader("settings"),
+		Header:           s.localPageHeader(r.Context(), "settings"),
 		NotifyBackground: notifyBg,
 		LiveOverlayCard: viewer.RenderLiveOverlaySettingsCard(viewer.LiveOverlaySettingsOptions{
 			UIPrefsJSON:        uiPrefsJSON,

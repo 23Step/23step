@@ -142,7 +142,7 @@ func (s *Server) handlePluginsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	var buf bytes.Buffer
 	err := localPluginsPageTmpl.Execute(&buf, localPluginsPageData{
-		Header:  localPageHeader("plugins"),
+		Header:  s.localPageHeader(r.Context(), "plugins"),
 		BaseURL: s.baseURL(r),
 		Version: firstNonEmpty(s.cfg.Version, "dev"),
 	})

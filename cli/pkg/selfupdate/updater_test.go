@@ -1,7 +1,9 @@
 package selfupdate
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -523,5 +525,143 @@ func TestMacOSCodeSignVerificationAndNoDowngrade(t *testing.T) {
 	gotDisk, _ = os.ReadFile(target)
 	if !bytes.Equal(gotDisk, v2) {
 		t.Fatal("target binary did not update to v2")
+	}
+}
+
+func makeTarGzBinary(t *testing.T, name string, data []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{
+		Name: name,
+		Mode: 0o755,
+		Size: int64(len(data)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestGitHubReleasesSignedManifestAndTarGzExtraction(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubHex := hex.EncodeToString(pub)
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "23step")
+	v1 := fakeBinaryPayload("linux", "v0.3.2")
+	v2 := fakeBinaryPayload("linux", "v0.3.3")
+	if err := os.WriteFile(target, v1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v2Tar := makeTarGzBinary(t, "23step", v2)
+	v2SHA := shaHex(v2)
+	v2TarSHA := shaHex(v2Tar)
+
+	prevVer := Version
+	Version = "0.3.2"
+	t.Cleanup(func() { Version = prevVer })
+
+	var requested []string
+	var tsURL string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = append(requested, r.URL.Path)
+		manBytes, _ := json.Marshal(Manifest{
+			Version: "0.3.3",
+			Commit:  "fedcba9",
+			Assets: map[string]AssetMeta{
+				"23step-linux-amd64": {
+					SHA256:        v2SHA,
+					ArchiveSHA256: v2TarSHA,
+					Size:          int64(len(v2Tar)),
+					Version:       "0.3.3",
+					Commit:        "fedcba9",
+					URL:           tsURL + "/23Step/23step/releases/download/v0.3.3/23step_0.3.3_linux_amd64.tar.gz",
+				},
+			},
+		})
+		sigHex := hex.EncodeToString(ed25519.Sign(priv, manBytes)) + "\n"
+
+		switch r.URL.Path {
+		case "/23Step/23step/releases/latest/download/manifest.json":
+			http.Redirect(w, r, "/23Step/23step/releases/download/v0.3.3/manifest.json", http.StatusFound)
+		case "/23Step/23step/releases/download/v0.3.3/manifest.json":
+			http.Redirect(w, r, "/cdn/manifest-blob", http.StatusFound)
+		case "/cdn/manifest-blob":
+			_, _ = w.Write(manBytes)
+		case "/23Step/23step/releases/download/v0.3.3/manifest.json.sig":
+			http.Redirect(w, r, "/cdn/sig-blob", http.StatusFound)
+		case "/cdn/sig-blob":
+			_, _ = w.Write([]byte(sigHex))
+		case "/23Step/23step/releases/download/v0.3.3/23step_0.3.3_linux_amd64.tar.gz":
+			http.Redirect(w, r, "/cdn/cli-tar-blob", http.StatusFound)
+		case "/cdn/cli-tar-blob":
+			_, _ = w.Write(v2Tar)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	tsURL = ts.URL
+
+	upd, err := Update(context.Background(), Options{
+		BinaryName:        "23step",
+		APIBase:           tsURL + "/23Step/23step/releases/latest/download",
+		TargetPath:        target,
+		GOOS:              "linux",
+		GOARCH:            "amd64",
+		ManifestPublicKey: pubHex,
+	})
+	if err != nil {
+		t.Fatalf("GitHub Releases Update failed: %v", err)
+	}
+	if !upd.Updated || upd.RemoteVersion != "0.3.3" {
+		t.Fatalf("unexpected update result: %+v", upd)
+	}
+	gotDisk, _ := os.ReadFile(target)
+	if !bytes.Equal(gotDisk, v2) {
+		t.Fatal("extracted binary does not match v2 payload")
+	}
+
+	sawPinnedSig := false
+	for _, p := range requested {
+		if p == "/23Step/23step/releases/download/v0.3.3/manifest.json.sig" {
+			sawPinnedSig = true
+		}
+		if strings.HasSuffix(p, ".sha256") {
+			t.Fatalf("unexpected legacy .sha256 sidecar probe on GitHub Releases feed: %s", p)
+		}
+	}
+	if !sawPinnedSig {
+		t.Fatalf("expected signature request pinned to resolved v0.3.3 tag; got %v", requested)
+	}
+
+	// Semver no-downgrade guard: running 0.3.4 must not downgrade to 0.3.3.
+	Version = "0.3.4"
+	chk, err := Check(context.Background(), Options{
+		BinaryName:        "23step",
+		APIBase:           tsURL + "/23Step/23step/releases/latest/download",
+		TargetPath:        target,
+		GOOS:              "linux",
+		GOARCH:            "amd64",
+		ManifestPublicKey: pubHex,
+	})
+	if err != nil {
+		t.Fatalf("Check no-downgrade failed: %v", err)
+	}
+	if chk.UpdateAvailable {
+		t.Fatalf("expected no downgrade from 0.3.4 to 0.3.3, got %+v", chk)
 	}
 }

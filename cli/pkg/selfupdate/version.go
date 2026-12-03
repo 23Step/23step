@@ -16,6 +16,7 @@ var (
 	Version           = "dev"
 	Commit            = "unknown"
 	BuiltAt           = ""
+	DefaultUpdateURL  = "https://github.com/23Step/23step/releases/latest/download"
 	DefaultAPI        = "https://api.23step.com"
 	ManifestPublicKey = ""
 	AppleTeamID       = "2879R39WBH"

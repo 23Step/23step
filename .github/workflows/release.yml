@@ -150,6 +150,7 @@ jobs:
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
         run: |
           set -euo pipefail
+          printf 'false\n' > dist-bins/.macos-signed
           enforce_signing="false"
           if [[ "${REQUIRE_APPLE_SIGNING}" == "true" && "${DRY_RUN}" != "true" && "${IS_PRERELEASE}" != "true" ]]; then
             enforce_signing="true"
@@ -236,6 +237,7 @@ jobs:
               echo "ERROR: Apple notarization failed (status=${status}, id=${job_id})" >&2
               exit 1
             fi
+            printf 'true\n' > dist-bins/.macos-signed
           else
             notary_msg="STEP23_APPLE_API_KEY_* secrets not set; macOS binaries were signed but NOT notarized."
             if [[ "${enforce_signing}" == "true" ]]; then
@@ -442,6 +444,7 @@ jobs:
           node "${pkg_args[@]}"
 
           mkdir -p overlay-assets
+          cp overlay-raw/23step-overlay-app.tar.gz "overlay-assets/23step-overlay_${VERSION}_app.tar.gz"
           cp overlay-raw/23step-overlay-darwin-arm64.zip "overlay-assets/23step-overlay_${VERSION}_darwin_arm64.zip"
           cp overlay-raw/23step-overlay-darwin-amd64.zip "overlay-assets/23step-overlay_${VERSION}_darwin_amd64.zip"
           cp overlay-raw/23step-overlay-linux-amd64.tar.gz "overlay-assets/23step-overlay_${VERSION}_linux_amd64.tar.gz"
@@ -479,6 +482,10 @@ jobs:
             fi
             rm -rf "${verify_dir}"
           done
+
+          app_listing=$(tar -tzf "overlay-assets/23step-overlay_${VERSION}_app.tar.gz")
+          printf '%s\n' "${app_listing}" | grep -Fx "app.asar"
+          printf '%s\n' "${app_listing}" | grep -Fx "app/main.js"
 
           for arch in amd64 arm64; do
             tar_file="overlay-assets/23step-overlay_${VERSION}_linux_${arch}.tar.gz"
@@ -648,6 +655,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: binaries-*
+          path: release-bins
+          merge-multiple: true
       - uses: actions/download-artifact@v8
         with:
           pattern: archives-*
@@ -696,6 +711,45 @@ jobs:
           mkdir -p checksums-out
           cp release-assets/SHA256SUMS checksums-out/SHA256SUMS
 
+      - name: Generate & Ed25519-sign release manifest.json
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          BUILT_AT: ${{ needs.prepare.outputs.built_at }}
+          ELECTRON_VERSION: ${{ needs.build-overlay.outputs.electron_version }}
+          OVERLAY_MACOS_SIGNED: ${{ needs.build-overlay.outputs.macos_signed }}
+          GPG_FPR: ${{ vars.STEP23_GPG_FINGERPRINT }}
+          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          STEP23_MANIFEST_SIGNING_KEY: ${{ secrets.STEP23_MANIFEST_SIGNING_KEY }}
+          STEP23_MANIFEST_PUBKEY: ${{ vars.STEP23_MANIFEST_PUBKEY }}
+        run: |
+          set -euo pipefail
+          manifest_args=(
+            packaging/build-release-manifest.js
+            --assets-dir release-assets
+            --bins-dir release-bins
+            --out-dir manifest-out
+            --version "${VERSION}"
+            --tag "${TAG}"
+            --commit "${COMMIT}"
+            --published-at "${BUILT_AT}"
+            --repo "${GITHUB_REPOSITORY}"
+            --electron-version "${ELECTRON_VERSION}"
+            --macos-overlay-signed "${OVERLAY_MACOS_SIGNED}"
+          )
+          if [[ -n "${GPG_FPR}" ]]; then
+            manifest_args+=(--gpg-fingerprint "${GPG_FPR}")
+          fi
+          if [[ -n "${STEP23_MANIFEST_PUBKEY}" && "${DRY_RUN}" != "true" && "${IS_PRERELEASE}" != "true" ]]; then
+            manifest_args+=(--require-signature)
+          elif [[ -z "${STEP23_MANIFEST_SIGNING_KEY}" ]]; then
+            echo "::warning::STEP23_MANIFEST_SIGNING_KEY is not set; manifest.json will be generated without manifest.json.sig."
+          fi
+          node "${manifest_args[@]}"
+          cat manifest-out/manifest.json
+
       - uses: actions/upload-artifact@v7
         with:
           name: release-checksums
@@ -738,8 +792,17 @@ jobs:
           \`\`\`
           EOF
 
+          # Upload binary/archive assets first, then manifest.json* last so polling
+          # auto-updaters never observe a manifest referencing an unuploaded asset.
+          manifest_files=(manifest-out/manifest.json.sha256)
+          if [[ -f manifest-out/manifest.json.sig ]]; then
+            manifest_files+=(manifest-out/manifest.json.sig)
+          fi
+          manifest_files+=(manifest-out/manifest.json)
+
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release upload "${TAG}" "${manifest_files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
             gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file "${RUNNER_TEMP}/notes.md"
           else
             extra_flags=()
@@ -753,6 +816,7 @@ jobs:
               --notes-file "${RUNNER_TEMP}/notes.md" \
               --generate-notes \
               "${extra_flags[@]}"
+            gh release upload "${TAG}" "${manifest_files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
           fi
 
       - name: Attest build provenance

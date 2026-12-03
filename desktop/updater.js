@@ -68,7 +68,9 @@ function rawMkdirSync(targetPath, options, diskFs = defaultDiskFs) {
 }
 
 const APP_PAYLOAD_ASSET = "23step-overlay-app.tar.gz";
-const DEFAULT_CHECK_INTERVAL_MS = 2 * 60 * 1000;
+const DEFAULT_UPDATE_URL = "https://github.com/23Step/23step/releases/latest/download";
+const DEFAULT_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const MAX_REDIRECTS = 8;
 const DEFAULT_APPLE_TEAM_ID = "2879R39WBH";
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
@@ -85,6 +87,48 @@ function isAllowedUpdateUrl(parsed) {
   if (parsed.protocol === "https:") return true;
   if (parsed.protocol === "http:") return isLoopbackHost(parsed.hostname);
   return false;
+}
+
+function resolveUpdateFeedUrls(rawBase) {
+  const cleaned = String(rawBase || DEFAULT_UPDATE_URL)
+    .trim()
+    .replace(/\/+$/, "");
+  const base = cleaned || DEFAULT_UPDATE_URL;
+  let feedBase = "";
+  let isLegacyDist = false;
+
+  if (/\/manifest\.json$/i.test(base)) {
+    feedBase = base.replace(/\/manifest\.json$/i, "");
+    isLegacyDist = /\/dist$/i.test(feedBase);
+  } else if (/\/dist$/i.test(base)) {
+    feedBase = base;
+    isLegacyDist = true;
+  } else if (/\/releases\/(?:latest\/download|download\/[^/]+)$/i.test(base)) {
+    feedBase = base;
+    isLegacyDist = false;
+  } else {
+    feedBase = `${base}/dist`;
+    isLegacyDist = true;
+  }
+
+  return {
+    feedBase,
+    manifestUrl: `${feedBase}/manifest.json`,
+    signatureUrl: `${feedBase}/manifest.json.sig`,
+    isLegacyDist,
+  };
+}
+
+function resolveAssetDownloadUrl(manifestUrl, assetMeta, assetKey, feedBase) {
+  const rawUrl =
+    assetMeta && typeof assetMeta.url === "string" ? assetMeta.url.trim() : "";
+  const resolved = rawUrl
+    ? new URL(rawUrl, manifestUrl)
+    : new URL(assetKey, `${String(feedBase || "").replace(/\/+$/, "")}/`);
+  if (!isAllowedUpdateUrl(resolved)) {
+    throw new Error(`Refusing insecure update URL: ${resolved.protocol}//${resolved.host}`);
+  }
+  return resolved.toString();
 }
 
 function parseEd25519PublicKeys(raw) {
@@ -363,8 +407,12 @@ function isHexSha256(str) {
   return typeof str === "string" && /^[0-9a-f]{64}$/i.test(str.trim());
 }
 
-function requestBuffer(targetUrl, timeoutMs = 20000) {
+function requestBuffer(targetUrl, timeoutMs = 20000, redirectCount = 0, manifestUrl = "") {
   return new Promise((resolve, reject) => {
+    if (redirectCount > MAX_REDIRECTS) {
+      reject(new Error("Too many HTTP redirects while fetching update metadata"));
+      return;
+    }
     let parsed;
     try {
       parsed = new URL(targetUrl);
@@ -376,6 +424,9 @@ function requestBuffer(targetUrl, timeoutMs = 20000) {
       reject(new Error(`Refusing insecure update URL: ${parsed.protocol}//${parsed.host}`));
       return;
     }
+    const nextManifestUrl = parsed.pathname.endsWith("/manifest.json")
+      ? parsed.toString()
+      : manifestUrl;
     const mod = parsed.protocol === "https:" ? https : http;
     const req = mod.request(
       parsed,
@@ -397,7 +448,7 @@ function requestBuffer(targetUrl, timeoutMs = 20000) {
         ) {
           res.resume();
           const next = new URL(res.headers.location, parsed).toString();
-          resolve(requestBuffer(next, timeoutMs));
+          resolve(requestBuffer(next, timeoutMs, redirectCount + 1, nextManifestUrl));
           return;
         }
         const chunks = [];
@@ -406,6 +457,8 @@ function requestBuffer(targetUrl, timeoutMs = 20000) {
           resolve({
             status: res.statusCode || 500,
             body: Buffer.concat(chunks),
+            finalUrl: parsed.toString(),
+            manifestUrl: nextManifestUrl || parsed.toString(),
           });
         });
       }
@@ -421,9 +474,14 @@ function downloadToFileVerified(
   destFile,
   expectedSha256,
   timeoutMs = 120000,
-  diskFs = defaultDiskFs
+  diskFs = defaultDiskFs,
+  redirectCount = 0
 ) {
   return new Promise((resolve, reject) => {
+    if (redirectCount > MAX_REDIRECTS) {
+      reject(new Error("Too many HTTP redirects while downloading update"));
+      return;
+    }
     let parsed;
     try {
       parsed = new URL(targetUrl);
@@ -456,7 +514,16 @@ function downloadToFileVerified(
         ) {
           res.resume();
           const next = new URL(res.headers.location, parsed).toString();
-          resolve(downloadToFileVerified(next, destFile, expectedSha256, timeoutMs, diskFs));
+          resolve(
+            downloadToFileVerified(
+              next,
+              destFile,
+              expectedSha256,
+              timeoutMs,
+              diskFs,
+              redirectCount + 1
+            )
+          );
           return;
         }
         if (res.statusCode !== 200) {
@@ -580,7 +647,8 @@ function createOverlayUpdater(opts) {
     inspectMacBundleSignature = detectMacBundleCodeSignStatus,
     verifyMacBundleSignature = verifyMacBundleCodeSign,
     diskFs = defaultDiskFs,
-    getApiUrl = () => "https://api.23step.com",
+    getUpdateUrl = null,
+    getApiUrl = null,
     isAutoUpdateEnabled = () => true,
     canAutoRestartNow = () => false,
     onRelaunch = () => {},
@@ -689,8 +757,25 @@ function createOverlayUpdater(opts) {
     }
   }
 
-  async function verifySidecarSha256(apiBase, assetName, manifestSha) {
-    const sumRes = await requestBuffer(`${apiBase}/dist/${assetName}.sha256`, 15000);
+  function resolveConfiguredUpdateUrl() {
+    if (typeof getUpdateUrl === "function") {
+      const explicit = String(getUpdateUrl() || "").trim();
+      if (explicit) return explicit;
+    }
+    const envUrl = String(process.env.STEP23_UPDATE_URL || "").trim();
+    if (envUrl) return envUrl;
+    if (typeof getApiUrl === "function") {
+      const legacy = String(getApiUrl() || "").trim();
+      if (legacy) return legacy;
+    }
+    return DEFAULT_UPDATE_URL;
+  }
+
+  async function verifySidecarSha256(assetUrl, assetName, manifestSha, { checkSidecar = true } = {}) {
+    if (!checkSidecar && isHexSha256(manifestSha)) {
+      return manifestSha.toLowerCase();
+    }
+    const sumRes = await requestBuffer(`${assetUrl}.sha256`, 15000);
     if (sumRes.status !== 200) {
       if (isHexSha256(manifestSha)) return manifestSha.toLowerCase();
       throw new Error(`HTTP ${sumRes.status} fetching ${assetName}.sha256`);
@@ -824,7 +909,7 @@ function createOverlayUpdater(opts) {
       }
 
       localInfo = loadLocalBuildInfo(appDir);
-      const apiBase = String(getApiUrl() || "https://api.23step.com").replace(/\/+$/, "");
+      const feed = resolveUpdateFeedUrls(resolveConfiguredUpdateUrl());
       emit({
         state: "checking",
         detail: "Checking for updates…",
@@ -832,7 +917,7 @@ function createOverlayUpdater(opts) {
         currentCommit: forcePackaged ? localInfo.commit : bootCommit,
       });
 
-      const manRes = await requestBuffer(`${apiBase}/dist/manifest.json`, 15000);
+      const manRes = await requestBuffer(feed.manifestUrl, 15000);
       if (manRes.status === 404) {
         emit({
           state: forcePackaged ? "up_to_date" : "dev_mode",
@@ -845,6 +930,11 @@ function createOverlayUpdater(opts) {
         throw new Error(`Manifest returned HTTP ${manRes.status}`);
       }
 
+      const effectiveManifestUrl = manRes.manifestUrl || feed.manifestUrl;
+      const effectiveSigUrl = effectiveManifestUrl.endsWith("/manifest.json")
+        ? `${effectiveManifestUrl}.sig`
+        : feed.signatureUrl;
+
       const pinnedPubKey = String(
         manifestPublicKey ||
           process.env.STEP23_MANIFEST_PUBKEY ||
@@ -852,7 +942,7 @@ function createOverlayUpdater(opts) {
           ""
       ).trim();
       if (pinnedPubKey) {
-        const sigRes = await requestBuffer(`${apiBase}/dist/manifest.json.sig`, 15000);
+        const sigRes = await requestBuffer(effectiveSigUrl, 15000);
         if (sigRes.status !== 200) {
           throw new Error(
             `Manifest signature verification failed (HTTP ${sigRes.status} fetching manifest.json.sig)`
@@ -985,6 +1075,9 @@ function createOverlayUpdater(opts) {
         // Never downgrade a newer tagged release (e.g. GitHub Release 0.3.x) to
         // an older manifest version (e.g. 0.2.0) when running the same Electron runtime.
         isUpToDate = true;
+      } else if (versionCmp !== null && versionCmp < 0) {
+        // Newer semver release always takes precedence.
+        isUpToDate = false;
       } else if (localInfo.appSha256 && remoteAppSha) {
         isUpToDate = localInfo.appSha256 === remoteAppSha && sameElectron;
       } else if (
@@ -1081,7 +1174,18 @@ function createOverlayUpdater(opts) {
         return getSnapshot();
       }
 
-      const expectedSha = await verifySidecarSha256(apiBase, chosenAssetName, remoteSha);
+      const assetDownloadUrl = resolveAssetDownloadUrl(
+        effectiveManifestUrl,
+        chosenMeta,
+        chosenAssetName,
+        feed.feedBase
+      );
+      const expectedSha = await verifySidecarSha256(
+        assetDownloadUrl,
+        chosenAssetName,
+        remoteSha,
+        { checkSidecar: feed.isLegacyDist }
+      );
       const stageBaseParent =
         chosenKind === "app_payload"
           ? path.dirname(appTargetPath || paths.appPayloadDir)
@@ -1099,7 +1203,7 @@ function createOverlayUpdater(opts) {
 
       const archiveFile = path.join(workRoot, chosenAssetName);
       await downloadToFileVerified(
-        `${apiBase}/dist/${chosenAssetName}`,
+        assetDownloadUrl,
         archiveFile,
         expectedSha,
         120000,
@@ -1381,8 +1485,11 @@ function resolveLocalHostname(env = process.env) {
 
 module.exports = {
   APP_PAYLOAD_ASSET,
+  DEFAULT_UPDATE_URL,
   compareSemver,
   fullBundleAssetName,
+  resolveUpdateFeedUrls,
+  resolveAssetDownloadUrl,
   loadLocalBuildInfo,
   detectPackagedBundle,
   computeSourceFingerprint,

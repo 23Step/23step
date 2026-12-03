@@ -1,58 +1,32 @@
 package main
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/23Step/23step/cli/internal/agent"
 	"github.com/23Step/23step/cli/pkg/selfupdate"
 )
 
-func TestBackgroundUpdateUsesDaemonAPI(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", home)
+func TestResolveUpdateBaseUsesGitHubReleasesByDefault(t *testing.T) {
+	t.Setenv("STEP23_UPDATE_URL", "")
+	t.Setenv("STEP23_API", "http://127.0.0.1:8787")
+	t.Setenv("STEP23_OTEL_ENDPOINT", "https://dev.23step.com/v1/traces")
+
+	if got := selfupdate.ResolveUpdateBase("23step", ""); got != selfupdate.DefaultUpdateURL {
+		t.Fatalf("23step default update base = %q, want %q", got, selfupdate.DefaultUpdateURL)
+	}
+	if got := selfupdate.ResolveUpdateBase("23step", "https://custom.example/releases/latest/download"); got != "https://custom.example/releases/latest/download" {
+		t.Fatalf("explicit override got %q", got)
+	}
+
+	t.Setenv("STEP23_UPDATE_URL", "https://dev.23step.com/dist")
+	if got := selfupdate.ResolveUpdateBase("23step", ""); got != "https://dev.23step.com/dist" {
+		t.Fatalf("STEP23_UPDATE_URL override got %q", got)
+	}
+
+	// Cloud-hosted 23step-mcp still falls back to STEP23_API when STEP23_UPDATE_URL is unset.
 	t.Setenv("STEP23_UPDATE_URL", "")
 	t.Setenv("STEP23_API", "https://dev.23step.com")
-	t.Setenv("STEP23_OTEL_ENDPOINT", "")
-
-	if got := backgroundUpdateAPI(nil); got != "" {
-		t.Fatalf("no daemon state got %q, want empty so env still applies", got)
-	}
-	if got := selfupdate.ResolveAPIBase(backgroundUpdateAPI(nil)); got != "https://dev.23step.com" {
-		t.Fatalf("env fallback got %s", got)
-	}
-
-	dir, err := agent.DefaultStateDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(agent.Status{State: "running", API: "https://dev.23step.com", PID: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "status.json"), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := backgroundUpdateAPI(nil); got != "https://dev.23step.com" {
-		t.Fatalf("daemon API got %s", got)
-	}
-	other := t.TempDir()
-	if got := backgroundUpdateAPI([]string{"--state-dir", other}); got != "" {
-		t.Fatalf("empty state dir got %q", got)
-	}
-
-	args := updateArgs([]string{"--check"})
-	if len(args) < 2 || args[0] != "--api" || args[1] != "https://dev.23step.com" {
-		t.Fatalf("update args = %v", args)
-	}
-	explicit := updateArgs([]string{"--api", "https://custom.example", "--check"})
-	if len(explicit) != 3 || explicit[0] != "--api" || explicit[1] != "https://custom.example" {
-		t.Fatalf("explicit api was rewritten: %v", explicit)
+	if got := selfupdate.ResolveUpdateBase("23step-mcp", ""); got != "https://dev.23step.com" {
+		t.Fatalf("23step-mcp fallback got %q, want https://dev.23step.com", got)
 	}
 }

@@ -1,7 +1,10 @@
 package selfupdate
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -17,8 +20,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,11 +33,12 @@ const (
 	// InternalAutoUpdateSubcommand is invoked in a detached child process for non-blocking CLI updates.
 	InternalAutoUpdateSubcommand = "__internal-auto-update"
 
-	defaultCheckInterval = 15 * time.Minute
+	defaultCheckInterval = 30 * time.Minute
 	maxBinaryBytes       = 128 << 20 // 128 MiB cap
+	maxHTTPRedirects     = 8
 )
 
-// Manifest represents /dist/manifest.json published by publish-dist.sh.
+// Manifest represents a release manifest.json published on GitHub Releases or /dist/manifest.json.
 type Manifest struct {
 	Version         string               `json:"version"`
 	Commit          string               `json:"commit"`
@@ -40,9 +47,10 @@ type Manifest struct {
 	Assets          map[string]AssetMeta `json:"assets"`
 }
 
-// AssetMeta describes one artifact in /dist/manifest.json.
+// AssetMeta describes one artifact in manifest.json.
 type AssetMeta struct {
 	SHA256          string `json:"sha256"`
+	ArchiveSHA256   string `json:"archive_sha256,omitempty"`
 	Size            int64  `json:"size"`
 	Version         string `json:"version,omitempty"`
 	Commit          string `json:"commit,omitempty"`
@@ -52,17 +60,19 @@ type AssetMeta struct {
 	URL             string `json:"url"`
 }
 
-// CheckResult reports whether a newer binary is available on the API.
+// CheckResult reports whether a newer binary is available on the update feed.
 type CheckResult struct {
 	Binary          string `json:"binary"`
 	Asset           string `json:"asset"`
 	APIBase         string `json:"api_base"`
+	DownloadURL     string `json:"download_url,omitempty"`
 	CurrentVersion  string `json:"current_version"`
 	CurrentCommit   string `json:"current_commit"`
 	CurrentSHA256   string `json:"current_sha256"`
 	RemoteVersion   string `json:"remote_version,omitempty"`
 	RemoteCommit    string `json:"remote_commit,omitempty"`
 	RemoteSHA256    string `json:"remote_sha256"`
+	ArchiveSHA256   string `json:"archive_sha256,omitempty"`
 	RemoteSigned    bool   `json:"remote_signed,omitempty"`
 	UpdateAvailable bool   `json:"update_available"`
 	Updated         bool   `json:"updated"`
@@ -87,7 +97,97 @@ type Options struct {
 	VerifyMacSignature  func(path string) error
 }
 
-// ResolveAPIBase returns the normalized HTTP(S) base URL for /dist/ lookups.
+var githubReleaseDownloadPathRe = regexp.MustCompile(`(?i)/releases/(?:latest/download|download/[^/]+)$`)
+
+type feedEndpoints struct {
+	feedBase     string
+	manifestURL  string
+	signatureURL string
+	isLegacyDist bool
+}
+
+func resolveFeedEndpoints(rawBase string) feedEndpoints {
+	base := strings.TrimRight(strings.TrimSpace(rawBase), "/")
+	if base == "" {
+		base = DefaultUpdateURL
+	}
+	var feedBase string
+	var isLegacyDist bool
+	lower := strings.ToLower(base)
+	switch {
+	case strings.HasSuffix(lower, "/manifest.json"):
+		feedBase = base[:len(base)-len("/manifest.json")]
+		isLegacyDist = strings.HasSuffix(strings.ToLower(feedBase), "/dist")
+	case strings.HasSuffix(lower, "/dist"):
+		feedBase = base
+		isLegacyDist = true
+	case githubReleaseDownloadPathRe.MatchString(base):
+		feedBase = base
+		isLegacyDist = false
+	default:
+		feedBase = base + "/dist"
+		isLegacyDist = true
+	}
+	return feedEndpoints{
+		feedBase:     feedBase,
+		manifestURL:  feedBase + "/manifest.json",
+		signatureURL: feedBase + "/manifest.json.sig",
+		isLegacyDist: isLegacyDist,
+	}
+}
+
+func resolveAssetDownloadURL(manifestURL, metaURL, assetName, feedBase string) (string, error) {
+	baseURL, err := url.Parse(manifestURL)
+	if err != nil {
+		return "", err
+	}
+	raw := strings.TrimSpace(metaURL)
+	var resolved *url.URL
+	if raw != "" {
+		ref, err := url.Parse(raw)
+		if err != nil {
+			return "", err
+		}
+		resolved = baseURL.ResolveReference(ref)
+	} else {
+		resolved, err = url.Parse(strings.TrimRight(feedBase, "/") + "/" + assetName)
+		if err != nil {
+			return "", err
+		}
+	}
+	if resolved.Host == "" || !allowedUpdateScheme(resolved) {
+		return "", fmt.Errorf("refusing insecure update URL %s", resolved.String())
+	}
+	return resolved.String(), nil
+}
+
+// ResolveUpdateBase returns the normalized update feed base URL for binaryName.
+// The open-source `23step` CLI defaults to GitHub Releases (overridable via
+// explicit flag or STEP23_UPDATE_URL), while Cloud-hosted `23step-mcp` falls
+// back to STEP23_API / DefaultAPI.
+func ResolveUpdateBase(binaryName, explicit string) string {
+	var candidates []string
+	fallback := DefaultUpdateURL
+	if strings.TrimSpace(binaryName) == "23step-mcp" {
+		fallback = DefaultAPI
+		candidates = []string{
+			explicit,
+			os.Getenv("STEP23_UPDATE_URL"),
+			os.Getenv("STEP23_API"),
+			os.Getenv("STEP23_OTEL_ENDPOINT"),
+			DefaultAPI,
+		}
+	} else {
+		candidates = []string{
+			explicit,
+			os.Getenv("STEP23_UPDATE_URL"),
+			DefaultUpdateURL,
+		}
+	}
+	return firstAllowedBase(candidates, fallback)
+}
+
+// ResolveAPIBase returns the normalized HTTP(S) base URL for legacy API /dist/ lookups.
 func ResolveAPIBase(explicit string) string {
 	candidates := []string{
 		explicit,
@@ -96,6 +196,10 @@ func ResolveAPIBase(explicit string) string {
 		os.Getenv("STEP23_OTEL_ENDPOINT"),
 		DefaultAPI,
 	}
+	return firstAllowedBase(candidates, DefaultAPI)
+}
+
+func firstAllowedBase(candidates []string, fallback string) string {
 	for _, raw := range candidates {
 		s := strings.TrimSpace(raw)
 		if s == "" {
@@ -114,7 +218,7 @@ func ResolveAPIBase(explicit string) string {
 		}
 		return u.Scheme + "://" + u.Host + strings.TrimRight(u.Path, "/")
 	}
-	return DefaultAPI
+	return fallback
 }
 
 // allowedUpdateScheme accepts https, and http only for loopback. A non-loopback
@@ -248,8 +352,8 @@ func MaybeSpawnBackgroundUpdate(binaryName, explicitAPI string) {
 	}
 	// Record timestamp optimistically so concurrent CLI invocations do not stampede.
 	recordAutoCheck(binaryName, SelfSHA256(), false)
-	apiBase := ResolveAPIBase(explicitAPI)
-	cmd := exec.Command(exe, InternalAutoUpdateSubcommand, "--api", apiBase)
+	updateBase := ResolveUpdateBase(binaryName, explicitAPI)
+	cmd := exec.Command(exe, InternalAutoUpdateSubcommand, "--url", updateBase)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -268,14 +372,14 @@ func RunBackgroundLoop(ctx context.Context, binaryName, explicitAPI string, peri
 	if period <= 0 {
 		period = 30 * time.Minute
 	}
-	apiBase := ResolveAPIBase(explicitAPI)
+	updateBase := ResolveUpdateBase(binaryName, explicitAPI)
 	runOnce := func() {
 		if !dueForAutoCheck(binaryName, checkInterval()) {
 			return
 		}
 		uctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
-		res, err := Update(uctx, Options{BinaryName: binaryName, APIBase: apiBase})
+		res, err := Update(uctx, Options{BinaryName: binaryName, APIBase: updateBase})
 		if err == nil {
 			recordAutoCheck(binaryName, res.RemoteSHA256, res.Updated)
 		} else {
@@ -328,7 +432,8 @@ func Check(ctx context.Context, opt Options) (CheckResult, error) {
 	if err != nil {
 		return CheckResult{}, err
 	}
-	apiBase := ResolveAPIBase(opt.APIBase)
+	apiBase := ResolveUpdateBase(opt.BinaryName, opt.APIBase)
+	feed := resolveFeedEndpoints(apiBase)
 	hc := opt.Client
 	if hc == nil {
 		hc = &http.Client{Timeout: 20 * time.Second}
@@ -353,12 +458,19 @@ func Check(ctx context.Context, opt Options) (CheckResult, error) {
 	pinnedPubKey := resolveManifestPublicKey(opt.ManifestPublicKey)
 
 	// Fetch manifest.json (mandatory + Ed25519-verified whenever a public key is pinned).
-	man, rawManifest, merr := fetchManifest(ctx, hc, apiBase)
+	man, rawManifest, effectiveManifestURL, merr := fetchManifest(ctx, hc, feed.manifestURL)
+	if effectiveManifestURL == "" {
+		effectiveManifestURL = feed.manifestURL
+	}
+	effectiveSigURL := feed.signatureURL
+	if strings.HasSuffix(effectiveManifestURL, "/manifest.json") {
+		effectiveSigURL = effectiveManifestURL + ".sig"
+	}
 	if pinnedPubKey != "" {
 		if merr != nil {
 			return out, fmt.Errorf("manifest signature verification failed: %w", merr)
 		}
-		sigText, serr := fetchManifestSignature(ctx, hc, apiBase+"/dist/manifest.json.sig")
+		sigText, serr := fetchManifestSignature(ctx, hc, effectiveSigURL)
 		if serr != nil {
 			return out, fmt.Errorf("manifest signature verification failed: %w", serr)
 		}
@@ -366,6 +478,7 @@ func Check(ctx context.Context, opt Options) (CheckResult, error) {
 			return out, fmt.Errorf("manifest signature verification failed: %w", verr)
 		}
 	}
+	var assetMetaURL string
 	if merr == nil {
 		out.RemoteVersion = man.Version
 		out.RemoteCommit = man.Commit
@@ -382,23 +495,41 @@ func Check(ctx context.Context, opt Options) (CheckResult, error) {
 			if isHexSHA256(meta.SHA256) {
 				out.RemoteSHA256 = strings.ToLower(meta.SHA256)
 			}
+			if isHexSHA256(meta.ArchiveSHA256) {
+				out.ArchiveSHA256 = strings.ToLower(meta.ArchiveSHA256)
+			}
+			assetMetaURL = meta.URL
 		}
 	}
 	if pinnedPubKey != "" && out.RemoteSHA256 == "" {
 		return out, fmt.Errorf("signed manifest missing valid sha256 for %s", asset)
 	}
 
-	// Authoritative checksum from <asset>.sha256.
-	sumSHA, serr := fetchChecksum(ctx, hc, apiBase+"/dist/"+asset+".sha256")
-	if serr != nil {
-		if out.RemoteSHA256 == "" {
-			return out, serr
+	downloadURL, uerr := resolveAssetDownloadURL(effectiveManifestURL, assetMetaURL, asset, feed.feedBase)
+	if uerr != nil {
+		return out, uerr
+	}
+	out.DownloadURL = downloadURL
+
+	// On legacy /dist/ API servers (or when manifest lacked sha256), cross-check <asset>.sha256.
+	if feed.isLegacyDist || out.RemoteSHA256 == "" {
+		sumSHA, serr := fetchChecksum(ctx, hc, downloadURL+".sha256")
+		if serr != nil {
+			if out.RemoteSHA256 == "" {
+				return out, serr
+			}
+		} else {
+			if out.RemoteSHA256 != "" && out.RemoteSHA256 != sumSHA {
+				return out, errors.New("manifest and sha256 sidecar disagree")
+			}
+			out.RemoteSHA256 = sumSHA
 		}
-	} else {
-		if out.RemoteSHA256 != "" && out.RemoteSHA256 != sumSHA {
-			return out, errors.New("manifest and sha256 sidecar disagree")
-		}
-		out.RemoteSHA256 = sumSHA
+	}
+
+	if cmp, ok := compareSemver(out.CurrentVersion, out.RemoteVersion); ok && cmp > 0 {
+		// Never downgrade a newer tagged release to an older manifest version.
+		out.UpdateAvailable = false
+		return out, nil
 	}
 
 	out.UpdateAvailable = out.RemoteSHA256 != "" && !strings.EqualFold(out.RemoteSHA256, out.CurrentSHA256)
@@ -426,13 +557,19 @@ func Update(ctx context.Context, opt Options) (CheckResult, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, res.APIBase+"/dist/"+res.Asset, nil)
+	downloadClient := withSafeRedirects(hc, nil)
+	downloadURL := res.DownloadURL
+	if downloadURL == "" {
+		feed := resolveFeedEndpoints(res.APIBase)
+		downloadURL = feed.feedBase + "/" + res.Asset
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return res, err
 	}
 	req.Header.Set("Cache-Control", "no-cache")
 	req.Header.Set("User-Agent", res.Binary+"-updater/"+Version)
-	resp, err := hc.Do(req)
+	resp, err := downloadClient.Do(req)
 	if err != nil {
 		return res, err
 	}
@@ -455,36 +592,23 @@ func Update(ctx context.Context, opt Options) (CheckResult, error) {
 		}
 	}()
 
-	hasher := sha256.New()
-	var head [8]byte
-	headN := 0
-	buf := make([]byte, 64*1024)
-	var total int64
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			total += int64(n)
-			if total > maxBinaryBytes {
-				_ = tmpFile.Close()
-				return res, errors.New("downloaded binary exceeds maximum allowed size")
-			}
-			if headN < len(head) {
-				copied := copy(head[headN:], buf[:n])
-				headN += copied
-			}
-			if _, werr := tmpFile.Write(buf[:n]); werr != nil {
-				_ = tmpFile.Close()
-				return res, werr
-			}
-			_, _ = hasher.Write(buf[:n])
-		}
-		if errors.Is(rerr, io.EOF) {
-			break
-		}
-		if rerr != nil {
-			_ = tmpFile.Close()
-			return res, rerr
-		}
+	var (
+		gotSHA string
+		head   [8]byte
+		headN  int
+	)
+	lowerPath := strings.ToLower(downloadPath(downloadURL))
+	switch {
+	case strings.HasSuffix(lowerPath, ".tar.gz") || strings.HasSuffix(lowerPath, ".tgz"):
+		gotSHA, head, headN, err = downloadAndExtractTarGz(resp.Body, tmpFile, res.Binary, res.ArchiveSHA256)
+	case strings.HasSuffix(lowerPath, ".zip"):
+		gotSHA, head, headN, err = downloadAndExtractZip(resp.Body, tmpFile, dir, res.Binary, goos, res.ArchiveSHA256)
+	default:
+		gotSHA, head, headN, err = streamBinaryToFile(resp.Body, tmpFile)
+	}
+	if err != nil {
+		_ = tmpFile.Close()
+		return res, err
 	}
 	if err := tmpFile.Sync(); err != nil {
 		_ = tmpFile.Close()
@@ -494,7 +618,6 @@ func Update(ctx context.Context, opt Options) (CheckResult, error) {
 		return res, err
 	}
 
-	gotSHA := hex.EncodeToString(hasher.Sum(nil))
 	if !strings.EqualFold(gotSHA, res.RemoteSHA256) {
 		return res, fmt.Errorf("checksum mismatch: expected %s, got %s", res.RemoteSHA256, gotSHA)
 	}
@@ -710,38 +833,273 @@ func parseEd25519Signatures(raw string) ([][]byte, error) {
 	return sigs, nil
 }
 
-func fetchManifest(ctx context.Context, hc *http.Client, apiBase string) (Manifest, []byte, error) {
-	var man Manifest
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/dist/manifest.json", nil)
+func withSafeRedirects(hc *http.Client, onHop func(*url.URL)) *http.Client {
+	cp := *hc
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxHTTPRedirects {
+			return errors.New("too many HTTP redirects")
+		}
+		if !allowedUpdateScheme(req.URL) {
+			return fmt.Errorf("refusing insecure redirect to %s", req.URL.String())
+		}
+		if onHop != nil {
+			onHop(req.URL)
+		}
+		return nil
+	}
+	return &cp
+}
+
+func downloadPath(rawURL string) string {
+	u, err := url.Parse(rawURL)
 	if err != nil {
-		return man, nil, err
+		return rawURL
+	}
+	return u.Path
+}
+
+func streamBinaryToFile(r io.Reader, dst *os.File) (string, [8]byte, int, error) {
+	hasher := sha256.New()
+	var head [8]byte
+	headN := 0
+	buf := make([]byte, 64*1024)
+	var total int64
+	for {
+		n, rerr := r.Read(buf)
+		if n > 0 {
+			total += int64(n)
+			if total > maxBinaryBytes {
+				return "", head, headN, errors.New("downloaded binary exceeds maximum allowed size")
+			}
+			if headN < len(head) {
+				copied := copy(head[headN:], buf[:n])
+				headN += copied
+			}
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return "", head, headN, werr
+			}
+			_, _ = hasher.Write(buf[:n])
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return "", head, headN, rerr
+		}
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), head, headN, nil
+}
+
+func downloadAndExtractTarGz(r io.Reader, dst *os.File, binaryName, expectedArchiveSHA string) (string, [8]byte, int, error) {
+	var head [8]byte
+	limited := io.LimitReader(r, maxBinaryBytes+1)
+	archiveBytes, err := io.ReadAll(limited)
+	if err != nil {
+		return "", head, 0, err
+	}
+	if int64(len(archiveBytes)) > maxBinaryBytes {
+		return "", head, 0, errors.New("downloaded archive exceeds maximum allowed size")
+	}
+	if expectedArchiveSHA != "" {
+		sum := sha256.Sum256(archiveBytes)
+		gotArchiveSHA := hex.EncodeToString(sum[:])
+		if !strings.EqualFold(gotArchiveSHA, expectedArchiveSHA) {
+			return "", head, 0, fmt.Errorf("archive checksum mismatch: expected %s, got %s", expectedArchiveSHA, gotArchiveSHA)
+		}
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(archiveBytes))
+	if err != nil {
+		return "", head, 0, fmt.Errorf("open gzip archive: %w", err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", head, 0, fmt.Errorf("read tar archive: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			continue
+		}
+		if path.Base(hdr.Name) == binaryName {
+			return streamBinaryToFile(tr, dst)
+		}
+	}
+	return "", head, 0, fmt.Errorf("binary %q not found in archive", binaryName)
+}
+
+func downloadAndExtractZip(r io.Reader, dst *os.File, tmpDir, binaryName, goos, expectedArchiveSHA string) (string, [8]byte, int, error) {
+	var head [8]byte
+	zipTmp, err := os.CreateTemp(tmpDir, ".step23-update-zip-*")
+	if err != nil {
+		return "", head, 0, err
+	}
+	zipPath := zipTmp.Name()
+	defer func() {
+		_ = zipTmp.Close()
+		_ = os.Remove(zipPath)
+	}()
+
+	hasher := sha256.New()
+	n, err := io.Copy(io.MultiWriter(zipTmp, hasher), io.LimitReader(r, maxBinaryBytes+1))
+	if err != nil {
+		return "", head, 0, err
+	}
+	if n > maxBinaryBytes {
+		return "", head, 0, errors.New("downloaded archive exceeds maximum allowed size")
+	}
+	if err := zipTmp.Close(); err != nil {
+		return "", head, 0, err
+	}
+	if expectedArchiveSHA != "" {
+		gotArchiveSHA := hex.EncodeToString(hasher.Sum(nil))
+		if !strings.EqualFold(gotArchiveSHA, expectedArchiveSHA) {
+			return "", head, 0, fmt.Errorf("archive checksum mismatch: expected %s, got %s", expectedArchiveSHA, gotArchiveSHA)
+		}
+	}
+
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return "", head, 0, fmt.Errorf("open zip archive: %w", err)
+	}
+	defer zr.Close()
+	wantName := binaryName
+	if goos == "windows" {
+		wantName = binaryName + ".exe"
+	}
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		base := path.Base(strings.ReplaceAll(f.Name, "\\", "/"))
+		if base == wantName || base == binaryName {
+			rc, err := f.Open()
+			if err != nil {
+				return "", head, 0, err
+			}
+			defer rc.Close()
+			return streamBinaryToFile(rc, dst)
+		}
+	}
+	return "", head, 0, fmt.Errorf("binary %q not found in zip archive", wantName)
+}
+
+var semverRe = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$`)
+
+func compareSemver(a, b string) (int, bool) {
+	clean := func(raw string) string {
+		s := strings.TrimSpace(raw)
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "v"), "V")
+		if idx := strings.IndexByte(s, '+'); idx >= 0 {
+			s = s[:idx]
+		}
+		return s
+	}
+	ma := semverRe.FindStringSubmatch(clean(a))
+	mb := semverRe.FindStringSubmatch(clean(b))
+	if ma == nil || mb == nil {
+		return 0, false
+	}
+	for i := 1; i <= 3; i++ {
+		na, _ := strconv.Atoi(ma[i])
+		nb, _ := strconv.Atoi(mb[i])
+		if na != nb {
+			if na > nb {
+				return 1, true
+			}
+			return -1, true
+		}
+	}
+	pa, pb := ma[4], mb[4]
+	if pa == "" && pb == "" {
+		return 0, true
+	}
+	if pa == "" {
+		return 1, true
+	}
+	if pb == "" {
+		return -1, true
+	}
+	aParts := strings.Split(pa, ".")
+	bParts := strings.Split(pb, ".")
+	maxLen := len(aParts)
+	if len(bParts) > maxLen {
+		maxLen = len(bParts)
+	}
+	for i := 0; i < maxLen; i++ {
+		if i >= len(aParts) {
+			return -1, true
+		}
+		if i >= len(bParts) {
+			return 1, true
+		}
+		if aParts[i] == bParts[i] {
+			continue
+		}
+		ai, aErr := strconv.Atoi(aParts[i])
+		bi, bErr := strconv.Atoi(bParts[i])
+		if aErr == nil && bErr == nil {
+			if ai > bi {
+				return 1, true
+			}
+			return -1, true
+		}
+		if (aErr == nil) != (bErr == nil) {
+			if aErr == nil {
+				return -1, true
+			}
+			return 1, true
+		}
+		if aParts[i] > bParts[i] {
+			return 1, true
+		}
+		return -1, true
+	}
+	return 0, true
+}
+
+func fetchManifest(ctx context.Context, hc *http.Client, targetURL string) (Manifest, []byte, string, error) {
+	var man Manifest
+	resolvedManifestURL := targetURL
+	safeClient := withSafeRedirects(hc, func(u *url.URL) {
+		if strings.HasSuffix(u.Path, "/manifest.json") {
+			resolvedManifestURL = u.String()
+		}
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return man, nil, "", err
 	}
 	req.Header.Set("Cache-Control", "no-cache")
-	resp, err := hc.Do(req)
+	resp, err := safeClient.Do(req)
 	if err != nil {
-		return man, nil, err
+		return man, nil, "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return man, nil, fmt.Errorf("manifest status %d", resp.StatusCode)
+		return man, nil, "", fmt.Errorf("manifest status %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return man, nil, err
+		return man, nil, "", err
 	}
 	if err := json.Unmarshal(raw, &man); err != nil {
-		return man, nil, err
+		return man, nil, "", err
 	}
-	return man, raw, nil
+	return man, raw, resolvedManifestURL, nil
 }
 
 func fetchManifestSignature(ctx context.Context, hc *http.Client, targetURL string) (string, error) {
+	safeClient := withSafeRedirects(hc, nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Cache-Control", "no-cache")
-	resp, err := hc.Do(req)
+	resp, err := safeClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -757,12 +1115,13 @@ func fetchManifestSignature(ctx context.Context, hc *http.Client, targetURL stri
 }
 
 func fetchChecksum(ctx context.Context, hc *http.Client, targetURL string) (string, error) {
+	safeClient := withSafeRedirects(hc, nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Cache-Control", "no-cache")
-	resp, err := hc.Do(req)
+	resp, err := safeClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -827,21 +1186,26 @@ func RunVersionCLI(binaryName string, args []string) int {
 	return 0
 }
 
-// RunUpdateCLI handles `<bin> update [--api URL] [--check] [--json]`.
+// RunUpdateCLI handles `<bin> update [--url URL] [--api URL] [--check] [--json]`.
 func RunUpdateCLI(binaryName string, args []string) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
-	apiFlag := fs.String("api", "", "API base URL (defaults to STEP23_API or https://api.23step.com)")
+	urlFlag := fs.String("url", "", "update feed URL (defaults to GitHub Releases or STEP23_UPDATE_URL)")
+	apiFlag := fs.String("api", "", "legacy alias for --url")
 	checkOnly := fs.Bool("check", false, "only check whether an update is available")
 	asJSON := fs.Bool("json", false, "output result as JSON")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	explicit := strings.TrimSpace(*urlFlag)
+	if explicit == "" {
+		explicit = strings.TrimSpace(*apiFlag)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	opt := Options{
 		BinaryName: binaryName,
-		APIBase:    *apiFlag,
+		APIBase:    explicit,
 	}
 	var (
 		res CheckResult
@@ -893,14 +1257,19 @@ func RunUpdateCLI(binaryName string, args []string) int {
 // RunInternalAutoUpdate handles the silent detached `__internal-auto-update` child invocation.
 func RunInternalAutoUpdate(binaryName string, args []string) int {
 	fs := flag.NewFlagSet(InternalAutoUpdateSubcommand, flag.ContinueOnError)
-	apiFlag := fs.String("api", "", "API base URL")
+	urlFlag := fs.String("url", "", "update feed URL")
+	apiFlag := fs.String("api", "", "legacy alias for --url")
 	fs.SetOutput(io.Discard)
 	if err := fs.Parse(args); err != nil {
 		return 0
 	}
+	explicit := strings.TrimSpace(*urlFlag)
+	if explicit == "" {
+		explicit = strings.TrimSpace(*apiFlag)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	res, err := Update(ctx, Options{BinaryName: binaryName, APIBase: *apiFlag})
+	res, err := Update(ctx, Options{BinaryName: binaryName, APIBase: explicit})
 	if err == nil {
 		recordAutoCheck(binaryName, res.RemoteSHA256, res.Updated)
 	} else {

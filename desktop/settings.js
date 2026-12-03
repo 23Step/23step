@@ -296,7 +296,9 @@
         u.currentCommit && u.currentCommit !== "dev"
           ? ` (${u.currentCommit})`
           : "";
-      updVersionBadge.textContent = `v${u.currentVersion || "0.2.0"}${commitPart}`;
+      updVersionBadge.textContent = u.currentVersion
+        ? `v${u.currentVersion}${commitPart}`
+        : "dev";
     }
     if (updStatusText) {
       updStatusText.textContent = u.detail || "Up to date";

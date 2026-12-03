@@ -21,6 +21,7 @@ const https = require("https");
 const zlib = require("zlib");
 const { spawn } = require("child_process");
 const {
+  DEFAULT_UPDATE_URL,
   createOverlayUpdater,
   detectPackagedBundle,
   resolveLocalHostname,
@@ -1533,7 +1534,8 @@ app.whenReady().then(async () => {
     isPackaged: app.isPackaged,
     execPath: process.execPath,
     resourcesPath: process.resourcesPath || "",
-    getApiUrl: () => (currentConfig && currentConfig.apiUrl) || "https://api.23step.com",
+    getUpdateUrl: () =>
+      String(process.env.STEP23_UPDATE_URL || "").trim() || DEFAULT_UPDATE_URL,
     isAutoUpdateEnabled: () =>
       !currentConfig || currentConfig.preferences.autoUpdate !== false,
     canAutoRestartNow: () =>

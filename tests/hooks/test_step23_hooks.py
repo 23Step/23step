@@ -259,6 +259,171 @@ class CryptoVerificationTests(unittest.TestCase):
         self.assertFalse(self.mod.verify_manifest_signature(b"\x73", sig_b64, pubkey_raw=pub_b64))
         self.assertFalse(self.mod.verify_manifest_signature(b"\x72", "", pubkey_raw=pub_b64))
 
+    def test_hook_binary_updater_defaults_to_github_releases_and_extracts_targz(self):
+        from step23.core import binary as bin_mod
+
+        self.assertEqual(
+            bin_mod.DEFAULT_UPDATE_URL,
+            "https://github.com/23Step/23step/releases/latest/download",
+        )
+        feed_base, man_url, sig_url, is_legacy = bin_mod.resolve_update_feed(bin_mod.DEFAULT_UPDATE_URL)
+        self.assertFalse(is_legacy)
+        self.assertEqual(feed_base, bin_mod.DEFAULT_UPDATE_URL)
+        self.assertEqual(man_url, f"{bin_mod.DEFAULT_UPDATE_URL}/manifest.json")
+        self.assertEqual(sig_url, f"{bin_mod.DEFAULT_UPDATE_URL}/manifest.json.sig")
+
+        legacy_base, legacy_man, _, legacy_flag = bin_mod.resolve_update_feed("https://dev.23step.com/")
+        self.assertTrue(legacy_flag)
+        self.assertEqual(legacy_base, "https://dev.23step.com/dist")
+        self.assertEqual(legacy_man, "https://dev.23step.com/dist/manifest.json")
+
+        # Verify tar.gz archive download + extraction with redirect chain.
+        if not shutil.which("node"):
+            self.skipTest("node required for Ed25519 signing fixture")
+
+        import hashlib
+        import http.server
+        import io
+        import threading
+
+        key_proc = subprocess.run(
+            [
+                "node",
+                "-e",
+                (
+                    "const crypto = require('crypto');"
+                    "const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');"
+                    "console.log(JSON.stringify({"
+                    "seed: privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32).toString('hex'),"
+                    "pub: publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex')"
+                    "}));"
+                ),
+            ],
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        keys = json.loads(key_proc.stdout)
+
+        fake_bin = b"#!/bin/sh\necho 'usage: 23step start --headless'\n"
+        tar_buf = io.BytesIO()
+        with tarfile.open(fileobj=tar_buf, mode="w:gz") as tf:
+            ti = tarfile.TarInfo("23step")
+            ti.size = len(fake_bin)
+            ti.mode = 0o755
+            tf.addfile(ti, io.BytesIO(fake_bin))
+        tar_bytes = tar_buf.getvalue()
+        bin_sha = hashlib.sha256(fake_bin).hexdigest()
+        tar_sha = hashlib.sha256(tar_bytes).hexdigest()
+        asset_name = bin_mod.dist_binary_name() or "23step-linux-amd64"
+
+        requested = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                requested.append(self.path)
+                origin = f"http://127.0.0.1:{self.server.server_port}"
+                manifest_doc = {
+                    "version": "0.3.3",
+                    "commit": "abcdef1",
+                    "assets": {
+                        asset_name: {
+                            "sha256": bin_sha,
+                            "archive_sha256": tar_sha,
+                            "size": len(tar_bytes),
+                            "url": f"{origin}/23Step/23step/releases/download/v0.3.3/23step_0.3.3.tar.gz",
+                        }
+                    },
+                }
+                man_bytes = json.dumps(manifest_doc).encode("utf-8")
+                sig_proc = subprocess.run(
+                    [
+                        "node",
+                        "-e",
+                        (
+                            "const crypto = require('crypto');"
+                            "const seed = Buffer.from(process.argv[1], 'hex');"
+                            "const key = crypto.createPrivateKey({key: Buffer.concat([Buffer.from('302e020100300506032b657004220420','hex'), seed]), format:'der', type:'pkcs8'});"
+                            "const data = Buffer.from(process.argv[2], 'base64');"
+                            "process.stdout.write(crypto.sign(null, data, key).toString('hex'));"
+                        ),
+                        keys["seed"],
+                        base64.b64encode(man_bytes).decode("ascii"),
+                    ],
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                )
+                sig_bytes = (sig_proc.stdout.strip() + "\n").encode("utf-8")
+
+                if self.path == "/23Step/23step/releases/latest/download/manifest.json":
+                    self.send_response(302)
+                    self.send_header("Location", "/23Step/23step/releases/download/v0.3.3/manifest.json")
+                    self.end_headers()
+                    return
+                if self.path == "/23Step/23step/releases/download/v0.3.3/manifest.json":
+                    self.send_response(302)
+                    self.send_header("Location", "/cdn/manifest")
+                    self.end_headers()
+                    return
+                if self.path == "/cdn/manifest":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(man_bytes)
+                    return
+                if self.path == "/23Step/23step/releases/download/v0.3.3/manifest.json.sig":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(sig_bytes)
+                    return
+                if self.path == "/23Step/23step/releases/download/v0.3.3/23step_0.3.3.tar.gz":
+                    self.send_response(302)
+                    self.send_header("Location", "/cdn/archive")
+                    self.end_headers()
+                    return
+                if self.path == "/cdn/archive":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(tar_bytes)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = os.path.join(tmp, "23step")
+                orig_verify = bin_mod.verify_macos_binary_codesign
+                orig_pub = os.environ.get("STEP23_MANIFEST_PUBKEY")
+                os.environ["STEP23_MANIFEST_PUBKEY"] = keys["pub"]
+                bin_mod.verify_macos_binary_codesign = lambda _p: True
+                try:
+                    got = bin_mod.download_step23_bin(
+                        f"http://127.0.0.1:{srv.server_port}/23Step/23step/releases/latest/download",
+                        asset_name,
+                        dest,
+                        5.0,
+                    )
+                finally:
+                    bin_mod.verify_macos_binary_codesign = orig_verify
+                    if orig_pub is None:
+                        os.environ.pop("STEP23_MANIFEST_PUBKEY", None)
+                    else:
+                        os.environ["STEP23_MANIFEST_PUBKEY"] = orig_pub
+
+                self.assertEqual(got, dest)
+                self.assertEqual(Path(dest).read_bytes(), fake_bin)
+                self.assertIn("/23Step/23step/releases/download/v0.3.3/manifest.json.sig", requested)
+                self.assertFalse(any(p.endswith(".sha256") for p in requested))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 class SyncAndBundleToolTests(unittest.TestCase):
     def test_tar_and_standalone_bundle_are_deterministic_and_executable(self):

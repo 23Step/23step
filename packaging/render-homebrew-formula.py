@@ -111,6 +111,7 @@ def render_cask(*, version: str, tag: str, repo: str, sha_by_target: dict[str, s
         '    url :url\n'
         '    strategy :github_latest\n'
         '  end\n\n'
+        '  auto_updates true\n'
         '  depends_on macos: :ventura\n\n'
         '  app "23step Overlay.app"\n\n'
         '  zap trash: [\n'

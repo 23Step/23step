@@ -1017,7 +1017,7 @@ test("updater detects external Homebrew on-disk ASAR upgrade and stages Restart 
   assert.equal(updater.checkExternalDiskUpdate(), false);
   assert.equal(updater.hasStagedUpdate(), false);
 
-  // Simulate `brew upgrade --cask 23step-overlay` replacing app.asar on disk with 0.3.3
+  // Simulate `brew update && brew upgrade --cask 23step-overlay` replacing app.asar on disk with 0.3.3
   // while the running process still holds bootMetaDir (0.3.2) in memory.
   const upgradedStage = path.join(tmp, "upgraded-0.3.3");
   fs.mkdirSync(upgradedStage, { recursive: true });

@@ -981,6 +981,14 @@ function createOverlayUpdater(opts) {
             ];
         for (const d of caskDirs) {
           if (d && rawExistsSync(d, diskFs)) {
+            // Casks/23step-overlay.rb declares `auto_updates true`, so let the
+            // signed full-bundle updater swap `/Applications/23step Overlay.app`
+            // directly when writable (standard macOS installs). Fall back to
+            // reporting the Homebrew upgrade command on read-only / MDM installs
+            // where the current user cannot replace the bundle in place.
+            if (dirWritable(path.dirname(resolvedBundle)) && dirWritable(resolvedBundle)) {
+              return "";
+            }
             return "homebrew";
           }
         }
@@ -1008,7 +1016,7 @@ function createOverlayUpdater(opts) {
   function packageUpgradeHint(manager) {
     switch (manager) {
       case "homebrew":
-        return "brew upgrade --cask 23step-overlay";
+        return "brew update && brew upgrade --cask 23step-overlay";
       case "apt":
         return "sudo apt-get update && sudo apt-get install --only-upgrade 23step-overlay";
       case "rpm":

@@ -90,7 +90,7 @@ npm start
 
 ### Automatic Updates
 
-Packaged builds automatically check `https://github.com/23Step/23step/releases/latest/download/manifest.json` in the background (overridable via `STEP23_UPDATE_URL`), verify Ed25519 manifest signatures when pinned, SHA-256 digests, and Apple Developer ID code signatures on macOS (refusing downgrades to unsigned or older builds), stage full-bundle or delta updates, and apply them when idle (configurable under **Settings → Software Updates** or the tray menu's **Check for Updates…**). Homebrew, APT, and RPM managed installs report the package-manager upgrade command instead of mutating managed files in place.
+Packaged builds automatically check `https://github.com/23Step/23step/releases/latest/download/manifest.json` in the background (overridable via `STEP23_UPDATE_URL`), verify Ed25519 manifest signatures when pinned, SHA-256 digests, and Apple Developer ID code signatures on macOS (refusing downgrades to unsigned or older builds), stage full-bundle or delta updates, and apply them when idle (configurable under **Settings → Software Updates** or the tray menu's **Check for Updates…**). macOS Homebrew Cask installs (`auto_updates true`) also self-update via the signed full-bundle updater when `/Applications/23step Overlay.app` is writable, falling back to `brew update && brew upgrade --cask 23step-overlay` on read-only/MDM installs; Linux APT and RPM installs report the package-manager upgrade command instead of mutating managed files in place.
 
 ### Configuration
 

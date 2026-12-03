@@ -609,7 +609,20 @@ func freeLoopbackPort(t *testing.T) int {
 func startTourTestChrome(t *testing.T, chromeBin, initialURL string) (int, *tourSyncBuf) {
 	t.Helper()
 	port := freeLoopbackPort(t)
-	profileDir := t.TempDir()
+	profileDir, err := os.MkdirTemp("", "step23-tour-chrome-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Register directory removal before process kill (LIFO cleanup) so Chrome
+	// exits first and trailing helper writes cannot fail the test via t.TempDir.
+	t.Cleanup(func() {
+		for i := 0; i < 5; i++ {
+			if err := os.RemoveAll(profileDir); err == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	args := []string{
 		"--remote-debugging-address=127.0.0.1",
 		"--remote-debugging-port=" + strconv.Itoa(port),

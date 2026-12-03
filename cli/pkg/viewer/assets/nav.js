@@ -2047,6 +2047,10 @@
   var ackedWaitingIDs = (savedAckedWaiting && typeof savedAckedWaiting === "object" && !Array.isArray(savedAckedWaiting))
     ? savedAckedWaiting
     : {};
+  var pendingSessionActions = {};
+  var sessionActionErrors = {};
+  var manualCompletedIDs = {};
+  var manualMovedIDs = {};
 
   function persistAckedWaiting() {
     var keys = Object.keys(ackedWaitingIDs);
@@ -3948,22 +3952,28 @@
         var willPopShot = newShot && canShowShotPopupForAgent(a);
         var willPopQuestion = justAskedQuestion && canShowQuestionPopup();
 
+        var manualMoved = !!(manualMovedIDs[a.run_id] && manualMovedIDs[a.run_id] > now);
+        var manualDone = !!(manualCompletedIDs[a.run_id] && manualCompletedIDs[a.run_id] > now) ||
+          String(a.status_detail || "").trim().toLowerCase() === "completed manually";
+
         if (justAskedQuestion) {
           anim.pendingStartPopUntil = 0;
           anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
-          if (willPopQuestion) {
+          if (willPopQuestion && !manualMoved) {
             showFlashPop(a, "question", a.latest_shot || null);
           }
         } else if (justStarted) {
           anim.startUpgraded = false;
-          if (yMs > 0) anim.flashYellowUntil = now + yMs;
-          if (!willPopShot && canShowStartPopup()) {
-            if (hasStartContext(a)) {
-              anim.pendingStartPopUntil = 0;
-              showFlashPop(a, "start", a.latest_shot || null);
-            } else {
-              anim.pendingStartPopUntil = now + START_POP_WAIT_MS;
+          if (!manualMoved) {
+            if (yMs > 0) anim.flashYellowUntil = now + yMs;
+            if (!willPopShot && canShowStartPopup()) {
+              if (hasStartContext(a)) {
+                anim.pendingStartPopUntil = 0;
+                showFlashPop(a, "start", a.latest_shot || null);
+              } else {
+                anim.pendingStartPopUntil = now + START_POP_WAIT_MS;
+              }
             }
           }
         } else if (anim.pendingStartPopUntil > 0) {
@@ -3993,9 +4003,11 @@
           anim.pendingStartPopUntil = 0;
           anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
-          if (gMs > 0) anim.flashGreenUntil = now + gMs;
+          if (!manualDone && gMs > 0) anim.flashGreenUntil = now + gMs;
           addOrUpdateDone(a, false);
-          if (!willPopShot && canShowDonePopup()) {
+          if (manualDone) {
+            if (flashRunID === a.run_id) hideShotPop();
+          } else if (!willPopShot && canShowDonePopup()) {
             showFlashPop(a, "done", a.latest_shot || null);
           }
         } else if (a.finalized) {
@@ -4704,6 +4716,230 @@
     return svg;
   }
 
+  function makeSessionBgIconSVG(toBackground) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    var arrow = document.createElementNS(ns, "path");
+    arrow.setAttribute(
+      "d",
+      toBackground
+        ? "M8 2.5v6.5M5.25 6.5L8 9.25 10.75 6.5"
+        : "M8 9.75v-6.5M5.25 5.75L8 3 10.75 5.75"
+    );
+    arrow.setAttribute("fill", "none");
+    arrow.setAttribute("stroke", "currentColor");
+    arrow.setAttribute("stroke-width", "1.7");
+    arrow.setAttribute("stroke-linecap", "round");
+    arrow.setAttribute("stroke-linejoin", "round");
+    var tray = document.createElementNS(ns, "path");
+    tray.setAttribute("d", "M3 12.25h10");
+    tray.setAttribute("fill", "none");
+    tray.setAttribute("stroke", "currentColor");
+    tray.setAttribute("stroke-width", "1.7");
+    tray.setAttribute("stroke-linecap", "round");
+    svg.appendChild(arrow);
+    svg.appendChild(tray);
+    return svg;
+  }
+
+  function makeSessionCompleteIconSVG() {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    var path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.8");
+    path.setAttribute("stroke-linecap", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function postLiveSessionAction(endpoint, body) {
+    return fetch(endpoint, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify(body || {})
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          return {
+            ok: false,
+            status: res.status,
+            error: (data && data.error) || ("Request failed (" + res.status + ")")
+          };
+        }
+        return { ok: true, status: res.status, data: data || {} };
+      });
+    }).catch(function (err) {
+      return { ok: false, status: 0, error: (err && err.message) || "Network error" };
+    });
+  }
+
+  function forceCompleteSession(group) {
+    if (!group || !group.key || group.isPreview || pendingSessionActions[group.key]) return;
+    var targetRuns = [];
+    var seen = {};
+    var i, r, d;
+    for (i = 0; i < (group.runningRuns || []).length; i++) {
+      r = group.runningRuns[i];
+      if (r && r.run_id && r.is_mine && !seen[r.run_id]) {
+        seen[r.run_id] = true;
+        targetRuns.push(r.run_id);
+      }
+    }
+    for (i = 0; i < (group.doneRuns || []).length; i++) {
+      d = group.doneRuns[i];
+      if (d && d.run_id && d.is_mine && isAgentWaitingForUser(d) && !seen[d.run_id]) {
+        seen[d.run_id] = true;
+        targetRuns.push(d.run_id);
+      }
+    }
+    if (targetRuns.length === 0) return;
+
+    var key = group.key;
+    pendingSessionActions[key] = "completing";
+    delete sessionActionErrors[key];
+    renderAll();
+
+    postLiveSessionAction("/app/live/sessions/complete", {
+      session_id: key,
+      run_ids: targetRuns
+    }).then(function (res) {
+      delete pendingSessionActions[key];
+      if (!res || !res.ok) {
+        sessionActionErrors[key] = {
+          msg: (res && res.error) || "Could not force session to completed state",
+          until: Date.now() + 5000
+        };
+        renderAll();
+        return;
+      }
+      var nowMs = Date.now();
+      var doneMap = {};
+      for (var k = 0; k < targetRuns.length; k++) {
+        var id = targetRuns[k];
+        doneMap[id] = true;
+        manualCompletedIDs[id] = nowMs + 30000;
+        clearWaitingAck(id);
+        if (flashRunID === id) hideShotPop();
+        var ag = agentsByID[id] || doneByID[id];
+        if (ag) {
+          ag.running = false;
+          ag.finalized = true;
+          ag.progress = 100;
+          ag.status = "completed";
+          ag.status_label = "Completed";
+          ag.status_detail = "Completed manually";
+          ag.stage = "completed";
+          ag.stage_label = "Completed";
+          ag.stage_color = "#34d399";
+          var anim = ensureAnim(id);
+          anim.maxProgress = 100;
+          anim.anchorProgress = 100;
+          anim.anchorCeiling = 100;
+          anim.flashYellowUntil = 0;
+          anim.flashGreenUntil = 0;
+          anim.pendingStartPopUntil = 0;
+          delete agentsByID[id];
+          addOrUpdateDone(ag, false);
+        }
+      }
+      var nextRunning = [];
+      for (var ri = 0; ri < runningOrder.length; ri++) {
+        if (!doneMap[runningOrder[ri]]) nextRunning.push(runningOrder[ri]);
+      }
+      runningOrder = nextRunning;
+      persistDone();
+      renderAll();
+      if (window.__step23SoftNav && typeof window.__step23SoftNav.clearCache === "function") {
+        window.__step23SoftNav.clearCache();
+      }
+      if (window.__step23Live && typeof window.__step23Live.refresh === "function") {
+        window.__step23Live.refresh();
+      }
+    });
+  }
+
+  function moveSessionBackground(group, targetBg) {
+    if (!group || !group.key || group.isPreview || pendingSessionActions[group.key]) return;
+    var allMap = buildAllKnownAgentsMap();
+    var targetIDs = [];
+    var seen = {};
+    function addID(item) {
+      if (item && item.run_id && item.is_mine && !seen[item.run_id]) {
+        seen[item.run_id] = true;
+        targetIDs.push(item.run_id);
+      }
+    }
+    var i;
+    for (i = 0; i < (group.runningRuns || []).length; i++) addID(group.runningRuns[i]);
+    for (i = 0; i < (group.doneRuns || []).length; i++) addID(group.doneRuns[i]);
+    for (var id in allMap) {
+      if (!Object.prototype.hasOwnProperty.call(allMap, id)) continue;
+      var cand = allMap[id];
+      if (cand && cand.is_mine && effectiveSessionKey(cand, allMap) === group.key) {
+        addID(cand);
+      }
+    }
+    if (targetIDs.length === 0) return;
+
+    var key = group.key;
+    pendingSessionActions[key] = "backgrounding";
+    delete sessionActionErrors[key];
+    renderAll();
+
+    postLiveSessionAction("/app/live/sessions/background", {
+      session_id: key,
+      run_ids: targetIDs,
+      background: !!targetBg
+    }).then(function (res) {
+      delete pendingSessionActions[key];
+      if (!res || !res.ok) {
+        sessionActionErrors[key] = {
+          msg: (res && res.error) || (targetBg ? "Could not move session to background" : "Could not move session to Live"),
+          until: Date.now() + 5000
+        };
+        renderAll();
+        return;
+      }
+      var nowMs = Date.now();
+      for (var k = 0; k < targetIDs.length; k++) {
+        var rid = targetIDs[k];
+        manualMovedIDs[rid] = nowMs + 15000;
+        var ag = agentsByID[rid] || doneByID[rid];
+        if (!ag) continue;
+        if (targetBg) {
+          ag.is_background = true;
+          if (!ag.background_kind) ag.background_kind = "background";
+          if (flashRunID === rid) hideShotPop();
+        } else {
+          var bgk = String(ag.background_kind || "").toLowerCase();
+          if (!bgk || bgk === "background") {
+            ag.is_background = false;
+            ag.background_kind = "";
+          }
+        }
+      }
+      persistDone();
+      renderAll();
+      if (window.__step23SoftNav && typeof window.__step23SoftNav.clearCache === "function") {
+        window.__step23SoftNav.clearCache();
+      }
+      if (window.__step23Live && typeof window.__step23Live.refresh === "function") {
+        window.__step23Live.refresh();
+      }
+    });
+  }
+
   function renderAgentRow(agent, isRunning, now, sessionHarnessSig) {
     var anim = ensureAnim(agent.run_id);
     var quiet = isAgentQuiet(agent);
@@ -5014,6 +5250,86 @@
       lblLink.appendChild(titleSpan);
       bindSessionControlFocusTooltip(lblLink, group.key, titleSpan);
       head.appendChild(lblLink);
+    }
+
+    var allGroupRuns = (group.runningRuns || []).concat(group.doneRuns || []);
+    var canManageSess = false;
+    var hasForegroundRun = false;
+    var hasMovableBgRun = false;
+    for (var gi = 0; gi < allGroupRuns.length; gi++) {
+      var gr = allGroupRuns[gi];
+      if (!gr) continue;
+      if (gr.is_mine) canManageSess = true;
+      if (!gr.is_background) {
+        hasForegroundRun = true;
+      } else {
+        var grKind = String(gr.background_kind || "").toLowerCase();
+        if (grKind === "background" || (grKind === "" && !!String(gr.prompt || "").trim())) {
+          hasMovableBgRun = true;
+        }
+      }
+    }
+    canManageSess = !group.isPreview && canManageSess;
+    var canMoveToBg = canManageSess && hasForegroundRun;
+    var canMoveToLive = canManageSess && !hasForegroundRun && hasMovableBgRun;
+    var canForceComplete = canManageSess && (isRunningSess || hasWaitingSess);
+
+    if (canMoveToBg || canMoveToLive || canForceComplete) {
+      var headActions = document.createElement("div");
+      headActions.className = "agent-session-head-actions";
+      var pendingKind = pendingSessionActions[group.key] || "";
+      var errObj = sessionActionErrors[group.key];
+      var errMsg = (errObj && errObj.until > now) ? errObj.msg : "";
+
+      if (canMoveToBg || canMoveToLive) {
+        var toBg = canMoveToBg;
+        var bgBtn = document.createElement("button");
+        bgBtn.type = "button";
+        bgBtn.className = "agent-session-head-btn agent-session-bg-btn" +
+          (toBg ? "" : " is-to-live") +
+          (pendingKind === "backgrounding" ? " is-busy" : "") +
+          (errMsg ? " is-error" : "");
+        bgBtn.setAttribute("data-session-bg-btn", group.key);
+        bgBtn.setAttribute("data-target-background", toBg ? "true" : "false");
+        var bgLabel = toBg ? "Move session to background" : "Move session back to Live";
+        bgBtn.title = errMsg ? (bgLabel + " (" + errMsg + ")") : bgLabel;
+        bgBtn.setAttribute("aria-label", bgLabel);
+        bgBtn.disabled = !!pendingKind;
+        bgBtn.appendChild(makeSessionBgIconSVG(toBg));
+        var bgTxt = document.createElement("span");
+        bgTxt.textContent = toBg ? "Bg" : "Live";
+        bgBtn.appendChild(bgTxt);
+        (function (boundGroup, boundToBg) {
+          bgBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            moveSessionBackground(boundGroup, boundToBg);
+          });
+        })(group, toBg);
+        headActions.appendChild(bgBtn);
+      }
+
+      if (canForceComplete) {
+        var completeBtn = document.createElement("button");
+        completeBtn.type = "button";
+        completeBtn.className = "agent-session-head-btn agent-session-complete-btn" +
+          (pendingKind === "completing" ? " is-busy" : "") +
+          (errMsg ? " is-error" : "");
+        completeBtn.setAttribute("data-session-complete-btn", group.key);
+        var compLabel = "Force session to completed state";
+        completeBtn.title = errMsg ? (compLabel + " (" + errMsg + ")") : compLabel;
+        completeBtn.setAttribute("aria-label", compLabel);
+        completeBtn.disabled = !!pendingKind;
+        completeBtn.appendChild(makeSessionCompleteIconSVG());
+        (function (boundGroup) {
+          completeBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            forceCompleteSession(boundGroup);
+          });
+        })(group);
+        headActions.appendChild(completeBtn);
+      }
+
+      head.appendChild(headActions);
     }
 
     var sessHarness = !group.isPreview ? group.harnessAction : null;

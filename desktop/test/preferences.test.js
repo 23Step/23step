@@ -75,6 +75,14 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(rendererSrc, /renderSessionGroup\(/);
   assert.match(rendererSrc, /data-session-card/);
   assert.match(rendererSrc, /data-session-toggle/);
+  assert.match(rendererSrc, /data-session-complete-btn/);
+  assert.match(rendererSrc, /data-session-bg-btn/);
+  assert.match(rendererSrc, /forceCompleteSession\(/);
+  assert.match(rendererSrc, /moveSessionBackground\(/);
+  assert.match(mainSrc, /complete-live-session/);
+  assert.match(mainSrc, /set-live-session-background/);
+  assert.match(mainSrc, /\/app\/live\/sessions\/complete/);
+  assert.match(mainSrc, /\/app\/live\/sessions\/background/);
   assert.match(rendererSrc, /isSessionExpanded\(/);
   assert.match(rendererSrc, /isProgressBarEnabled\(/);
   assert.match(rendererSrc, /isLocalServerMode\(/);
@@ -226,8 +234,13 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(stylesCss, /\[data-dock-edge="top"\]/);
   assert.match(stylesCss, /\[data-dock-edge="bottom"\]/);
   assert.match(stylesCss, /\[data-dock-locked="true"\]/);
+  assert.match(stylesCss, /\.agent-session-head-actions/);
+  assert.match(stylesCss, /button\.agent-session-complete-btn/);
+  assert.match(stylesCss, /button\.agent-session-bg-btn/);
   const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
   assert.match(preloadSrc, /openHarness:/);
+  assert.match(preloadSrc, /completeLiveSession:/);
+  assert.match(preloadSrc, /setLiveSessionBackground:/);
 
   // Progress bar opt-in preference stays synced across Desktop Overlay, shared preferences.json, and live server.
   assert.match(mainSrc, /writeSharedShowProgressBarSafe\(/);

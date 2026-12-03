@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld("step23Desktop", {
   previewEffect: (kind) => ipcRenderer.invoke("preview-effect", kind),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
   openHarness: (target) => ipcRenderer.invoke("open-harness", target),
+  completeLiveSession: (payload) => ipcRenderer.invoke("complete-live-session", payload),
+  setLiveSessionBackground: (payload) => ipcRenderer.invoke("set-live-session-background", payload),
   setInteractive: (interactive) => ipcRenderer.send("set-interactive", !!interactive),
   setLayoutState: (layout) => ipcRenderer.send("set-layout-state", layout),
 });

@@ -691,7 +691,8 @@ func (s *Store) reconcileOneSessionLocked(
 			if usedExisting[j] {
 				continue
 			}
-			if len(existingRuns) > 1 && !sess.IsBackground && er.IsBackground != prepped[i].isBg {
+			userMovedBg := er.IsBackground && strings.EqualFold(er.BackgroundKind, "background") && !prepped[i].isBg
+			if len(existingRuns) > 1 && !sess.IsBackground && er.IsBackground != prepped[i].isBg && !userMovedBg {
 				continue
 			}
 			if sameUserPromptText(er.Prompt, prepped[i].prompt) ||
@@ -738,7 +739,8 @@ func (s *Store) reconcileOneSessionLocked(
 			}
 			delta := absDuration(time.Unix(0, er.CreatedUnix).Sub(prepped[i].createdTime))
 			promptlessAutoBg := emptyPrompt && er.IsBackground && er.BackgroundKind == "" && !prepped[i].isBg && delta <= 2*time.Minute
-			if len(existingRuns) > 1 && !sess.IsBackground && er.IsBackground != prepped[i].isBg && !promptlessAutoBg {
+			userMovedBg := er.IsBackground && strings.EqualFold(er.BackgroundKind, "background") && !prepped[i].isBg
+			if len(existingRuns) > 1 && !sess.IsBackground && er.IsBackground != prepped[i].isBg && !promptlessAutoBg && !userMovedBg {
 				continue
 			}
 			if harness == "grokbot" && delta > grokPromptMatchWindow {
@@ -871,7 +873,7 @@ func (s *Store) reconcileOneSessionLocked(
 			if s.stampKilledOnFinalizedRunLocked(ctx, cur.ID, now) {
 				runChanged = true
 			}
-		} else if cur.Finalized && !cur.Killed && !effectiveKilled && !prepped[i].in.Finalized && !sess.Idle && i == len(prepped)-1 && len(prepped[i].in.Steps) > 0 {
+		} else if cur.Finalized && !cur.Killed && !effectiveKilled && !contract.IsManualCompletedOutcome(cur.Outcome, cur.OutcomeDetail) && !prepped[i].in.Finalized && !sess.Idle && i == len(prepped)-1 && len(prepped[i].in.Steps) > 0 {
 			withinTimeout := insCount > 0 || cur.UpdatedUnix <= 0 || now.UnixNano()-cur.UpdatedUnix < int64(localStaleRunTimeout)
 			if withinTimeout && s.reopenRunLocked(ctx, cur.ID, now) {
 				cur.Finalized = false
@@ -981,6 +983,10 @@ func (s *Store) createReconciledRunLocked(
 	}
 	if !contract.ValidRunID(prevID) || prevID == id {
 		prevID = ""
+	}
+	if !isBg && bgKind == "" && s.sessionIsMovedToBackgroundLocked(ctx, sessionID) {
+		isBg = true
+		bgKind = "background"
 	}
 	corr := strings.TrimSpace(in.CorrelationID)
 	rec := RunRecord{

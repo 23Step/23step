@@ -3,6 +3,7 @@ package localserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -166,8 +167,8 @@ func (h *liveHub) notifyReason(reason string) {
 		select {
 		case ch <- reason:
 		default:
-			// Preserve high-priority settings_changed notifications if a routine update was buffered.
-			if reason == "settings_changed" {
+			// Preserve high-priority notifications if a routine update was buffered.
+			if reason == "settings_changed" || reason == "run_completed" {
 				select {
 				case <-ch:
 				default:
@@ -606,6 +607,87 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 		"notify_background": notifyBg,
 		"show_progress_bar": spb,
 		"ui_prefs":          merged,
+	})
+}
+
+func (s *Server) handleCompleteLiveSession(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	var body struct {
+		SessionID string   `json:"session_id"`
+		RunIDs    []string `json:"run_ids"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	sid := strings.TrimSpace(body.SessionID)
+	if sid == "" && len(body.RunIDs) == 0 {
+		writeJSONErr(w, http.StatusBadRequest, "session_id or run_ids is required")
+		return
+	}
+	completed, err := s.store.CompleteSession(r.Context(), sid, body.RunIDs)
+	if errors.Is(err, ErrNotFound) {
+		writeJSONErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(completed) > 0 {
+		s.hub.invalidateProgressCal()
+		s.hub.notifyReason("run_completed")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"session_id":     sid,
+		"completed_runs": len(completed),
+		"run_ids":        completed,
+	})
+}
+
+func (s *Server) handleBackgroundLiveSession(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	var body struct {
+		SessionID  string   `json:"session_id"`
+		RunIDs     []string `json:"run_ids"`
+		Background *bool    `json:"background"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	sid := strings.TrimSpace(body.SessionID)
+	if sid == "" && len(body.RunIDs) == 0 {
+		writeJSONErr(w, http.StatusBadRequest, "session_id or run_ids is required")
+		return
+	}
+	wantBg := true
+	if body.Background != nil {
+		wantBg = *body.Background
+	}
+	updated, err := s.store.SetSessionBackground(r.Context(), sid, body.RunIDs, wantBg)
+	if errors.Is(err, ErrNotFound) {
+		writeJSONErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(updated) > 0 {
+		s.hub.notifyReason("run_updated")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"session_id":    sid,
+		"is_background": wantBg,
+		"updated_runs":  len(updated),
+		"run_ids":       updated,
 	})
 }
 

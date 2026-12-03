@@ -128,10 +128,61 @@ type ListFilter struct {
 	Limit     int
 }
 
+// sqliteSafeDB wraps a single-connection modernc.org/sqlite *sql.DB so a
+// mid-query context cancellation cannot invoke sqlite3_interrupt on the shared
+// pooled connection. Caller cancellation is still honored immediately before
+// each SQL statement via ctx.Err().
+type sqliteSafeDB struct {
+	raw *sql.DB
+}
+
+func (d sqliteSafeDB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		ctx = context.WithoutCancel(ctx)
+	} else {
+		ctx = context.Background()
+	}
+	return d.raw.ExecContext(ctx, query, args...)
+}
+
+func (d sqliteSafeDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		ctx = context.WithoutCancel(ctx)
+	} else {
+		ctx = context.Background()
+	}
+	return d.raw.QueryContext(ctx, query, args...)
+}
+
+func (d sqliteSafeDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if ctx != nil {
+		if ctx.Err() != nil {
+			return d.raw.QueryRowContext(ctx, query, args...)
+		}
+		ctx = context.WithoutCancel(ctx)
+	} else {
+		ctx = context.Background()
+	}
+	return d.raw.QueryRowContext(ctx, query, args...)
+}
+
+func (d sqliteSafeDB) Close() error {
+	if d.raw == nil {
+		return nil
+	}
+	return d.raw.Close()
+}
+
 // Store owns the local SQLite index and private 0700/0600 on-disk run artifacts.
 type Store struct {
 	root        string
-	db          *sql.DB
+	db          sqliteSafeDB
 	mu          sync.Mutex
 	feedbackSeq atomic.Int64
 }
@@ -181,7 +232,7 @@ func OpenStore(root string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	s := &Store{root: abs, db: db}
+	s := &Store{root: abs, db: sqliteSafeDB{raw: db}}
 	var maxComments, maxAnns int64
 	_ = db.QueryRow(`SELECT COUNT(*) FROM comments`).Scan(&maxComments)
 	_ = db.QueryRow(`SELECT COALESCE(SUM(version), 0) FROM annotations`).Scan(&maxAnns)
@@ -196,7 +247,7 @@ func (s *Store) Root() string {
 
 // Close closes the underlying SQLite connection.
 func (s *Store) Close() error {
-	if s == nil || s.db == nil {
+	if s == nil || s.db.raw == nil {
 		return nil
 	}
 	return s.db.Close()

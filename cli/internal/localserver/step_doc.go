@@ -572,11 +572,11 @@ func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
 	page = strings.ReplaceAll(page, "__BRAND__", localBrandHTML)
 	page = strings.ReplaceAll(page, "__NAV__", localNavHTML(""))
 	page = strings.ReplaceAll(page, "__SHARE_CONTROLS__", shareControls)
-	page = strings.ReplaceAll(page, "__ACCOUNT__", localModePillHTML)
+	page = strings.ReplaceAll(page, "__ACCOUNT__", s.localAccountSlotHTML(r.Context()))
 	page = strings.ReplaceAll(page, "__PUBLIC_BANNER__", "")
 	page = strings.ReplaceAll(page, "__SHARE_ID__", doc.ShareID)
 	page = strings.ReplaceAll(page, "__PAYLOAD__", safePayload)
-	page = strings.ReplaceAll(page, "__BODY_SCRIPTS__", localNavScript+localStepScript)
+	page = strings.ReplaceAll(page, "__BODY_SCRIPTS__", localNavScript+localStepScript+localTourScript)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

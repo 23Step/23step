@@ -1,0 +1,777 @@
+package localserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/coder/websocket"
+)
+
+func TestLocalProductTourAssetsAndHeaders(t *testing.T) {
+	srv, err := New(Config{
+		DataDir:   t.TempDir(),
+		RedactPII: true,
+		Version:   "test-local",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	// Seed a run so /app/sessions/{id} and /s/{id} render real pages.
+	runResp, err := http.Post(ts.URL+"/runs", "application/json", strings.NewReader(`{"session_id":"sess-tour-1","session_title":"Tour fixture session","prompt":"Inspect local tour","hostname":"mac-dev","git_repo":"23step","git_branch":"main","screen_w":1280,"screen_h":720,"scale":1}`))
+	if err != nil || runResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /runs err=%v status=%v", err, runResp)
+	}
+	var created contract.CreateRunResponse
+	_ = json.NewDecoder(runResp.Body).Decode(&created)
+	runResp.Body.Close()
+
+	// 1. Every local page includes the Product tour trigger, local-tour host, auto-start flag, and hashed assets.
+	pages := []string{
+		"/",
+		"/app",
+		"/app/dashboard",
+		"/app/sessions",
+		"/app/sessions/sess-tour-1",
+		"/app/runs",
+		"/app/steps",
+		"/app/plugins",
+		"/app/settings",
+		"/s/" + created.RunID,
+	}
+	for _, p := range pages {
+		resp, err := http.Get(ts.URL + p)
+		if err != nil {
+			t.Fatalf("GET %s: %v", p, err)
+		}
+		html := string(readAllClose(t, resp.Body))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d", p, resp.StatusCode)
+		}
+		for _, want := range []string{
+			`data-local-tour="1"`,
+			`data-tour-auto="1"`,
+			`data-start-tour`,
+			`>Product tour</button>`,
+			localAssetURL("product_tour.css"),
+			localAssetURL("product_tour.js"),
+		} {
+			if !strings.Contains(html, want) {
+				t.Errorf("GET %s missing %q", p, want)
+			}
+		}
+	}
+
+	// Settings exposes #local-server-mcp target anchor for the final tour step.
+	settingsResp, err := http.Get(ts.URL + "/app/settings")
+	if err != nil {
+		t.Fatalf("GET /app/settings: %v", err)
+	}
+	settingsHTML := string(readAllClose(t, settingsResp.Body))
+	if !strings.Contains(settingsHTML, `id="local-server-mcp"`) {
+		t.Fatalf("GET /app/settings missing id=\"local-server-mcp\"")
+	}
+
+	// 2. Hashed product_tour.css and product_tour.js serve 200, immutable cache, ETag 304, and zero Cloud-only leaks.
+	forbidden := []string{
+		"/app/marketplace",
+		"/app/billing",
+		"/app/brain",
+		"/app/admin",
+		"onboarding_wizard",
+		"smartlook",
+		"support_chat",
+	}
+	for _, name := range []string{"product_tour.css", "product_tour.js"} {
+		assetPath := localAssetURL(name)
+		resp, err := http.Get(ts.URL + assetPath)
+		if err != nil {
+			t.Fatalf("GET %s: %v", assetPath, err)
+		}
+		body := string(readAllClose(t, resp.Body))
+		if resp.StatusCode != http.StatusOK || len(body) == 0 {
+			t.Fatalf("GET %s status=%d len=%d", assetPath, resp.StatusCode, len(body))
+		}
+		if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+			t.Errorf("GET %s Cache-Control=%q, want immutable", assetPath, cc)
+		}
+		etag := resp.Header.Get("ETag")
+		if etag == "" {
+			t.Fatalf("GET %s missing ETag", assetPath)
+		}
+		req304, _ := http.NewRequest(http.MethodGet, ts.URL+assetPath, nil)
+		req304.Header.Set("If-None-Match", etag)
+		r304, err := http.DefaultClient.Do(req304)
+		if err != nil {
+			t.Fatalf("GET %s 304 check: %v", assetPath, err)
+		}
+		_ = readAllClose(t, r304.Body)
+		if r304.StatusCode != http.StatusNotModified {
+			t.Errorf("GET %s If-None-Match=%s got %d, want 304", assetPath, etag, r304.StatusCode)
+		}
+
+		low := strings.ToLower(body)
+		for _, bad := range forbidden {
+			if strings.Contains(low, bad) {
+				t.Errorf("%s leaked Cloud-only token %q", name, bad)
+			}
+		}
+	}
+}
+
+func TestLocalProductTourStateAPI(t *testing.T) {
+	srv, err := New(Config{
+		DataDir:   t.TempDir(),
+		RedactPII: true,
+		Version:   "test-local",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	getState := func() (done, pending bool) {
+		t.Helper()
+		resp, err := http.Get(ts.URL + "/app/tour")
+		if err != nil {
+			t.Fatalf("GET /app/tour: %v", err)
+		}
+		raw := readAllClose(t, resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /app/tour status=%d body=%s", resp.StatusCode, string(raw))
+		}
+		var out struct {
+			OK          bool `json:"ok"`
+			TourDone    bool `json:"tour_done"`
+			TourPending bool `json:"tour_pending"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil || !out.OK {
+			t.Fatalf("GET /app/tour invalid json=%s err=%v", string(raw), err)
+		}
+		return out.TourDone, out.TourPending
+	}
+
+	postTour := func(body string, headers map[string]string) (*http.Response, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/app/tour", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", ts.URL)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, string(readAllClose(t, resp.Body))
+	}
+
+	// 1. Fresh server starts with tour pending.
+	if done, pending := getState(); done || !pending {
+		t.Fatalf("initial tour state done=%v pending=%v, want false/true", done, pending)
+	}
+
+	// 2. Cross-origin POST is rejected with 403.
+	xResp, _ := postTour(`{"action":"complete"}`, map[string]string{"Origin": "https://evil.example"})
+	if xResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin Origin POST /app/tour got %d, want 403", xResp.StatusCode)
+	}
+	sfsResp, _ := postTour(`{"action":"complete"}`, map[string]string{"Sec-Fetch-Site": "cross-site"})
+	if sfsResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site Sec-Fetch-Site POST /app/tour got %d, want 403", sfsResp.StatusCode)
+	}
+
+	// 3. Invalid action returns 400.
+	badResp, _ := postTour(`{"action":"bogus"}`, nil)
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid action got %d, want 400", badResp.StatusCode)
+	}
+
+	// 4. Complete clears data-tour-auto="1" across pages.
+	okResp, okBody := postTour(`{"action":"complete"}`, nil)
+	if okResp.StatusCode != http.StatusOK || !strings.Contains(okBody, `"tour_done":true`) {
+		t.Fatalf("POST complete status=%d body=%s", okResp.StatusCode, okBody)
+	}
+	if done, pending := getState(); !done || pending {
+		t.Fatalf("after complete done=%v pending=%v, want true/false", done, pending)
+	}
+	dashResp, _ := http.Get(ts.URL + "/app/dashboard")
+	dashHTML := string(readAllClose(t, dashResp.Body))
+	if strings.Contains(dashHTML, `data-tour-auto="1"`) {
+		t.Fatalf("expected data-tour-auto removed after complete")
+	}
+
+	// 5. Reset re-arms data-tour-auto="1".
+	rstResp, rstBody := postTour(`{"action":"reset"}`, nil)
+	if rstResp.StatusCode != http.StatusOK || !strings.Contains(rstBody, `"tour_pending":true`) {
+		t.Fatalf("POST reset status=%d body=%s", rstResp.StatusCode, rstBody)
+	}
+	dashResp2, _ := http.Get(ts.URL + "/app/dashboard")
+	dashHTML2 := string(readAllClose(t, dashResp2.Body))
+	if !strings.Contains(dashHTML2, `data-tour-auto="1"`) {
+		t.Fatalf("expected data-tour-auto re-armed after reset")
+	}
+
+	// 6. Skip persists done=true.
+	skipResp, skipBody := postTour(`{"action":"skip"}`, nil)
+	if skipResp.StatusCode != http.StatusOK || !strings.Contains(skipBody, `"tour_done":true`) {
+		t.Fatalf("POST skip status=%d body=%s", skipResp.StatusCode, skipBody)
+	}
+
+	// 7. Auth token enforcement when Token is set.
+	authedSrv, err := New(Config{
+		DataDir: t.TempDir(),
+		Token:   "tour-secret-token",
+		Version: "test-local",
+	})
+	if err != nil {
+		t.Fatalf("New authed: %v", err)
+	}
+	t.Cleanup(func() { _ = authedSrv.Close() })
+	authedTS := httptest.NewServer(authedSrv.Handler())
+	t.Cleanup(authedTS.Close)
+
+	unauthGet, err := http.Get(authedTS.URL + "/app/tour")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = readAllClose(t, unauthGet.Body)
+	if unauthGet.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth GET /app/tour got %d, want 401", unauthGet.StatusCode)
+	}
+
+	authReq, _ := http.NewRequest(http.MethodPost, authedTS.URL+"/app/tour", strings.NewReader(`{"action":"complete"}`))
+	authReq.Header.Set("Authorization", "Bearer tour-secret-token")
+	authReq.Header.Set("Origin", authedTS.URL)
+	authReq.Header.Set("Content-Type", "application/json")
+	authResp, err := http.DefaultClient.Do(authReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authBody := string(readAllClose(t, authResp.Body))
+	if authResp.StatusCode != http.StatusOK || !strings.Contains(authBody, `"tour_done":true`) {
+		t.Fatalf("authed POST /app/tour status=%d body=%s", authResp.StatusCode, authBody)
+	}
+}
+
+func TestLocalProductTourBrowserE2E(t *testing.T) {
+	chrome := findTourTestChrome()
+	if chrome == "" {
+		t.Skip("Chrome / chrome-headless-shell not installed")
+	}
+
+	srv, err := New(Config{
+		DataDir:   t.TempDir(),
+		RedactPII: true,
+		Version:   "test-local-e2e",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	// Seed a real session & run so Sessions, Runs, Dashboard, and Step Viewer all have content.
+	runResp, err := http.Post(ts.URL+"/runs", "application/json", strings.NewReader(`{"session_id":"sess-e2e-tour","session_title":"Fix checkout latency","prompt":"Profile slow query and verify dashboard","hostname":"mac-dev","git_repo":"23step","git_branch":"main","screen_w":1280,"screen_h":720,"scale":1}`))
+	if err != nil || runResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /runs err=%v status=%v", err, runResp)
+	}
+	var created contract.CreateRunResponse
+	_ = json.NewDecoder(runResp.Body).Decode(&created)
+	runResp.Body.Close()
+
+	port, chromeLog := startTourTestChrome(t, chrome, ts.URL+"/")
+	ws := waitTourCDPPage(t, port, chromeLog)
+	defer ws.Close(websocket.StatusNormalClosure, "")
+
+	shotDir := strings.TrimSpace(os.Getenv("STEP23_TOUR_SHOT_DIR"))
+	dumpShot := func(name string) {
+		if shotDir == "" {
+			return
+		}
+		_ = os.MkdirAll(shotDir, 0o755)
+		res := tourCDPCall(t, ws, "Page.captureScreenshot", map[string]any{"format": "png"})
+		var out struct {
+			Data string `json:"data"`
+		}
+		if json.Unmarshal(res, &out) == nil && out.Data != "" {
+			if raw, err := base64.StdEncoding.DecodeString(out.Data); err == nil {
+				_ = os.WriteFile(filepath.Join(shotDir, name), raw, 0o644)
+			}
+		}
+	}
+
+	// 1. First visit to "/" auto-opens the product tour on Step 1 (Dashboard).
+	waitTourJS(t, ws, `!!window.__step23Wizard && window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "dashboard"`)
+
+	auditStep := func(wantID, wantPath, wantNavText string) {
+		t.Helper()
+		res := evalTourJS(t, ws, fmt.Sprintf(`(function(){
+			var st = window.__step23Wizard.state();
+			if (!st.active) return "inactive";
+			if (st.stepId !== %q) return "stepId:" + st.stepId;
+			var p = window.location.pathname;
+			if (%q === "/app/dashboard" ? (p !== "/" && p !== "/app" && p !== "/app/dashboard") : (p !== %q)) {
+				return "path:" + p;
+			}
+			var nav = document.querySelector('.site-nav a[aria-current="page"]');
+			var navTxt = nav ? nav.textContent.trim() : "";
+			if (navTxt !== %q) return "nav:" + navTxt;
+			if (!st.targetFound) return "target_not_found";
+			if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+				return "overflow:" + document.documentElement.scrollWidth + ">" + window.innerWidth;
+			}
+			var tip = document.querySelector("[data-wizard-tooltip]");
+			if (!tip) return "missing_tip";
+			var r = tip.getBoundingClientRect();
+			if (r.left < -1 || r.right > window.innerWidth + 1 || r.top < -1 || r.bottom > window.innerHeight + 1) {
+				return "tip_oob:" + JSON.stringify({r:r, vw:window.innerWidth, vh:window.innerHeight});
+			}
+			return "ok";
+		})()`, wantID, wantPath, wantPath, wantNavText))
+		if res != "ok" {
+			t.Fatalf("step %s audit failed: %s", wantID, res)
+		}
+	}
+
+	auditStep("dashboard", "/app/dashboard", "Dashboard")
+	dumpShot("local-tour-1-dashboard.png")
+
+	clickNext := func(wantID, wantPath, wantNav string) {
+		t.Helper()
+		evalTourJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
+		waitTourJS(t, ws, fmt.Sprintf(`window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === %q && window.location.pathname === %q`, wantID, wantPath))
+		time.Sleep(260 * time.Millisecond)
+		auditStep(wantID, wantPath, wantNav)
+	}
+
+	// 2. Dashboard -> Sessions
+	clickNext("sessions", "/app/sessions", "Sessions")
+	dumpShot("local-tour-2-sessions.png")
+
+	// 3. Sessions -> Runs
+	clickNext("runs", "/app/runs", "Runs")
+	dumpShot("local-tour-3-runs.png")
+
+	// 4. Runs -> Plugins
+	clickNext("plugins", "/app/plugins", "Plugins")
+	dumpShot("local-tour-4-plugins.png")
+
+	// 5. Plugins -> Settings (Live Agent Dock & Overlay)
+	clickNext("live-dock", "/app/settings", "Settings")
+	dockCheck := evalTourJS(t, ws, `(function(){
+		var rail = document.querySelector("[data-dock-rail]");
+		var arrow = document.querySelector(".wizard-arrow");
+		if (!rail) return "missing_rail";
+		var pl = arrow ? arrow.getAttribute("data-placement") : "";
+		if (pl !== "left") return "arrow_placement:" + pl;
+		return "ok";
+	})()`)
+	if dockCheck != "ok" {
+		t.Fatalf("live-dock step spotlight check failed: %s", dockCheck)
+	}
+	dumpShot("local-tour-5-live-dock.png")
+
+	// 6. Live Overlay -> Settings (Local MCP & Privacy)
+	clickNext("settings-mcp", "/app/settings", "Settings")
+	if lastBtn := evalTourJS(t, ws, `document.querySelector("[data-wizard-next]").textContent.trim()`); !strings.Contains(lastBtn, "Finish tour") {
+		t.Fatalf("expected Finish tour label on final step, got %q", lastBtn)
+	}
+	dumpShot("local-tour-6-settings-mcp.png")
+
+	// 7. Verify Previous across same-tab (settings-mcp -> live-dock) and cross-tab (live-dock -> plugins).
+	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
+	waitTourJS(t, ws, `window.__step23Wizard.state().stepId === "live-dock" && window.location.pathname === "/app/settings"`)
+	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
+	waitTourJS(t, ws, `window.__step23Wizard.state().stepId === "plugins" && window.location.pathname === "/app/plugins"`)
+	clickNext("live-dock", "/app/settings", "Settings")
+	clickNext("settings-mcp", "/app/settings", "Settings")
+
+	// 8. Click Finish tour -> closes tour and persists server-side.
+	evalTourJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
+	waitTourJS(t, ws, `window.__step23Wizard.state().active === false && document.querySelector("[data-local-tour-overlay]").hidden === true`)
+	time.Sleep(350 * time.Millisecond)
+
+	tourResp, err := http.Get(ts.URL + "/app/tour")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tourBody := string(readAllClose(t, tourResp.Body))
+	if !strings.Contains(tourBody, `"tour_done":true`) {
+		t.Fatalf("expected server tour_done=true after Finish tour, got %s", tourBody)
+	}
+
+	// 9. Reload "/" -> tour stays closed.
+	tourCDPCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/"})
+	time.Sleep(500 * time.Millisecond)
+	waitTourJS(t, ws, `!!window.__step23Wizard && !!document.querySelector("[data-start-tour]")`)
+	if activeAfterReload := evalTourJS(t, ws, `String(window.__step23Wizard.state().active)`); activeAfterReload != "false" {
+		t.Fatalf("expected tour closed after reload once completed, active=%s", activeAfterReload)
+	}
+
+	// 10. Navigating to /s/{id} and clicking Product tour replays cleanly from Step 1 (Dashboard).
+	tourCDPCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + created.RunID})
+	time.Sleep(500 * time.Millisecond)
+	waitTourJS(t, ws, `!!window.__step23Wizard && !!document.querySelector("[data-start-tour]")`)
+	if activeOnStep := evalTourJS(t, ws, `String(window.__step23Wizard.state().active)`); activeOnStep != "false" {
+		t.Fatalf("expected tour closed on /s/{id}, active=%s", activeOnStep)
+	}
+	evalTourJS(t, ws, `document.querySelector("[data-start-tour]").click(); "ok"`)
+	waitTourJS(t, ws, `window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "dashboard" && window.location.pathname === "/app/dashboard"`)
+
+	// 11. Escape key closes the active tour.
+	tourCDPCall(t, ws, "Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape"})
+	waitTourJS(t, ws, `window.__step23Wizard.state().active === false`)
+
+	// 12. Explicit ?tour=1 query param opens the tour and strips ?tour=1 from URL.
+	tourCDPCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/sessions?tour=1"})
+	time.Sleep(500 * time.Millisecond)
+	waitTourJS(t, ws, `window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "dashboard"`)
+	if searchStr := evalTourJS(t, ws, `window.location.search`); strings.Contains(searchStr, "tour=1") {
+		t.Fatalf("expected ?tour=1 stripped from URL, got search=%q", searchStr)
+	}
+
+	// 13. Mobile viewport (390x844): topbar + active tooltip stay in bounds with zero horizontal overflow.
+	tourCDPCall(t, ws, "Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true,
+	})
+	time.Sleep(350 * time.Millisecond)
+	mobileAudit := evalTourJS(t, ws, `(function(){
+		if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+			return "overflow:" + document.documentElement.scrollWidth + ">" + window.innerWidth;
+		}
+		var tip = document.querySelector("[data-wizard-tooltip]");
+		if (!tip) return "missing_tip";
+		var r = tip.getBoundingClientRect();
+		if (r.left < -1 || r.right > window.innerWidth + 1 || r.top < -1 || r.bottom > window.innerHeight + 1) {
+			return "tip_oob:" + JSON.stringify({r:r, vw:window.innerWidth, vh:window.innerHeight});
+		}
+		return "ok";
+	})()`)
+	if mobileAudit != "ok" {
+		t.Fatalf("mobile viewport audit failed: %s", mobileAudit)
+	}
+	dumpShot("local-tour-mobile.png")
+}
+
+// --- Headless Chrome CDP helpers (preferring chrome-headless-shell on macOS) ---
+
+type tourSyncBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *tourSyncBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *tourSyncBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func isTourRegularFile(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+func isTourHeadlessShell(bin string) bool {
+	check := func(p string) bool {
+		base := strings.ToLower(filepath.Base(p))
+		return base == "chrome-headless-shell" || base == "headless_shell"
+	}
+	if check(bin) {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
+		return check(resolved)
+	}
+	return false
+}
+
+func resolveTourHeadlessBin(bin string) string {
+	if isTourHeadlessShell(bin) {
+		if resolved, err := filepath.EvalSymlinks(bin); err == nil && isTourRegularFile(resolved) {
+			return resolved
+		}
+	}
+	return bin
+}
+
+func findTourTestChrome() string {
+	if runtime.GOOS == "darwin" {
+		if p, err := exec.LookPath("chrome-headless-shell"); err == nil && isTourRegularFile(p) {
+			return resolveTourHeadlessBin(p)
+		}
+		home, _ := os.UserHomeDir()
+		for _, dir := range []string{
+			filepath.Join(home, ".local", "bin"),
+			"/opt/homebrew/bin",
+			"/usr/local/bin",
+		} {
+			cand := filepath.Join(dir, "chrome-headless-shell")
+			if isTourRegularFile(cand) {
+				return resolveTourHeadlessBin(cand)
+			}
+		}
+		archOrder := []string{"x64", "arm64"}
+		if runtime.GOARCH == "arm64" {
+			archOrder = []string{"arm64", "x64"}
+		}
+		for _, pwRoot := range []string{
+			filepath.Join(home, "Library", "Caches", "ms-playwright"),
+			filepath.Join(home, ".cache", "ms-playwright"),
+		} {
+			entries, err := os.ReadDir(pwRoot)
+			if err != nil {
+				continue
+			}
+			var dirs []string
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), "chromium_headless_shell-") {
+					dirs = append(dirs, e.Name())
+				}
+			}
+			sort.Sort(sort.Reverse(sort.StringSlice(dirs)))
+			for _, d := range dirs {
+				base := filepath.Join(pwRoot, d)
+				for _, arch := range archOrder {
+					cand := filepath.Join(base, "chrome-headless-shell-mac-"+arch, "chrome-headless-shell")
+					if isTourRegularFile(cand) {
+						return cand
+					}
+				}
+				legacy := filepath.Join(base, "chrome-mac", "headless_shell")
+				if isTourRegularFile(legacy) {
+					return legacy
+				}
+			}
+		}
+	}
+	for _, name := range []string{"chrome-headless-shell", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
+		if p, err := exec.LookPath(name); err == nil && isTourRegularFile(p) {
+			return resolveTourHeadlessBin(p)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		for _, macPath := range []string{
+			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+			"/Applications/Chromium.app/Contents/MacOS/Chromium",
+		} {
+			if isTourRegularFile(macPath) {
+				return macPath
+			}
+		}
+	}
+	return ""
+}
+
+func freeLoopbackPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func startTourTestChrome(t *testing.T, chromeBin, initialURL string) (int, *tourSyncBuf) {
+	t.Helper()
+	port := freeLoopbackPort(t)
+	profileDir, err := os.MkdirTemp("", "step23-tour-chrome-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Register directory removal before process kill (LIFO cleanup) so Chrome
+	// exits first and trailing helper writes cannot fail the test via t.TempDir.
+	t.Cleanup(func() {
+		for i := 0; i < 5; i++ {
+			if err := os.RemoveAll(profileDir); err == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+	args := []string{
+		"--remote-debugging-address=127.0.0.1",
+		"--remote-debugging-port=" + strconv.Itoa(port),
+		"--user-data-dir=" + profileDir,
+		"--no-sandbox",
+		"--disable-gpu",
+		"--disable-dev-shm-usage",
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-extensions",
+		"--window-size=1280,860",
+	}
+	if !isTourHeadlessShell(chromeBin) {
+		args = append(args, "--headless=new")
+		if runtime.GOOS == "darwin" {
+			args = append(args, "--window-position=-32000,-32000")
+		}
+	}
+	args = append(args, initialURL)
+
+	logBuf := &tourSyncBuf{}
+	cmd := exec.Command(chromeBin, args...)
+	cmd.Stdout = logBuf
+	cmd.Stderr = logBuf
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start chrome %s: %v", chromeBin, err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	return port, logBuf
+}
+
+func waitTourCDPPage(t *testing.T, port int, logBuf *tourSyncBuf) *websocket.Conn {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	listURL := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(listURL)
+		if err == nil {
+			var targets []struct {
+				Type                 string `json:"type"`
+				WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&targets)
+			resp.Body.Close()
+			for _, tgt := range targets {
+				if tgt.Type == "page" && tgt.WebSocketDebuggerURL != "" {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					ws, _, dialErr := websocket.Dial(ctx, tgt.WebSocketDebuggerURL, nil)
+					cancel()
+					if dialErr == nil {
+						ws.SetReadLimit(16 << 20)
+						return ws
+					}
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("CDP page target never appeared on 127.0.0.1:%d\n%s", port, logBuf.String())
+	return nil
+}
+
+var tourCDPMsgID int
+
+func tourCDPCall(t *testing.T, ws *websocket.Conn, method string, params map[string]any) json.RawMessage {
+	t.Helper()
+	tourCDPMsgID++
+	id := tourCDPMsgID
+	payload, _ := json.Marshal(map[string]any{
+		"id":     id,
+		"method": method,
+		"params": params,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := ws.Write(ctx, websocket.MessageText, payload); err != nil {
+		t.Fatalf("CDP write %s: %v", method, err)
+	}
+	for {
+		_, msg, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatalf("CDP read %s: %v", method, err)
+		}
+		var env struct {
+			ID     int             `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(msg, &env) != nil || env.ID != id {
+			continue
+		}
+		if env.Error != nil {
+			t.Fatalf("CDP %s error: %s", method, env.Error.Message)
+		}
+		return env.Result
+	}
+}
+
+func evalTourJS(t *testing.T, ws *websocket.Conn, expr string) string {
+	t.Helper()
+	res := tourCDPCall(t, ws, "Runtime.evaluate", map[string]any{
+		"expression":    expr,
+		"returnByValue": true,
+		"awaitPromise":  true,
+	})
+	var parsed struct {
+		Result struct {
+			Type  string `json:"type"`
+			Value any    `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := json.Unmarshal(res, &parsed); err != nil {
+		t.Fatalf("decode Runtime.evaluate: %v (%s)", err, string(res))
+	}
+	if parsed.ExceptionDetails != nil {
+		t.Fatalf("JS exception for %q: %s", expr, parsed.ExceptionDetails.Text)
+	}
+	switch v := parsed.Result.Value.(type) {
+	case string:
+		return v
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case nil:
+		return ""
+	default:
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+}
+
+func waitTourJS(t *testing.T, ws *websocket.Conn, condExpr string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if evalTourJS(t, ws, "Boolean("+condExpr+")") == "true" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	state := evalTourJS(t, ws, `JSON.stringify({path:location.pathname, search:location.search, wizard:window.__step23Wizard ? window.__step23Wizard.state() : null})`)
+	t.Fatalf("timed out waiting for %s (state=%s)", condExpr, state)
+}

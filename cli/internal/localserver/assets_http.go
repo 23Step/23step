@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"net/http"
 	"path"
@@ -13,6 +14,12 @@ import (
 
 	"github.com/23Step/23step/cli/pkg/viewer"
 )
+
+//go:embed assets/product_tour.css
+var localProductTourCSS []byte
+
+//go:embed assets/product_tour.js
+var localProductTourJS []byte
 
 const (
 	localAssetPrefix  = "/app/assets/"
@@ -54,10 +61,12 @@ func newLocalAsset(name, ctype string, raw []byte) *localAsset {
 }
 
 var localAssets = map[string]*localAsset{
-	"viewer.css": newLocalAsset("viewer.css", "text/css; charset=utf-8", viewer.CoreCSS),
-	"nav.js":     newLocalAsset("nav.js", "text/javascript; charset=utf-8", viewer.NavJS),
-	"runs.js":    newLocalAsset("runs.js", "text/javascript; charset=utf-8", viewer.RunsJS),
-	"step.js":    newLocalAsset("step.js", "text/javascript; charset=utf-8", viewer.StepJS),
+	"viewer.css":       newLocalAsset("viewer.css", "text/css; charset=utf-8", viewer.CoreCSS),
+	"product_tour.css": newLocalAsset("product_tour.css", "text/css; charset=utf-8", localProductTourCSS),
+	"nav.js":           newLocalAsset("nav.js", "text/javascript; charset=utf-8", viewer.NavJS),
+	"runs.js":          newLocalAsset("runs.js", "text/javascript; charset=utf-8", viewer.RunsJS),
+	"step.js":          newLocalAsset("step.js", "text/javascript; charset=utf-8", viewer.StepJS),
+	"product_tour.js":  newLocalAsset("product_tour.js", "text/javascript; charset=utf-8", localProductTourJS),
 }
 
 func localAssetURL(name string) string {
@@ -68,8 +77,10 @@ func localAssetURL(name string) string {
 
 var (
 	localHeadLinks = `<link rel="preload" href="/app/font/inter-latin.woff2" as="font" type="font/woff2" crossorigin>` +
-		`<link rel="stylesheet" href="` + localAssetURL("viewer.css") + `">`
+		`<link rel="stylesheet" href="` + localAssetURL("viewer.css") + `">` +
+		`<link rel="stylesheet" href="` + localAssetURL("product_tour.css") + `">`
 	localNavScript   = `<script defer src="` + localAssetURL("nav.js") + `"></script>`
+	localTourScript  = `<script defer src="` + localAssetURL("product_tour.js") + `"></script>`
 	localRunsScript  = `<script defer src="` + localAssetURL("runs.js") + `"></script>`
 	localStepScript  = `<script defer src="` + localAssetURL("step.js") + `"></script>`
 	localStepPreload = `<link rel="preload" href="` + localAssetURL("step.js") + `" as="script">`

@@ -164,6 +164,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /app/live/preferences", s.handleGetLivePreferences)
 	m.HandleFunc("POST /app/live/preferences", s.handlePostLivePreferences)
 	m.HandleFunc("POST /app/live/open-harness", s.handlePostOpenHarness)
+	m.HandleFunc("GET /app/tour", s.handleGetTourState)
+	m.HandleFunc("POST /app/tour", s.handlePostTourState)
 
 	// Step Viewer interactive APIs (trace hydration, comments, annotations).
 	m.HandleFunc("GET /s/{id}/trace-events", s.handleStepTraceEvents)

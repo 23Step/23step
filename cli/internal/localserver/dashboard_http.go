@@ -506,7 +506,7 @@ func (s *Server) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 		ExportCSVHref:  localDashHref(rng.Key, harnessFilter, modelFilter, repoFilter, "csv"),
 		ExportJSONHref: localDashHref(rng.Key, harnessFilter, modelFilter, repoFilter, "json"),
 		Focus:          rollup,
-		Header:         localPageHeader("dashboard"),
+		Header:         s.localPageHeader(r.Context(), "dashboard"),
 	}
 
 	format := strings.ToLower(strings.TrimSpace(q.Get("format")))

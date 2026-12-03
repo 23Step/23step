@@ -16,6 +16,8 @@ const {
   DEFAULT_UPDATE_URL,
   resolveUpdateFeedUrls,
   resolveAssetDownloadUrl,
+  readOnDiskBuildInfo,
+  isNewerOnDiskInstall,
   compareSemver,
   cleanHostname,
   resolveLocalHostname,
@@ -949,4 +951,113 @@ test("updater follows GitHub Releases latest redirects, pins sig to resolved tag
     false,
     `GitHub Releases feed should not probe nonexistent .sha256 sidecars, saw: ${requestedPaths.join(", ")}`
   );
+});
+
+test("updater detects external Homebrew on-disk ASAR upgrade and stages Restart to Apply without mutating bundle", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-external-disk-upgrade-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const fakeAppsDir = path.join(tmp, "Applications");
+  const caskroomDir = path.join(tmp, "Caskroom", "23step-overlay");
+  const macApp = path.join(fakeAppsDir, "23step Overlay.app");
+  const macExe = path.join(macApp, "Contents", "MacOS", "23step Overlay");
+  const resDir = path.join(macApp, "Contents", "Resources");
+  const bootMetaDir = path.join(tmp, "running-in-memory-meta");
+  fs.mkdirSync(path.dirname(macExe), { recursive: true });
+  fs.mkdirSync(resDir, { recursive: true });
+  fs.mkdirSync(caskroomDir, { recursive: true });
+  fs.mkdirSync(bootMetaDir, { recursive: true });
+  fs.writeFileSync(macExe, "fake-bin");
+
+  // Running process booted with 0.3.2 in memory (simulating cached ASAR FD).
+  fs.writeFileSync(path.join(bootMetaDir, "package.json"), JSON.stringify({ version: "0.3.2" }));
+  fs.writeFileSync(
+    path.join(bootMetaDir, "build-info.json"),
+    JSON.stringify({
+      version: "0.3.2",
+      commit: "cc8faaa",
+      electron_version: "45.5.0",
+      app_sha256: "a".repeat(64),
+    })
+  );
+  fs.writeFileSync(path.join(bootMetaDir, "main.js"), "// 0.3.2\n");
+  const asarPath = path.join(resDir, "app.asar");
+  createAsarFromDir(bootMetaDir, asarPath);
+
+  let networkCalls = 0;
+  const server = http.createServer((_req, res) => {
+    networkCalls += 1;
+    res.statusCode = 500;
+    res.end("unexpected network call");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+
+  const { diskFs } = makeElectronAsarGuardedFs();
+  let relaunchPlan = null;
+  const updater = createOverlayUpdater({
+    appDir: bootMetaDir,
+    resourcesPath: resDir,
+    execPath: macExe,
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "darwin",
+    arch: "arm64",
+    diskFs,
+    homebrewAppsDir: fakeAppsDir,
+    homebrewCaskroomDirs: [caskroomDir],
+    getUpdateUrl: () => `http://127.0.0.1:${server.address().port}/releases/latest/download`,
+    isAutoUpdateEnabled: () => true,
+    onRelaunch: (plan) => {
+      relaunchPlan = plan;
+    },
+  });
+
+  // Before brew upgrade: on-disk ASAR matches running 0.3.2 -> no external restart yet.
+  assert.equal(updater.checkExternalDiskUpdate(), false);
+  assert.equal(updater.hasStagedUpdate(), false);
+
+  // Simulate `brew upgrade --cask 23step-overlay` replacing app.asar on disk with 0.3.3
+  // while the running process still holds bootMetaDir (0.3.2) in memory.
+  const upgradedStage = path.join(tmp, "upgraded-0.3.3");
+  fs.mkdirSync(upgradedStage, { recursive: true });
+  fs.writeFileSync(path.join(upgradedStage, "package.json"), JSON.stringify({ version: "0.3.3" }));
+  fs.writeFileSync(
+    path.join(upgradedStage, "build-info.json"),
+    JSON.stringify({
+      version: "0.3.3",
+      commit: "ed72e0e",
+      electron_version: "45.5.0",
+      app_sha256: "b".repeat(64),
+    })
+  );
+  fs.writeFileSync(path.join(upgradedStage, "main.js"), "// 0.3.3\n");
+  createAsarFromDir(upgradedStage, asarPath);
+
+  const onDisk = readOnDiskBuildInfo({ usesAsar: true, appAsarPath: asarPath, macAppBundle: macApp }, diskFs);
+  assert.equal(onDisk.version, "0.3.3");
+  assert.equal(onDisk.commit, "ed72e0e");
+  assert.equal(isNewerOnDiskInstall({ version: "0.3.2", commit: "cc8faaa", hasBuildInfo: true }, onDisk), true);
+  assert.equal(isNewerOnDiskInstall({ version: "0.3.3", commit: "ed72e0e", hasBuildInfo: true }, onDisk), false);
+
+  // Clicking "Check for Updates" detects the on-disk upgrade without network calls
+  // and surfaces state="ready" for the Restart to Apply button.
+  const snap = await updater.checkForUpdates({ download: true, applyNow: true });
+  assert.equal(networkCalls, 0);
+  assert.equal(snap.state, "ready");
+  assert.equal(snap.currentVersion, "0.3.2");
+  assert.equal(snap.availableVersion, "0.3.3");
+  assert.equal(snap.availableCommit, "ed72e0e");
+  assert.match(snap.detail, /installed on disk.*restart to apply/i);
+  assert.equal(updater.hasStagedUpdate(), true);
+  assert.equal(relaunchPlan, null, "external disk upgrade should wait for user click on Restart to Apply");
+
+  // Clicking "Restart to Apply" invokes onRelaunch with external_restart and preserves disk bundle.
+  const applied = updater.applyStagedUpdate({ relaunch: true });
+  assert.equal(applied, true);
+  assert.deepEqual(relaunchPlan, {
+    kind: "external_restart",
+    bundleTargetDir: macApp,
+  });
+  assert.equal(readAsarFile(asarPath, "main.js").toString("utf8"), "// 0.3.3\n");
 });

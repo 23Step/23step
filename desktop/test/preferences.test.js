@@ -121,6 +121,8 @@ test("desktop overlay JS files parse cleanly and default background notification
     "pref-shot-sec",
     "notif-preset-summary",
     "btn-reset-blink",
+    "btn-restart-apply",
+    "btn-check-updates",
   ]) {
     assert.ok(settingsHtml.includes(`id="${id}"`), `settings.html must include UI tuning control #${id}`);
   }

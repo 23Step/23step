@@ -403,6 +403,142 @@ function loadLocalBuildInfo(appDir) {
   };
 }
 
+function readJsonFromAsarBuffer(buf, relPath) {
+  if (!Buffer.isBuffer(buf) || buf.length < 16) return null;
+  try {
+    const headerSize = buf.readUInt32LE(4);
+    const strLen = buf.readUInt32LE(12);
+    if (headerSize <= 0 || strLen <= 0 || 16 + strLen > buf.length) return null;
+    const dataOffset = 8 + headerSize;
+    if (dataOffset > buf.length) return null;
+    const header = JSON.parse(buf.subarray(16, 16 + strLen).toString("utf8"));
+    const parts = String(relPath || "").replace(/\\/g, "/").split("/").filter(Boolean);
+    let node = header;
+    for (const part of parts) {
+      if (!node || !node.files || !node.files[part]) return null;
+      node = node.files[part];
+    }
+    const size = Number(node.size);
+    const offset = Number(node.offset);
+    if (!Number.isFinite(size) || !Number.isFinite(offset) || size < 0 || offset < 0) {
+      return null;
+    }
+    const start = dataOffset + offset;
+    if (start + size > buf.length) return null;
+    return JSON.parse(buf.subarray(start, start + size).toString("utf8"));
+  } catch (_e) {
+    return null;
+  }
+}
+
+function parseMacInfoPlistBuildInfo(xml) {
+  const text = String(xml || "");
+  const readKey = (k) => {
+    const m = new RegExp(`<key>${k}<\\/key>\\s*<string>([^<]+)<\\/string>`).exec(text);
+    return m ? m[1].trim() : "";
+  };
+  const version = readKey("CFBundleShortVersionString");
+  const bundleVer = readKey("CFBundleVersion");
+  let commit = "";
+  if (version && bundleVer && bundleVer.startsWith(`${version}.`)) {
+    commit = bundleVer.slice(version.length + 1).trim();
+  }
+  return { version, commit };
+}
+
+function readOnDiskBuildInfo(paths, diskFs = defaultDiskFs) {
+  if (!paths) return null;
+  let pkg = null;
+  let info = null;
+  let hasBuildInfo = false;
+
+  if (paths.usesAsar && paths.appAsarPath && rawExistsSync(paths.appAsarPath, diskFs)) {
+    try {
+      const buf = withNoAsar(() => diskFs.readFileSync(paths.appAsarPath));
+      if (Buffer.isBuffer(buf)) {
+        pkg = readJsonFromAsarBuffer(buf, "package.json");
+        info = readJsonFromAsarBuffer(buf, "build-info.json");
+        if (info && typeof info === "object") hasBuildInfo = true;
+      }
+    } catch (_e) {}
+  }
+
+  if (!hasBuildInfo && !pkg && paths.appPayloadDir && rawExistsSync(paths.appPayloadDir, diskFs)) {
+    try {
+      const pkgPath = path.join(paths.appPayloadDir, "package.json");
+      if (rawExistsSync(pkgPath, diskFs)) {
+        pkg = JSON.parse(withNoAsar(() => diskFs.readFileSync(pkgPath, "utf8")));
+      }
+    } catch (_e) {}
+    try {
+      const biPath = path.join(paths.appPayloadDir, "build-info.json");
+      if (rawExistsSync(biPath, diskFs)) {
+        info = JSON.parse(withNoAsar(() => diskFs.readFileSync(biPath, "utf8")));
+        if (info && typeof info === "object") hasBuildInfo = true;
+      }
+    } catch (_e) {}
+  }
+
+  let plistVer = "";
+  let plistCommit = "";
+  if (paths.macAppBundle) {
+    const plistPath = path.join(paths.macAppBundle, "Contents", "Info.plist");
+    if (rawExistsSync(plistPath, diskFs)) {
+      try {
+        const xml = withNoAsar(() => diskFs.readFileSync(plistPath, "utf8"));
+        const parsed = parseMacInfoPlistBuildInfo(xml);
+        plistVer = parsed.version;
+        plistCommit = parsed.commit;
+      } catch (_e) {}
+    }
+  }
+
+  const version = String(
+    (info && info.version) || (pkg && pkg.version) || plistVer || ""
+  ).trim();
+  const commit = String((info && info.commit) || plistCommit || "").trim();
+  const appSha256 = String((info && info.app_sha256) || "").trim().toLowerCase();
+  const electronVersion = String((info && info.electron_version) || "").trim();
+
+  if (!version && !commit && !appSha256) {
+    return null;
+  }
+  return {
+    version,
+    commit,
+    hasBuildInfo: hasBuildInfo || !!plistVer,
+    appSha256,
+    electronVersion,
+  };
+}
+
+function isNewerOnDiskInstall(runningInfo, diskInfo) {
+  if (!runningInfo || !diskInfo) return false;
+  if (!diskInfo.hasBuildInfo && (!diskInfo.version || diskInfo.version === "0.0.0")) {
+    return false;
+  }
+  const verCmp = compareSemver(diskInfo.version, runningInfo.version);
+  if (verCmp !== null) {
+    if (verCmp > 0) return true;
+    if (verCmp < 0) return false;
+  }
+  if (diskInfo.appSha256 && runningInfo.appSha256 && diskInfo.appSha256 !== runningInfo.appSha256) {
+    return true;
+  }
+  if (
+    diskInfo.commit &&
+    diskInfo.commit !== "dev" &&
+    diskInfo.commit !== "unknown" &&
+    runningInfo.commit &&
+    runningInfo.commit !== "dev" &&
+    runningInfo.commit !== "unknown" &&
+    diskInfo.commit !== runningInfo.commit
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function isHexSha256(str) {
   return typeof str === "string" && /^[0-9a-f]{64}$/i.test(str.trim());
 }
@@ -666,6 +802,7 @@ function createOverlayUpdater(opts) {
   );
 
   let localInfo = loadLocalBuildInfo(appDir);
+  let runningInfo = { ...localInfo };
   const bootSourceFingerprint = !forcePackaged
     ? computeSourceFingerprint(appDir)
     : "";
@@ -673,6 +810,7 @@ function createOverlayUpdater(opts) {
   const bootCommit = localInfo.commit;
   let stagedPlan = null;
   let pollTimer = null;
+  let diskWatchTimer = null;
   let idleApplyTimer = null;
   let busy = false;
 
@@ -891,6 +1029,49 @@ function createOverlayUpdater(opts) {
     return v || c || "latest";
   }
 
+  function checkExternalDiskUpdate() {
+    if (!forcePackaged) return false;
+    if (stagedPlan && stagedPlan.kind !== "external_restart") {
+      return false;
+    }
+    const paths = resolveInstallPaths();
+    const diskInfo = readOnDiskBuildInfo(paths, diskFs);
+    if (!isNewerOnDiskInstall(runningInfo, diskInfo)) {
+      return false;
+    }
+    const readyDir =
+      paths.bundleTargetDir || paths.appAsarPath || paths.appPayloadDir || appDir;
+    if (
+      stagedPlan &&
+      stagedPlan.kind === "external_restart" &&
+      stagedPlan.version === diskInfo.version &&
+      stagedPlan.commit === diskInfo.commit
+    ) {
+      return true;
+    }
+    const pkgMgr = detectPackageManager(paths.bundleTargetDir);
+    const label = formatBuildLabel(diskInfo.version, diskInfo.commit);
+    stagedPlan = {
+      kind: "external_restart",
+      readyDir,
+      version: diskInfo.version || runningInfo.version,
+      commit: diskInfo.commit || "",
+      paths,
+    };
+    emit({
+      state: "ready",
+      detail: `${label} installed on disk — restart to apply`,
+      currentVersion: runningInfo.version,
+      currentCommit: runningInfo.commit,
+      availableVersion: diskInfo.version || "",
+      availableCommit: diskInfo.commit || "",
+      managedBy: pkgMgr || "",
+      upgradeCommand: "",
+      lastCheckedAt: new Date().toISOString(),
+    });
+    return true;
+  }
+
   async function checkForUpdates(options = {}) {
     const {
       download = isAutoUpdateEnabled() && !noAutoEnv,
@@ -905,6 +1086,10 @@ function createOverlayUpdater(opts) {
         if (applyNow && stagedPlan && !noAutoEnv) {
           applyStagedUpdate({ relaunch: true });
         }
+        return getSnapshot();
+      }
+
+      if (checkExternalDiskUpdate()) {
         return getSnapshot();
       }
 
@@ -1347,6 +1532,29 @@ function createOverlayUpdater(opts) {
       return true;
     }
 
+    if (plan.kind === "external_restart") {
+      runningInfo = {
+        ...runningInfo,
+        version: plan.version || runningInfo.version,
+        commit: plan.commit || runningInfo.commit,
+      };
+      emit({
+        state: "up_to_date",
+        detail: `Restarting into ${formatBuildLabel(plan.version, plan.commit)}…`,
+        currentVersion: plan.version || runningInfo.version,
+        currentCommit: plan.commit || runningInfo.commit,
+        availableVersion: "",
+        availableCommit: "",
+      });
+      if (relaunch) {
+        onRelaunch({
+          kind: plan.kind,
+          bundleTargetDir: plan.paths ? plan.paths.bundleTargetDir : "",
+        });
+      }
+      return true;
+    }
+
     if (plan.kind === "app_payload") {
       if (plan.isAsarSwap) {
         const targetAsar = plan.paths.appAsarPath;
@@ -1376,6 +1584,7 @@ function createOverlayUpdater(opts) {
     } catch (_e) {}
 
     localInfo = loadLocalBuildInfo(appDir);
+    runningInfo = { ...localInfo };
     emit({
       state: "up_to_date",
       detail: `Updated to ${plan.version || plan.commit}`,
@@ -1439,12 +1648,29 @@ function createOverlayUpdater(opts) {
       }
     }, intervalMs);
     if (typeof pollTimer.unref === "function") pollTimer.unref();
+
+    // Lightweight local-only check so upgrades installed by Homebrew/APT/RPM
+    // surface the "Restart to Apply" button promptly without network polling.
+    if (forcePackaged) {
+      diskWatchTimer = setInterval(() => {
+        if (!busy) {
+          try {
+            checkExternalDiskUpdate();
+          } catch (_e) {}
+        }
+      }, 30000);
+      if (typeof diskWatchTimer.unref === "function") diskWatchTimer.unref();
+    }
   }
 
   function stopBackgroundLoop() {
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
+    }
+    if (diskWatchTimer) {
+      clearInterval(diskWatchTimer);
+      diskWatchTimer = null;
     }
     if (idleApplyTimer) {
       clearTimeout(idleApplyTimer);
@@ -1455,6 +1681,7 @@ function createOverlayUpdater(opts) {
   return {
     getSnapshot,
     checkForUpdates,
+    checkExternalDiskUpdate,
     applyStagedUpdate,
     hasStagedUpdate: () => !!stagedPlan,
     notifyIdleStateChanged,
@@ -1491,6 +1718,8 @@ module.exports = {
   resolveUpdateFeedUrls,
   resolveAssetDownloadUrl,
   loadLocalBuildInfo,
+  readOnDiskBuildInfo,
+  isNewerOnDiskInstall,
   detectPackagedBundle,
   computeSourceFingerprint,
   createOverlayUpdater,

@@ -458,6 +458,15 @@ button.btn-sm-ghost:hover {
   gap: 10px;
   margin-top: 2px;
 }
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+button[hidden] {
+  display: none !important;
+}
 .save-note {
   font-size: 0.73rem;
   color: var(--accent);

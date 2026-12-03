@@ -33,9 +33,13 @@ const {
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
   resolveDesktopHarnessCli,
+  resolveDesktopAgentHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
   isLoopbackHost,
+  sanitizeDockEdge,
+  clampDockOffsetPct,
+  computeOverlayWindowBounds,
 } = require("./token-store");
 const {
   readOAuthProfile,
@@ -57,6 +61,9 @@ const DEFAULT_PREFERENCES = Object.freeze({
   showLogo: true,
   showProgressBar: false,
   panelWidthPx: DEFAULT_PANEL_WIDTH,
+  dockEdge: "right",
+  dockOffsetPct: 50,
+  dockLocked: false,
   notifyBackground: false,
   notifyPlugins: false,
   notifySquads: true,
@@ -185,6 +192,15 @@ function sanitizePreferences(raw) {
         DEFAULT_PREFERENCES.panelWidthPx
       )
     ),
+    dockEdge: sanitizeDockEdge(src.dockEdge),
+    dockOffsetPct: clampDockOffsetPct(
+      src.dockOffsetPct,
+      DEFAULT_PREFERENCES.dockOffsetPct
+    ),
+    dockLocked:
+      typeof src.dockLocked === "boolean"
+        ? src.dockLocked
+        : DEFAULT_PREFERENCES.dockLocked,
     notifyBackground:
       typeof src.notifyBackground === "boolean"
         ? src.notifyBackground
@@ -620,7 +636,7 @@ let mainWindow = null;
 let settingsWindow = null;
 let tray = null;
 let overlayUpdater = null;
-let currentLayout = { expanded: false, popover: false, flash: false, resizing: false };
+let currentLayout = { expanded: false, popover: false, flash: false, resizing: false, dragging: false };
 
 let activeStreamReq = null;
 let reconnectTimer = null;
@@ -641,27 +657,30 @@ function desiredPanelWidth() {
   );
 }
 
+function primaryWorkArea() {
+  try {
+    const primary = screen.getPrimaryDisplay();
+    if (primary && primary.workArea) return primary.workArea;
+  } catch (_e) {}
+  return { x: 0, y: 0, width: 1280, height: 800 };
+}
+
 function computeWindowBounds() {
-  const primary = screen.getPrimaryDisplay();
-  const wa = primary.workArea;
-  const maxAllowedW = Math.max(360, wa.width - 16);
-  const panelW = desiredPanelWidth();
-  const curExpandedW = Math.min(maxAllowedW, panelW + PANEL_CHROME_EXTRA);
-  const maxExpandedW = Math.min(maxAllowedW, MAX_PANEL_WIDTH + PANEL_CHROME_EXTRA);
-  let width = currentLayout.resizing ? maxExpandedW : curExpandedW;
-  if (IS_LINUX) {
-    if (currentLayout.resizing) {
-      width = maxExpandedW;
-    } else if (currentLayout.expanded || currentLayout.popover || currentLayout.flash) {
-      width = curExpandedW;
-    } else {
-      width = RAIL_WIN_WIDTH;
-    }
-  }
-  const height = Math.max(420, wa.height);
-  const x = wa.x + wa.width - width;
-  const y = wa.y;
-  return { x, y, width, height };
+  const dockEdge =
+    currentConfig && currentConfig.preferences
+      ? currentConfig.preferences.dockEdge
+      : DEFAULT_PREFERENCES.dockEdge;
+  return computeOverlayWindowBounds({
+    workArea: primaryWorkArea(),
+    dockEdge,
+    panelWidthPx: desiredPanelWidth(),
+    minPanelWidth: MIN_PANEL_WIDTH,
+    maxPanelWidth: MAX_PANEL_WIDTH,
+    panelChromeExtra: PANEL_CHROME_EXTRA,
+    railWinSize: RAIL_WIN_WIDTH,
+    layout: currentLayout,
+    isLinux: IS_LINUX,
+  });
 }
 
 function updateWindowGeometry() {
@@ -684,6 +703,7 @@ function buildSettingsSnapshot() {
     appUrl: currentConfig.appUrl,
     isLoopbackApi: isLoopbackApiUrl(currentConfig.apiUrl),
     hostname: resolveLocalHostname(),
+    workArea: primaryWorkArea(),
     hasToken: !!currentConfig.token,
     authKind: currentConfig.authKind || "none",
     authEmail: currentConfig.authEmail || "",
@@ -726,6 +746,7 @@ function broadcastConnectionState() {
   const info = {
     ...connectionStatus,
     hostname: resolveLocalHostname(),
+    workArea: primaryWorkArea(),
     hasToken: !!(currentConfig && currentConfig.token),
     apiUrl,
     appUrl: currentConfig ? currentConfig.appUrl : "",
@@ -875,10 +896,14 @@ function resolveExternalCatchUrl(item) {
 
 function transformPayload(payload) {
   if (!payload || !Array.isArray(payload.agents)) return payload;
+  const localHost = resolveLocalHostname();
   const agents = payload.agents.map((a) => {
     const copy = { ...a };
     copy.open_url = resolveExternalStepUrl(a);
     copy.session_open_url = resolveExternalSessionUrl(a);
+    if (a.harness_cli) {
+      copy.harness_cli = resolveDesktopAgentHarnessCli(a, { localHostname: localHost });
+    }
     if (a.catch_status) {
       copy.catch_open_url = resolveExternalCatchUrl(a);
     }
@@ -1553,6 +1578,24 @@ function rebuildTrayMenu() {
       },
     },
     {
+      label: "Lock Widget Position",
+      type: "checkbox",
+      checked: !!(currentConfig && currentConfig.preferences.dockLocked),
+      click: (item) => {
+        if (!currentConfig) return;
+        const mergedPrefs = sanitizePreferences({
+          ...currentConfig.preferences,
+          dockLocked: !!item.checked,
+        });
+        currentConfig = saveConfigToDisk({
+          ...currentConfig,
+          preferences: mergedPrefs,
+          hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+        });
+        broadcastSettings();
+      },
+    },
+    {
       label: "Settings…",
       accelerator: "CommandOrControl+,",
       click: () => openSettingsWindow(),
@@ -1842,6 +1885,9 @@ app.whenReady().then(async () => {
       showLogo: currentConfig.preferences.showLogo,
       showProgressBar: currentConfig.preferences.showProgressBar,
       panelWidthPx: currentConfig.preferences.panelWidthPx,
+      dockEdge: currentConfig.preferences.dockEdge,
+      dockOffsetPct: currentConfig.preferences.dockOffsetPct,
+      dockLocked: currentConfig.preferences.dockLocked,
       notifyBackground: currentConfig.preferences.notifyBackground,
       notifyPlugins: currentConfig.preferences.notifyPlugins,
       notifySquads: currentConfig.preferences.notifySquads,
@@ -1871,14 +1917,34 @@ app.whenReady().then(async () => {
   ipcMain.handle("save-connection", (_ev, incoming) => {
     const newStaticToken =
       incoming && typeof incoming.token === "string" ? incoming.token.trim() : "";
-    const nextAuthKind = newStaticToken ? "api_key" : currentConfig.authKind;
+    const nextApiUrl = normalizeBaseUrl(
+      incoming && incoming.apiUrl ? incoming.apiUrl : currentConfig.apiUrl,
+      "https://api.23step.com"
+    );
+    const nextAppUrl = incoming && incoming.appUrl ? incoming.appUrl : "";
+    let nextToken = newStaticToken || currentConfig.token;
+    let nextAuthKind = newStaticToken ? "api_key" : currentConfig.authKind;
+    let nextAuthEmail = newStaticToken ? "" : currentConfig.authEmail;
+    if (!newStaticToken && nextApiUrl !== currentConfig.apiUrl) {
+      if (currentConfig.authKind === "oauth" || !currentConfig.token) {
+        const oauthProf = readOAuthProfile(nextApiUrl);
+        if (oauthProf && oauthProf.access_token) {
+          nextToken = String(oauthProf.access_token).trim();
+          nextAuthKind = "oauth";
+          nextAuthEmail = String(oauthProf.email || "").trim();
+        } else if (currentConfig.authKind === "oauth") {
+          nextToken = "";
+          nextAuthKind = "none";
+          nextAuthEmail = "";
+        }
+      }
+    }
     const merged = {
-      apiUrl:
-        incoming && incoming.apiUrl ? incoming.apiUrl : currentConfig.apiUrl,
-      appUrl: incoming && incoming.appUrl ? incoming.appUrl : "",
-      token: newStaticToken || currentConfig.token,
+      apiUrl: nextApiUrl,
+      appUrl: nextAppUrl,
+      token: nextToken,
       authKind: nextAuthKind,
-      authEmail: newStaticToken ? "" : currentConfig.authEmail,
+      authEmail: nextAuthEmail,
       preferences: currentConfig.preferences,
       hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
     };
@@ -2025,16 +2091,22 @@ app.whenReady().then(async () => {
   ipcMain.on("set-layout-state", (_ev, layout) => {
     if (!layout || typeof layout !== "object") return;
     const prevResizing = !!currentLayout.resizing;
+    const prevDragging = !!currentLayout.dragging;
     currentLayout = {
       expanded: !!layout.expanded,
       popover: !!layout.popover,
       flash: !!layout.flash,
       resizing: !!layout.resizing,
+      dragging: !!layout.dragging,
     };
-    if (IS_LINUX || prevResizing !== currentLayout.resizing) {
+    if (
+      IS_LINUX ||
+      prevResizing !== currentLayout.resizing ||
+      prevDragging !== currentLayout.dragging
+    ) {
       updateWindowGeometry();
     }
-    if (!currentLayout.expanded && !currentLayout.popover && overlayUpdater) {
+    if (!currentLayout.expanded && !currentLayout.popover && !currentLayout.dragging && overlayUpdater) {
       overlayUpdater.notifyIdleStateChanged();
     }
   });
@@ -2047,9 +2119,13 @@ app.whenReady().then(async () => {
   }
   startBackgroundReconciler();
 
-  screen.on("display-metrics-changed", updateWindowGeometry);
-  screen.on("display-added", updateWindowGeometry);
-  screen.on("display-removed", updateWindowGeometry);
+  const onDisplayChanged = () => {
+    updateWindowGeometry();
+    broadcastConnectionState();
+  };
+  screen.on("display-metrics-changed", onDisplayChanged);
+  screen.on("display-added", onDisplayChanged);
+  screen.on("display-removed", onDisplayChanged);
 });
 
 const RECONCILE_ACTIVE_MS = 20000;

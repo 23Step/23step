@@ -29,9 +29,14 @@ const {
   isAllowedHarnessUrl,
   sanitizeHarnessCli,
   resolveDesktopHarnessCli,
+  resolveDesktopAgentHarnessCli,
   buildDesktopHarnessCandidates,
   openUrlWithMacSpaceSwitch,
   isLoopbackHost,
+  sanitizeDockEdge,
+  clampDockOffsetPct,
+  computeDockDragPlacement,
+  computeOverlayWindowBounds,
 } = require("../token-store");
 const {
   startBrowserOAuthLogin,
@@ -1053,9 +1058,14 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
   assert.equal(isAllowedHarnessUrl("codex://threads/019abc-123"), "codex://threads/019abc-123");
   assert.equal(isAllowedHarnessUrl("claude://"), "claude://");
   assert.equal(isAllowedHarnessUrl("antigravity://"), "antigravity://");
+  assert.equal(isAllowedHarnessUrl("antigravity://c/conv-app-1"), "antigravity://c/conv-app-1");
   assert.equal(
     isAllowedHarnessUrl("antigravity-ide://file/Users/alice/repo"),
     "antigravity-ide://file/Users/alice/repo"
+  );
+  assert.equal(
+    isAllowedHarnessUrl("antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-1&path=%2Fc%2Fconv-ide-1"),
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-1&path=%2Fc%2Fconv-ide-1"
   );
   assert.equal(isAllowedHarnessUrl("grokbot://"), "grokbot://");
   assert.equal(isAllowedHarnessUrl("vscode://file/Users/alice/repo"), "vscode://file/Users/alice/repo");
@@ -1096,7 +1106,7 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     "https://cursor.com/agents/bc-999",
   ]);
 
-  // Desktop candidate priority: Antigravity adapts to installed IDE vs App vs CLI
+  // Desktop candidate priority: Antigravity adapts to installed IDE vs App vs CLI and targets the exact session
   const agyIdeOnly = buildDesktopHarnessCandidates(
     {
       id: "antigravity",
@@ -1111,6 +1121,23 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     }
   );
   assert.deepEqual(agyIdeOnly, [
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-1&path=%2Fc%2Fconv-ide-1",
+    "antigravity://c/conv-ide-1",
+  ]);
+
+  const agyIdeNoConv = buildDesktopHarnessCandidates(
+    {
+      id: "antigravity",
+      url: "antigravity://",
+      workspace: "/Users/alice/23step.com",
+    },
+    {
+      platform: "darwin",
+      homedir: "/Users/alice",
+      existsSync: (p) => p === "/Applications/Antigravity IDE.app",
+    }
+  );
+  assert.deepEqual(agyIdeNoConv, [
     "antigravity-ide://file/Users/alice/23step.com",
     "antigravity://",
   ]);
@@ -1131,8 +1158,29 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     }
   );
   assert.deepEqual(agyAppOnly, [
-    "antigravity://",
-    "antigravity-ide://file/Users/alice/23step.com",
+    "antigravity://c/conv-app-1",
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-app-1&path=%2Fc%2Fconv-app-1",
+  ]);
+
+  // Falls back to extracting conversationId from sessionId (gemini-agent-<id>) when conversationId is absent.
+  const agyFromSessionId = buildDesktopHarnessCandidates(
+    {
+      id: "antigravity",
+      url: "antigravity://",
+      sessionId: "gemini-agent-conv-from-sid-42",
+      workspace: "/Users/alice/23step.com",
+    },
+    {
+      platform: "darwin",
+      homedir: "/Users/alice",
+      existsSync: (p) =>
+        p === "/Applications/Antigravity IDE.app" ||
+        p === "/Users/alice/.gemini/antigravity-ide/conversations/conv-from-sid-42.db",
+    }
+  );
+  assert.deepEqual(agyFromSessionId, [
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-from-sid-42&path=%2Fc%2Fconv-from-sid-42",
+    "antigravity://c/conv-from-sid-42",
   ]);
 
   const agyCliOnly = buildDesktopHarnessCandidates(
@@ -1149,7 +1197,7 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
   );
   assert.deepEqual(agyCliOnly, []);
 
-  // Antigravity App conversation in ~/.gemini/antigravity/brain prefers antigravity:// even when
+  // Antigravity App conversation in ~/.gemini/antigravity/brain prefers antigravity://c/<id> even when
   // Antigravity.app is mounted on /Volumes/Antigravity/Antigravity.app alongside Antigravity IDE.app.
   const agyAppOnVolume = buildDesktopHarnessCandidates(
     {
@@ -1167,8 +1215,8 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     }
   );
   assert.deepEqual(agyAppOnVolume, [
-    "antigravity://",
-    "antigravity-ide://file/Users/alice/23step.com",
+    "antigravity://c/conv-app-vol",
+    "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-app-vol&path=%2Fc%2Fconv-app-vol",
   ]);
 
   // Antigravity CLI guard: never copy `agy --conversation` for App/IDE conversations
@@ -1218,6 +1266,58 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
       }
     ),
     "cd '/Users/alice/repo' && agy --conversation conv-cli-db"
+  );
+
+  // Payload-level filter strips broken agy CLI before reaching renderer so copy button never renders empty/dead.
+  assert.equal(
+    resolveDesktopAgentHarnessCli(
+      {
+        harness_id: "antigravity",
+        harness_scope: "local",
+        hostname: "alice-macbook.local",
+        session_id: "gemini-agent-conv-app-payload",
+        workspace: "/Users/alice/repo",
+        harness_cli: "cd '/Users/alice/repo' && agy --conversation conv-app-payload",
+      },
+      {
+        localHostname: "alice-macbook",
+        homedir: "/Users/alice",
+        existsSync: (p) => p === "/Users/alice/.gemini/antigravity/conversations/conv-app-payload.db",
+      }
+    ),
+    ""
+  );
+  assert.equal(
+    resolveDesktopAgentHarnessCli(
+      {
+        harness_id: "codex",
+        harness_scope: "local",
+        hostname: "alice-macbook",
+        conversation_id: "019abc",
+        workspace: "/Users/alice/repo",
+        harness_cli: "cd '/Users/alice/repo' && codex resume 019abc",
+      },
+      {
+        localHostname: "alice-macbook",
+        homedir: "/Users/alice",
+        existsSync: () => false,
+      }
+    ),
+    "cd '/Users/alice/repo' && codex resume 019abc"
+  );
+  assert.equal(
+    resolveDesktopAgentHarnessCli(
+      {
+        harness_id: "codex",
+        harness_scope: "local",
+        hostname: "alice-macbook",
+        harness_cli: "codex resume 019abc\nrm -rf /",
+      },
+      {
+        localHostname: "alice-macbook",
+      }
+    ),
+    ""
   );
 });
 
@@ -1309,4 +1409,92 @@ test("openUrlWithMacSpaceSwitch blurs overlay, opens URL, and activates LaunchSe
   assert.equal(linuxRes.ok, true);
   assert.equal(linuxRes.activated, false);
   assert.deepEqual(linuxCalls, [["openExternal", "cursor://file/home/alice/repo"]]);
+});
+
+test("dock edge sanitization, drag placement hysteresis, and 4-edge overlay window bounds", () => {
+  assert.equal(sanitizeDockEdge("left"), "left");
+  assert.equal(sanitizeDockEdge(" TOP "), "top");
+  assert.equal(sanitizeDockEdge("Bottom"), "bottom");
+  assert.equal(sanitizeDockEdge("center"), "right");
+  assert.equal(sanitizeDockEdge(""), "right");
+
+  assert.equal(clampDockOffsetPct(50), 50);
+  assert.equal(clampDockOffsetPct(-15), 0);
+  assert.equal(clampDockOffsetPct(142.8), 100);
+  assert.equal(clampDockOffsetPct(33.36), 33.4);
+  assert.equal(clampDockOffsetPct("not-a-number", 50), 50);
+
+  // Dragging up/down near the right edge stays on the right edge (even near corners).
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.96, relY: 0.04, currentEdge: "right" }), {
+    dockEdge: "right",
+    dockOffsetPct: 4,
+  });
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.92, relY: 0.88, currentEdge: "right" }), {
+    dockEdge: "right",
+    dockOffsetPct: 88,
+  });
+
+  // Dragging away from right snaps cleanly to left, top, or bottom.
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.06, relY: 0.35, currentEdge: "right" }), {
+    dockEdge: "left",
+    dockOffsetPct: 35,
+  });
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.42, relY: 0.05, currentEdge: "right" }), {
+    dockEdge: "top",
+    dockOffsetPct: 42,
+  });
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.68, relY: 0.94, currentEdge: "right" }), {
+    dockEdge: "bottom",
+    dockOffsetPct: 68,
+  });
+
+  // Sliding horizontally along top edge stays on top near corners.
+  assert.deepEqual(computeDockDragPlacement({ relX: 0.95, relY: 0.08, currentEdge: "top" }), {
+    dockEdge: "top",
+    dockOffsetPct: 95,
+  });
+
+  const wa = { x: 100, y: 25, width: 1440, height: 900 };
+  const rightBounds = computeOverlayWindowBounds({ workArea: wa, dockEdge: "right", panelWidthPx: 400 });
+  assert.deepEqual(rightBounds, { x: 100 + 1440 - 464, y: 25, width: 464, height: 900 });
+
+  const leftBounds = computeOverlayWindowBounds({ workArea: wa, dockEdge: "left", panelWidthPx: 400 });
+  assert.deepEqual(leftBounds, { x: 100, y: 25, width: 464, height: 900 });
+
+  const topBounds = computeOverlayWindowBounds({ workArea: wa, dockEdge: "top", panelWidthPx: 400 });
+  assert.equal(topBounds.x, 100);
+  assert.equal(topBounds.y, 25);
+  assert.equal(topBounds.width, 1440);
+  assert.equal(topBounds.height, Math.round(900 * 0.82));
+
+  const bottomBounds = computeOverlayWindowBounds({ workArea: wa, dockEdge: "bottom", panelWidthPx: 400 });
+  assert.equal(bottomBounds.x, 100);
+  assert.equal(bottomBounds.width, 1440);
+  assert.equal(bottomBounds.y + bottomBounds.height, 25 + 900);
+
+  // Linux collapsed shrinks to thin rail strip on vertical and horizontal edges.
+  const linuxLeftCollapsed = computeOverlayWindowBounds({
+    workArea: wa,
+    dockEdge: "left",
+    isLinux: true,
+    layout: { expanded: false, popover: false, flash: false },
+  });
+  assert.deepEqual(linuxLeftCollapsed, { x: 100, y: 25, width: 50, height: 900 });
+
+  const linuxBottomCollapsed = computeOverlayWindowBounds({
+    workArea: wa,
+    dockEdge: "bottom",
+    isLinux: true,
+    layout: { expanded: false, popover: false, flash: false },
+  });
+  assert.deepEqual(linuxBottomCollapsed, { x: 100, y: 25 + 900 - 50, width: 1440, height: 50 });
+
+  // Active drag expands window to full workArea so user can drop on any screen edge.
+  const dragBounds = computeOverlayWindowBounds({
+    workArea: wa,
+    dockEdge: "right",
+    isLinux: true,
+    layout: { dragging: true },
+  });
+  assert.deepEqual(dragBounds, wa);
 });

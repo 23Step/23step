@@ -1016,7 +1016,7 @@ func TestRefineLocalHarnessLinkAntigravityStores(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// App conversation (even if caller passed a stale CLI command) clears CLI and opens antigravity://.
+	// App conversation (even if caller passed a stale CLI command) clears CLI and opens antigravity://c/<id>.
 	staleApp := contract.LiveHarnessLink{
 		ID:    "antigravity",
 		Label: "Antigravity",
@@ -1025,26 +1025,27 @@ func TestRefineLocalHarnessLinkAntigravityStores(t *testing.T) {
 		Scope: "local",
 	}
 	gotApp := refineLocalHarnessLinkInHome(staleApp, "conv-app-brain", "/Users/alice/repo", home)
-	if gotApp.URL != "antigravity://" || gotApp.Label != "Antigravity" || gotApp.CLI != "" {
-		t.Fatalf("app brain refined = %+v, want antigravity:// with empty CLI", gotApp)
+	if gotApp.URL != "antigravity://c/conv-app-brain" || gotApp.Label != "Antigravity" || gotApp.CLI != "" {
+		t.Fatalf("app brain refined = %+v, want antigravity://c/conv-app-brain with empty CLI", gotApp)
 	}
 
-	// App DB-only conversation also clears CLI and routes to antigravity://.
+	// App DB-only conversation also clears CLI and routes to antigravity://c/<id>.
 	gotAppDB := refineLocalHarnessLinkInHome(
 		contract.ResolveLiveHarnessLink("gemini", "", "conv-app-db", "/Users/alice/repo", true),
 		"conv-app-db", "/Users/alice/repo", home,
 	)
-	if gotAppDB.URL != "antigravity://" || gotAppDB.CLI != "" {
-		t.Fatalf("app db refined = %+v, want antigravity:// with empty CLI", gotAppDB)
+	if gotAppDB.URL != "antigravity://c/conv-app-db" || gotAppDB.CLI != "" {
+		t.Fatalf("app db refined = %+v, want antigravity://c/conv-app-db with empty CLI", gotAppDB)
 	}
 
-	// IDE conversation routes to antigravity-ide://file/... with empty CLI.
+	// IDE conversation routes to antigravity-ide://google.google-antigravity/open-conversation?... with empty CLI.
 	gotIDE := refineLocalHarnessLinkInHome(
 		contract.ResolveLiveHarnessLink("gemini", "", "conv-ide-1", "/Users/alice/repo", true),
 		"conv-ide-1", "/Users/alice/repo", home,
 	)
-	if gotIDE.URL != "antigravity-ide://file/Users/alice/repo" || gotIDE.Label != "Antigravity IDE" || gotIDE.CLI != "" {
-		t.Fatalf("ide refined = %+v, want antigravity-ide://file/Users/alice/repo with empty CLI", gotIDE)
+	wantIDEURL := "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=conv-ide-1&path=%2Fc%2Fconv-ide-1"
+	if gotIDE.URL != wantIDEURL || gotIDE.Label != "Antigravity IDE" || gotIDE.CLI != "" {
+		t.Fatalf("ide refined = %+v, want %s with empty CLI", gotIDE, wantIDEURL)
 	}
 
 	// CLI conversation (detected via conversations/<id>.db) gets Antigravity CLI resume command and no desktop URI.

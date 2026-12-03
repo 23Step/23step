@@ -43,6 +43,9 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 		`id="pref-show-logo"`,
 		`id="pref-show-progress"`,
 		`id="pref-panel-width"`,
+		`id="pref-dock-locked"`,
+		`id="btn-reset-dock-pos"`,
+		`data-dock-edge-btn="top"`,
 		`id="pref-blur-radius"`,
 		`id="pref-shot-sec"`,
 		`id="pref-done-sec"`,
@@ -82,6 +85,9 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 		"ui_prefs": {
 			"showLogo": false,
 			"showProgressBar": true,
+			"dockEdge": "bottom",
+			"dockOffsetPct": 35,
+			"dockLocked": true,
 			"blurRadiusPx": 12,
 			"flashCount": 5,
 			"backgroundShotPopupEnabled": false
@@ -127,6 +133,9 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 	}
 	if snap.UIPrefs["blurRadiusPx"] != float64(12) {
 		t.Fatalf("expected snapshot ui_prefs.blurRadiusPx=12, got %v", snap.UIPrefs["blurRadiusPx"])
+	}
+	if snap.UIPrefs["dockEdge"] != "bottom" || snap.UIPrefs["dockOffsetPct"] != float64(35) || snap.UIPrefs["dockLocked"] != true {
+		t.Fatalf("expected snapshot dock prefs bottom/35/true, got %+v", snap.UIPrefs)
 	}
 
 	// 4. Reload GET /app/settings hydrates data-server-ui-prefs and checked notify_background.

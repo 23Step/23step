@@ -9,6 +9,9 @@
     showLogo: true,
     showProgressBar: false,
     panelWidthPx: 400,
+    dockEdge: "right",
+    dockOffsetPct: 50,
+    dockLocked: false,
     notifyBackground: false,
     notifyPlugins: false,
     notifySquads: true,
@@ -138,6 +141,49 @@
     return Math.round(Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, n)));
   }
 
+  const VALID_DOCK_EDGES = { right: true, left: true, top: true, bottom: true };
+  function sanitizeDockEdge(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    return VALID_DOCK_EDGES[s] ? s : "right";
+  }
+
+  function clampDockOffsetPct(raw, fallback) {
+    const fb = typeof fallback === "number" ? fallback : 50;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fb;
+    return Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
+  }
+
+  function computeDockDragPlacement(relX, relY, currentEdge) {
+    const edgeNow = sanitizeDockEdge(currentEdge);
+    const x = Math.min(1, Math.max(0, Number.isFinite(Number(relX)) ? Number(relX) : 1));
+    const y = Math.min(1, Math.max(0, Number.isFinite(Number(relY)) ? Number(relY) : 0.5));
+    const distByEdge = {
+      left: x,
+      right: 1 - x,
+      top: y,
+      bottom: 1 - y,
+    };
+    let dockEdge = edgeNow;
+    if (distByEdge[edgeNow] > 0.14) {
+      let bestEdge = edgeNow;
+      let bestDist = Infinity;
+      const cands = ["right", "left", "top", "bottom"];
+      for (let i = 0; i < cands.length; i++) {
+        if (distByEdge[cands[i]] < bestDist) {
+          bestDist = distByEdge[cands[i]];
+          bestEdge = cands[i];
+        }
+      }
+      dockEdge = bestEdge;
+    }
+    const rawPct = dockEdge === "top" || dockEdge === "bottom" ? x * 100 : y * 100;
+    return {
+      dockEdge,
+      dockOffsetPct: clampDockOffsetPct(rawPct, 50),
+    };
+  }
+
   function shotPopMs() {
     return Math.max(1500, Math.round((prefs.shotPopupSec || 4.8) * 1000));
   }
@@ -210,6 +256,29 @@
     return active.length > 0 ? active.join(", ") : "Quiet";
   }
 
+  function applyDockPositionToDom() {
+    const edge = sanitizeDockEdge(prefs.dockEdge);
+    const pct = clampDockOffsetPct(prefs.dockOffsetPct, 50);
+    const locked = prefs.dockLocked === true;
+    prefs.dockEdge = edge;
+    prefs.dockOffsetPct = pct;
+    prefs.dockLocked = locked;
+    if (dock) {
+      dock.setAttribute("data-dock-edge", edge);
+      dock.setAttribute("data-dock-locked", locked ? "true" : "false");
+      dock.style.setProperty("--dock-before", String(pct));
+      dock.style.setProperty("--dock-after", String(Math.round((100 - pct) * 10) / 10));
+    }
+    if (dockDragGrip) {
+      dockDragGrip.title = locked
+        ? "Widget position is locked (unlock in Settings)"
+        : "Drag to move or dock to another edge (double-click to center)";
+    }
+    if (dotPopover && !dotPopover.hidden && activeAnchorEl) {
+      positionDotPopover(activeAnchorEl);
+    }
+  }
+
   function applyPreferencesToDom(next) {
     if (next && typeof next === "object") {
       prefs = { ...prefs, ...next };
@@ -243,6 +312,7 @@
       "data-question-surface-flash",
       prefs.questionSurfaceFlashEnabled === true ? "true" : "false"
     );
+    applyDockPositionToDom();
     syncNotifDrawerUi();
     reconcileOpenShotPopWithPrefs();
   }
@@ -351,6 +421,8 @@
   const emptyEl = document.querySelector("[data-dock-empty]");
   const toggleBtn = document.querySelector("[data-dock-toggle]");
   const dockRail = document.querySelector("[data-dock-rail]");
+  const dockDragGrip = document.querySelector("[data-dock-drag]");
+  const panelHead = panel ? panel.querySelector(".agent-panel-head") : null;
   const railDoneCount = document.querySelector("[data-rail-done-count]");
   const railWarn = document.querySelector("[data-rail-warn]");
   const railQuota = document.querySelector("[data-rail-quota]");
@@ -450,13 +522,19 @@
     return s;
   }
 
+  function sanitizeCopyCli(raw) {
+    const s = String(raw || "").trim();
+    if (!s || s.length > 512 || /[\u0000-\u001f\u007f]/.test(s)) return "";
+    return s;
+  }
+
   function resolveAgentHarnessAction(agent) {
     if (!agent || agent.is_preview) return null;
     const id = String(agent.harness_id || "").trim().toLowerCase();
     const label = String(agent.harness_label || "").trim();
     const url = String(agent.harness_url || "").trim();
     const webUrl = String(agent.harness_web_url || "").trim();
-    const cli = String(agent.harness_cli || "").trim();
+    const cli = sanitizeCopyCli(agent.harness_cli);
     const scope = String(agent.harness_scope || "local").trim().toLowerCase();
     if (!url && !webUrl && !cli) return null;
 
@@ -474,12 +552,14 @@
         shortText: shortLabel + " \u29c9",
         buttonText: "Copy " + shortLabel,
         title: "Running on " + agent.hostname + " \u2014 copy resume command: " + cli,
+        copyTip: "Copy " + displayLabel + " resume command (on " + agent.hostname + ") \u2014 " + cli,
         mode: "copy",
         url: "",
         webUrl: "",
         cli,
         workspace: String(agent.workspace || ""),
         conversationId: String(agent.conversation_id || ""),
+        sessionId: String(agent.session_id || ""),
         scope,
       };
     }
@@ -491,12 +571,14 @@
         shortText: shortLabel + " \u29c9",
         buttonText: "Copy " + shortLabel,
         title: "Copy resume command for " + displayLabel + ": " + cli,
+        copyTip: "Copy " + displayLabel + " resume command \u2014 " + cli,
         mode: "copy",
         url: "",
         webUrl: "",
         cli,
         workspace: String(agent.workspace || ""),
         conversationId: String(agent.conversation_id || ""),
+        sessionId: String(agent.session_id || ""),
         scope,
       };
     }
@@ -509,12 +591,14 @@
       shortText: shortLabel + " \u2197",
       buttonText: shortLabel + " \u2197",
       title,
+      copyTip: cli ? "Copy " + displayLabel + " resume command \u2014 " + cli : "",
       mode: "open",
       url,
       webUrl,
       cli,
       workspace: String(agent.workspace || ""),
       conversationId: String(agent.conversation_id || ""),
+      sessionId: String(agent.session_id || ""),
       scope,
     };
   }
@@ -540,7 +624,10 @@
 
   async function triggerHarnessAction(action, btnEl, opts) {
     if (!action || !bridge || typeof bridge.openHarness !== "function") return;
-    const forceCopy = !!(opts && opts.forceCopy && action.cli);
+    const cli = sanitizeCopyCli(action.cli);
+    const forceCopy = !!(opts && opts.forceCopy);
+    if (forceCopy && !cli) return;
+    if (!forceCopy && action.mode === "copy" && !cli) return;
     const copiedText = (opts && opts.copiedText) || "";
     const orig = btnEl ? btnEl.getAttribute("data-orig-label") || btnEl.textContent : "";
     try {
@@ -548,9 +635,10 @@
         id: action.id,
         url: forceCopy ? "" : action.url,
         webUrl: forceCopy ? "" : action.webUrl,
-        cli: action.cli,
+        cli,
         workspace: action.workspace,
         conversationId: action.conversationId,
+        sessionId: action.sessionId,
         mode: forceCopy ? "copy" : action.mode,
       });
       if (res && res.ok && res.method === "copied") {
@@ -561,21 +649,27 @@
 
   function applyHarnessCliCopyBtn(btnEl, action) {
     if (!btnEl) return;
-    if (!action || action.mode !== "open" || !action.cli) {
+    const cli = action && action.mode === "open" ? sanitizeCopyCli(action.cli) : "";
+    if (!cli) {
       btnEl.hidden = true;
       btnEl.removeAttribute("data-harness-id");
       btnEl.removeAttribute("data-harness-cli");
+      btnEl.removeAttribute("data-copy-tip");
+      btnEl.removeAttribute("title");
+      btnEl.removeAttribute("aria-label");
+      if (tipAnchorEl === btnEl) hidePromptTooltip(true);
       return;
     }
-    const tip = "Copy CLI resume command for " + action.label + ": " + action.cli;
+    const tip = action.copyTip || "Copy " + action.label + " resume command \u2014 " + cli;
     btnEl.setAttribute("data-orig-label", "\u29c9");
     if (!btnEl.classList.contains("is-copied")) {
       btnEl.textContent = "\u29c9";
     }
     btnEl.title = tip;
     btnEl.setAttribute("aria-label", tip);
+    btnEl.setAttribute("data-copy-tip", tip);
     btnEl.setAttribute("data-harness-id", action.id || "");
-    btnEl.setAttribute("data-harness-cli", action.cli);
+    btnEl.setAttribute("data-harness-cli", cli);
     btnEl.hidden = false;
   }
 
@@ -586,6 +680,10 @@
       btnEl.removeAttribute("data-harness-id");
       btnEl.removeAttribute("data-harness-url");
       btnEl.removeAttribute("data-harness-mode");
+      btnEl.removeAttribute("data-copy-tip");
+      btnEl.removeAttribute("title");
+      btnEl.removeAttribute("aria-label");
+      if (tipAnchorEl === btnEl) hidePromptTooltip(true);
       return;
     }
     const labelTxt = useButtonText ? action.buttonText : action.shortText;
@@ -598,10 +696,63 @@
     btnEl.setAttribute("data-harness-id", action.id || "");
     btnEl.setAttribute("data-harness-url", action.url || action.webUrl || "");
     btnEl.setAttribute("data-harness-mode", action.mode || "open");
+    const copyTip = action.mode === "copy" && sanitizeCopyCli(action.cli) ? (action.copyTip || action.title) : "";
+    if (copyTip) {
+      btnEl.setAttribute("data-copy-tip", copyTip);
+    } else {
+      btnEl.removeAttribute("data-copy-tip");
+      if (tipAnchorEl === btnEl) hidePromptTooltip(true);
+    }
     btnEl.hidden = false;
   }
 
   let isResizingPanel = false;
+  let isDraggingDock = false;
+  let screenWorkArea = null;
+  let suppressNextClickUntil = 0;
+
+  function updateScreenWorkArea(wa) {
+    if (
+      wa &&
+      typeof wa === "object" &&
+      Number.isFinite(Number(wa.width)) &&
+      Number.isFinite(Number(wa.height)) &&
+      Number(wa.width) > 0 &&
+      Number(wa.height) > 0
+    ) {
+      screenWorkArea = {
+        x: Number(wa.x) || 0,
+        y: Number(wa.y) || 0,
+        width: Number(wa.width),
+        height: Number(wa.height),
+      };
+    }
+  }
+
+  function pointerToNormalizedWorkArea(ev) {
+    const wa = screenWorkArea;
+    const sx = Number(ev.screenX);
+    const sy = Number(ev.screenY);
+    const cx = Number(ev.clientX);
+    const cy = Number(ev.clientY);
+    const hasScreenCoords =
+      wa &&
+      Number.isFinite(sx) &&
+      Number.isFinite(sy) &&
+      (sx !== 0 || sy !== 0 || (cx === 0 && cy === 0));
+    if (hasScreenCoords) {
+      return {
+        relX: (sx - wa.x) / wa.width,
+        relY: (sy - wa.y) / wa.height,
+      };
+    }
+    const vw = Math.max(1, window.innerWidth || 1280);
+    const vh = Math.max(1, window.innerHeight || 800);
+    return {
+      relX: (Number.isFinite(cx) ? cx : 0) / vw,
+      relY: (Number.isFinite(cy) ? cy : 0) / vh,
+    };
+  }
 
   function reportLayoutState() {
     bridge.setLayoutState({
@@ -609,6 +760,7 @@
       popover: !dotPopover.hidden,
       flash: !shotPop.hidden,
       resizing: isResizingPanel,
+      dragging: isDraggingDock,
     });
   }
 
@@ -638,7 +790,11 @@
 
     panelResizeHandle.addEventListener("pointermove", (ev) => {
       if (!isResizingPanel) return;
-      const delta = resizeStartScreenX - ev.screenX;
+      const edge = sanitizeDockEdge(prefs.dockEdge);
+      const delta =
+        edge === "right"
+          ? resizeStartScreenX - ev.screenX
+          : ev.screenX - resizeStartScreenX;
       const nextW = clampPanelWidth(resizeStartWidth + delta);
       if (nextW !== resizeCurrentWidth) {
         resizeCurrentWidth = nextW;
@@ -681,6 +837,139 @@
         bridge.updateSettings({ panelWidthPx: DEFAULT_PANEL_WIDTH });
       }
     });
+  }
+
+  // Drag-move widget along the current edge or snap to any screen edge (right | left | top | bottom)
+  {
+    const DRAG_THRESHOLD_PX = 5;
+    let dragPending = false;
+    let dragMoved = false;
+    let dragStartClientX = 0;
+    let dragStartClientY = 0;
+    let dragPointerId = null;
+    let dragCaptureEl = null;
+
+    const canStartDockDrag = (ev) => {
+      if (ev.button !== 0 || prefs.dockLocked === true || isResizingPanel) return false;
+      const target = ev.target;
+      if (!target || typeof target.closest !== "function") return false;
+      if (target.closest("[data-dock-drag]")) return true;
+      if (target.closest("button, a, input, select, textarea, [data-rail-warn], [data-panel-resize]")) {
+        return false;
+      }
+      return !!(target.closest("[data-dock-rail]") || target.closest(".agent-panel-head"));
+    };
+
+    const onDockDragMove = (ev) => {
+      if (!dragPending) return;
+      if (dragPointerId != null && ev.pointerId != null && ev.pointerId !== dragPointerId) return;
+      if (!dragMoved) {
+        const dist = Math.hypot(
+          (Number(ev.clientX) || 0) - dragStartClientX,
+          (Number(ev.clientY) || 0) - dragStartClientY
+        );
+        if (dist < DRAG_THRESHOLD_PX) return;
+        dragMoved = true;
+        isDraggingDock = true;
+        if (dock) dock.classList.add("is-dragging");
+        hideDotPopover(true);
+        hidePromptTooltip(true);
+        if (dragCaptureEl && dragPointerId != null && typeof dragCaptureEl.setPointerCapture === "function") {
+          try {
+            dragCaptureEl.setPointerCapture(dragPointerId);
+          } catch (_e) {}
+        }
+        lastInteractive = true;
+        bridge.setInteractive(true);
+        reportLayoutState();
+      }
+      const norm = pointerToNormalizedWorkArea(ev);
+      const next = computeDockDragPlacement(norm.relX, norm.relY, prefs.dockEdge);
+      if (next.dockEdge !== prefs.dockEdge || next.dockOffsetPct !== prefs.dockOffsetPct) {
+        prefs.dockEdge = next.dockEdge;
+        prefs.dockOffsetPct = next.dockOffsetPct;
+        applyDockPositionToDom();
+      }
+    };
+
+    const finishDockDrag = (ev) => {
+      if (!dragPending) return;
+      if (ev && dragPointerId != null && ev.pointerId != null && ev.pointerId !== dragPointerId) return;
+      const wasDragging = isDraggingDock;
+      dragPending = false;
+      dragMoved = false;
+      window.removeEventListener("pointermove", onDockDragMove);
+      window.removeEventListener("pointerup", finishDockDrag);
+      window.removeEventListener("pointercancel", finishDockDrag);
+      if (dragCaptureEl && dragPointerId != null && typeof dragCaptureEl.releasePointerCapture === "function") {
+        try {
+          dragCaptureEl.releasePointerCapture(dragPointerId);
+        } catch (_e) {}
+      }
+      dragPointerId = null;
+      dragCaptureEl = null;
+      if (!wasDragging) return;
+      isDraggingDock = false;
+      if (dock) dock.classList.remove("is-dragging");
+      suppressNextClickUntil = Date.now() + 250;
+      const finalEdge = sanitizeDockEdge(prefs.dockEdge);
+      const finalOffset = clampDockOffsetPct(prefs.dockOffsetPct, 50);
+      prefs.dockEdge = finalEdge;
+      prefs.dockOffsetPct = finalOffset;
+      applyDockPositionToDom();
+      if (bridge && typeof bridge.updateSettings === "function") {
+        bridge.updateSettings({ dockEdge: finalEdge, dockOffsetPct: finalOffset });
+      }
+      reportLayoutState();
+      if (ev && typeof ev.clientX === "number" && typeof ev.clientY === "number") {
+        const hit = checkInteractiveAt(ev.clientX, ev.clientY);
+        lastInteractive = hit;
+        bridge.setInteractive(hit);
+      }
+    };
+
+    const onDockDragStart = (ev) => {
+      if (!canStartDockDrag(ev)) return;
+      if (ev.target && ev.target.closest("[data-dock-drag]")) {
+        ev.preventDefault();
+      }
+      dragPending = true;
+      dragMoved = false;
+      dragStartClientX = Number(ev.clientX) || 0;
+      dragStartClientY = Number(ev.clientY) || 0;
+      dragPointerId = ev.pointerId != null ? ev.pointerId : null;
+      dragCaptureEl = ev.currentTarget;
+      window.addEventListener("pointermove", onDockDragMove);
+      window.addEventListener("pointerup", finishDockDrag);
+      window.addEventListener("pointercancel", finishDockDrag);
+    };
+
+    if (dockRail) dockRail.addEventListener("pointerdown", onDockDragStart);
+    if (panelHead) panelHead.addEventListener("pointerdown", onDockDragStart);
+    if (dockDragGrip) {
+      dockDragGrip.addEventListener("dblclick", (ev) => {
+        if (prefs.dockLocked === true) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        prefs.dockOffsetPct = 50;
+        applyDockPositionToDom();
+        if (bridge && typeof bridge.updateSettings === "function") {
+          bridge.updateSettings({ dockOffsetPct: 50 });
+        }
+      });
+    }
+    if (dock) {
+      dock.addEventListener(
+        "click",
+        (ev) => {
+          if (Date.now() < suppressNextClickUntil) {
+            ev.preventDefault();
+            ev.stopPropagation();
+          }
+        },
+        true
+      );
+    }
   }
 
   function openAgentStep(agent) {
@@ -907,7 +1196,7 @@
       const qSurfaceFlash = isWaitingSurfaceFlashActive(curAgent, curAnim);
       shotDot.classList.toggle("is-flash-red", qFlash);
       shotPop.classList.toggle("is-flash-red", qSurfaceFlash);
-      shotDot.style.setProperty("--dot-color", qFlash ? "#ef4444" : curAgent.stage_color || "#f59e0b");
+      shotDot.style.setProperty("--dot-color", "#ef4444");
     }
     if (curKind === "done" && !canShowDonePopup()) {
       hideShotPop();
@@ -1129,7 +1418,7 @@
   }
 
   window.addEventListener("mousemove", (e) => {
-    if (isResizingPanel) return;
+    if (isResizingPanel || isDraggingDock) return;
     const hit = checkInteractiveAt(e.clientX, e.clientY);
     if (hit !== lastInteractive) {
       lastInteractive = hit;
@@ -1138,7 +1427,7 @@
   });
 
   window.addEventListener("mouseleave", () => {
-    if (isResizingPanel) return;
+    if (isResizingPanel || isDraggingDock) return;
     if (lastInteractive) {
       lastInteractive = false;
       bridge.setInteractive(false);
@@ -1243,10 +1532,7 @@
       const waitSurfaceFlash = isWaitingSurfaceFlashActive(ag, anim);
       shotDot.classList.toggle("is-flash-red", waitFlash);
       shotPop.classList.toggle("is-flash-red", waitSurfaceFlash);
-      shotDot.style.setProperty(
-        "--dot-color",
-        waitFlash ? "#ef4444" : (ag && ag.stage_color) || "#f59e0b"
-      );
+      shotDot.style.setProperty("--dot-color", "#ef4444");
     }
   }
 
@@ -1258,6 +1544,53 @@
     if (anim.waitingFlashAcked) return;
     anim.waitingFlashAcked = true;
     syncWaitingFlashClassesInPlace(runID);
+  }
+
+  function acknowledgeAllWaitingFlashes() {
+    const ackedIDs = [];
+    const seen = {};
+    const tryAck = (ag) => {
+      if (!ag || !ag.run_id || seen[ag.run_id]) return;
+      seen[ag.run_id] = true;
+      if (!isAgentWaitingForUser(ag)) return;
+      const anim = ensureAnim(ag.run_id);
+      if (anim.waitingFlashAcked) return;
+      anim.waitingFlashAcked = true;
+      ackedIDs.push(ag.run_id);
+    };
+    if (previewAgent) tryAck(previewAgent);
+    for (const id of Object.keys(agentsByID)) {
+      tryAck(agentsByID[id]);
+    }
+    for (const id of Object.keys(doneByID)) {
+      tryAck(doneByID[id]);
+    }
+    if (flashRunID) {
+      tryAck(lookupAgent(flashRunID));
+    }
+    for (const id of ackedIDs) {
+      syncWaitingFlashClassesInPlace(id);
+    }
+    if (ackedIDs.length > 0) {
+      syncDockRailWaitingFlash(Date.now());
+    }
+  }
+
+  if (dock) {
+    dock.addEventListener(
+      "pointerdown",
+      (ev) => {
+        if (ev.button === 0) acknowledgeAllWaitingFlashes();
+      },
+      true
+    );
+    dock.addEventListener(
+      "click",
+      () => {
+        acknowledgeAllWaitingFlashes();
+      },
+      true
+    );
   }
 
   function acknowledgeSessionWaitingFlashes(group) {
@@ -1529,7 +1862,7 @@
       clearTimeout(flashHideTimer);
       flashHideTimer = null;
     }
-    if (tipSlot === "shot-title") {
+    if (tipSlot === "shot-title" || (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-"))) {
       hidePromptTooltip(true);
     }
     flashHovered = false;
@@ -1627,7 +1960,7 @@
       if (waitSurfaceFlash) {
         shotPop.classList.add("is-flash-red");
       }
-      dotColor = waitFlash ? "#ef4444" : "#f59e0b";
+      dotColor = "#ef4444";
     } else if (kind === "start" && prefs.startFlashEnabled) {
       shotDot.classList.add("is-flash-yellow");
     } else if (kind === "done" && prefs.doneFlashEnabled) {
@@ -2037,10 +2370,7 @@
         const waitSurfaceFlashQ = isWaitingSurfaceFlashActive(agent, qAnimSync);
         shotDot.classList.toggle("is-flash-red", waitFlashQ);
         shotPop.classList.toggle("is-flash-red", waitSurfaceFlashQ);
-        shotDot.style.setProperty(
-          "--dot-color",
-          waitFlashQ ? "#ef4444" : agent.stage_color || "#f59e0b"
-        );
+        shotDot.style.setProperty("--dot-color", "#ef4444");
         const qCap = agent.activity
           ? "Waiting for user · " + agent.activity
           : "Agent asked a question — waiting for your answer";
@@ -2070,10 +2400,7 @@
           shotDot.className =
             "agent-dot is-waiting" + (waitFlashUp ? " is-flash-red" : "");
           shotPop.classList.toggle("is-flash-red", waitSurfaceFlashUp);
-          shotDot.style.setProperty(
-            "--dot-color",
-            waitFlashUp ? "#ef4444" : "#f59e0b"
-          );
+          shotDot.style.setProperty("--dot-color", "#ef4444");
           const upCap = agent.activity
             ? "Waiting for user · " + agent.activity
             : "Agent asked a question — waiting for your answer";
@@ -2114,8 +2441,47 @@
 
   function positionDotPopover(anchor) {
     if (!anchor || dotPopover.hidden) return;
+    const edge = sanitizeDockEdge(prefs.dockEdge);
     const rect = anchor.getBoundingClientRect();
+    const railRect = dockRail ? dockRail.getBoundingClientRect() : rect;
+    const popW = dotPopover.offsetWidth || 320;
     const popH = dotPopover.offsetHeight || 156;
+    const margin = 12;
+
+    if (edge === "top" || edge === "bottom") {
+      const centerX = rect.left + rect.width / 2;
+      let left = Math.round(centerX - popW / 2);
+      const maxLeft = Math.max(margin, window.innerWidth - popW - margin);
+      if (left < margin) left = margin;
+      if (left > maxLeft) left = maxLeft;
+      dotPopover.style.left = left + "px";
+      dotPopover.style.right = "auto";
+      if (edge === "top") {
+        const top = Math.min(
+          Math.max(margin, Math.round(railRect.bottom + 8)),
+          Math.max(margin, window.innerHeight - popH - margin)
+        );
+        dotPopover.style.top = top + "px";
+        dotPopover.style.bottom = "auto";
+      } else {
+        const bottom = Math.min(
+          Math.max(margin, Math.round(window.innerHeight - railRect.top + 8)),
+          Math.max(margin, window.innerHeight - popH - margin)
+        );
+        dotPopover.style.top = "auto";
+        dotPopover.style.bottom = bottom + "px";
+      }
+      return;
+    }
+
+    dotPopover.style.bottom = "auto";
+    if (edge === "left") {
+      dotPopover.style.left = Math.max(42, Math.round(railRect.right + 8)) + "px";
+      dotPopover.style.right = "auto";
+    } else {
+      dotPopover.style.right = Math.max(42, Math.round(window.innerWidth - railRect.left + 8)) + "px";
+      dotPopover.style.left = "auto";
+    }
     const centerY = rect.top + rect.height / 2;
     let top = Math.round(centerY - popH / 2);
     const minTop = 16;
@@ -2148,7 +2514,7 @@
     }
     popDot.style.setProperty(
       "--dot-color",
-      waitFlashPop ? "#ef4444" : agent.stage_color || "#a78bfa"
+      waitFlashPop || waitingPop ? "#ef4444" : agent.stage_color || "#a78bfa"
     );
     dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
 
@@ -2281,7 +2647,11 @@
       hoverCloseTimer = null;
     }
     if (immediate) {
-      if (tipSlot === "pop-title" || tipSlot === "pop-activity") {
+      if (
+        tipSlot === "pop-title" ||
+        tipSlot === "pop-activity" ||
+        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))
+      ) {
         hidePromptTooltip(true);
       }
       activeHoverRunID = "";
@@ -2292,7 +2662,11 @@
       return;
     }
     hoverCloseTimer = setTimeout(() => {
-      if (tipSlot === "pop-title" || tipSlot === "pop-activity") {
+      if (
+        tipSlot === "pop-title" ||
+        tipSlot === "pop-activity" ||
+        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))
+      ) {
         hidePromptTooltip(true);
       }
       activeHoverRunID = "";
@@ -2436,10 +2810,40 @@
     }
   }
 
+  function renderPromptTooltipContent(text, isCopyTip) {
+    if (!isCopyTip) {
+      promptTooltip.classList.remove("is-copy-tip");
+      if (promptTooltip.textContent !== text || promptTooltip.childElementCount > 0) {
+        promptTooltip.textContent = text;
+      }
+      return;
+    }
+    promptTooltip.classList.add("is-copy-tip");
+    if (promptTooltip.getAttribute("data-rendered-copy-tip") === text) return;
+    promptTooltip.setAttribute("data-rendered-copy-tip", text);
+    while (promptTooltip.firstChild) promptTooltip.removeChild(promptTooltip.firstChild);
+    const sepIdx = text.indexOf(" \u2014 ");
+    if (sepIdx > 0) {
+      const head = document.createElement("span");
+      head.className = "agent-tip-head";
+      head.textContent = text.slice(0, sepIdx);
+      const cmd = document.createElement("code");
+      cmd.className = "agent-tip-cmd";
+      cmd.textContent = text.slice(sepIdx + 3);
+      promptTooltip.appendChild(head);
+      promptTooltip.appendChild(cmd);
+    } else {
+      promptTooltip.textContent = text;
+    }
+  }
+
   function showPromptTooltip(runID, slot, anchor) {
     if (!runID || runID === "__quota__" || !anchor) return;
     let text = "";
-    if (slot === "plugin-tip") {
+    if (slot === "copy-tip") {
+      if (anchor.hidden) return;
+      text = String(anchor.getAttribute("data-copy-tip") || "").trim();
+    } else if (slot === "plugin-tip") {
       text = String(anchor.getAttribute("data-plugin-tip") || "").trim();
     } else if (slot === "session-title") {
       text = sessionTooltipText(runID);
@@ -2464,7 +2868,10 @@
     tipSlot = slot;
     tipAnchorEl = anchor;
     anchor.setAttribute("aria-describedby", "agent-prompt-tooltip");
-    promptTooltip.textContent = text;
+    if (slot !== "copy-tip") {
+      promptTooltip.removeAttribute("data-rendered-copy-tip");
+    }
+    renderPromptTooltipContent(text, slot === "copy-tip");
     promptTooltip.hidden = false;
     positionPromptTooltip(anchor);
   }
@@ -2482,6 +2889,8 @@
       tipRunID = "";
       tipSlot = "";
       tipAnchorEl = null;
+      promptTooltip.removeAttribute("data-rendered-copy-tip");
+      promptTooltip.classList.remove("is-copy-tip");
       promptTooltip.hidden = true;
       return;
     }
@@ -2493,6 +2902,8 @@
       tipRunID = "";
       tipSlot = "";
       tipAnchorEl = null;
+      promptTooltip.removeAttribute("data-rendered-copy-tip");
+      promptTooltip.classList.remove("is-copy-tip");
       promptTooltip.hidden = true;
     }, 120);
   }
@@ -2501,7 +2912,28 @@
     if (promptTooltip.hidden || !tipRunID) return;
     let nextAnchor = null;
     let text = "";
-    if (tipSlot === "plugin-tip") {
+    if (tipSlot === "copy-tip") {
+      if (tipRunID === "copy:shot-cli") {
+        if (!shotPop.hidden && shotHarnessCliBtn && !shotHarnessCliBtn.hidden) nextAnchor = shotHarnessCliBtn;
+      } else if (tipRunID === "copy:shot-btn") {
+        if (!shotPop.hidden && shotHarnessBtn && !shotHarnessBtn.hidden) nextAnchor = shotHarnessBtn;
+      } else if (tipRunID === "copy:pop-cli") {
+        if (!dotPopover.hidden && popHarnessCliBtn && !popHarnessCliBtn.hidden) nextAnchor = popHarnessCliBtn;
+      } else if (tipRunID === "copy:pop-btn") {
+        if (!dotPopover.hidden && popHarnessBtn && !popHarnessBtn.hidden) nextAnchor = popHarnessBtn;
+      } else if (tipAnchorEl && tipAnchorEl.isConnected && !tipAnchorEl.hidden) {
+        nextAnchor = tipAnchorEl;
+      } else if (!panel.hidden) {
+        const safeC = String(tipRunID).replace(/"/g, "");
+        const cand = panel.querySelector(`[data-copy-tip-id="${safeC}"]`);
+        if (cand && !cand.hidden) nextAnchor = cand;
+      }
+      if (!nextAnchor) {
+        hidePromptTooltip(true);
+        return;
+      }
+      text = String(nextAnchor.getAttribute("data-copy-tip") || "").trim();
+    } else if (tipSlot === "plugin-tip") {
       if (tipAnchorEl && tipAnchorEl.isConnected) {
         nextAnchor = tipAnchorEl;
       } else if (!panel.hidden && tipRunID.startsWith("pill:")) {
@@ -2563,7 +2995,10 @@
     if (
       (tipSlot === "item-title" ||
         tipSlot === "item-activity" ||
-        tipSlot === "session-title") &&
+        tipSlot === "session-title" ||
+        (tipSlot === "copy-tip" &&
+          (String(tipRunID).startsWith("copy:session-") ||
+            String(tipRunID).startsWith("copy:row-")))) &&
       panelBody
     ) {
       const pbRect = panelBody.getBoundingClientRect();
@@ -2582,9 +3017,7 @@
     }
     tipAnchorEl = nextAnchor;
     tipAnchorEl.setAttribute("aria-describedby", "agent-prompt-tooltip");
-    if (promptTooltip.textContent !== text) {
-      promptTooltip.textContent = text;
-    }
+    renderPromptTooltipContent(text, tipSlot === "copy-tip");
     positionPromptTooltip(tipAnchorEl);
   }
 
@@ -2637,11 +3070,19 @@
       clearTimeout(tipCloseTimer);
       tipCloseTimer = null;
     }
-    if ((tipSlot === "pop-title" || tipSlot === "pop-activity") && hoverCloseTimer) {
+    if (
+      (tipSlot === "pop-title" ||
+        tipSlot === "pop-activity" ||
+        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))) &&
+      hoverCloseTimer
+    ) {
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = null;
     }
-    if (tipSlot === "shot-title") {
+    if (
+      tipSlot === "shot-title" ||
+      (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-"))
+    ) {
       flashHovered = true;
       if (flashHideTimer) {
         clearTimeout(flashHideTimer);
@@ -2651,10 +3092,18 @@
   });
   promptTooltip.addEventListener("mouseleave", () => {
     const prevSlot = tipSlot;
+    const prevRunID = tipRunID;
     hidePromptTooltip(false);
-    if (prevSlot === "pop-title" || prevSlot === "pop-activity") {
+    if (
+      prevSlot === "pop-title" ||
+      prevSlot === "pop-activity" ||
+      (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:pop-"))
+    ) {
       hideDotPopover(false);
-    } else if (prevSlot === "shot-title") {
+    } else if (
+      prevSlot === "shot-title" ||
+      (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:shot-"))
+    ) {
       flashHovered = false;
       if (!shotPop.hidden) scheduleShotPopHide();
     }
@@ -2674,8 +3123,12 @@
   );
 
   bindPromptTooltipTarget(shotTitle, () => flashRunID, "shot-title");
+  bindPromptTooltipTarget(shotHarnessCliBtn, "copy:shot-cli", "copy-tip");
+  bindPromptTooltipTarget(shotHarnessBtn, "copy:shot-btn", "copy-tip");
   bindPromptTooltipTarget(popTitle, () => activeHoverRunID, "pop-title");
   bindPromptTooltipTarget(popActivity, () => activeHoverRunID, "pop-activity");
+  bindPromptTooltipTarget(popHarnessCliBtn, "copy:pop-cli", "copy-tip");
+  bindPromptTooltipTarget(popHarnessBtn, "copy:pop-btn", "copy-tip");
   function bindSessionControlFocusTooltip(ctrl, sessionKey, titleEl) {
     if (!ctrl || !titleEl) return;
     ctrl.addEventListener("focus", () => {
@@ -2695,7 +3148,8 @@
           !promptTooltip.hidden &&
           (tipSlot === "item-title" ||
             tipSlot === "item-activity" ||
-            tipSlot === "session-title")
+            tipSlot === "session-title" ||
+            tipSlot === "copy-tip")
         ) {
           syncOpenPromptTooltip();
         }
@@ -3117,7 +3571,7 @@
         kind === "start"
           ? "#facc15"
           : kind === "question"
-            ? "#f59e0b"
+            ? "#ef4444"
             : kind === "shot"
               ? "#60a5fa"
               : kind === "done"
@@ -3263,11 +3717,9 @@
     }
     dotEl.style.setProperty(
       "--dot-color",
-      waitFlash
+      waitFlash || isAgentWaitingForUser(agent)
         ? "#ef4444"
-        : isAgentWaitingForUser(agent)
-          ? "#f59e0b"
-          : agent.stage_color || "#a78bfa"
+        : agent.stage_color || "#a78bfa"
     );
   }
 
@@ -3875,17 +4327,25 @@
         hBtn.className = "agent-harness-btn agent-harness-link";
         hBtn.setAttribute("data-harness-link", "");
         applyHarnessButton(hBtn, rowHarness, true);
+        if (rowHarness.mode === "copy" && sanitizeCopyCli(rowHarness.cli)) {
+          const rowBtnTipId = "copy:row-btn:" + agent.run_id;
+          hBtn.setAttribute("data-copy-tip-id", rowBtnTipId);
+          bindPromptTooltipTarget(hBtn, rowBtnTipId, "copy-tip");
+        }
         hBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           acknowledgeWaitingFlash(agent.run_id);
           triggerHarnessAction(rowHarness, hBtn, { forceCopy: !!ev.altKey });
         });
         rowActions.appendChild(hBtn);
-        if (rowHarness.mode === "open" && rowHarness.cli) {
+        if (rowHarness.mode === "open" && sanitizeCopyCli(rowHarness.cli)) {
           const cliBtn = document.createElement("button");
           cliBtn.type = "button";
           cliBtn.className = "agent-harness-copy-btn";
+          const rowCliTipId = "copy:row-cli:" + agent.run_id;
+          cliBtn.setAttribute("data-copy-tip-id", rowCliTipId);
           applyHarnessCliCopyBtn(cliBtn, rowHarness);
+          bindPromptTooltipTarget(cliBtn, rowCliTipId, "copy-tip");
           cliBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             acknowledgeWaitingFlash(agent.run_id);
@@ -4088,17 +4548,25 @@
         hBtn.className = "agent-harness-btn agent-harness-link";
         hBtn.setAttribute("data-harness-link", "");
         applyHarnessButton(hBtn, sessHarness, true);
+        if (sessHarness.mode === "copy" && sanitizeCopyCli(sessHarness.cli)) {
+          const sessBtnTipId = "copy:session-btn:" + group.key;
+          hBtn.setAttribute("data-copy-tip-id", sessBtnTipId);
+          bindPromptTooltipTarget(hBtn, sessBtnTipId, "copy-tip");
+        }
         hBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           acknowledgeSessionWaitingFlashes(group);
           triggerHarnessAction(sessHarness, hBtn, { forceCopy: !!ev.altKey });
         });
         sessActions.appendChild(hBtn);
-        if (sessHarness.mode === "open" && sessHarness.cli) {
+        if (sessHarness.mode === "open" && sanitizeCopyCli(sessHarness.cli)) {
           const cliBtn = document.createElement("button");
           cliBtn.type = "button";
           cliBtn.className = "agent-harness-copy-btn";
+          const sessCliTipId = "copy:session-cli:" + group.key;
+          cliBtn.setAttribute("data-copy-tip-id", sessCliTipId);
           applyHarnessCliCopyBtn(cliBtn, sessHarness);
+          bindPromptTooltipTarget(cliBtn, sessCliTipId, "copy-tip");
           cliBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             acknowledgeSessionWaitingFlashes(group);
@@ -4940,6 +5408,7 @@
 
   bridge.onConnectionState((info) => {
     if (!info) return;
+    if (info.workArea) updateScreenWorkArea(info.workArea);
     let shouldRender = applyConnectionMeta(info);
     if (typeof info.hostname === "string" && info.hostname.trim()) {
       const nextHost = info.hostname.trim();
@@ -4974,8 +5443,11 @@
 
   bridge.onToggleExpand(() => setExpanded(!expanded));
 
+  applyDockPositionToDom();
+
   bridge.getSettings().then((snap) => {
     applyConnectionMeta(snap);
+    if (snap && snap.workArea) updateScreenWorkArea(snap.workArea);
     if (snap && typeof snap.hostname === "string" && snap.hostname.trim()) {
       localHostname = snap.hostname.trim();
     }

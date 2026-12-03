@@ -17,6 +17,9 @@ test("desktop overlay JS files parse cleanly and default background notification
   const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
   assert.match(mainSrc, /showProgressBar:\s*false/, "DEFAULT_PREFERENCES must have showProgressBar: false (opt-in)");
   assert.match(mainSrc, /panelWidthPx:\s*DEFAULT_PANEL_WIDTH/, "DEFAULT_PREFERENCES must include panelWidthPx");
+  assert.match(mainSrc, /dockEdge:\s*"right"/, "DEFAULT_PREFERENCES must default dockEdge to right");
+  assert.match(mainSrc, /dockOffsetPct:\s*50/, "DEFAULT_PREFERENCES must default dockOffsetPct to 50");
+  assert.match(mainSrc, /dockLocked:\s*false/, "DEFAULT_PREFERENCES must default dockLocked to false");
   assert.match(mainSrc, /donePopupSec:\s*12\.0/, "DEFAULT_PREFERENCES must default donePopupSec to 12.0s");
   assert.match(mainSrc, /notifyBackground:\s*false/, "DEFAULT_PREFERENCES must have notifyBackground: false");
   assert.match(mainSrc, /notifyPlugins:\s*false/, "DEFAULT_PREFERENCES must have notifyPlugins: false");
@@ -109,11 +112,17 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.ok(bgShotMatch, "settings.html must include #pref-bg-shot-popup");
   assert.ok(/\bchecked\b/i.test(bgShotMatch[0]), "#pref-bg-shot-popup must be checked by default");
 
+  const dockLockMatch = settingsHtml.match(/<input[^>]*id="pref-dock-locked"[^>]*>/);
+  assert.ok(dockLockMatch, "settings.html must include #pref-dock-locked");
+  assert.ok(!/\bchecked\b/i.test(dockLockMatch[0]), "#pref-dock-locked must be unchecked (unlocked) by default");
+
   for (const id of [
     "pref-show-logo",
     "pref-show-progress",
     "pref-panel-width",
     "val-panel-width",
+    "btn-reset-dock-pos",
+    "pref-dock-locked",
     "pref-stage-pulse",
     "pref-pulse-dur",
     "pref-blur-radius",
@@ -135,12 +144,23 @@ test("desktop overlay JS files parse cleanly and default background notification
     "val-done-sec",
     "notif-preset-summary",
     "btn-reset-blink",
+    "btn-use-local-server",
+    "btn-use-cloud-server",
     "btn-restart-apply",
     "btn-check-updates",
     "tab-updates-dot",
   ]) {
     assert.ok(settingsHtml.includes(`id="${id}"`), `settings.html must include UI tuning control #${id}`);
   }
+  assert.ok(
+    settingsHtml.indexOf('id="btn-use-local-server"') < settingsHtml.indexOf('id="btn-use-cloud-server"'),
+    "settings.html must place #btn-use-cloud-server after #btn-use-local-server"
+  );
+  assert.match(settingsHtml, /id="btn-use-cloud-server"[^>]*>23step Cloud</);
+  const settingsSrc = fs.readFileSync(path.join(DESKTOP_DIR, "settings.js"), "utf8");
+  assert.match(settingsSrc, /btn-use-cloud-server/);
+  assert.match(settingsSrc, /apiUrl:\s*"https:\/\/api\.23step\.com"/);
+  assert.match(settingsSrc, /appUrl:\s*"https:\/\/app\.23step\.com"/);
   for (const tab of ["general", "popups", "animations", "connection", "updates"]) {
     assert.ok(settingsHtml.includes(`data-settings-tab="${tab}"`), `settings.html must include menu tab ${tab}`);
     assert.ok(settingsHtml.includes(`data-settings-panel="${tab}"`), `settings.html must include menu tab panel ${tab}`);
@@ -151,6 +171,17 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.ok(settingsHtml.includes(`data-test="question"`), "settings.html must include Test Question preview button");
 
   assert.match(indexHtml, /data-panel-resize/);
+  assert.match(indexHtml, /data-dock-drag/);
+  assert.match(indexHtml, /data-dock-stack/);
+  assert.match(indexHtml, /data-dock-edge="right"/);
+  assert.match(indexHtml, /data-dock-locked="false"/);
+  for (const edge of ["right", "left", "top", "bottom"]) {
+    assert.ok(settingsHtml.includes(`data-dock-edge-btn="${edge}"`), `settings.html must include edge button ${edge}`);
+  }
+  assert.match(settingsSrc, /pref-dock-locked/);
+  assert.match(settingsSrc, /btn-reset-dock-pos/);
+  assert.match(rendererSrc, /computeDockDragPlacement\(/);
+  assert.match(rendererSrc, /applyDockPositionToDom\(/);
   assert.match(indexHtml, /data-shot-harness-cli/);
   assert.match(indexHtml, /agent-pop-actions agent-shot-actions/);
   assert.match(rendererSrc, /donePopMs\(/);
@@ -163,6 +194,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(rendererSrc, /isWaitingFlashActive\(/);
   assert.match(rendererSrc, /isWaitingSurfaceFlashActive\(/);
   assert.match(rendererSrc, /acknowledgeWaitingFlash\(/);
+  assert.match(rendererSrc, /acknowledgeAllWaitingFlashes\(/);
   assert.match(rendererSrc, /canShowStartPopup\(/);
   assert.match(rendererSrc, /canShowQuestionPopup\(/);
   assert.match(rendererSrc, /canShowDonePopup\(/);
@@ -179,11 +211,21 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(indexHtml, /data-pop-harness-cli/);
   assert.match(mainSrc, /ipcMain\.handle\("open-harness"/);
   assert.match(mainSrc, /buildDesktopHarnessCandidates/);
+  assert.match(mainSrc, /resolveDesktopAgentHarnessCli/);
   assert.match(rendererSrc, /resolveAgentHarnessAction\(/);
+  assert.match(rendererSrc, /sanitizeCopyCli\(/);
+  assert.match(rendererSrc, /data-copy-tip/);
+  assert.match(rendererSrc, /"copy-tip"/);
   assert.match(rendererSrc, /triggerHarnessAction\(/);
   assert.match(rendererSrc, /applyHarnessCliCopyBtn\(/);
   const stylesCss = fs.readFileSync(path.join(DESKTOP_DIR, "styles.css"), "utf8");
   assert.match(stylesCss, /button\.agent-harness-copy-btn/);
+  assert.match(stylesCss, /\.agent-tip-cmd/);
+  assert.match(stylesCss, /\.agent-rail-grip/);
+  assert.match(stylesCss, /\[data-dock-edge="left"\]/);
+  assert.match(stylesCss, /\[data-dock-edge="top"\]/);
+  assert.match(stylesCss, /\[data-dock-edge="bottom"\]/);
+  assert.match(stylesCss, /\[data-dock-locked="true"\]/);
   const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
   assert.match(preloadSrc, /openHarness:/);
 

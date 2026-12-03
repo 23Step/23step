@@ -212,8 +212,11 @@ func refineLocalHarnessLinkInHome(link contract.LiveHarnessLink, convID, workspa
 	inIDE := antigravityConvExists(home, "antigravity-ide", cid)
 	inCLI := antigravityConvExists(home, "antigravity-cli", cid)
 	if inApp && !inIDE {
-		link.Label = "Antigravity"
-		link.URL = "antigravity://"
+		app := contract.ResolveLiveHarnessLink("antigravity-app", "", cid, workspace, true)
+		link.Label = app.Label
+		if app.URL != "" {
+			link.URL = app.URL
+		}
 		link.CLI = ""
 	} else if inIDE && !inApp {
 		ide := contract.ResolveLiveHarnessLink("antigravity-ide", "", cid, workspace, true)

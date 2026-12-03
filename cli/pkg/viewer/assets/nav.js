@@ -35,24 +35,34 @@
     return tipEl;
   }
 
-  function renderTipContent(el, text) {
-    if (lastTipText === text && el.childNodes.length > 0) return;
-    lastTipText = text;
+  function renderTipContent(el, text, isMono) {
+    var cacheKey = (isMono ? "1|" : "0|") + text;
+    if (lastTipText === cacheKey && el.childNodes.length > 0) return;
+    lastTipText = cacheKey;
+    el.classList.toggle("is-copy-tip", !!isMono);
     while (el.firstChild) el.removeChild(el.firstChild);
     var sepIdx = text.indexOf(" \u2014 ");
     if (sepIdx > 0) {
       var head = document.createElement("strong");
       head.className = "plugin-tip-head";
       head.textContent = text.slice(0, sepIdx);
-      var sep = document.createElement("span");
-      sep.className = "plugin-tip-sep";
-      sep.textContent = " \u2014 ";
-      var body = document.createElement("span");
-      body.className = "plugin-tip-body";
-      body.textContent = text.slice(sepIdx + 3);
-      el.appendChild(head);
-      el.appendChild(sep);
-      el.appendChild(body);
+      if (isMono) {
+        var cmd = document.createElement("code");
+        cmd.className = "plugin-tip-cmd";
+        cmd.textContent = text.slice(sepIdx + 3);
+        el.appendChild(head);
+        el.appendChild(cmd);
+      } else {
+        var sep = document.createElement("span");
+        sep.className = "plugin-tip-sep";
+        sep.textContent = " \u2014 ";
+        var body = document.createElement("span");
+        body.className = "plugin-tip-body";
+        body.textContent = text.slice(sepIdx + 3);
+        el.appendChild(head);
+        el.appendChild(sep);
+        el.appendChild(body);
+      }
     } else {
       el.textContent = text;
     }
@@ -104,7 +114,10 @@
   }
 
   function showTipFor(anchor) {
-    if (!anchor || !anchor.isConnected) return;
+    if (!anchor || !anchor.isConnected || anchor.hidden) {
+      hideTip();
+      return;
+    }
     var text = String(anchor.getAttribute("data-plugin-tip") || "").trim();
     if (!text) {
       hideTip();
@@ -121,7 +134,7 @@
       anchor.removeAttribute("title");
     }
     anchor.setAttribute("aria-describedby", "plugin-btn-tooltip");
-    renderTipContent(el, text);
+    renderTipContent(el, text, anchor.getAttribute("data-tip-mono") === "1");
     el.hidden = false;
     positionTip(anchor);
   }
@@ -196,7 +209,7 @@
 
   window.addEventListener("step23:live", function () {
     if (!activeAnchor) return;
-    if (!activeAnchor.isConnected) {
+    if (!activeAnchor.isConnected || activeAnchor.hidden) {
       hideTip();
       return;
     }
@@ -223,6 +236,9 @@
     showLogo: true,
     showProgressBar: false,
     panelWidthPx: DEFAULT_PANEL_WIDTH,
+    dockEdge: "right",
+    dockOffsetPct: 50,
+    dockLocked: false,
     stagePulseEnabled: true,
     stagePulseDurationSec: 2.3,
     blurRadiusPx: 6,
@@ -374,12 +390,50 @@
     return Math.min(max, Math.max(min, n));
   }
 
+  function sanitizeDockEdge(raw) {
+    var s = String(raw || "").trim().toLowerCase();
+    return (s === "left" || s === "top" || s === "bottom") ? s : "right";
+  }
+
+  function computeDockDragPlacement(relX, relY, currentEdge) {
+    var edgeNow = sanitizeDockEdge(currentEdge);
+    var x = Math.min(1, Math.max(0, isFinite(Number(relX)) ? Number(relX) : 1));
+    var y = Math.min(1, Math.max(0, isFinite(Number(relY)) ? Number(relY) : 0.5));
+    var distByEdge = {
+      left: x,
+      right: 1 - x,
+      top: y,
+      bottom: 1 - y
+    };
+    var dockEdge = edgeNow;
+    if (distByEdge[edgeNow] > 0.14) {
+      var bestEdge = edgeNow;
+      var bestDist = Infinity;
+      var cands = ["right", "left", "top", "bottom"];
+      for (var i = 0; i < cands.length; i++) {
+        if (distByEdge[cands[i]] < bestDist) {
+          bestDist = distByEdge[cands[i]];
+          bestEdge = cands[i];
+        }
+      }
+      dockEdge = bestEdge;
+    }
+    var rawPct = (dockEdge === "top" || dockEdge === "bottom") ? (x * 100) : (y * 100);
+    return {
+      dockEdge: dockEdge,
+      dockOffsetPct: Math.round(clampNum(rawPct, 0, 100, 50) * 10) / 10
+    };
+  }
+
   function sanitizeUIPrefs(raw) {
     var src = (raw && typeof raw === "object") ? raw : {};
     return {
       showLogo: typeof src.showLogo === "boolean" ? src.showLogo : DEFAULT_UI_PREFS.showLogo,
       showProgressBar: typeof src.showProgressBar === "boolean" ? src.showProgressBar : DEFAULT_UI_PREFS.showProgressBar,
       panelWidthPx: Math.round(clampNum(src.panelWidthPx, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH, DEFAULT_UI_PREFS.panelWidthPx)),
+      dockEdge: sanitizeDockEdge(src.dockEdge),
+      dockOffsetPct: Math.round(clampNum(src.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10,
+      dockLocked: typeof src.dockLocked === "boolean" ? src.dockLocked : DEFAULT_UI_PREFS.dockLocked,
       stagePulseEnabled: typeof src.stagePulseEnabled === "boolean" ? src.stagePulseEnabled : DEFAULT_UI_PREFS.stagePulseEnabled,
       stagePulseDurationSec: Math.round(clampNum(src.stagePulseDurationSec, 0.6, 6.0, DEFAULT_UI_PREFS.stagePulseDurationSec) * 10) / 10,
       blurRadiusPx: Math.round(clampNum(src.blurRadiusPx, 0, 16, DEFAULT_UI_PREFS.blurRadiusPx)),
@@ -835,13 +889,19 @@
     return manualLocalHostname || detectedLocalHostname || "";
   }
 
+  function sanitizeCopyCli(raw) {
+    var s = String(raw || "").trim();
+    if (!s || s.length > 512 || /[\u0000-\u001f\u007f]/.test(s)) return "";
+    return s;
+  }
+
   function resolveWebHarnessAction(agent) {
     if (!agent || agent.is_preview) return null;
     var id = String(agent.harness_id || "").trim().toLowerCase();
     var label = String(agent.harness_label || "").trim();
     var webHref = safeHarnessHref(agent.harness_web_url);
     var uriHref = safeHarnessHref(agent.harness_url);
-    var cli = String(agent.harness_cli || "").trim();
+    var cli = sanitizeCopyCli(agent.harness_cli);
     if (!webHref && !uriHref && !cli) return null;
 
     var displayLabel = label || (id ? (id.charAt(0).toUpperCase() + id.slice(1)) : "Harness");
@@ -859,6 +919,7 @@
         shortText: shortLabel + " \u29c9",
         buttonText: "Copy " + shortLabel,
         title: "Running on " + agent.hostname + " \u2014 copy resume command: " + cli,
+        copyTip: "Copy " + displayLabel + " resume command (on " + agent.hostname + ") \u2014 " + cli,
         mode: "copy",
         href: "",
         newTab: false,
@@ -877,6 +938,7 @@
         shortText: shortLabel + " \u2197",
         buttonText: shortLabel + " \u2197",
         title: title,
+        copyTip: cli ? ("Copy " + displayLabel + " resume command \u2014 " + cli) : "",
         mode: "open",
         href: href,
         newTab: useWeb,
@@ -890,6 +952,7 @@
       shortText: shortLabel + " \u29c9",
       buttonText: "Copy " + shortLabel,
       title: "Copy resume command for " + displayLabel + ": " + cli,
+      copyTip: "Copy " + displayLabel + " resume command \u2014 " + cli,
       mode: "copy",
       href: "",
       newTab: false,
@@ -945,6 +1008,10 @@
       el.removeAttribute("data-harness-id");
       el.removeAttribute("data-harness-mode");
       el.removeAttribute("data-harness-cli");
+      el.removeAttribute("data-plugin-tip");
+      el.removeAttribute("data-tip-mono");
+      el.removeAttribute("title");
+      el.removeAttribute("aria-label");
       return;
     }
     var txt = useButtonText ? action.buttonText : action.shortText;
@@ -956,10 +1023,18 @@
     el.setAttribute("aria-label", action.title);
     el.setAttribute("data-harness-id", action.id || "");
     el.setAttribute("data-harness-mode", action.mode || "open");
-    if (action.cli) {
-      el.setAttribute("data-harness-cli", action.cli);
+    var safeCli = sanitizeCopyCli(action.cli);
+    if (safeCli) {
+      el.setAttribute("data-harness-cli", safeCli);
     } else {
       el.removeAttribute("data-harness-cli");
+    }
+    if (action.mode === "copy" && safeCli) {
+      el.setAttribute("data-plugin-tip", action.copyTip || action.title);
+      el.setAttribute("data-tip-mono", "1");
+    } else {
+      el.removeAttribute("data-plugin-tip");
+      el.removeAttribute("data-tip-mono");
     }
     if (action.mode === "copy") {
       el.href = "#";
@@ -980,21 +1055,28 @@
 
   function applyWebHarnessCliCopyBtn(el, action) {
     if (!el) return;
-    if (!action || action.mode !== "open" || !action.cli) {
+    var cli = action && action.mode === "open" ? sanitizeCopyCli(action.cli) : "";
+    if (!cli) {
       el.hidden = true;
       el.removeAttribute("data-harness-cli");
       el.removeAttribute("data-harness-id");
+      el.removeAttribute("data-plugin-tip");
+      el.removeAttribute("data-tip-mono");
+      el.removeAttribute("title");
+      el.removeAttribute("aria-label");
       return;
     }
-    var tip = "Copy CLI resume command for " + action.label + ": " + action.cli;
+    var tip = action.copyTip || ("Copy " + action.label + " resume command \u2014 " + cli);
     el.setAttribute("data-orig-label", "\u29c9");
     if (!el.classList.contains("is-copied")) {
       el.textContent = "\u29c9";
     }
     el.title = tip;
     el.setAttribute("aria-label", tip);
+    el.setAttribute("data-plugin-tip", tip);
+    el.setAttribute("data-tip-mono", "1");
     el.setAttribute("data-harness-id", action.id || "");
-    el.setAttribute("data-harness-cli", action.cli);
+    el.setAttribute("data-harness-cli", cli);
     el.hidden = false;
   }
 
@@ -1042,15 +1124,19 @@
 
   function createWebHarnessControl(action, clsName, onClick, useFullLabel) {
     if (!action) return null;
-    var labelTxt = useFullLabel ? (action.fullText || action.shortText) : action.shortText;
+    var labelTxt = useFullLabel ? (action.buttonText || action.shortText) : action.shortText;
     if (action.mode === "copy") {
+      var cli = sanitizeCopyCli(action.cli);
+      if (!cli) return null;
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = clsName;
       btn.setAttribute("data-harness-link", "");
       btn.setAttribute("data-harness-id", action.id || "");
       btn.setAttribute("data-harness-mode", "copy");
-      btn.setAttribute("data-harness-cli", action.cli || "");
+      btn.setAttribute("data-harness-cli", cli);
+      btn.setAttribute("data-plugin-tip", action.copyTip || action.title);
+      btn.setAttribute("data-tip-mono", "1");
       btn.setAttribute("data-orig-label", labelTxt);
       btn.textContent = labelTxt;
       btn.title = action.title;
@@ -1059,7 +1145,7 @@
         if (typeof onClick === "function") onClick();
         ev.preventDefault();
         ev.stopPropagation();
-        copyHarnessCliText(action.cli);
+        copyHarnessCliText(cli);
         flashHarnessCopied(btn, labelTxt);
       });
       return btn;
@@ -1085,7 +1171,8 @@
   }
 
   function createWebHarnessCliCopyBtn(action, onClick) {
-    if (!action || action.mode !== "open" || !action.cli) return null;
+    var cli = action && action.mode === "open" ? sanitizeCopyCli(action.cli) : "";
+    if (!cli) return null;
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "agent-harness-copy-btn";
@@ -1094,7 +1181,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       if (typeof onClick === "function") onClick();
-      copyHarnessCliText(action.cli);
+      copyHarnessCliText(cli);
       flashHarnessCopied(btn, "\u29c9", "\u2713");
     });
     return btn;
@@ -1157,28 +1244,10 @@
   dock.setAttribute("data-expanded", expanded ? "true" : "false");
   dock.setAttribute("data-show-logo", prefs.showLogo ? "true" : "false");
   dock.setAttribute("data-stage-pulse", prefs.stagePulseEnabled ? "true" : "false");
+  dock.setAttribute("data-dock-edge", sanitizeDockEdge(prefs.dockEdge));
+  dock.setAttribute("data-dock-locked", prefs.dockLocked === true ? "true" : "false");
 
   dock.innerHTML =
-    '<div class="agent-shot-pop" data-shot-pop hidden>' +
-      '<div class="agent-shot-head">' +
-        '<span class="agent-dot" data-shot-dot></span>' +
-        '<span class="agent-shot-title" data-shot-title></span>' +
-        '<button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss notification">\u00d7</button>' +
-      '</div>' +
-      '<a class="agent-shot-thumb-wrap" data-shot-thumb-link href="/app/runs" hidden>' +
-        '<img class="agent-shot-img" data-shot-img alt="" decoding="async">' +
-        '<span class="agent-shot-seq" data-shot-seq></span>' +
-      '</a>' +
-      '<div class="agent-shot-foot">' +
-        '<span class="agent-shot-caption" data-shot-caption></span>' +
-        '<span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>' +
-      '</div>' +
-      '<div class="agent-pop-actions agent-shot-actions">' +
-        '<a class="agent-open-btn agent-shot-open" data-shot-link href="/app/runs">Open run \u2192</a>' +
-        '<a class="agent-harness-btn agent-harness-link agent-shot-harness" data-shot-harness hidden></a>' +
-        '<button type="button" class="agent-harness-copy-btn" data-shot-harness-cli hidden aria-label="Copy resume command">\u29c9</button>' +
-      '</div>' +
-    '</div>' +
     '<div class="agent-dot-popover" data-dot-popover hidden>' +
       '<div class="agent-pop-top">' +
         '<span class="agent-dot" data-pop-dot></span>' +
@@ -1201,7 +1270,28 @@
       '</div>' +
     '</div>' +
     '<div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>' +
-    '<div class="agent-dock-main">' +
+    '<div class="agent-dock-stack" data-dock-stack>' +
+      '<div class="agent-shot-pop" data-shot-pop hidden>' +
+        '<div class="agent-shot-head">' +
+          '<span class="agent-dot" data-shot-dot></span>' +
+          '<span class="agent-shot-title" data-shot-title></span>' +
+          '<button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss notification">\u00d7</button>' +
+        '</div>' +
+        '<a class="agent-shot-thumb-wrap" data-shot-thumb-link href="/app/runs" hidden>' +
+          '<img class="agent-shot-img" data-shot-img alt="" decoding="async">' +
+          '<span class="agent-shot-seq" data-shot-seq></span>' +
+        '</a>' +
+        '<div class="agent-shot-foot">' +
+          '<span class="agent-shot-caption" data-shot-caption></span>' +
+          '<span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>' +
+        '</div>' +
+        '<div class="agent-pop-actions agent-shot-actions">' +
+          '<a class="agent-open-btn agent-shot-open" data-shot-link href="/app/runs">Open run \u2192</a>' +
+          '<a class="agent-harness-btn agent-harness-link agent-shot-harness" data-shot-harness hidden></a>' +
+          '<button type="button" class="agent-harness-copy-btn" data-shot-harness-cli hidden aria-label="Copy resume command">\u29c9</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="agent-dock-main">' +
       '<section class="agent-dock-panel" id="agent-dock-panel" data-dock-panel' + (expanded ? '' : ' hidden') + '>' +
         '<div class="agent-panel-resize" data-panel-resize role="separator" aria-orientation="vertical" aria-label="Resize live agents panel" title="Drag to resize width (double-click to reset)"></div>' +
         '<header class="agent-panel-head">' +
@@ -1311,6 +1401,7 @@
         ((window.__step23CloudNav && window.__step23CloudNav.billingUrl) ? ('<footer class="agent-quota-bar" data-dock-quota hidden><div class="agent-quota-row"><span class="agent-quota-plan" data-quota-plan></span><span class="agent-quota-nums" data-quota-nums></span><a class="agent-quota-link" data-quota-link href="' + window.__step23CloudNav.billingUrl + '">Upgrade \u2192</a></div><div class="agent-quota-track" data-quota-track><div class="agent-quota-fill" data-quota-fill></div></div></footer>') : '') +
       '</section>' +
       '<div class="agent-dock-rail" data-dock-rail>' +
+        '<div class="agent-rail-grip" data-dock-drag title="Drag to move or dock to another edge (double-click to center)" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>' +
         '<img class="agent-rail-logo" src="/app/mark.png" width="20" height="20" alt="">' +
         '<button type="button" class="agent-dock-arrow" data-dock-toggle aria-expanded="' + (expanded ? 'true' : 'false') + '" aria-controls="agent-dock-panel" aria-label="Toggle live agents" title="Live agents">' +
           '<svg class="agent-arrow-svg" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
@@ -1321,7 +1412,8 @@
         ((window.__step23CloudNav && window.__step23CloudNav.billingUrl) ? '<button type="button" class="agent-rail-quota" data-rail-quota hidden aria-label="Plan quota warning">!</button>' : '') +
         '<div class="agent-rail-dots" data-rail-dots role="list" aria-label="Running agents"></div>' +
       '</div>' +
-    '</div>';
+    '</div>' +
+  '</div>';
 
   document.body.appendChild(dock);
 
@@ -1426,7 +1518,8 @@
 
     var onPanelResizeMove = function (ev) {
       if (!resizeActive) return;
-      var dx = resizeStartScreenX - ev.screenX;
+      var edge = sanitizeDockEdge(prefs.dockEdge);
+      var dx = edge === "right" ? (resizeStartScreenX - ev.screenX) : (ev.screenX - resizeStartScreenX);
       var maxAllowed = Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, (window.innerWidth || 1024) - 54));
       resizeCurrentWidth = Math.round(clampNum(resizeStartWidth + dx, MIN_PANEL_WIDTH, maxAllowed, DEFAULT_PANEL_WIDTH));
       document.documentElement.style.setProperty("--dock-panel-width", resizeCurrentWidth + "px");
@@ -1497,6 +1590,8 @@
   var emptyEl = dock.querySelector("[data-dock-empty]");
   var toggleBtn = dock.querySelector("[data-dock-toggle]");
   var dockRail = dock.querySelector("[data-dock-rail]");
+  var dockDragGrip = dock.querySelector("[data-dock-drag]");
+  var panelHead = panel ? panel.querySelector(".agent-panel-head") : null;
   var railDoneCount = dock.querySelector("[data-rail-done-count]");
   var railQuota = dock.querySelector("[data-rail-quota]");
   var railDots = dock.querySelector("[data-rail-dots]");
@@ -1604,6 +1699,27 @@
     });
   }
 
+  function applyDockPositionToDom() {
+    var edge = sanitizeDockEdge(prefs.dockEdge);
+    var pct = Math.round(clampNum(prefs.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10;
+    var locked = prefs.dockLocked === true;
+    prefs.dockEdge = edge;
+    prefs.dockOffsetPct = pct;
+    prefs.dockLocked = locked;
+    dock.setAttribute("data-dock-edge", edge);
+    dock.setAttribute("data-dock-locked", locked ? "true" : "false");
+    dock.style.setProperty("--dock-before", String(pct));
+    dock.style.setProperty("--dock-after", String(Math.round((100 - pct) * 10) / 10));
+    if (dockDragGrip) {
+      dockDragGrip.title = locked
+        ? "Widget position is locked (unlock in Settings)"
+        : "Drag to move or dock to another edge (double-click to center)";
+    }
+    if (dotPopover && !dotPopover.hidden && activeAnchorEl) {
+      positionDotPopover(activeAnchorEl);
+    }
+  }
+
   function applyPreferencesToDom(next) {
     if (next && typeof next === "object") {
       prefs = sanitizeUIPrefs(next);
@@ -1622,10 +1738,116 @@
     dock.setAttribute("data-show-logo", prefs.showLogo ? "true" : "false");
     dock.setAttribute("data-stage-pulse", prefs.stagePulseEnabled ? "true" : "false");
     dock.setAttribute("data-question-surface-flash", prefs.questionSurfaceFlashEnabled === true ? "true" : "false");
+    applyDockPositionToDom();
     syncNotifDrawerUi();
     reconcileOpenShotPopWithPrefs();
   }
   applyPreferencesToDom(prefs);
+
+  // Drag-move web live widget along the current edge or snap to any viewport edge
+  (function () {
+    var DRAG_THRESHOLD_PX = 5;
+    var dragPending = false;
+    var dragMoved = false;
+    var dragStartClientX = 0;
+    var dragStartClientY = 0;
+    var dragPointerId = null;
+    var dragCaptureEl = null;
+    var suppressNextClickUntil = 0;
+
+    function canStartDockDrag(ev) {
+      if (ev.button !== 0 || prefs.dockLocked === true) return false;
+      var target = ev.target;
+      if (!target || typeof target.closest !== "function") return false;
+      if (target.closest("[data-dock-drag]")) return true;
+      if (target.closest("button, a, input, select, textarea, [data-panel-resize]")) {
+        return false;
+      }
+      return !!(target.closest("[data-dock-rail]") || target.closest(".agent-panel-head"));
+    }
+
+    function onDockDragMove(ev) {
+      if (!dragPending) return;
+      if (dragPointerId != null && ev.pointerId != null && ev.pointerId !== dragPointerId) return;
+      var cx = Number(ev.clientX) || 0;
+      var cy = Number(ev.clientY) || 0;
+      if (!dragMoved) {
+        var dist = Math.hypot(cx - dragStartClientX, cy - dragStartClientY);
+        if (dist < DRAG_THRESHOLD_PX) return;
+        dragMoved = true;
+        dock.classList.add("is-dragging");
+        hideDotPopover(true);
+        hidePromptTooltip(true);
+        if (dragCaptureEl && dragPointerId != null && dragCaptureEl.setPointerCapture) {
+          try { dragCaptureEl.setPointerCapture(dragPointerId); } catch (e) {}
+        }
+      }
+      var vw = Math.max(1, window.innerWidth || 1280);
+      var vh = Math.max(1, window.innerHeight || 800);
+      var next = computeDockDragPlacement(cx / vw, cy / vh, prefs.dockEdge);
+      if (next.dockEdge !== prefs.dockEdge || next.dockOffsetPct !== prefs.dockOffsetPct) {
+        prefs.dockEdge = next.dockEdge;
+        prefs.dockOffsetPct = next.dockOffsetPct;
+        applyDockPositionToDom();
+      }
+    }
+
+    function finishDockDrag(ev) {
+      if (!dragPending) return;
+      if (ev && dragPointerId != null && ev.pointerId != null && ev.pointerId !== dragPointerId) return;
+      var wasMoved = dragMoved;
+      dragPending = false;
+      dragMoved = false;
+      window.removeEventListener("pointermove", onDockDragMove);
+      window.removeEventListener("pointerup", finishDockDrag);
+      window.removeEventListener("pointercancel", finishDockDrag);
+      if (dragCaptureEl && dragPointerId != null && dragCaptureEl.releasePointerCapture) {
+        try { dragCaptureEl.releasePointerCapture(dragPointerId); } catch (e) {}
+      }
+      dragPointerId = null;
+      dragCaptureEl = null;
+      if (!wasMoved) return;
+      dock.classList.remove("is-dragging");
+      suppressNextClickUntil = Date.now() + 250;
+      updateUIPrefs({
+        dockEdge: sanitizeDockEdge(prefs.dockEdge),
+        dockOffsetPct: Math.round(clampNum(prefs.dockOffsetPct, 0, 100, 50) * 10) / 10
+      }, true);
+    }
+
+    function onDockDragStart(ev) {
+      if (!canStartDockDrag(ev)) return;
+      if (ev.target && ev.target.closest("[data-dock-drag]")) {
+        ev.preventDefault();
+      }
+      dragPending = true;
+      dragMoved = false;
+      dragStartClientX = Number(ev.clientX) || 0;
+      dragStartClientY = Number(ev.clientY) || 0;
+      dragPointerId = ev.pointerId != null ? ev.pointerId : null;
+      dragCaptureEl = ev.currentTarget;
+      window.addEventListener("pointermove", onDockDragMove);
+      window.addEventListener("pointerup", finishDockDrag);
+      window.addEventListener("pointercancel", finishDockDrag);
+    }
+
+    if (dockRail) dockRail.addEventListener("pointerdown", onDockDragStart);
+    if (panelHead) panelHead.addEventListener("pointerdown", onDockDragStart);
+    if (dockDragGrip) {
+      dockDragGrip.addEventListener("dblclick", function (ev) {
+        if (prefs.dockLocked === true) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        updateUIPrefs({ dockOffsetPct: 50 }, true);
+      });
+    }
+    dock.addEventListener("click", function (ev) {
+      if (Date.now() < suppressNextClickUntil) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }, true);
+  })();
 
   var initialized = false;
   var bootTimeMs = Date.now();
@@ -1719,7 +1941,7 @@
       var qSurfaceFlash = isWaitingSurfaceFlashActive(curAgent, curAnim);
       shotDot.classList.toggle("is-flash-red", qFlash);
       shotPop.classList.toggle("is-flash-red", qSurfaceFlash);
-      shotDot.style.setProperty("--dot-color", qFlash ? "#ef4444" : (curAgent.stage_color || "#f59e0b"));
+      shotDot.style.setProperty("--dot-color", "#ef4444");
     }
     if (curKind === "done" && !canShowDonePopup()) {
       hideShotPop();
@@ -2080,7 +2302,7 @@
       var waitSurfaceFlash = isWaitingSurfaceFlashActive(ag, anim);
       shotDot.classList.toggle("is-flash-red", waitFlash);
       shotPop.classList.toggle("is-flash-red", waitSurfaceFlash);
-      shotDot.style.setProperty("--dot-color", waitFlash ? "#ef4444" : ((ag && ag.stage_color) || "#f59e0b"));
+      shotDot.style.setProperty("--dot-color", "#ef4444");
     }
   }
 
@@ -2097,6 +2319,53 @@
     }
     syncWaitingFlashClassesInPlace(runID);
   }
+
+  function acknowledgeAllWaitingFlashes() {
+    var ackedIDs = [];
+    var seen = {};
+    var persistedAny = false;
+    function tryAck(ag) {
+      if (!ag || !ag.run_id || seen[ag.run_id]) return;
+      seen[ag.run_id] = true;
+      if (!isAgentWaitingForUser(ag)) return;
+      var anim = ensureAnim(ag.run_id);
+      if (anim.waitingFlashAcked) return;
+      anim.waitingFlashAcked = true;
+      if (ag.run_id !== "__preview__") {
+        ackedWaitingIDs[ag.run_id] = true;
+        persistedAny = true;
+      }
+      ackedIDs.push(ag.run_id);
+    }
+    if (previewAgent) tryAck(previewAgent);
+    var agentKeys = Object.keys(agentsByID);
+    for (var ai = 0; ai < agentKeys.length; ai++) {
+      tryAck(agentsByID[agentKeys[ai]]);
+    }
+    var doneKeys = Object.keys(doneByID);
+    for (var di = 0; di < doneKeys.length; di++) {
+      tryAck(doneByID[doneKeys[di]]);
+    }
+    if (flashRunID) {
+      tryAck(lookupAgent(flashRunID));
+    }
+    if (persistedAny) {
+      persistAckedWaiting();
+    }
+    for (var k = 0; k < ackedIDs.length; k++) {
+      syncWaitingFlashClassesInPlace(ackedIDs[k]);
+    }
+    if (ackedIDs.length > 0) {
+      syncDockRailWaitingFlash(Date.now());
+    }
+  }
+
+  dock.addEventListener("pointerdown", function (ev) {
+    if (ev.button === 0) acknowledgeAllWaitingFlashes();
+  }, true);
+  dock.addEventListener("click", function () {
+    acknowledgeAllWaitingFlashes();
+  }, true);
 
   function acknowledgeSessionWaitingFlashes(group) {
     if (!group || !Array.isArray(group.runningRuns)) return;
@@ -2402,7 +2671,7 @@
       if (waitSurfaceFlash) {
         shotPop.classList.add("is-flash-red");
       }
-      dotColor = waitFlash ? "#ef4444" : "#f59e0b";
+      dotColor = "#ef4444";
     } else if (kind === "start" && prefs.startFlashEnabled) {
       shotDot.classList.add("is-flash-yellow");
     } else if (kind === "done" && prefs.doneFlashEnabled) {
@@ -2745,7 +3014,7 @@
         var waitSurfaceFlashQ = isWaitingSurfaceFlashActive(agent, qAnimSync);
         shotDot.classList.toggle("is-flash-red", waitFlashQ);
         shotPop.classList.toggle("is-flash-red", waitSurfaceFlashQ);
-        shotDot.style.setProperty("--dot-color", waitFlashQ ? "#ef4444" : (agent.stage_color || "#f59e0b"));
+        shotDot.style.setProperty("--dot-color", "#ef4444");
         var qCap = agent.activity
           ? ("Waiting for user \u00b7 " + agent.activity)
           : "Agent asked a question \u2014 waiting for your answer";
@@ -2774,7 +3043,7 @@
           shotLink.textContent = "Answer \u2192";
           shotDot.className = "agent-dot is-waiting" + (waitFlashUp ? " is-flash-red" : "");
           shotPop.classList.toggle("is-flash-red", waitSurfaceFlashUp);
-          shotDot.style.setProperty("--dot-color", waitFlashUp ? "#ef4444" : "#f59e0b");
+          shotDot.style.setProperty("--dot-color", "#ef4444");
           var upCap = agent.activity
             ? ("Waiting for user \u00b7 " + agent.activity)
             : "Agent asked a question \u2014 waiting for your answer";
@@ -2800,8 +3069,47 @@
 
   function positionDotPopover(anchor) {
     if (!anchor || dotPopover.hidden) return;
+    var edge = sanitizeDockEdge(prefs.dockEdge);
     var rect = anchor.getBoundingClientRect();
+    var railRect = dockRail ? dockRail.getBoundingClientRect() : rect;
+    var popW = dotPopover.offsetWidth || 320;
     var popH = dotPopover.offsetHeight || 156;
+    var margin = 12;
+
+    if (edge === "top" || edge === "bottom") {
+      var centerX = rect.left + rect.width / 2;
+      var left = Math.round(centerX - popW / 2);
+      var maxLeft = Math.max(margin, window.innerWidth - popW - margin);
+      if (left < margin) left = margin;
+      if (left > maxLeft) left = maxLeft;
+      dotPopover.style.left = left + "px";
+      dotPopover.style.right = "auto";
+      if (edge === "top") {
+        var topPos = Math.min(
+          Math.max(margin, Math.round(railRect.bottom + 8)),
+          Math.max(margin, window.innerHeight - popH - margin)
+        );
+        dotPopover.style.top = topPos + "px";
+        dotPopover.style.bottom = "auto";
+      } else {
+        var bottomPos = Math.min(
+          Math.max(margin, Math.round(window.innerHeight - railRect.top + 8)),
+          Math.max(margin, window.innerHeight - popH - margin)
+        );
+        dotPopover.style.top = "auto";
+        dotPopover.style.bottom = bottomPos + "px";
+      }
+      return;
+    }
+
+    dotPopover.style.bottom = "auto";
+    if (edge === "left") {
+      dotPopover.style.left = Math.max(42, Math.round(railRect.right + 8)) + "px";
+      dotPopover.style.right = "auto";
+    } else {
+      dotPopover.style.right = Math.max(42, Math.round(window.innerWidth - railRect.left + 8)) + "px";
+      dotPopover.style.left = "auto";
+    }
     var centerY = rect.top + rect.height / 2;
     var top = Math.round(centerY - popH / 2);
     var minTop = 64;
@@ -2834,7 +3142,7 @@
     else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) popDot.classList.add("is-flash-yellow");
     else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) popDot.classList.add("is-flash-green");
     else if (agent.finalized) popDot.classList.add(agent.stage === "error" ? "is-error" : (agent.stage === "quota" ? "is-quota" : "is-done"));
-    popDot.style.setProperty("--dot-color", waitFlashPop ? "#ef4444" : (agent.stage_color || "#a78bfa"));
+    popDot.style.setProperty("--dot-color", (waitFlashPop || waitingPop) ? "#ef4444" : (agent.stage_color || "#a78bfa"));
     dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
 
     popTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
@@ -3833,7 +4141,7 @@
       duration_ms: 4000,
       stage: kind === "question" ? "waiting_for_user" : (kind === "done" ? "completed" : "thinking"),
       stage_label: kind === "start" ? "Starting" : (kind === "question" ? "Waiting for user" : (kind === "shot" ? "Capturing screen" : (kind === "done" ? "Completed" : "Thinking"))),
-      stage_color: kind === "start" ? "#facc15" : (kind === "question" ? "#f59e0b" : (kind === "shot" ? "#60a5fa" : (kind === "done" ? "#34d399" : "#a78bfa"))),
+      stage_color: kind === "start" ? "#facc15" : (kind === "question" ? "#ef4444" : (kind === "shot" ? "#60a5fa" : (kind === "done" ? "#34d399" : "#a78bfa"))),
       thinking_level: "high",
       thinking_label: "High",
       progress: kind === "done" ? 100 : 58,
@@ -3958,7 +4266,7 @@
     if (dotEl.className !== cls) {
       dotEl.className = cls;
     }
-    dotEl.style.setProperty("--dot-color", waitFlash ? "#ef4444" : (isAgentWaitingForUser(agent) ? "#f59e0b" : (agent.stage_color || "#a78bfa")));
+    dotEl.style.setProperty("--dot-color", (waitFlash || isAgentWaitingForUser(agent)) ? "#ef4444" : (agent.stage_color || "#a78bfa"));
   }
 
   function renderRail(now) {
@@ -5595,6 +5903,8 @@
       showProgressEl: document.getElementById("pref-show-progress"),
       panelWidthEl: document.getElementById("pref-panel-width"),
       valPanelWidth: document.getElementById("val-panel-width"),
+      dockLockedEl: document.getElementById("pref-dock-locked"),
+      resetDockPosBtn: document.getElementById("btn-reset-dock-pos"),
       localHostEl: document.getElementById("pref-local-hostname"),
       localHostListEl: document.getElementById("pref-local-hostname-list"),
       localHostClearBtn: document.getElementById("pref-local-hostname-clear"),
@@ -5732,6 +6042,15 @@
     if (dom.showProgressEl) dom.showProgressEl.checked = prefs.showProgressBar === true;
     if (dom.panelWidthEl) dom.panelWidthEl.value = String(prefs.panelWidthPx);
     if (dom.valPanelWidth) dom.valPanelWidth.textContent = String(Math.round(prefs.panelWidthPx)) + "px";
+    if (dom.dockLockedEl) dom.dockLockedEl.checked = prefs.dockLocked === true;
+    var edgeBtns = dom.uiSettingsCard.querySelectorAll("[data-dock-edge-btn]");
+    var activeEdge = sanitizeDockEdge(prefs.dockEdge);
+    for (var ebi = 0; ebi < edgeBtns.length; ebi++) {
+      var eBtn = edgeBtns[ebi];
+      var eAct = eBtn.getAttribute("data-dock-edge-btn") === activeEdge;
+      eBtn.classList.toggle("is-active", eAct);
+      eBtn.setAttribute("aria-pressed", eAct ? "true" : "false");
+    }
     syncLocalHostnameControls();
     if (dom.stagePulseEl) dom.stagePulseEl.checked = prefs.stagePulseEnabled !== false;
     if (dom.pulseDurEl) dom.pulseDurEl.value = String(prefs.stagePulseDurationSec);
@@ -5942,6 +6261,9 @@
             showLogo: d.showLogoEl ? !!d.showLogoEl.checked : true,
             showProgressBar: d.showProgressEl ? !!d.showProgressEl.checked : prefs.showProgressBar,
             panelWidthPx: d.panelWidthEl ? Number(d.panelWidthEl.value) : prefs.panelWidthPx,
+            dockEdge: sanitizeDockEdge(prefs.dockEdge),
+            dockOffsetPct: Math.round(clampNum(prefs.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10,
+            dockLocked: d.dockLockedEl ? !!d.dockLockedEl.checked : prefs.dockLocked,
             stagePulseEnabled: d.stagePulseEl ? !!d.stagePulseEl.checked : true,
             stagePulseDurationSec: d.pulseDurEl ? Number(d.pulseDurEl.value) : 2.3,
             blurRadiusPx: d.blurRadiusEl ? Number(d.blurRadiusEl.value) : 6,
@@ -5963,13 +6285,27 @@
           };
         };
 
-        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl, dom.bgShotPopupEl];
+        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.dockLockedEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl, dom.bgShotPopupEl];
         for (var ti = 0; ti < toggleInputs.length; ti++) {
           if (toggleInputs[ti]) {
             toggleInputs[ti].addEventListener("change", function () {
               updateUIPrefs(collectUIPrefsFromInputs(), true);
             });
           }
+        }
+        var dockEdgeBtns = dom.uiSettingsCard.querySelectorAll("[data-dock-edge-btn]");
+        for (var deb = 0; deb < dockEdgeBtns.length; deb++) {
+          (function (btn) {
+            btn.addEventListener("click", function () {
+              var edge = sanitizeDockEdge(btn.getAttribute("data-dock-edge-btn"));
+              updateUIPrefs({ dockEdge: edge }, true);
+            });
+          })(dockEdgeBtns[deb]);
+        }
+        if (dom.resetDockPosBtn) {
+          dom.resetDockPosBtn.addEventListener("click", function () {
+            updateUIPrefs({ dockEdge: "right", dockOffsetPct: 50 }, true);
+          });
         }
         var settingsPresetBtns = dom.uiSettingsCard.querySelectorAll("[data-notif-preset]");
         for (var spb = 0; spb < settingsPresetBtns.length; spb++) {
@@ -6017,6 +6353,9 @@
               showLogo: prefs.showLogo,
               showProgressBar: prefs.showProgressBar,
               panelWidthPx: prefs.panelWidthPx,
+              dockEdge: prefs.dockEdge,
+              dockOffsetPct: prefs.dockOffsetPct,
+              dockLocked: prefs.dockLocked,
               stagePulseEnabled: DEFAULT_UI_PREFS.stagePulseEnabled,
               stagePulseDurationSec: DEFAULT_UI_PREFS.stagePulseDurationSec,
               blurRadiusPx: DEFAULT_UI_PREFS.blurRadiusPx,
@@ -6187,7 +6526,11 @@
       }
       if (!shotPop.hidden && flashRunID && flashRunID !== "__quota__" && flashRunID.indexOf("plugin:") !== 0) {
         var fl = lookupAgent(flashRunID);
-        if (fl) applyWebHarnessAnchor(shotHarness, resolveWebHarnessAction(fl), false);
+        if (fl) {
+          var flAct = resolveWebHarnessAction(fl);
+          applyWebHarnessAnchor(shotHarness, flAct, true);
+          applyWebHarnessCliCopyBtn(shotHarnessCli, flAct);
+        }
       }
     }
   });

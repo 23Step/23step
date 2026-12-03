@@ -7,29 +7,7 @@
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div class="agent-dock" role="region" aria-label="Live agents" data-agent-dock data-expanded="false" data-show-logo="true" data-stage-pulse="true" data-question-surface-flash="false">
-    <!-- Expanding Screenshot / Event Flash Box Above Dock -->
-    <div class="agent-shot-pop" data-shot-pop hidden>
-      <div class="agent-shot-head">
-        <span class="agent-dot" data-shot-dot></span>
-        <span class="agent-shot-title" data-shot-title></span>
-        <button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss">&times;</button>
-      </div>
-      <div class="agent-shot-thumb-wrap" data-shot-thumb-wrap hidden>
-        <img class="agent-shot-img" data-shot-img alt="" decoding="async">
-        <span class="agent-shot-seq" data-shot-seq></span>
-      </div>
-      <div class="agent-shot-foot">
-        <span class="agent-shot-caption" data-shot-caption></span>
-        <span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>
-      </div>
-      <div class="agent-pop-actions agent-shot-actions">
-        <button type="button" class="agent-open-btn agent-shot-open" data-shot-link>Run &rarr;</button>
-        <button type="button" class="agent-harness-btn agent-harness-link agent-shot-harness" data-shot-harness hidden></button>
-        <button type="button" class="agent-harness-copy-btn" data-shot-harness-cli hidden aria-label="Copy resume command">&#x29c9;</button>
-      </div>
-    </div>
-
+  <div class="agent-dock" role="region" aria-label="Live agents" data-agent-dock data-expanded="false" data-show-logo="true" data-stage-pulse="true" data-question-surface-flash="false" data-dock-edge="right" data-dock-locked="false">
     <!-- Dot Highlight Status Overlay Popover -->
     <div class="agent-dot-popover" data-dot-popover hidden>
       <div class="agent-pop-top">
@@ -57,8 +35,31 @@
 
     <div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>
 
-    <!-- Main Horizontal Row: [Expanded Drawer] + [Right-Edge Rail] -->
-    <div class="agent-dock-main">
+    <div class="agent-dock-stack" data-dock-stack>
+      <!-- Expanding Screenshot / Event Flash Box Above Dock -->
+      <div class="agent-shot-pop" data-shot-pop hidden>
+        <div class="agent-shot-head">
+          <span class="agent-dot" data-shot-dot></span>
+          <span class="agent-shot-title" data-shot-title></span>
+          <button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss">&times;</button>
+        </div>
+        <div class="agent-shot-thumb-wrap" data-shot-thumb-wrap hidden>
+          <img class="agent-shot-img" data-shot-img alt="" decoding="async">
+          <span class="agent-shot-seq" data-shot-seq></span>
+        </div>
+        <div class="agent-shot-foot">
+          <span class="agent-shot-caption" data-shot-caption></span>
+          <span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>
+        </div>
+        <div class="agent-pop-actions agent-shot-actions">
+          <button type="button" class="agent-open-btn agent-shot-open" data-shot-link>Run &rarr;</button>
+          <button type="button" class="agent-harness-btn agent-harness-link agent-shot-harness" data-shot-harness hidden></button>
+          <button type="button" class="agent-harness-copy-btn" data-shot-harness-cli hidden aria-label="Copy resume command">&#x29c9;</button>
+        </div>
+      </div>
+
+      <!-- Main Row/Column: [Expanded Drawer] + [Edge Rail] -->
+      <div class="agent-dock-main">
       <section class="agent-dock-panel" id="agent-dock-panel" data-dock-panel hidden>
         <div class="agent-panel-resize" data-panel-resize role="separator" aria-orientation="vertical" aria-label="Resize live widget width" title="Drag to resize width (double-click to reset)"></div>
         <header class="agent-panel-head">
@@ -187,6 +188,7 @@
       </section>
 
       <div class="agent-dock-rail" data-dock-rail>
+        <div class="agent-rail-grip" data-dock-drag title="Drag to move or dock to another edge (double-click to center)" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
         <img class="agent-rail-logo" src="./assets/icon.png" width="20" height="20" alt="23step">
         <button type="button" class="agent-dock-arrow" data-dock-toggle aria-expanded="false" aria-controls="agent-dock-panel" title="Live agents">
           <svg class="agent-arrow-svg" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -197,6 +199,7 @@
         <span class="agent-rail-warn" data-rail-warn title="Open Settings" hidden></span>
         <button type="button" class="agent-rail-quota" data-rail-quota hidden aria-label="Plan quota warning">!</button>
         <div class="agent-rail-dots" data-rail-dots role="list" aria-label="Running agents"></div>
+      </div>
       </div>
     </div>
   </div>

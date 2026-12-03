@@ -6271,8 +6271,10 @@ button.link.text-url:hover { color: var(--accent-hover); text-decoration: underl
   }
 }
 
-/* Live Agent Right-Edge Overlay Dock */
+/* Live Agent Multi-Edge Overlay Dock (right | left | top | bottom) */
 .agent-dock {
+  --dock-before: 50;
+  --dock-after: 50;
   position: fixed;
   right: 0;
   top: 66px;
@@ -6280,21 +6282,54 @@ button.link.text-url:hover { color: var(--accent-hover); text-decoration: underl
   z-index: 55;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: flex-end;
-  gap: 10px;
   pointer-events: none;
   max-width: calc(100vw - 8px);
 }
+.agent-dock::before,
+.agent-dock::after {
+  content: "";
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+}
+.agent-dock::before {
+  flex: var(--dock-before, 50) 1 0;
+}
+.agent-dock::after {
+  flex: var(--dock-after, 50) 1 0;
+}
 .agent-dock > * {
+  pointer-events: auto;
+}
+.agent-dock > .agent-dock-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  max-width: 100%;
+  pointer-events: none;
+}
+.agent-dock-stack > .agent-shot-pop,
+.agent-dock-main > * {
   pointer-events: auto;
 }
 .agent-dock-main {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
   min-height: 0;
   max-height: 100%;
+  max-width: 100%;
+  pointer-events: none;
 }
 .agent-dock-rail {
   display: flex;
@@ -6309,7 +6344,33 @@ button.link.text-url:hover { color: var(--accent-hover); text-decoration: underl
   border-radius: 14px 0 0 14px;
   box-shadow: -8px 12px 32px -8px rgb(0 0 0 / 0.65);
   min-width: 34px;
+  touch-action: none;
   transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+.agent-rail-grip {
+  display: grid;
+  grid-template-columns: repeat(2, 3px);
+  grid-template-rows: repeat(3, 3px);
+  gap: 2.5px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  cursor: grab;
+  touch-action: none;
+  opacity: 0.48;
+  flex: none;
+  transition: opacity 0.16s ease, background 0.16s ease;
+}
+.agent-rail-grip span {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--ink-soft);
+  pointer-events: none;
+}
+.agent-rail-grip:hover {
+  opacity: 0.95;
+  background: rgb(255 255 255 / 0.08);
 }
 .agent-dock-rail.is-flash-red {
   animation: agent-rail-red-flash var(--flash-step-duration, 0.56s) ease-in-out infinite;
@@ -6472,13 +6533,20 @@ button.agent-dot-btn:focus-visible {
   opacity: 0.32;
 }
 .agent-dot.is-waiting {
-  --dot-color: #f59e0b;
-  background: #fbbf24;
-  box-shadow: 0 0 10px rgb(245 158 11 / 0.85);
+  --dot-color: #ef4444 !important;
+  background: #ef4444;
+  box-shadow: 0 0 10px rgb(239 68 68 / 0.85);
+}
+.agent-dot.is-waiting::before {
+  background: #ef4444;
+  animation: none;
+  opacity: 0.55;
+  transform: scale(1);
 }
 .agent-dot.is-waiting::after {
-  border-color: rgb(251 191 36 / 0.85);
-  animation: agent-waiting-ring 2.1s cubic-bezier(0, 0, 0.2, 1) infinite;
+  border-color: transparent;
+  animation: none;
+  opacity: 0;
 }
 .agent-dot.is-flash-red {
   --dot-color: #ef4444 !important;
@@ -7053,6 +7121,23 @@ button.agent-harness-copy-btn.is-copied {
 .plugin-tip-head { color: #f8fafc; font-weight: 650; }
 .plugin-tip-sep { color: var(--mute); }
 .plugin-tip-body { color: #cbd5e1; }
+.plugin-btn-tooltip.is-copy-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(380px, calc(100vw - 16px));
+}
+.plugin-tip-cmd {
+  display: block;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--line-soft);
+  color: #93c5fd;
+  font: 500 0.71rem/1.4 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 
 /* Expanded Drawer Panel */
 .agent-dock-panel {
@@ -8049,18 +8134,260 @@ button.agent-tab-btn.is-active {
   flex-direction: column;
   gap: 10px;
 }
+/* Drag Move, Lock State & 4-Edge Orientations (right | left | top | bottom) */
+.agent-dock[data-dock-locked="false"] .agent-panel-head {
+  cursor: grab;
+  touch-action: none;
+}
+.agent-dock[data-dock-locked="true"] .agent-rail-grip {
+  display: none !important;
+}
+.agent-dock.is-dragging .agent-rail-grip {
+  cursor: grabbing;
+  opacity: 1;
+  background: var(--accent-soft);
+}
+.agent-dock.is-dragging .agent-rail-grip span {
+  background: var(--accent);
+}
+.agent-dock.is-dragging .agent-panel-head,
+.agent-dock.is-dragging .agent-dock-rail {
+  cursor: grabbing;
+}
+.agent-dock.is-dragging .agent-dock-rail {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 1px var(--accent-border), 0 14px 32px -6px rgb(0 0 0 / 0.78);
+}
+
+/* Left Edge */
+.agent-dock[data-dock-edge="left"] {
+  left: 0;
+  right: auto;
+  top: 66px;
+  bottom: 16px;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.agent-dock[data-dock-edge="left"] > .agent-dock-stack {
+  align-items: flex-start;
+}
+.agent-dock[data-dock-edge="left"] .agent-dock-main {
+  flex-direction: row-reverse;
+}
+.agent-dock[data-dock-edge="left"] .agent-dock-rail {
+  border-left: 0;
+  border-right: 1px solid var(--line-strong);
+  border-radius: 0 14px 14px 0;
+  box-shadow: 8px 12px 32px -8px rgb(0 0 0 / 0.65);
+}
+.agent-dock[data-dock-edge="left"] .agent-shot-pop {
+  margin-right: 0;
+  margin-left: 8px;
+  transform-origin: bottom left;
+}
+.agent-dock[data-dock-edge="left"] .agent-arrow-svg {
+  transform: rotate(180deg);
+}
+.agent-dock[data-dock-edge="left"][data-expanded="true"] .agent-arrow-svg {
+  transform: rotate(0deg);
+}
+.agent-dock[data-dock-edge="left"] button.agent-panel-collapse {
+  transform: rotate(180deg);
+}
+.agent-dock[data-dock-edge="left"] .agent-done-count {
+  left: auto;
+  right: -6px;
+}
+.agent-dock[data-dock-edge="left"] .agent-panel-resize {
+  left: auto;
+  right: 0;
+}
+.agent-dock[data-dock-edge="left"] .agent-panel-resize::before {
+  left: auto;
+  right: 2px;
+}
+.agent-dock[data-dock-edge="left"] .agent-dot-popover {
+  left: 42px;
+  right: auto;
+}
+.agent-dock[data-dock-edge="left"] .agent-dot-popover::after {
+  left: -12px;
+  right: auto;
+}
+
+/* Top & Bottom Shared Horizontal Rail */
+.agent-dock[data-dock-edge="top"],
+.agent-dock[data-dock-edge="bottom"] {
+  left: 16px;
+  right: 16px;
+  flex-direction: row;
+  max-width: none;
+  max-height: calc(100vh - 12px);
+}
+.agent-dock[data-dock-edge="top"] > .agent-dock-stack,
+.agent-dock[data-dock-edge="bottom"] > .agent-dock-stack {
+  align-items: center;
+  max-width: calc(100vw - 32px);
+}
+.agent-dock[data-dock-edge="top"] .agent-dock-main,
+.agent-dock[data-dock-edge="bottom"] .agent-dock-main {
+  align-items: center;
+}
+.agent-dock[data-dock-edge="top"] .agent-dock-rail,
+.agent-dock[data-dock-edge="bottom"] .agent-dock-rail {
+  flex-direction: row;
+  padding: 6px 10px;
+  min-width: 0;
+  min-height: 34px;
+}
+.agent-dock[data-dock-edge="top"] .agent-rail-grip,
+.agent-dock[data-dock-edge="bottom"] .agent-rail-grip {
+  grid-template-columns: repeat(3, 3px);
+  grid-template-rows: repeat(2, 3px);
+  padding: 4px 3px;
+}
+.agent-dock[data-dock-edge="top"] .agent-rail-dots,
+.agent-dock[data-dock-edge="bottom"] .agent-rail-dots {
+  flex-direction: row;
+  padding: 0 2px;
+}
+.agent-dock[data-dock-edge="top"] .agent-dock-panel,
+.agent-dock[data-dock-edge="bottom"] .agent-dock-panel {
+  width: min(var(--dock-panel-width, 400px), calc(100vw - 32px));
+  max-height: min(68vh, calc(100vh - 68px));
+}
+.agent-dock[data-dock-edge="top"] .agent-shot-pop,
+.agent-dock[data-dock-edge="bottom"] .agent-shot-pop {
+  margin-left: 0;
+  margin-right: 0;
+  width: min(var(--dock-panel-width, 400px), calc(100vw - 32px));
+}
+.agent-dock[data-dock-edge="top"] .agent-panel-resize,
+.agent-dock[data-dock-edge="bottom"] .agent-panel-resize {
+  left: auto;
+  right: 0;
+}
+.agent-dock[data-dock-edge="top"] .agent-panel-resize::before,
+.agent-dock[data-dock-edge="bottom"] .agent-panel-resize::before {
+  left: auto;
+  right: 2px;
+}
+
+/* Top Edge */
+.agent-dock[data-dock-edge="top"] {
+  top: 0;
+  bottom: auto;
+  align-items: flex-start;
+}
+.agent-dock[data-dock-edge="top"] > .agent-dock-stack {
+  flex-direction: column-reverse;
+}
+.agent-dock[data-dock-edge="top"] .agent-dock-main {
+  flex-direction: column-reverse;
+}
+.agent-dock[data-dock-edge="top"] .agent-dock-rail {
+  border-top: 0;
+  border-right: 1px solid var(--line-strong);
+  border-radius: 0 0 14px 14px;
+  box-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.65);
+}
+.agent-dock[data-dock-edge="top"] .agent-shot-pop {
+  transform-origin: top center;
+}
+.agent-dock[data-dock-edge="top"] .agent-arrow-svg {
+  transform: rotate(-90deg);
+}
+.agent-dock[data-dock-edge="top"][data-expanded="true"] .agent-arrow-svg {
+  transform: rotate(90deg);
+}
+.agent-dock[data-dock-edge="top"] button.agent-panel-collapse {
+  transform: rotate(-90deg);
+}
+.agent-dock[data-dock-edge="top"] .agent-done-count {
+  top: auto;
+  bottom: -5px;
+  left: auto;
+  right: -5px;
+}
+.agent-dock[data-dock-edge="top"] .agent-dot-popover {
+  right: auto;
+  bottom: auto;
+}
+.agent-dock[data-dock-edge="top"] .agent-dot-popover::after {
+  top: -12px;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 12px;
+}
+
+/* Bottom Edge */
+.agent-dock[data-dock-edge="bottom"] {
+  bottom: 0;
+  top: auto;
+  align-items: flex-end;
+}
+.agent-dock[data-dock-edge="bottom"] > .agent-dock-stack {
+  flex-direction: column;
+}
+.agent-dock[data-dock-edge="bottom"] .agent-dock-main {
+  flex-direction: column;
+}
+.agent-dock[data-dock-edge="bottom"] .agent-dock-rail {
+  border-bottom: 0;
+  border-right: 1px solid var(--line-strong);
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -10px 28px -8px rgb(0 0 0 / 0.65);
+}
+.agent-dock[data-dock-edge="bottom"] .agent-shot-pop {
+  transform-origin: bottom center;
+}
+.agent-dock[data-dock-edge="bottom"] .agent-arrow-svg {
+  transform: rotate(90deg);
+}
+.agent-dock[data-dock-edge="bottom"][data-expanded="true"] .agent-arrow-svg {
+  transform: rotate(-90deg);
+}
+.agent-dock[data-dock-edge="bottom"] button.agent-panel-collapse {
+  transform: rotate(90deg);
+}
+.agent-dock[data-dock-edge="bottom"] .agent-done-count {
+  top: -5px;
+  left: auto;
+  right: -5px;
+}
+.agent-dock[data-dock-edge="bottom"] .agent-dot-popover {
+  right: auto;
+  top: auto;
+}
+.agent-dock[data-dock-edge="bottom"] .agent-dot-popover::after {
+  top: auto;
+  bottom: -12px;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 12px;
+}
+
 /* Live dock on small screens */
 @media (max-width: 640px) {
-  .agent-dock {
+  .agent-dock[data-dock-edge="right"],
+  .agent-dock[data-dock-edge="left"] {
     top: 56px;
     bottom: 12px;
-    justify-content: flex-end;
   }
-  .agent-dock-rail {
+  .agent-dock[data-dock-edge="right"] .agent-dock-rail,
+  .agent-dock[data-dock-edge="left"] .agent-dock-rail {
     min-width: 28px;
     padding: 6px 4px;
     gap: 6px;
+  }
+  .agent-dock[data-dock-edge="right"] .agent-dock-rail {
     border-radius: 12px 0 0 12px;
+  }
+  .agent-dock[data-dock-edge="left"] .agent-dock-rail {
+    border-radius: 0 12px 12px 0;
   }
   .agent-rail-logo {
     width: 17px;
@@ -8078,8 +8405,13 @@ button.agent-tab-btn.is-active {
   .agent-panel-resize {
     display: none;
   }
-  .agent-dot-popover {
+  .agent-dock[data-dock-edge="right"] .agent-dot-popover {
     right: 36px;
+    bottom: 18px;
+    top: auto !important;
+  }
+  .agent-dock[data-dock-edge="left"] .agent-dot-popover {
+    left: 36px;
     bottom: 18px;
     top: auto !important;
   }
@@ -9098,6 +9430,45 @@ button.overlay-settings-tab.is-active {
 }
 .overlay-setting-row-wrap {
   flex-wrap: wrap;
+}
+.overlay-edge-picker-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.overlay-edge-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--paper, var(--surface));
+  border: 1px solid var(--line-strong, var(--line));
+}
+button.overlay-edge-btn {
+  appearance: none;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mute);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+button.overlay-edge-btn:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--ink);
+}
+button.overlay-edge-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 .overlay-host-control {
   display: inline-flex;

@@ -231,16 +231,12 @@ func ResolveLiveHarnessLink(rawHarness, sessionID, conversationID, workspace str
 		out := LiveHarnessLink{
 			ID:    "antigravity",
 			Label: "Antigravity",
-			URL:   "antigravity://",
+			URL:   antigravityAppConversationURL(convID),
 			Scope: "local",
 		}
 		if isIDE {
 			out.Label = "Antigravity IDE"
-			if enc := encodeFileURIPath(ws); enc != "" {
-				out.URL = "antigravity-ide://file" + enc
-			} else {
-				out.URL = "antigravity-ide://"
-			}
+			out.URL = antigravityIDEConversationURL(convID, ws)
 		}
 		return out
 	}
@@ -328,6 +324,32 @@ func ResolveLiveHarnessLink(rawHarness, sessionID, conversationID, workspace str
 	}
 
 	return LiveHarnessLink{}
+}
+
+// ExtractHarnessConversationID returns the canonical conversation ID from
+// either an explicit conversationID or a known harness-prefixed sessionID.
+func ExtractHarnessConversationID(conversationID, sessionID string) string {
+	return extractHarnessConversationID(conversationID, sessionID)
+}
+
+func antigravityIDEConversationURL(convID, ws string) string {
+	if isSafeHarnessID(convID) {
+		return "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=" +
+			url.QueryEscape(convID) +
+			"&path=" +
+			url.QueryEscape("/c/"+convID)
+	}
+	if enc := encodeFileURIPath(ws); enc != "" {
+		return "antigravity-ide://file" + enc
+	}
+	return "antigravity-ide://"
+}
+
+func antigravityAppConversationURL(convID string) string {
+	if isSafeHarnessID(convID) {
+		return "antigravity://c/" + url.PathEscape(convID)
+	}
+	return "antigravity://"
 }
 
 func extractHarnessConversationID(conversationID, sessionID string) string {

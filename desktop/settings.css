@@ -214,6 +214,46 @@ button.settings-tab:focus-visible {
   gap: 14px;
   padding: 4px 0;
 }
+.setting-row-wrap {
+  flex-wrap: wrap;
+}
+.edge-picker-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.edge-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+}
+button.edge-btn {
+  appearance: none;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mute);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+button.edge-btn:hover {
+  background: rgb(255 255 255 / 0.07);
+  color: #fff;
+}
+button.edge-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
 .setting-info {
   display: flex;
   flex-direction: column;
@@ -490,6 +530,13 @@ button.btn-sm-ghost:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+.field-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .field label {
   font-size: 0.73rem;

@@ -104,6 +104,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		".agent-rail-grip", ".agent-dock-stack", `[data-dock-edge="left"]`, `[data-dock-edge="top"]`, `[data-dock-edge="bottom"]`, `[data-dock-locked="true"]`,
 		".overlay-edge-picker", "button.overlay-edge-btn",
 		".agent-harness-copy-btn", ".plugin-btn-tooltip.is-copy-tip", ".plugin-tip-cmd", ".overlay-host-control",
+		".agent-session-head-actions", "button.agent-session-head-btn", "button.agent-session-bg-btn", "button.agent-session-complete-btn",
 		".agent-plugins-upsell", ".local-plugins-hero", ".local-plugins-grid", ".local-btn-selfhost",
 		".sessions-list", ".session-card", ".session-runs-mini", ".session-hero-meta",
 		".chip.chip-session", ".chip.chip-repo", ".chip.chip-agent", ".chip.chip-killed",
@@ -118,6 +119,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`,
 		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-red`,
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,
+		`data-session-complete-btn`, `data-session-bg-btn`, `/app/live/sessions/complete`, `/app/live/sessions/background`, `forceCompleteSession`, `moveSessionBackground`,
 		`data-panel-resize`, `panelWidthPx`, `donePopupSec`, `donePopMs`, `expandedPromptTitle`, `data-overlay-tab`,
 		`dockEdge`, `dockOffsetPct`, `dockLocked`, `computeDockDragPlacement`, `data-dock-drag`, `pref-dock-locked`, `btn-reset-dock-pos`, `data-dock-edge-btn`,
 	} {

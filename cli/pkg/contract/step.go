@@ -36,7 +36,18 @@ const (
 	StepStatusError          = "error"
 	// StepStatusInactive is a run that went quiet without a clean finish.
 	StepStatusInactive = "inactive_timeout"
+	// ManualCompletedDetail marks a run explicitly forced to completed by the user
+	// from the live widget so reconcilers/OTLP hooks do not reopen it and trailing
+	// AskUserQuestion events do not keep it in waiting_for_user.
+	ManualCompletedDetail = "Completed manually"
 )
+
+// IsManualCompletedOutcome reports whether outcome/detail represents a run
+// explicitly forced to the completed state by the user.
+func IsManualCompletedOutcome(outcome, detail string) bool {
+	return strings.EqualFold(strings.TrimSpace(outcome), StepStatusCompleted) &&
+		strings.EqualFold(strings.TrimSpace(detail), ManualCompletedDetail)
+}
 
 // Share ties a step link to a run. The share id is not the run id.
 // An empty Visibility on an older object means private.
@@ -1015,7 +1026,7 @@ func ResolveStepStatusAt(finalized bool, manifestOutcome, manifestDetail string,
 	}
 	if strings.TrimSpace(manifestOutcome) != "" {
 		st, det := ClassifyStepOutcome(manifestOutcome, "", manifestDetail)
-		if st == StepStatusCompleted {
+		if st == StepStatusCompleted && !IsManualCompletedOutcome(manifestOutcome, manifestDetail) {
 			if qDet, ok := LastTraceAskUserQuestion(events, maxFrameNS, maxCmdNS); ok {
 				return StepStatusWaitingForUser, FormatStepStatusLabel(StepStatusWaitingForUser), qDet
 			}

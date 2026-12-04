@@ -169,6 +169,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /app/live/preferences", s.handleGetLivePreferences)
 	m.HandleFunc("POST /app/live/preferences", s.handlePostLivePreferences)
 	m.HandleFunc("POST /app/live/open-harness", s.handlePostOpenHarness)
+	m.HandleFunc("POST /app/live/sessions/complete", s.handleCompleteLiveSession)
+	m.HandleFunc("POST /app/live/sessions/background", s.handleBackgroundLiveSession)
 	m.HandleFunc("GET /app/tour", s.handleGetTourState)
 	m.HandleFunc("POST /app/tour", s.handlePostTourState)
 

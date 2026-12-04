@@ -295,4 +295,10 @@ func TestAskUserQuestionLastStepStatus(t *testing.T) {
 	if st8, lbl8, _ := ResolveRunStatusAt(true, false, "error", "boom", askEvents, 0, 0); st8 != StepStatusError || lbl8 != "Failed" {
 		t.Fatalf("error outcome should override waiting_for_user, got (%q, %q)", st8, lbl8)
 	}
+	if st9, lbl9, det9 := ResolveRunStatusAt(true, false, StepStatusCompleted, ManualCompletedDetail, askEvents, 0, 0); st9 != StepStatusCompleted || lbl9 != "Completed" || det9 != ManualCompletedDetail {
+		t.Fatalf("manual completed should override waiting_for_user, got (%q, %q, %q)", st9, lbl9, det9)
+	}
+	if !IsManualCompletedOutcome(StepStatusCompleted, ManualCompletedDetail) || IsManualCompletedOutcome(StepStatusCompleted, "") {
+		t.Fatalf("IsManualCompletedOutcome mismatch")
+	}
 }

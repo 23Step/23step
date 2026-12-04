@@ -503,6 +503,12 @@ func (s *Store) CreateOrJoinRun(ctx context.Context, in contract.CreateRunReques
 	if scale <= 0 {
 		scale = 1
 	}
+	isBg := in.IsBackground
+	bgKind := in.BackgroundKind
+	if !isBg && bgKind == "" && s.sessionIsMovedToBackgroundLocked(ctx, in.SessionID) {
+		isBg = true
+		bgKind = "background"
+	}
 	rec := RunRecord{
 		ID:             id,
 		SessionID:      in.SessionID,
@@ -518,8 +524,8 @@ func (s *Store) CreateOrJoinRun(ctx context.Context, in contract.CreateRunReques
 		ScreenW:        in.ScreenW,
 		ScreenH:        in.ScreenH,
 		Scale:          scale,
-		IsBackground:   in.IsBackground,
-		BackgroundKind: in.BackgroundKind,
+		IsBackground:   isBg,
+		BackgroundKind: bgKind,
 		AgentName:      in.AgentName,
 		AgentRole:      in.AgentRole,
 		ConversationID: in.ConversationID,
@@ -744,7 +750,7 @@ func (s *Store) StoreTraceEvents(ctx context.Context, events []otelmap.Event, re
 				run.RunName = contract.PromptTitle(promptText)
 			}
 		}
-		if run.Finalized && !run.Killed && !ev.Killed && ev.RunID == run.ID && (ev.Kind == "tool_call" || ev.Kind == "subagent") {
+		if run.Finalized && !run.Killed && !ev.Killed && !contract.IsManualCompletedOutcome(run.Outcome, run.OutcomeDetail) && ev.RunID == run.ID && (ev.Kind == "tool_call" || ev.Kind == "subagent") {
 			var finUnix int64
 			if ft, ok := contract.ParseStepTime(run.FinalizedAt); ok {
 				finUnix = ft.UnixNano()
@@ -858,7 +864,7 @@ func (s *Store) resolveTraceRunLocked(ctx context.Context, ev otelmap.Event, red
 	if run, err := s.latestOpenSessionRunLocked(ctx, ev.SessionID); err == nil {
 		// If a brand-new distinct user prompt arrives on an open run that already has a prompt,
 		// auto-finalize the previous turn and start a chained run.
-		if ev.Kind == "user_prompt" && !ev.IsBackground && !run.IsBackground &&
+		if ev.Kind == "user_prompt" && !ev.IsBackground && (!run.IsBackground || run.BackgroundKind == "background") &&
 			strings.TrimSpace(ev.Text) != "" && strings.TrimSpace(run.Prompt) != "" &&
 			!sameUserPromptText(ev.Text, run.Prompt) && !prefersPromptText(ev.Text, run.Prompt) {
 			s.finalizeRunLocked(ctx, run.ID, contract.FinalizeRequest{
@@ -911,6 +917,12 @@ func (s *Store) resolveTraceRunLocked(ctx context.Context, ev otelmap.Event, red
 	} else {
 		pr = ""
 	}
+	isBg := ev.IsBackground
+	bgKind := ev.BackgroundKind
+	if !isBg && bgKind == "" && s.sessionIsMovedToBackgroundLocked(ctx, ev.SessionID) {
+		isBg = true
+		bgKind = "background"
+	}
 	rec := RunRecord{
 		ID:             id,
 		SessionID:      ev.SessionID,
@@ -925,8 +937,8 @@ func (s *Store) resolveTraceRunLocked(ctx context.Context, ev otelmap.Event, red
 		Workspace:      ev.Workspace,
 		Source:         "otel",
 		Scale:          1,
-		IsBackground:   ev.IsBackground,
-		BackgroundKind: ev.BackgroundKind,
+		IsBackground:   isBg,
+		BackgroundKind: bgKind,
 		AgentName:      ev.AgentName,
 		AgentRole:      ev.AgentRole,
 		ConversationID: ev.ConversationID,
@@ -1267,7 +1279,11 @@ func (s *Store) finalizeRunLocked(ctx context.Context, runID string, req contrac
 	now := time.Now().UTC()
 	finAt := strings.TrimSpace(req.FinalizedAt)
 	if finAt == "" {
-		finAt = now.Format(time.RFC3339Nano)
+		if run.Finalized && strings.TrimSpace(run.FinalizedAt) != "" {
+			finAt = run.FinalizedAt
+		} else {
+			finAt = now.Format(time.RFC3339Nano)
+		}
 	}
 	outcome := strings.TrimSpace(req.Outcome)
 	status := strings.TrimSpace(req.Status)
@@ -1334,7 +1350,209 @@ func (s *Store) finalizeRunLocked(ctx context.Context, runID string, req contrac
 	if b, err := json.MarshalIndent(man, "", "  "); err == nil {
 		_, _ = s.writeFilePrivate(fmt.Sprintf("runs/%s/manifest.json", runID), b, false)
 	}
+	run.Status = status
+	run.Killed = run.Killed || req.Killed
+	run.UpdatedUnix = now.UnixNano()
+	s.writeRunJSON(run)
 	return contract.FinalizeResponse{OK: true, FrameCount: len(frames), Gaps: gaps}, nil
+}
+
+func (s *Store) sessionIsMovedToBackgroundLocked(ctx context.Context, sessionID string) bool {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return false
+	}
+	var fgCount, userBgCount int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			COALESCE(SUM(CASE WHEN is_background = 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN is_background = 1 AND lower(background_kind) = 'background' THEN 1 ELSE 0 END), 0)
+		FROM runs
+		WHERE session_id = ?`, sessionID).Scan(&fgCount, &userBgCount)
+	return err == nil && fgCount == 0 && userBgCount > 0
+}
+
+func (s *Store) resolveSessionRunsLocked(ctx context.Context, sessionID string, runIDs []string) ([]RunRecord, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	byID := make(map[string]RunRecord)
+	addRun := func(r RunRecord) {
+		if r.ID != "" {
+			byID[r.ID] = r
+		}
+	}
+	if strings.HasPrefix(sessionID, "run:") {
+		rid := strings.TrimSpace(strings.TrimPrefix(sessionID, "run:"))
+		if contract.ValidRunID(rid) {
+			if r, err := s.getRunLocked(ctx, rid); err == nil {
+				addRun(r)
+			}
+		}
+	} else if sessionID != "" {
+		rows, err := s.db.QueryContext(ctx, `SELECT `+runSelectCols+` FROM runs WHERE session_id = ? ORDER BY created_unix ASC, id ASC LIMIT 500`, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			if r, serr := scanRun(rows); serr == nil {
+				addRun(r)
+			}
+		}
+		_ = rows.Close()
+		if len(byID) == 0 {
+			rows2, err2 := s.db.QueryContext(ctx, `SELECT `+runSelectCols+` FROM runs WHERE conversation_id = ? ORDER BY created_unix ASC, id ASC LIMIT 200`, sessionID)
+			if err2 == nil {
+				for rows2.Next() {
+					if r, serr := scanRun(rows2); serr == nil {
+						addRun(r)
+					}
+				}
+				_ = rows2.Close()
+			}
+		}
+	}
+	for _, rawID := range runIDs {
+		rid := strings.TrimSpace(rawID)
+		if !contract.ValidRunID(rid) {
+			continue
+		}
+		if _, exists := byID[rid]; exists {
+			continue
+		}
+		if r, err := s.getRunLocked(ctx, rid); err == nil {
+			addRun(r)
+		}
+	}
+	if len(byID) == 0 {
+		return nil, ErrNotFound
+	}
+	out := make([]RunRecord, 0, len(byID))
+	for _, r := range byID {
+		out = append(out, r)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedUnix != out[j].CreatedUnix {
+			return out[i].CreatedUnix < out[j].CreatedUnix
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// CompleteSession forces all active or waiting-for-user runs in a live widget
+// session card to the completed state so reconcilers/OTLP hooks do not reopen them.
+func (s *Store) CompleteSession(ctx context.Context, sessionID string, runIDs []string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	runs, err := s.resolveSessionRunsLocked(ctx, sessionID, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	explicit := make(map[string]bool, len(runIDs))
+	wantFg := false
+	wantBg := false
+	for _, rawID := range runIDs {
+		rid := strings.TrimSpace(rawID)
+		if contract.ValidRunID(rid) {
+			explicit[rid] = true
+		}
+	}
+	if len(explicit) > 0 {
+		for _, r := range runs {
+			if explicit[r.ID] {
+				if r.IsBackground {
+					wantBg = true
+				} else {
+					wantFg = true
+				}
+			}
+		}
+	}
+	now := time.Now().UTC()
+	var completed []string
+	for _, r := range runs {
+		if len(explicit) > 0 && !explicit[r.ID] {
+			if r.IsBackground && !wantBg {
+				continue
+			}
+			if !r.IsBackground && !wantFg {
+				continue
+			}
+		}
+		needComplete := !r.Finalized
+		if !needComplete {
+			evs, _ := s.listEventsLocked(ctx, r.ID)
+			frames, _ := s.listFramesLocked(ctx, r.ID)
+			st := computeLocalRunStats(r, frames, evs, now)
+			if st.StepStatus == contract.StepStatusWaitingForUser {
+				needComplete = true
+			}
+		}
+		if !needComplete {
+			continue
+		}
+		if _, ferr := s.finalizeRunLocked(ctx, r.ID, contract.FinalizeRequest{
+			Outcome:     contract.StepStatusCompleted,
+			Status:      contract.StepStatusCompleted,
+			Reason:      contract.ManualCompletedDetail,
+			FinalizedAt: r.FinalizedAt,
+		}); ferr != nil {
+			return completed, ferr
+		}
+		completed = append(completed, r.ID)
+	}
+	return completed, nil
+}
+
+// SetSessionBackground moves all runs in a session to the background (background=true)
+// or moves manually backgrounded runs back to foreground/Live (background=false).
+func (s *Store) SetSessionBackground(ctx context.Context, sessionID string, runIDs []string, background bool) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	runs, err := s.resolveSessionRunsLocked(ctx, sessionID, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().UnixNano()
+	var updated []string
+	for _, r := range runs {
+		if background {
+			nextKind := strings.TrimSpace(r.BackgroundKind)
+			if nextKind == "" {
+				nextKind = "background"
+			}
+			if r.IsBackground && r.BackgroundKind == nextKind {
+				continue
+			}
+			if _, uerr := s.db.ExecContext(ctx, `UPDATE runs SET is_background = 1, background_kind = ?, updated_unix = ? WHERE id = ?`, nextKind, now, r.ID); uerr != nil {
+				return updated, uerr
+			}
+			r.IsBackground = true
+			r.BackgroundKind = nextKind
+			r.UpdatedUnix = now
+			s.writeRunJSON(r)
+			updated = append(updated, r.ID)
+			continue
+		}
+		kindLow := strings.ToLower(strings.TrimSpace(r.BackgroundKind))
+		if kindLow != "" && kindLow != "background" {
+			continue
+		}
+		if kindLow == "" && !contract.HasHumanPrompt(r.Prompt) {
+			continue
+		}
+		if !r.IsBackground && r.BackgroundKind == "" {
+			continue
+		}
+		if _, uerr := s.db.ExecContext(ctx, `UPDATE runs SET is_background = 0, background_kind = '', updated_unix = ? WHERE id = ?`, now, r.ID); uerr != nil {
+			return updated, uerr
+		}
+		r.IsBackground = false
+		r.BackgroundKind = ""
+		r.UpdatedUnix = now
+		s.writeRunJSON(r)
+		updated = append(updated, r.ID)
+	}
+	return updated, nil
 }
 
 // GetManifest builds the run manifest.

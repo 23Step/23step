@@ -1276,6 +1276,81 @@ button.agent-session-toggle:hover .agent-session-chevron {
   background: var(--accent-soft);
   color: var(--accent);
 }
+.agent-session-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+button.agent-session-head-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 22px;
+  min-height: 22px;
+  min-width: 22px;
+  margin: 0;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--line-soft);
+  background: rgb(255 255 255 / 0.04);
+  color: var(--mute);
+  font: inherit;
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+button.agent-session-head-btn svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+button.agent-session-head-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.1);
+  border-color: var(--line-strong);
+  color: #f9fafb;
+}
+button.agent-session-head-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button.agent-session-head-btn:disabled,
+button.agent-session-head-btn.is-busy {
+  opacity: 0.5;
+  cursor: default;
+}
+button.agent-session-head-btn.is-error {
+  border-color: rgb(248 113 113 / 0.55);
+  color: #fca5a5;
+}
+button.agent-session-bg-btn {
+  padding: 0 6px;
+  color: var(--ink-soft);
+}
+button.agent-session-bg-btn:hover:not(:disabled) {
+  background: rgb(129 140 248 / 0.18);
+  border-color: rgb(129 140 248 / 0.45);
+  color: #c7d2fe;
+}
+button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
+  background: rgb(56 189 248 / 0.16);
+  border-color: rgb(56 189 248 / 0.45);
+  color: #bae6fd;
+}
+button.agent-session-complete-btn {
+  width: 22px;
+  padding: 0;
+}
+button.agent-session-complete-btn:hover:not(:disabled) {
+  background: rgb(52 211 153 / 0.16);
+  border-color: rgb(52 211 153 / 0.45);
+  color: #6ee7b7;
+}
 .agent-session-actions {
   display: flex;
   align-items: stretch;

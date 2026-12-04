@@ -464,6 +464,10 @@
   const clearedDoneIDs = {};
   const clearedDonePluginIDs = {};
   const expandedSessions = {};
+  const pendingSessionActions = {};
+  const sessionActionErrors = {};
+  const manualCompletedIDs = {};
+  const manualMovedIDs = {};
   let previewAgent = null;
   let previewExpireTimer = null;
 
@@ -3374,22 +3378,29 @@
         const willPopShot = newShot && canShowShotPopupForAgent(a);
         const willPopQuestion = justAskedQuestion && canShowQuestionPopup();
 
+        const manualMoved = !!(manualMovedIDs[a.run_id] && manualMovedIDs[a.run_id] > now);
+        const manualDone =
+          !!(manualCompletedIDs[a.run_id] && manualCompletedIDs[a.run_id] > now) ||
+          String(a.status_detail || "").trim().toLowerCase() === "completed manually";
+
         if (justAskedQuestion) {
           anim.pendingStartPopUntil = 0;
           anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
-          if (willPopQuestion) {
+          if (willPopQuestion && !manualMoved) {
             showFlashPop(a, "question", a.latest_shot || null);
           }
         } else if (justStarted) {
           anim.startUpgraded = false;
-          if (yMs > 0) anim.flashYellowUntil = now + yMs;
-          if (!willPopShot && canShowStartPopup()) {
-            if (hasStartContext(a)) {
-              anim.pendingStartPopUntil = 0;
-              showFlashPop(a, "start", a.latest_shot || null);
-            } else {
-              anim.pendingStartPopUntil = now + START_POP_WAIT_MS;
+          if (!manualMoved) {
+            if (yMs > 0) anim.flashYellowUntil = now + yMs;
+            if (!willPopShot && canShowStartPopup()) {
+              if (hasStartContext(a)) {
+                anim.pendingStartPopUntil = 0;
+                showFlashPop(a, "start", a.latest_shot || null);
+              } else {
+                anim.pendingStartPopUntil = now + START_POP_WAIT_MS;
+              }
             }
           }
         } else if (anim.pendingStartPopUntil > 0) {
@@ -3419,9 +3430,11 @@
           anim.pendingStartPopUntil = 0;
           anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
-          if (gMs > 0) anim.flashGreenUntil = now + gMs;
+          if (!manualDone && gMs > 0) anim.flashGreenUntil = now + gMs;
           addOrUpdateDone(a, false);
-          if (!willPopShot && canShowDonePopup()) {
+          if (manualDone) {
+            if (flashRunID === a.run_id) hideShotPop();
+          } else if (!willPopShot && canShowDonePopup()) {
             showFlashPop(a, "done", a.latest_shot || null);
           }
         } else if (a.finalized) {
@@ -4127,6 +4140,186 @@
     return svg;
   }
 
+  function makeSessionBgIconSVG(toBackground) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const arrow = document.createElementNS(ns, "path");
+    arrow.setAttribute(
+      "d",
+      toBackground
+        ? "M8 2.5v6.5M5.25 6.5L8 9.25 10.75 6.5"
+        : "M8 9.75v-6.5M5.25 5.75L8 3 10.75 5.75"
+    );
+    arrow.setAttribute("fill", "none");
+    arrow.setAttribute("stroke", "currentColor");
+    arrow.setAttribute("stroke-width", "1.7");
+    arrow.setAttribute("stroke-linecap", "round");
+    arrow.setAttribute("stroke-linejoin", "round");
+    const tray = document.createElementNS(ns, "path");
+    tray.setAttribute("d", "M3 12.25h10");
+    tray.setAttribute("fill", "none");
+    tray.setAttribute("stroke", "currentColor");
+    tray.setAttribute("stroke-width", "1.7");
+    tray.setAttribute("stroke-linecap", "round");
+    svg.appendChild(arrow);
+    svg.appendChild(tray);
+    return svg;
+  }
+
+  function makeSessionCompleteIconSVG() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.8");
+    path.setAttribute("stroke-linecap", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  async function forceCompleteSession(group) {
+    if (!group || !group.key || group.isPreview || pendingSessionActions[group.key]) return;
+    if (!bridge || typeof bridge.completeLiveSession !== "function") return;
+    const targetRuns = [];
+    for (const r of group.runningRuns || []) {
+      if (r && r.run_id && r.is_mine) targetRuns.push(r.run_id);
+    }
+    for (const d of group.doneRuns || []) {
+      if (d && d.run_id && d.is_mine && isAgentWaitingForUser(d)) {
+        if (!targetRuns.includes(d.run_id)) targetRuns.push(d.run_id);
+      }
+    }
+    if (targetRuns.length === 0) return;
+
+    pendingSessionActions[group.key] = "completing";
+    delete sessionActionErrors[group.key];
+    renderAll();
+
+    let res = null;
+    try {
+      res = await bridge.completeLiveSession({
+        session_id: group.key,
+        run_ids: targetRuns,
+      });
+    } catch (err) {
+      res = { ok: false, error: (err && err.message) || "Request failed" };
+    }
+    delete pendingSessionActions[group.key];
+    if (!res || !res.ok) {
+      sessionActionErrors[group.key] = {
+        msg: (res && res.error) || "Could not force session to completed state",
+        until: Date.now() + 5000,
+      };
+      renderAll();
+      return;
+    }
+
+    const nowMs = Date.now();
+    const doneSet = new Set(targetRuns);
+    for (const id of targetRuns) {
+      manualCompletedIDs[id] = nowMs + 30000;
+      clearWaitingAck(id);
+      if (flashRunID === id) hideShotPop();
+      const ag = agentsByID[id] || doneByID[id];
+      if (ag) {
+        ag.running = false;
+        ag.finalized = true;
+        ag.progress = 100;
+        ag.status = "completed";
+        ag.status_label = "Completed";
+        ag.status_detail = "Completed manually";
+        ag.stage = "completed";
+        ag.stage_label = "Completed";
+        ag.stage_color = "#34d399";
+        const anim = ensureAnim(id);
+        anim.maxProgress = 100;
+        anim.anchorProgress = 100;
+        anim.anchorCeiling = 100;
+        anim.flashYellowUntil = 0;
+        anim.flashGreenUntil = 0;
+        anim.pendingStartPopUntil = 0;
+        delete agentsByID[id];
+        addOrUpdateDone(ag, false);
+      }
+    }
+    runningOrder = runningOrder.filter((id) => !doneSet.has(id));
+    renderAll();
+  }
+
+  async function moveSessionBackground(group, targetBg) {
+    if (!group || !group.key || group.isPreview || pendingSessionActions[group.key]) return;
+    if (!bridge || typeof bridge.setLiveSessionBackground !== "function") return;
+    const allMap = buildAllKnownAgentsMap();
+    const targetIDs = [];
+    const seen = {};
+    const addID = (r) => {
+      if (r && r.run_id && r.is_mine && !seen[r.run_id]) {
+        seen[r.run_id] = true;
+        targetIDs.push(r.run_id);
+      }
+    };
+    for (const r of group.runningRuns || []) addID(r);
+    for (const d of group.doneRuns || []) addID(d);
+    for (const id of Object.keys(allMap)) {
+      const cand = allMap[id];
+      if (cand && cand.is_mine && effectiveSessionKey(cand, allMap) === group.key) {
+        addID(cand);
+      }
+    }
+    if (targetIDs.length === 0) return;
+
+    pendingSessionActions[group.key] = "backgrounding";
+    delete sessionActionErrors[group.key];
+    renderAll();
+
+    let res = null;
+    try {
+      res = await bridge.setLiveSessionBackground({
+        session_id: group.key,
+        run_ids: targetIDs,
+        background: !!targetBg,
+      });
+    } catch (err) {
+      res = { ok: false, error: (err && err.message) || "Request failed" };
+    }
+    delete pendingSessionActions[group.key];
+    if (!res || !res.ok) {
+      sessionActionErrors[group.key] = {
+        msg:
+          (res && res.error) ||
+          (targetBg ? "Could not move session to background" : "Could not move session to Live"),
+        until: Date.now() + 5000,
+      };
+      renderAll();
+      return;
+    }
+
+    const nowMs = Date.now();
+    for (const id of targetIDs) {
+      manualMovedIDs[id] = nowMs + 15000;
+      const ag = agentsByID[id] || doneByID[id];
+      if (!ag) continue;
+      if (targetBg) {
+        ag.is_background = true;
+        if (!ag.background_kind) ag.background_kind = "background";
+        if (flashRunID === id) hideShotPop();
+      } else {
+        const k = String(ag.background_kind || "").toLowerCase();
+        if (!k || k === "background") {
+          ag.is_background = false;
+          ag.background_kind = "";
+        }
+      }
+    }
+    renderAll();
+  }
+
   function renderAgentRow(agent, isRunning, now, sessionHarnessSig) {
     const anim = ensureAnim(agent.run_id);
     const quiet = isAgentQuiet(agent);
@@ -4467,6 +4660,78 @@
       bindSessionControlFocusTooltip(lblBtn, group.key, titleSpan);
       lblBtn.addEventListener("click", () => openAgentSession(group));
       head.appendChild(lblBtn);
+    }
+
+    const allGroupRuns = (group.runningRuns || []).concat(group.doneRuns || []);
+    const canManageSess =
+      !group.isPreview &&
+      allGroupRuns.length > 0 &&
+      allGroupRuns.some((r) => r && !!r.is_mine);
+    const hasForegroundRun = allGroupRuns.some((r) => r && !r.is_background);
+    const canMoveToBg = canManageSess && hasForegroundRun;
+    const canMoveToLive =
+      canManageSess &&
+      !hasForegroundRun &&
+      allGroupRuns.some((r) => {
+        if (!r || !r.is_background) return false;
+        const k = String(r.background_kind || "").toLowerCase();
+        return k === "background" || (k === "" && !!String(r.prompt || "").trim());
+      });
+    const canForceComplete = canManageSess && (isRunningSess || hasWaitingSess);
+    if (canMoveToBg || canMoveToLive || canForceComplete) {
+      const headActions = document.createElement("div");
+      headActions.className = "agent-session-head-actions";
+      const pendingKind = pendingSessionActions[group.key] || "";
+      const errObj = sessionActionErrors[group.key];
+      const errMsg = errObj && errObj.until > now ? errObj.msg : "";
+
+      if (canMoveToBg || canMoveToLive) {
+        const toBg = canMoveToBg;
+        const bgBtn = document.createElement("button");
+        bgBtn.type = "button";
+        bgBtn.className =
+          "agent-session-head-btn agent-session-bg-btn" +
+          (toBg ? "" : " is-to-live") +
+          (pendingKind === "backgrounding" ? " is-busy" : "") +
+          (errMsg ? " is-error" : "");
+        bgBtn.setAttribute("data-session-bg-btn", group.key);
+        bgBtn.setAttribute("data-target-background", toBg ? "true" : "false");
+        const bgLabel = toBg ? "Move session to background" : "Move session back to Live";
+        bgBtn.title = errMsg ? bgLabel + " (" + errMsg + ")" : bgLabel;
+        bgBtn.setAttribute("aria-label", bgLabel);
+        bgBtn.disabled = !!pendingKind;
+        bgBtn.appendChild(makeSessionBgIconSVG(toBg));
+        const bgTxt = document.createElement("span");
+        bgTxt.textContent = toBg ? "Bg" : "Live";
+        bgBtn.appendChild(bgTxt);
+        bgBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          moveSessionBackground(group, toBg);
+        });
+        headActions.appendChild(bgBtn);
+      }
+
+      if (canForceComplete) {
+        const completeBtn = document.createElement("button");
+        completeBtn.type = "button";
+        completeBtn.className =
+          "agent-session-head-btn agent-session-complete-btn" +
+          (pendingKind === "completing" ? " is-busy" : "") +
+          (errMsg ? " is-error" : "");
+        completeBtn.setAttribute("data-session-complete-btn", group.key);
+        const compLabel = "Force session to completed state";
+        completeBtn.title = errMsg ? compLabel + " (" + errMsg + ")" : compLabel;
+        completeBtn.setAttribute("aria-label", compLabel);
+        completeBtn.disabled = !!pendingKind;
+        completeBtn.appendChild(makeSessionCompleteIconSVG());
+        completeBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          forceCompleteSession(group);
+        });
+        headActions.appendChild(completeBtn);
+      }
+
+      head.appendChild(headActions);
     }
 
     const sessHarness = !group.isPreview ? group.harnessAction : null;

@@ -1208,6 +1208,80 @@ async function requestApiBuffer(urlPath, timeoutMs = 10000, allowRefreshRetry = 
   return first;
 }
 
+async function postApiJson(urlPath, bodyObj, timeoutMs = 8000, allowRefreshRetry = true) {
+  if (!currentConfig || !currentConfig.apiUrl) {
+    return { ok: false, status: 0, error: "missing api url" };
+  }
+  const allowLocalNoAuth = isLoopbackApiUrl(currentConfig.apiUrl);
+  const token = await ensureFreshOverlayToken(false);
+  if (!token && !allowLocalNoAuth) {
+    return { ok: false, status: 401, error: "not authenticated" };
+  }
+  const bodyBuf = Buffer.from(JSON.stringify(bodyObj || {}), "utf8");
+  const doOnce = (bearer) =>
+    new Promise((resolve) => {
+      let target;
+      try {
+        target = new URL(
+          urlPath,
+          currentConfig.apiUrl.replace(/\/+$/, "") + "/"
+        );
+      } catch (err) {
+        resolve({ ok: false, status: 0, error: (err && err.message) || "invalid url" });
+        return;
+      }
+      const mod = target.protocol === "https:" ? https : http;
+      const headers = {
+        "Content-Type": "application/json",
+        "Content-Length": String(bodyBuf.length),
+        Accept: "application/json",
+      };
+      if (bearer) {
+        headers.Authorization = "Bearer " + bearer;
+      }
+      const req = mod.request(
+        target,
+        { method: "POST", headers, timeout: timeoutMs },
+        (res) => {
+          const chunks = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("end", () => {
+            const status = res.statusCode || 500;
+            const rawText = Buffer.concat(chunks).toString("utf8");
+            let data = null;
+            try {
+              data = rawText ? JSON.parse(rawText) : null;
+            } catch (_e) {}
+            resolve({
+              ok: status >= 200 && status < 300,
+              status,
+              data,
+              error: (data && data.error) || (status >= 200 && status < 300 ? "" : ("Request failed (" + status + ")")),
+            });
+          });
+        }
+      );
+      req.on("timeout", () => {
+        req.destroy();
+        resolve({ ok: false, status: 0, error: "request timed out" });
+      });
+      req.on("error", (err) => {
+        resolve({ ok: false, status: 0, error: (err && err.message) || "network error" });
+      });
+      req.write(bodyBuf);
+      req.end();
+    });
+
+  const first = await doOnce(token);
+  if (first.status === 401 && allowRefreshRetry && currentConfig.authKind === "oauth") {
+    const refreshed = await ensureFreshOverlayToken(true);
+    if (refreshed && refreshed !== token) {
+      return doOnce(refreshed);
+    }
+  }
+  return first;
+}
+
 function stopLiveStream() {
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
@@ -2075,6 +2149,52 @@ app.whenReady().then(async () => {
       } catch (_e) {}
     }
     return { ok: false };
+  });
+
+  ipcMain.handle("complete-live-session", async (_ev, payload) => {
+    const src = payload && typeof payload === "object" ? payload : {};
+    const sessionID = typeof src.session_id === "string" ? src.session_id.trim().slice(0, 128) : "";
+    const runIDs = Array.isArray(src.run_ids)
+      ? src.run_ids
+          .map((x) => (typeof x === "string" ? x.trim() : ""))
+          .filter(Boolean)
+          .slice(0, 100)
+      : [];
+    if (!sessionID && runIDs.length === 0) {
+      return { ok: false, status: 400, error: "session_id or run_ids is required" };
+    }
+    const res = await postApiJson("/app/live/sessions/complete", {
+      session_id: sessionID,
+      run_ids: runIDs,
+    });
+    if (res.ok) {
+      pollSnapshotOnce().catch(() => {});
+    }
+    return res;
+  });
+
+  ipcMain.handle("set-live-session-background", async (_ev, payload) => {
+    const src = payload && typeof payload === "object" ? payload : {};
+    const sessionID = typeof src.session_id === "string" ? src.session_id.trim().slice(0, 128) : "";
+    const runIDs = Array.isArray(src.run_ids)
+      ? src.run_ids
+          .map((x) => (typeof x === "string" ? x.trim() : ""))
+          .filter(Boolean)
+          .slice(0, 100)
+      : [];
+    if (!sessionID && runIDs.length === 0) {
+      return { ok: false, status: 400, error: "session_id or run_ids is required" };
+    }
+    const background = src.background !== false;
+    const res = await postApiJson("/app/live/sessions/background", {
+      session_id: sessionID,
+      run_ids: runIDs,
+      background,
+    });
+    if (res.ok) {
+      pollSnapshotOnce().catch(() => {});
+    }
+    return res;
   });
 
   ipcMain.on("set-interactive", (_ev, interactive) => {

@@ -613,6 +613,269 @@ function computeOverlayWindowBounds({
   return { x, y, width, height };
 }
 
+function sanitizeDockDisplayId(raw) {
+  if (raw === null || raw === undefined) return "";
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return "";
+    const s = String(Math.trunc(raw));
+    return /^-?\d{1,24}$/.test(s) ? s : "";
+  }
+  const s = String(raw).trim();
+  if (!s) return "";
+  const low = s.toLowerCase();
+  if (low === "primary" || low === "auto") return "";
+  return /^-?\d{1,24}$/.test(s) ? s : "";
+}
+
+function sanitizeDisplayRect(rect, fallback) {
+  const fb = fallback || { x: 0, y: 0, width: 1280, height: 800 };
+  if (!rect || typeof rect !== "object") {
+    return { x: fb.x, y: fb.y, width: fb.width, height: fb.height };
+  }
+  const x = Number.isFinite(Number(rect.x)) ? Math.round(Number(rect.x)) : fb.x;
+  const y = Number.isFinite(Number(rect.y)) ? Math.round(Number(rect.y)) : fb.y;
+  const wNum = Number(rect.width);
+  const hNum = Number(rect.height);
+  const width = Number.isFinite(wNum) && wNum > 0 ? Math.round(wNum) : fb.width;
+  const height = Number.isFinite(hNum) && hNum > 0 ? Math.round(hNum) : fb.height;
+  return { x, y, width, height };
+}
+
+function normalizeDisplays(rawDisplays, primaryDisplay) {
+  const input = Array.isArray(rawDisplays) && rawDisplays.length > 0
+    ? rawDisplays.filter((d) => d && typeof d === "object")
+    : primaryDisplay && typeof primaryDisplay === "object"
+      ? [primaryDisplay]
+      : [];
+
+  if (input.length === 0) {
+    const fallbackRect = { x: 0, y: 0, width: 1280, height: 800 };
+    return [
+      {
+        id: "0",
+        index: 1,
+        name: "Display 1",
+        shortLabel: "Display 1",
+        label: "Display 1 (1280×800 · Primary)",
+        resolution: "1280×800",
+        positionHint: "",
+        isPrimary: true,
+        bounds: { ...fallbackRect },
+        workArea: { ...fallbackRect },
+        scaleFactor: 1,
+      },
+    ];
+  }
+
+  let primaryId =
+    primaryDisplay && typeof primaryDisplay === "object"
+      ? sanitizeDockDisplayId(primaryDisplay.id)
+      : "";
+  if (!primaryId) {
+    const marked = input.find((d) => d.isPrimary === true || d.primary === true);
+    if (marked) primaryId = sanitizeDockDisplayId(marked.id);
+  }
+
+  const seen = new Set();
+  const entries = [];
+  for (let i = 0; i < input.length; i++) {
+    const d = input[i];
+    const id = sanitizeDockDisplayId(d.id) || String(i + 1);
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const bounds = sanitizeDisplayRect(d.bounds, sanitizeDisplayRect(d.workArea));
+    const workArea = sanitizeDisplayRect(d.workArea, bounds);
+    const sfNum = Number(d.scaleFactor);
+    const scaleFactor = Number.isFinite(sfNum) && sfNum > 0 ? sfNum : 1;
+    const rawName = String(d.label || d.name || "")
+      .replace(/[\u0000-\u001f\u007f]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 64);
+
+    entries.push({
+      id,
+      rawName,
+      isPrimary: primaryId ? id === primaryId : false,
+      bounds,
+      workArea,
+      scaleFactor,
+    });
+  }
+
+  if (entries.length > 0 && !entries.some((e) => e.isPrimary)) {
+    entries[0].isPrimary = true;
+  }
+
+  // Sort spatially left-to-right, then top-to-bottom so Display 1..N match physical layout.
+  entries.sort((a, b) => {
+    if (a.bounds.x !== b.bounds.x) return a.bounds.x - b.bounds.x;
+    if (a.bounds.y !== b.bounds.y) return a.bounds.y - b.bounds.y;
+    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+    return a.id.localeCompare(b.id, "en", { numeric: true });
+  });
+
+  // Compute spatial hints ("Left"/"Right" or "Top"/"Bottom") for multi-monitor setups.
+  const hints = entries.map(() => "");
+  if (entries.length === 2) {
+    const c0x = entries[0].bounds.x + entries[0].bounds.width / 2;
+    const c0y = entries[0].bounds.y + entries[0].bounds.height / 2;
+    const c1x = entries[1].bounds.x + entries[1].bounds.width / 2;
+    const c1y = entries[1].bounds.y + entries[1].bounds.height / 2;
+    const dx = c1x - c0x;
+    const dy = c1y - c0y;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      hints[0] = "Left";
+      hints[1] = "Right";
+    } else if (dy >= 0) {
+      hints[0] = "Top";
+      hints[1] = "Bottom";
+    } else {
+      hints[0] = "Bottom";
+      hints[1] = "Top";
+    }
+  } else if (entries.length >= 3) {
+    const xs = entries.map((e) => e.bounds.x + e.bounds.width / 2);
+    const ys = entries.map((e) => e.bounds.y + e.bounds.height / 2);
+    const spanX = Math.max(...xs) - Math.min(...xs);
+    const spanY = Math.max(...ys) - Math.min(...ys);
+    if (spanX >= spanY) {
+      hints[0] = "Left";
+      hints[entries.length - 1] = "Right";
+      if (entries.length === 3) hints[1] = "Center";
+    } else {
+      let topIdx = 0;
+      let botIdx = 0;
+      for (let i = 1; i < ys.length; i++) {
+        if (ys[i] < ys[topIdx]) topIdx = i;
+        if (ys[i] > ys[botIdx]) botIdx = i;
+      }
+      hints[topIdx] = "Top";
+      hints[botIdx] = "Bottom";
+    }
+  }
+
+  return entries.map((e, idx) => {
+    const index = idx + 1;
+    const resolution = `${e.bounds.width}×${e.bounds.height}`;
+    const positionHint = hints[idx] || "";
+    const hasCustomName =
+      !!e.rawName && e.rawName.toLowerCase() !== `display ${index}`;
+    const name = hasCustomName ? e.rawName : `Display ${index}`;
+    const shortLabel = hasCustomName ? `Display ${index} · ${e.rawName}` : `Display ${index}`;
+    const meta = [];
+    if (positionHint) meta.push(positionHint);
+    meta.push(resolution);
+    if (e.isPrimary) meta.push("Primary");
+    const label = `${shortLabel} (${meta.join(" · ")})`;
+
+    return {
+      id: e.id,
+      index,
+      name,
+      shortLabel,
+      label,
+      resolution,
+      positionHint,
+      isPrimary: e.isPrimary,
+      bounds: e.bounds,
+      workArea: e.workArea,
+      scaleFactor: e.scaleFactor,
+    };
+  });
+}
+
+function resolveOverlayDisplay(rawDisplays, primaryDisplay, dockDisplayId) {
+  const displays = normalizeDisplays(rawDisplays, primaryDisplay);
+  const primary = displays.find((d) => d.isPrimary) || displays[0];
+  const selectedDisplayId = sanitizeDockDisplayId(dockDisplayId);
+
+  if (!selectedDisplayId) {
+    return {
+      displays,
+      primaryDisplayId: primary ? primary.id : "",
+      selectedDisplayId: "",
+      activeDisplayId: primary ? primary.id : "",
+      activeDisplay: primary,
+      isSelectedDisconnected: false,
+    };
+  }
+
+  const matched = displays.find((d) => d.id === selectedDisplayId);
+  if (matched) {
+    return {
+      displays,
+      primaryDisplayId: primary ? primary.id : "",
+      selectedDisplayId,
+      activeDisplayId: matched.id,
+      activeDisplay: matched,
+      isSelectedDisconnected: false,
+    };
+  }
+
+  return {
+    displays,
+    primaryDisplayId: primary ? primary.id : "",
+    selectedDisplayId,
+    activeDisplayId: primary ? primary.id : "",
+    activeDisplay: primary,
+    isSelectedDisconnected: true,
+  };
+}
+
+function computeNextDisplayId(displays, activeDisplayId) {
+  if (!Array.isArray(displays) || displays.length <= 1) return "";
+  const curId = sanitizeDockDisplayId(activeDisplayId);
+  const idx = displays.findIndex((d) => d && String(d.id) === curId);
+  const nextIdx = idx >= 0 ? (idx + 1) % displays.length : 0;
+  return String(displays[nextIdx].id);
+}
+
+function computeDisplayMapLayout(displays, opts = {}) {
+  if (!Array.isArray(displays) || displays.length === 0) return [];
+  const canvasW = Number.isFinite(Number(opts.width)) && Number(opts.width) > 0 ? Number(opts.width) : 440;
+  const canvasH = Number.isFinite(Number(opts.height)) && Number(opts.height) > 0 ? Number(opts.height) : 108;
+  const pad = Number.isFinite(Number(opts.pad)) && Number(opts.pad) >= 0 ? Number(opts.pad) : 10;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const d of displays) {
+    const b = (d && d.bounds) || (d && d.workArea) || { x: 0, y: 0, width: 1280, height: 800 };
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.width > maxX) maxX = b.x + b.width;
+    if (b.y + b.height > maxY) maxY = b.y + b.height;
+  }
+
+  const totalW = Math.max(1, maxX - minX);
+  const totalH = Math.max(1, maxY - minY);
+  const availW = Math.max(20, canvasW - pad * 2);
+  const availH = Math.max(20, canvasH - pad * 2);
+  const scale = Math.min(availW / totalW, availH / totalH);
+  const groupW = totalW * scale;
+  const groupH = totalH * scale;
+  const offX = (canvasW - groupW) / 2;
+  const offY = (canvasH - groupH) / 2;
+
+  return displays.map((d) => {
+    const b = (d && d.bounds) || (d && d.workArea) || { x: 0, y: 0, width: 1280, height: 800 };
+    const xPx = offX + (b.x - minX) * scale;
+    const yPx = offY + (b.y - minY) * scale;
+    const wPx = Math.max(24, b.width * scale);
+    const hPx = Math.max(24, b.height * scale);
+    return {
+      ...d,
+      leftPct: Math.round((xPx / canvasW) * 10000) / 100,
+      topPct: Math.round((yPx / canvasH) * 10000) / 100,
+      widthPct: Math.round((wPx / canvasW) * 10000) / 100,
+      heightPct: Math.round((hPx / canvasH) * 10000) / 100,
+    };
+  });
+}
+
 module.exports = {
   isLoopbackHost,
   isSafeStorageAvailable,
@@ -631,4 +894,9 @@ module.exports = {
   clampDockOffsetPct,
   computeDockDragPlacement,
   computeOverlayWindowBounds,
+  sanitizeDockDisplayId,
+  normalizeDisplays,
+  resolveOverlayDisplay,
+  computeNextDisplayId,
+  computeDisplayMapLayout,
 };

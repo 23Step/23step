@@ -12,6 +12,10 @@
   const showProgressEl = document.getElementById("pref-show-progress");
   const panelWidthEl = document.getElementById("pref-panel-width");
   const valPanelWidth = document.getElementById("val-panel-width");
+  const dockDisplayEl = document.getElementById("pref-dock-display");
+  const dockDisplayDesc = document.getElementById("dock-display-desc");
+  const nextDisplayBtn = document.getElementById("btn-next-display");
+  const displayMapEl = document.getElementById("display-map");
   const dockEdgeButtons = Array.from(document.querySelectorAll("[data-dock-edge-btn]"));
   const resetDockPosBtn = document.getElementById("btn-reset-dock-pos");
   const dockLockedEl = document.getElementById("pref-dock-locked");
@@ -76,6 +80,199 @@
   let initialTabAutoApplied = false;
   let currentDockEdge = "right";
   let currentDockOffsetPct = 50;
+  let currentDockDisplayId = "";
+  let currentDisplays = [];
+  let currentActiveDisplayId = "";
+  let currentDisplayDisconnected = false;
+
+  function sanitizeDockDisplayId(raw) {
+    if (raw === null || raw === undefined) return "";
+    if (typeof raw === "number") {
+      if (!Number.isFinite(raw)) return "";
+      const s = String(Math.trunc(raw));
+      return /^-?\d{1,24}$/.test(s) ? s : "";
+    }
+    const s = String(raw).trim();
+    if (!s) return "";
+    const low = s.toLowerCase();
+    if (low === "primary" || low === "auto") return "";
+    return /^-?\d{1,24}$/.test(s) ? s : "";
+  }
+
+  function computeDisplayMapTiles(displays) {
+    if (!Array.isArray(displays) || displays.length === 0) return [];
+    const canvasW = 440;
+    const canvasH = 108;
+    const pad = 10;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < displays.length; i++) {
+      const d = displays[i];
+      const b = (d && d.bounds) || (d && d.workArea) || { x: 0, y: 0, width: 1280, height: 800 };
+      if (b.x < minX) minX = b.x;
+      if (b.y < minY) minY = b.y;
+      if (b.x + b.width > maxX) maxX = b.x + b.width;
+      if (b.y + b.height > maxY) maxY = b.y + b.height;
+    }
+    const totalW = Math.max(1, maxX - minX);
+    const totalH = Math.max(1, maxY - minY);
+    const scale = Math.min((canvasW - pad * 2) / totalW, (canvasH - pad * 2) / totalH);
+    const offX = (canvasW - totalW * scale) / 2;
+    const offY = (canvasH - totalH * scale) / 2;
+    return displays.map((d) => {
+      const b = (d && d.bounds) || (d && d.workArea) || { x: 0, y: 0, width: 1280, height: 800 };
+      const xPx = offX + (b.x - minX) * scale;
+      const yPx = offY + (b.y - minY) * scale;
+      const wPx = Math.max(24, b.width * scale);
+      const hPx = Math.max(24, b.height * scale);
+      return {
+        ...d,
+        leftPct: Math.round((xPx / canvasW) * 10000) / 100,
+        topPct: Math.round((yPx / canvasH) * 10000) / 100,
+        widthPct: Math.round((wPx / canvasW) * 10000) / 100,
+        heightPct: Math.round((hPx / canvasH) * 10000) / 100,
+      };
+    });
+  }
+
+  function resolveActiveDisplayIdForSelection() {
+    if (!Array.isArray(currentDisplays) || currentDisplays.length === 0) {
+      return currentActiveDisplayId || "";
+    }
+    if (currentDockDisplayId) {
+      const match = currentDisplays.find((d) => String(d.id) === currentDockDisplayId);
+      if (match) return String(match.id);
+    }
+    const primary = currentDisplays.find((d) => d.isPrimary) || currentDisplays[0];
+    return primary ? String(primary.id) : "";
+  }
+
+  function renderDisplayPicker() {
+    const displays = Array.isArray(currentDisplays) ? currentDisplays : [];
+    const activeId = resolveActiveDisplayIdForSelection();
+    currentActiveDisplayId = activeId;
+    const isDisconnected =
+      !!currentDockDisplayId &&
+      displays.length > 0 &&
+      !displays.some((d) => String(d.id) === currentDockDisplayId);
+    currentDisplayDisconnected = isDisconnected;
+
+    if (dockDisplayEl) {
+      dockDisplayEl.innerHTML = "";
+      const autoOpt = document.createElement("option");
+      autoOpt.value = "";
+      autoOpt.textContent = "Primary display (Auto)";
+      dockDisplayEl.appendChild(autoOpt);
+
+      for (let i = 0; i < displays.length; i++) {
+        const d = displays[i];
+        const opt = document.createElement("option");
+        opt.value = String(d.id);
+        opt.textContent = d.label || d.shortLabel || `Display ${i + 1}`;
+        dockDisplayEl.appendChild(opt);
+      }
+
+      if (isDisconnected) {
+        const offOpt = document.createElement("option");
+        offOpt.value = currentDockDisplayId;
+        offOpt.textContent = "Saved monitor (disconnected — using Primary)";
+        dockDisplayEl.appendChild(offOpt);
+      }
+
+      dockDisplayEl.value = currentDockDisplayId;
+    }
+
+    if (nextDisplayBtn) {
+      nextDisplayBtn.hidden = displays.length <= 1;
+    }
+
+    if (dockDisplayDesc) {
+      if (isDisconnected) {
+        dockDisplayDesc.textContent =
+          "Your saved monitor is disconnected — temporarily showing on Primary. It will move back automatically when reconnected.";
+      } else if (displays.length > 1) {
+        dockDisplayDesc.textContent =
+          "Choose which monitor displays the floating overlay, or click a screen below.";
+      } else if (displays.length === 1) {
+        const d0 = displays[0];
+        const info = d0.name
+          ? `${d0.name}${d0.resolution ? ` (${d0.resolution})` : ""}`
+          : "Primary display";
+        dockDisplayDesc.textContent = `Showing on ${info}. Connect another monitor to move the widget.`;
+      } else {
+        dockDisplayDesc.textContent = "Choose which monitor displays the floating overlay.";
+      }
+    }
+
+    if (displayMapEl) {
+      if (displays.length <= 1) {
+        displayMapEl.hidden = true;
+        displayMapEl.innerHTML = "";
+      } else {
+        displayMapEl.hidden = false;
+        displayMapEl.innerHTML = "";
+        const tiles = computeDisplayMapTiles(displays);
+        for (let i = 0; i < tiles.length; i++) {
+          const t = tiles[i];
+          const isAct = String(t.id) === activeId;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "display-tile" + (isAct ? " is-active" : "");
+          btn.setAttribute("data-display-tile-id", String(t.id));
+          btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+          btn.title = t.label || t.shortLabel || `Display ${t.index || i + 1}`;
+          btn.style.setProperty("--tile-x", t.leftPct + "%");
+          btn.style.setProperty("--tile-y", t.topPct + "%");
+          btn.style.setProperty("--tile-w", t.widthPct + "%");
+          btn.style.setProperty("--tile-h", t.heightPct + "%");
+
+          const head = document.createElement("div");
+          head.className = "display-tile-head";
+          const idxEl = document.createElement("span");
+          idxEl.className = "display-tile-idx";
+          idxEl.textContent = String(t.index || i + 1);
+          head.appendChild(idxEl);
+          if (t.isPrimary) {
+            const tag = document.createElement("span");
+            tag.className = "display-tile-tag";
+            tag.textContent = "Primary";
+            head.appendChild(tag);
+          }
+          btn.appendChild(head);
+
+          const nameEl = document.createElement("span");
+          nameEl.className = "display-tile-name";
+          nameEl.textContent = t.name || `Display ${t.index || i + 1}`;
+          btn.appendChild(nameEl);
+
+          if (t.resolution) {
+            const resEl = document.createElement("span");
+            resEl.className = "display-tile-res";
+            resEl.textContent = t.resolution;
+            btn.appendChild(resEl);
+          }
+
+          if (isAct) {
+            const dockBar = document.createElement("span");
+            dockBar.className = "display-tile-dock-bar";
+            dockBar.setAttribute("data-edge", sanitizeDockEdge(currentDockEdge));
+            dockBar.setAttribute("aria-hidden", "true");
+            btn.appendChild(dockBar);
+          }
+
+          btn.addEventListener("click", () => {
+            currentDockDisplayId = sanitizeDockDisplayId(t.id);
+            renderDisplayPicker();
+            pushPreferenceUpdate(true);
+          });
+
+          displayMapEl.appendChild(btn);
+        }
+      }
+    }
+  }
 
   function sanitizeDockEdge(raw) {
     const s = String(raw || "").trim().toLowerCase();
@@ -346,6 +543,17 @@
     }
     currentDockEdge = sanitizeDockEdge(p.dockEdge);
     currentDockOffsetPct = clampDockOffsetPct(p.dockOffsetPct, 50);
+    currentDockDisplayId = sanitizeDockDisplayId(p.dockDisplayId);
+    if (Array.isArray(snap.displays)) {
+      currentDisplays = snap.displays;
+    }
+    if (typeof snap.activeDisplayId === "string") {
+      currentActiveDisplayId = snap.activeDisplayId;
+    }
+    if (typeof snap.isSelectedDisplayDisconnected === "boolean") {
+      currentDisplayDisconnected = snap.isSelectedDisplayDisconnected;
+    }
+    renderDisplayPicker();
     syncDockEdgeButtons(currentDockEdge);
     if (dockLockedEl) dockLockedEl.checked = p.dockLocked === true;
     if (notifyBackgroundEl) notifyBackgroundEl.checked = !!p.notifyBackground;
@@ -484,6 +692,7 @@
       dockEdge: currentDockEdge,
       dockOffsetPct: currentDockOffsetPct,
       dockLocked: dockLockedEl ? !!dockLockedEl.checked : false,
+      dockDisplayId: currentDockDisplayId,
       notifyBackground: notifyBackgroundEl ? !!notifyBackgroundEl.checked : false,
       notifyPlugins: notifyPluginsEl ? !!notifyPluginsEl.checked : false,
       notifySquads: !!notifySquadsEl.checked,
@@ -561,11 +770,32 @@
       el.addEventListener("change", () => pushPreferenceUpdate(true));
     });
 
+  if (dockDisplayEl) {
+    dockDisplayEl.addEventListener("change", () => {
+      currentDockDisplayId = sanitizeDockDisplayId(dockDisplayEl.value);
+      renderDisplayPicker();
+      pushPreferenceUpdate(true);
+    });
+  }
+
+  if (nextDisplayBtn) {
+    nextDisplayBtn.addEventListener("click", () => {
+      if (!Array.isArray(currentDisplays) || currentDisplays.length <= 1) return;
+      const activeId = resolveActiveDisplayIdForSelection();
+      const idx = currentDisplays.findIndex((d) => String(d.id) === activeId);
+      const nextIdx = idx >= 0 ? (idx + 1) % currentDisplays.length : 0;
+      currentDockDisplayId = sanitizeDockDisplayId(currentDisplays[nextIdx].id);
+      renderDisplayPicker();
+      pushPreferenceUpdate(true);
+    });
+  }
+
   dockEdgeButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
       const edge = sanitizeDockEdge(btn.getAttribute("data-dock-edge-btn"));
       currentDockEdge = edge;
       syncDockEdgeButtons(edge);
+      renderDisplayPicker();
       pushPreferenceUpdate(true);
     });
   });
@@ -575,6 +805,7 @@
       currentDockEdge = "right";
       currentDockOffsetPct = 50;
       syncDockEdgeButtons(currentDockEdge);
+      renderDisplayPicker();
       pushPreferenceUpdate(true);
     });
   }
@@ -817,7 +1048,15 @@
   }
 
   bridge.onConnectionState((info) => {
-    if (info) renderConnBadge(info.state, info.detail);
+    if (!info) return;
+    renderConnBadge(info.state, info.detail);
+    if (Array.isArray(info.displays)) {
+      currentDisplays = info.displays;
+      if (typeof info.activeDisplayId === "string") {
+        currentActiveDisplayId = info.activeDisplayId;
+      }
+      renderDisplayPicker();
+    }
   });
 
   bridge.getSettings().then(populateForm);

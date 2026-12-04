@@ -43,6 +43,9 @@ const {
   sanitizeDockEdge,
   clampDockOffsetPct,
   computeOverlayWindowBounds,
+  sanitizeDockDisplayId,
+  resolveOverlayDisplay,
+  computeNextDisplayId,
 } = require("./token-store");
 const {
   readOAuthProfile,
@@ -67,6 +70,7 @@ const DEFAULT_PREFERENCES = Object.freeze({
   dockEdge: "right",
   dockOffsetPct: 50,
   dockLocked: false,
+  dockDisplayId: "",
   notifyBackground: false,
   notifyPlugins: false,
   notifySquads: true,
@@ -205,6 +209,7 @@ function sanitizePreferences(raw) {
       typeof src.dockLocked === "boolean"
         ? src.dockLocked
         : DEFAULT_PREFERENCES.dockLocked,
+    dockDisplayId: sanitizeDockDisplayId(src.dockDisplayId),
     notifyBackground:
       typeof src.notifyBackground === "boolean"
         ? src.notifyBackground
@@ -701,21 +706,39 @@ function desiredPanelWidth() {
   );
 }
 
-function primaryWorkArea() {
+let lastActiveDisplayId = "";
+
+function resolveOverlayDisplayState() {
+  let allDisplays = [];
+  let primary = null;
   try {
-    const primary = screen.getPrimaryDisplay();
-    if (primary && primary.workArea) return primary.workArea;
+    allDisplays = screen.getAllDisplays() || [];
   } catch (_e) {}
+  try {
+    primary = screen.getPrimaryDisplay() || null;
+  } catch (_e) {}
+  const selectedId =
+    currentConfig && currentConfig.preferences
+      ? currentConfig.preferences.dockDisplayId
+      : DEFAULT_PREFERENCES.dockDisplayId;
+  return resolveOverlayDisplay(allDisplays, primary, selectedId);
+}
+
+function targetWorkArea(displayState) {
+  const state = displayState || resolveOverlayDisplayState();
+  if (state && state.activeDisplay && state.activeDisplay.workArea) {
+    return state.activeDisplay.workArea;
+  }
   return { x: 0, y: 0, width: 1280, height: 800 };
 }
 
-function computeWindowBounds() {
+function computeWindowBounds(displayState) {
   const dockEdge =
     currentConfig && currentConfig.preferences
       ? currentConfig.preferences.dockEdge
       : DEFAULT_PREFERENCES.dockEdge;
   return computeOverlayWindowBounds({
-    workArea: primaryWorkArea(),
+    workArea: targetWorkArea(displayState),
     dockEdge,
     panelWidthPx: desiredPanelWidth(),
     minPanelWidth: MIN_PANEL_WIDTH,
@@ -729,7 +752,47 @@ function computeWindowBounds() {
 
 function updateWindowGeometry() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.setBounds(computeWindowBounds(), false);
+  const displayState = resolveOverlayDisplayState();
+  const bounds = computeWindowBounds(displayState);
+  const nextActiveId = displayState ? String(displayState.activeDisplayId || "") : "";
+  const displayChanged =
+    nextActiveId !== "" && lastActiveDisplayId !== "" && nextActiveId !== lastActiveDisplayId;
+  lastActiveDisplayId = nextActiveId;
+  mainWindow.setBounds(bounds, false);
+  if (displayChanged) {
+    // Re-apply bounds if DPI scale factor differences between monitors shifted window dimensions.
+    try {
+      const actual = mainWindow.getBounds();
+      if (
+        actual.x !== bounds.x ||
+        actual.y !== bounds.y ||
+        actual.width !== bounds.width ||
+        actual.height !== bounds.height
+      ) {
+        mainWindow.setBounds(bounds, false);
+      }
+    } catch (_e) {}
+    if (IS_MAC) {
+      try {
+        mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        mainWindow.setAlwaysOnTop(true, "floating", 1);
+      } catch (_e) {}
+    }
+  }
+}
+
+function setDockDisplayId(nextId) {
+  if (!currentConfig) return;
+  const mergedPrefs = sanitizePreferences({
+    ...currentConfig.preferences,
+    dockDisplayId: sanitizeDockDisplayId(nextId),
+  });
+  currentConfig = saveConfigToDisk({
+    ...currentConfig,
+    preferences: mergedPrefs,
+    hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+  });
+  broadcastSettings();
 }
 
 function applyOverlayVisibility() {
@@ -742,12 +805,17 @@ function applyOverlayVisibility() {
 }
 
 function buildSettingsSnapshot() {
+  const displayState = resolveOverlayDisplayState();
   return {
     apiUrl: currentConfig.apiUrl,
     appUrl: currentConfig.appUrl,
     isLoopbackApi: isLoopbackApiUrl(currentConfig.apiUrl),
     hostname: resolveLocalHostname(),
-    workArea: primaryWorkArea(),
+    workArea: targetWorkArea(displayState),
+    displays: displayState.displays,
+    primaryDisplayId: displayState.primaryDisplayId,
+    activeDisplayId: displayState.activeDisplayId,
+    isSelectedDisplayDisconnected: displayState.isSelectedDisconnected,
     hasToken: !!currentConfig.token,
     authKind: currentConfig.authKind || "none",
     authEmail: currentConfig.authEmail || "",
@@ -778,6 +846,9 @@ function broadcastSettings() {
     mainWindow.webContents.send("settings-updated", {
       ...snap.preferences,
       hasLocalShowProgressBar: snap.hasLocalShowProgressBar,
+      workArea: snap.workArea,
+      displays: snap.displays,
+      activeDisplayId: snap.activeDisplayId,
     });
   }
   if (settingsWindow && !settingsWindow.isDestroyed()) {
@@ -790,10 +861,13 @@ function broadcastSettings() {
 
 function broadcastConnectionState() {
   const apiUrl = currentConfig ? currentConfig.apiUrl : "";
+  const displayState = resolveOverlayDisplayState();
   const info = {
     ...connectionStatus,
     hostname: resolveLocalHostname(),
-    workArea: primaryWorkArea(),
+    workArea: targetWorkArea(displayState),
+    displays: displayState.displays,
+    activeDisplayId: displayState.activeDisplayId,
     hasToken: !!(currentConfig && currentConfig.token),
     apiUrl,
     appUrl: currentConfig ? currentConfig.appUrl : "",
@@ -1556,9 +1630,17 @@ function openSettingsWindow() {
     return;
   }
 
+  const wa = targetWorkArea();
+  const winW = 548;
+  const winH = 700;
+  const x = Math.round(wa.x + Math.max(0, (wa.width - winW) / 2));
+  const y = Math.round(wa.y + Math.max(0, (wa.height - winH) / 2));
+
   settingsWindow = new BrowserWindow({
-    width: 548,
-    height: 700,
+    width: winW,
+    height: winH,
+    x,
+    y,
     minWidth: 460,
     minHeight: 520,
     title: "23step Overlay Settings",
@@ -1615,7 +1697,7 @@ function openUpdatePromptWindow() {
     return;
   }
 
-  const wa = primaryWorkArea();
+  const wa = targetWorkArea();
   const winW = 436;
   const winH = 292;
   const x = Math.round(wa.x + (wa.width - winW) / 2);
@@ -1783,6 +1865,47 @@ function rebuildTrayMenu() {
   if (quotaMenuItem) {
     template.push(quotaMenuItem);
   }
+  const displayState = resolveOverlayDisplayState();
+  const selectedDisplayId = displayState.selectedDisplayId;
+  const monitorSubmenu = [
+    {
+      label: "Primary Display (Auto)",
+      type: "radio",
+      checked: !selectedDisplayId,
+      click: () => setDockDisplayId(""),
+    },
+  ];
+  if (displayState.displays.length > 0) {
+    monitorSubmenu.push({ type: "separator" });
+    for (const d of displayState.displays) {
+      monitorSubmenu.push({
+        label: d.label,
+        type: "radio",
+        checked: selectedDisplayId === d.id,
+        click: () => setDockDisplayId(d.id),
+      });
+    }
+  }
+  if (displayState.isSelectedDisconnected) {
+    monitorSubmenu.push(
+      { type: "separator" },
+      { label: "Saved monitor disconnected (using Primary)", enabled: false }
+    );
+  }
+  if (displayState.displays.length > 1) {
+    monitorSubmenu.push(
+      { type: "separator" },
+      {
+        label: "Move to Next Monitor",
+        click: () => {
+          const latest = resolveOverlayDisplayState();
+          const nextId = computeNextDisplayId(latest.displays, latest.activeDisplayId);
+          if (nextId) setDockDisplayId(nextId);
+        },
+      }
+    );
+  }
+
   template.push(
     { type: "separator" },
     {
@@ -1793,6 +1916,10 @@ function rebuildTrayMenu() {
           mainWindow.webContents.send("toggle-expand");
         }
       },
+    },
+    {
+      label: "Monitor",
+      submenu: monitorSubmenu,
     },
     {
       label: "Lock Widget Position",
@@ -1859,7 +1986,9 @@ function setupAppMenu() {
 }
 
 function createOverlayWindow() {
-  const bounds = computeWindowBounds();
+  const displayState = resolveOverlayDisplayState();
+  lastActiveDisplayId = String(displayState.activeDisplayId || "");
+  const bounds = computeWindowBounds(displayState);
   const winOpts = {
     x: bounds.x,
     y: bounds.y,
@@ -1904,9 +2033,13 @@ function createOverlayWindow() {
   mainWindow.loadFile(path.join(__dirname, "index.html"));
 
   mainWindow.webContents.on("did-finish-load", () => {
+    const snap = buildSettingsSnapshot();
     mainWindow.webContents.send("settings-updated", {
-      ...currentConfig.preferences,
-      hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+      ...snap.preferences,
+      hasLocalShowProgressBar: snap.hasLocalShowProgressBar,
+      workArea: snap.workArea,
+      displays: snap.displays,
+      activeDisplayId: snap.activeDisplayId,
     });
     broadcastConnectionState();
     if (lastTransformedPayload) {
@@ -2124,6 +2257,7 @@ app.whenReady().then(async () => {
       dockEdge: currentConfig.preferences.dockEdge,
       dockOffsetPct: currentConfig.preferences.dockOffsetPct,
       dockLocked: currentConfig.preferences.dockLocked,
+      dockDisplayId: currentConfig.preferences.dockDisplayId,
       notifyBackground: currentConfig.preferences.notifyBackground,
       notifyPlugins: currentConfig.preferences.notifyPlugins,
       notifySquads: currentConfig.preferences.notifySquads,
@@ -2568,6 +2702,9 @@ app.whenReady().then(async () => {
   const onDisplayChanged = () => {
     updateWindowGeometry();
     broadcastConnectionState();
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send("settings-updated", buildSettingsSnapshot());
+    }
   };
   screen.on("display-metrics-changed", onDisplayChanged);
   screen.on("display-added", onDisplayChanged);

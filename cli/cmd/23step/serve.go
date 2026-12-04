@@ -78,6 +78,7 @@ func serveCmd(args []string) int {
 	defer stop()
 	srv.StartPruner(ctx)
 	srv.StartStaleRunReaper(ctx)
+	go startPeriodicAutoUpdateLoop(ctx, 30*time.Minute)
 
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),

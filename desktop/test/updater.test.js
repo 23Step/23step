@@ -22,6 +22,7 @@ const {
   normalizeReleaseKey,
   buildReleaseNotesUrl,
   shouldPromptForUpdate,
+  updateInstalledCliBinary,
   cleanHostname,
   resolveLocalHostname,
   withNoAsar,
@@ -1236,4 +1237,61 @@ test("updater waits for prompt confirmation, skips skipped releases on backgroun
   assert.equal(snap39.releaseKey, "0.3.9");
   assert.equal(downloadCount, 3);
   assert.equal(shouldPromptForUpdate(snap39, skippedVersion, ""), true);
+});
+
+test("updateInstalledCliBinary invokes <cli> update --json, forwards custom feeds, and honors STEP23_NO_AUTO_UPDATE", async (t) => {
+  if (process.platform === "win32") return;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-cli-upd-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const argsLog = path.join(tmp, "args.log");
+  const fakeCli = path.join(tmp, "23step");
+  fs.writeFileSync(
+    fakeCli,
+    `#!/bin/sh
+echo "$@" > "${argsLog}"
+echo '{"updated":true,"current_version":"0.3.7","remote_version":"0.3.8","services":[{"kind":"serve","action":"restarted"}]}'
+`,
+    { mode: 0o755 }
+  );
+
+  // 1. Default update URL invokes `23step update --json` without redundant --url flag.
+  const resDefault = await updateInstalledCliBinary({
+    cliBin: fakeCli,
+    updateUrl: DEFAULT_UPDATE_URL,
+    env: { PATH: process.env.PATH || "/usr/bin:/bin" },
+  });
+  assert.equal(resDefault.ok, true);
+  assert.equal(resDefault.updated, true);
+  assert.equal(resDefault.remoteVersion, "0.3.8");
+  assert.equal(resDefault.services.length, 1);
+  assert.equal(fs.readFileSync(argsLog, "utf8").trim(), "update --json");
+
+  // 2. Custom update URL is forwarded via --url.
+  const resCustom = await updateInstalledCliBinary({
+    cliBin: fakeCli,
+    updateUrl: "https://dev.23step.com/dist",
+    env: { PATH: process.env.PATH || "/usr/bin:/bin" },
+  });
+  assert.equal(resCustom.ok, true);
+  assert.equal(
+    fs.readFileSync(argsLog, "utf8").trim(),
+    "update --json --url https://dev.23step.com/dist"
+  );
+
+  // 3. STEP23_NO_AUTO_UPDATE=1 skips cleanly without running the CLI.
+  fs.unlinkSync(argsLog);
+  const resDisabled = await updateInstalledCliBinary({
+    cliBin: fakeCli,
+    env: { PATH: process.env.PATH || "/usr/bin:/bin", STEP23_NO_AUTO_UPDATE: "1" },
+  });
+  assert.equal(resDisabled.skipped, true);
+  assert.equal(fs.existsSync(argsLog), false);
+
+  // 4. Missing CLI binary fails soft without throwing.
+  const resMissing = await updateInstalledCliBinary({
+    cliBin: path.join(tmp, "does-not-exist"),
+  });
+  assert.equal(resMissing.skipped, true);
+  assert.equal(resMissing.reason, "cli_not_found");
 });

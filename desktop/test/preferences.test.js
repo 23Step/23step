@@ -22,6 +22,10 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /ipcMain\.handle\("defer-update"/);
   assert.match(mainSrc, /ipcMain\.handle\("install-update-now"/);
   assert.match(mainSrc, /ipcMain\.handle\("clear-skipped-update"/);
+  assert.match(mainSrc, /updateInstalledCliBinary/);
+  assert.match(mainSrc, /writeSharedUpdatePrefsSafe\(/);
+  assert.match(mainSrc, /async function applyUpdateWithCli\(/);
+  assert.match(mainSrc, /hasCliBinary:/);
 
   const updatePromptHtml = fs.readFileSync(path.join(DESKTOP_DIR, "update-prompt.html"), "utf8");
   for (const id of [

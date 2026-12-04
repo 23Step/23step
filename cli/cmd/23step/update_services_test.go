@@ -379,3 +379,182 @@ func TestBuiltDaemonUpdateRestartsLocalServer(t *testing.T) {
 		t.Fatalf("expected restarted serve /health version 0.2.0, got %q (update output:\n%s)", lastVer, outStr)
 	}
 }
+
+func TestSharedUpdatePrefsAndSkipLogic(t *testing.T) {
+	prefsFile := filepath.Join(t.TempDir(), "preferences.json")
+	t.Setenv("STEP23_PREFS_FILE", prefsFile)
+	t.Setenv("STEP23_AUTO_UPDATE", "")
+
+	raw := `{"showProgressBar": true, "skipped_update_version": "v0.3.8", "auto_update": true}`
+	if err := os.WriteFile(prefsFile, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prefs := readSharedUpdatePrefs()
+	if prefs.SkippedVersion != "0.3.8" {
+		t.Fatalf("SkippedVersion = %q, want 0.3.8", prefs.SkippedVersion)
+	}
+	if !shouldSkipAutoUpdateForPrefs(prefs, "0.3.8") {
+		t.Fatalf("expected 0.3.8 to be skipped")
+	}
+	if !shouldSkipAutoUpdateForPrefs(prefs, "v0.3.8") {
+		t.Fatalf("expected v0.3.8 to be skipped")
+	}
+	if shouldSkipAutoUpdateForPrefs(prefs, "0.3.9") {
+		t.Fatalf("expected newer release 0.3.9 NOT to be skipped")
+	}
+
+	// Clearing matched skipped version removes skipped_update_version while preserving other keys.
+	clearSharedSkippedUpdateVersionIfMatched("0.3.8")
+	after := readSharedUpdatePrefs()
+	if after.SkippedVersion != "" {
+		t.Fatalf("expected SkippedVersion cleared, got %q", after.SkippedVersion)
+	}
+	afterRaw, err := os.ReadFile(prefsFile)
+	if err != nil || !strings.Contains(string(afterRaw), `"showProgressBar": true`) {
+		t.Fatalf("expected other preferences preserved, got: %s (%v)", afterRaw, err)
+	}
+
+	// auto_update: false disables background auto-update unless STEP23_AUTO_UPDATE is explicitly set.
+	if err := os.WriteFile(prefsFile, []byte(`{"auto_update": false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	offPrefs := readSharedUpdatePrefs()
+	if !shouldSkipAutoUpdateForPrefs(offPrefs, "0.3.9") {
+		t.Fatalf("expected auto_update=false to disable background auto-update")
+	}
+	t.Setenv("STEP23_AUTO_UPDATE", "1")
+	if shouldSkipAutoUpdateForPrefs(offPrefs, "0.3.9") {
+		t.Fatalf("expected STEP23_AUTO_UPDATE=1 to override auto_update=false")
+	}
+}
+
+func TestBuiltServeAutoUpdatesItselfAndRestartsToV2(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("unix-only end-to-end auto-update test")
+	}
+	dir := t.TempDir()
+	localDataDir := filepath.Join(dir, "local-data")
+	prefsFile := filepath.Join(dir, "preferences.json")
+	binPath := filepath.Join(dir, "23step")
+	binV2Src := filepath.Join(dir, "23step-v2-src")
+
+	buildWithVer := func(outPath, ver, commit string) {
+		t.Helper()
+		ldflags := "-s -w -X github.com/23Step/23step/cli/pkg/selfupdate.Version=" + ver +
+			" -X github.com/23Step/23step/cli/pkg/selfupdate.Commit=" + commit
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags="+ldflags, "-o", outPath, ".")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", ver, err, out)
+		}
+	}
+
+	buildWithVer(binPath, "0.1.0", "1111111")
+	buildWithVer(binV2Src, "0.2.0", "2222222")
+
+	v2Bytes, err := os.ReadFile(binV2Src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(v2Bytes)
+	v2SHA := hex.EncodeToString(sum[:])
+	asset := "23step-" + runtime.GOOS + "-" + runtime.GOARCH
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dist/manifest.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": "0.2.0",
+				"commit":  "2222222",
+				"assets": map[string]any{
+					asset: map[string]any{
+						"sha256":  v2SHA,
+						"size":    len(v2Bytes),
+						"version": "0.2.0",
+						"commit":  "2222222",
+						"url":     "/dist/" + asset,
+					},
+				},
+			})
+		case "/dist/" + asset + ".sha256":
+			_, _ = w.Write([]byte(v2SHA + "  " + asset + "\n"))
+		case "/dist/" + asset:
+			_, _ = w.Write(v2Bytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	// 1. Verify skipped_update_version in shared preferences prevents background auto-update to 0.2.0.
+	if err := os.WriteFile(prefsFile, []byte(`{"skipped_update_version": "0.2.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	skipCmd := exec.Command(binPath, selfupdate.InternalAutoUpdateSubcommand, "--url", ts.URL)
+	skipCmd.Env = append(os.Environ(),
+		"HOME="+dir,
+		"STEP23_PREFS_FILE="+prefsFile,
+		"STEP23_UPDATE_STATE_DIR="+filepath.Join(dir, "skip-state"),
+	)
+	if out, err := skipCmd.CombinedOutput(); err != nil {
+		t.Fatalf("internal auto-update (skipped): %v\n%s", err, out)
+	}
+	if vOut, err := exec.Command(binPath, "version").CombinedOutput(); err != nil || !strings.Contains(string(vOut), "23step 0.1.0") {
+		t.Fatalf("expected binary to remain 0.1.0 when 0.2.0 is skipped, got: %s (%v)", vOut, err)
+	}
+
+	// 2. Clear skip and launch detached v1 `23step serve`: its periodic background
+	// auto-update loop must upgrade the CLI binary AND restart `serve` onto 0.2.0 automatically.
+	_ = os.Remove(prefsFile)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	srvCmd := exec.Command(binPath, "serve", "--addr", addr, "--data", localDataDir)
+	srvCmd.Env = append(os.Environ(),
+		"HOME="+dir,
+		"XDG_DATA_HOME="+filepath.Join(dir, "xdg-data"),
+		"STEP23_LOCAL_DIR="+localDataDir,
+		"STEP23_PREFS_FILE="+prefsFile,
+		"STEP23_UPDATE_URL="+ts.URL,
+		"STEP23_UPDATE_STATE_DIR="+filepath.Join(dir, "auto-state"),
+		"STEP23_UPDATE_INITIAL_DELAY=150ms",
+		"STEP23_UPDATE_CHECK_INTERVAL=250ms",
+	)
+	detachServiceCmd(srvCmd)
+	if err := srvCmd.Start(); err != nil {
+		t.Fatalf("start v1 serve: %v", err)
+	}
+	oldPID := srvCmd.Process.Pid
+	t.Cleanup(func() {
+		if st, ok := readServeStateFile(filepath.Join(localDataDir, serveStateFileName)); ok && st.PID > 0 {
+			_ = terminateProcess(st.PID)
+			waitForProcessExit(st.PID, 3*time.Second)
+		}
+		_ = terminateProcess(oldPID)
+		_ = srvCmd.Wait()
+	})
+
+	// Wait for automatic background upgrade + serve restart to reach 0.2.0.
+	gotV2 := false
+	var lastVer string
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		ok, ver := probeLocalServerHealth(ctx, addr)
+		cancel()
+		if ok {
+			lastVer = ver
+			if ver == "0.2.0" {
+				gotV2 = true
+				break
+			}
+		}
+	}
+	if !gotV2 {
+		vOut, _ := exec.Command(binPath, "version").CombinedOutput()
+		t.Fatalf("expected serve to auto-update itself to 0.2.0; last /health=%q, disk version=%s", lastVer, vOut)
+	}
+}

@@ -59,16 +59,21 @@ func main() {
 	case "auth":
 		os.Exit(authCmd(os.Args[2:]))
 	case "hooks":
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(hooksCmd(os.Args[2:]))
 	case "mcp":
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(mcpCmd(os.Args[2:]))
 	case "mcp-proxy":
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(mcpProxyCmd(os.Args[2:]))
 	case "doctor":
 		os.Exit(doctorCmd(os.Args[2:]))
 	case "pause":
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(pauseCmd(os.Args[2:]))
 	case "resume":
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(resumeCmd(os.Args[2:]))
 	case "redact":
 		os.Exit(redactCmd(os.Args[2:]))
@@ -77,7 +82,7 @@ func main() {
 	case "version", "-v", "--version":
 		os.Exit(selfupdate.RunVersionCLI("23step", os.Args[2:]))
 	case selfupdate.InternalAutoUpdateSubcommand:
-		os.Exit(selfupdate.RunInternalAutoUpdate("23step", os.Args[2:]))
+		os.Exit(internalAutoUpdateCmd(os.Args[2:]))
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -211,7 +216,7 @@ func start(args []string) int {
 	}
 	updCtx, updCancel := context.WithCancel(context.Background())
 	defer updCancel()
-	go selfupdate.RunBackgroundLoop(updCtx, "23step", *apiURL, 30*time.Minute)
+	go startPeriodicAutoUpdateLoop(updCtx, 30*time.Minute)
 
 	err = agent.Start(agent.Options{
 		API:            *apiURL,
@@ -421,12 +426,14 @@ func reconcileCmd(args []string) int {
 		Lookback: *lookback,
 	}
 	if *watch {
+		go startPeriodicAutoUpdateLoop(ctx, 30*time.Minute)
 		if err := reconcile.RunLoop(ctx, opt); err != nil {
 			fmt.Fprintf(os.Stderr, "23step: %s\n", err)
 			return 1
 		}
 		return 0
 	}
+	selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 	stats, err := reconcile.RunOnce(ctx, opt)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "23step: %s\n", err)

@@ -26,6 +26,7 @@ const {
   detectPackagedBundle,
   normalizeReleaseKey,
   shouldPromptForUpdate,
+  updateInstalledCliBinary,
   resolveLocalHostname,
 } = require("./updater");
 const {
@@ -383,6 +384,40 @@ function writeSharedShowProgressBarSafe(enabled) {
       } catch (_e) {}
     }
     doc.showProgressBar = !!enabled;
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, `.preferences-${process.pid}-${Date.now()}.tmp`);
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n", { mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch (_e) {}
+}
+
+function writeSharedUpdatePrefsSafe(patch) {
+  const filePath = sharedPreferencesFilePath();
+  if (!filePath || !patch || typeof patch !== "object") return;
+  try {
+    let doc = {};
+    if (fs.existsSync(filePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          doc = parsed;
+        }
+      } catch (_e) {}
+    }
+    if (typeof patch.autoUpdate === "boolean") {
+      doc.auto_update = patch.autoUpdate;
+      delete doc.autoUpdate;
+    }
+    if (typeof patch.skippedUpdateVersion === "string") {
+      const clean = normalizeReleaseKey(patch.skippedUpdateVersion);
+      if (clean) {
+        doc.skipped_update_version = clean;
+      } else {
+        delete doc.skipped_update_version;
+      }
+      delete doc.skippedUpdateVersion;
+    }
     const dir = path.dirname(filePath);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = path.join(dir, `.preferences-${process.pid}-${Date.now()}.tmp`);
@@ -1675,9 +1710,7 @@ function rebuildTrayMenu() {
       ? {
           label: `Restart to Apply (${availTag})`,
           click: () => {
-            try {
-              overlayUpdater.applyStagedUpdate({ relaunch: true });
-            } catch (_e) {}
+            applyUpdateWithCli().catch(() => {});
           },
         }
       : updSnap && (updSnap.state === "available" || updSnap.state === "skipped")
@@ -2047,6 +2080,16 @@ app.whenReady().then(async () => {
       typeof patch.showProgressBar === "boolean" &&
       patch.showProgressBar !== prevShowProg
     );
+    const prevAutoUpdate = !(
+      currentConfig &&
+      currentConfig.preferences &&
+      currentConfig.preferences.autoUpdate === false
+    );
+    const autoUpdateChanged = !!(
+      patch &&
+      typeof patch.autoUpdate === "boolean" &&
+      patch.autoUpdate !== prevAutoUpdate
+    );
     const nextHasLocalProg =
       progressBarChanged || !!currentConfig.hasLocalShowProgressBar;
     const mergedPrefs = sanitizePreferences({
@@ -2063,6 +2106,9 @@ app.whenReady().then(async () => {
       lastServerShowProgressBar = mergedPrefs.showProgressBar;
       writeSharedShowProgressBarSafe(mergedPrefs.showProgressBar);
       syncShowProgressBarToServer(mergedPrefs.showProgressBar).catch(() => {});
+    }
+    if (autoUpdateChanged) {
+      writeSharedUpdatePrefsSafe({ autoUpdate: mergedPrefs.autoUpdate });
     }
     broadcastSettings();
     return buildSettingsSnapshot();
@@ -2094,6 +2140,29 @@ app.whenReady().then(async () => {
     return buildSettingsSnapshot();
   });
 
+  async function syncInstalledCliUpdate() {
+    if (isAutoUpdateEnvDisabled()) return { ok: false, skipped: true };
+    const cliBin = resolveStep23CliBin();
+    if (!cliBin) return { ok: false, skipped: true };
+    const snap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+    if (snap) {
+      broadcastUpdateState({
+        ...snap,
+        cliUpdating: true,
+        detail: "Updating 23step CLI and restarting services…",
+      });
+    }
+    const updateUrl =
+      String(process.env.STEP23_UPDATE_URL || "").trim() || DEFAULT_UPDATE_URL;
+    return updateInstalledCliBinary({ cliBin, updateUrl, timeoutMs: 25000 });
+  }
+
+  async function applyUpdateWithCli() {
+    if (!overlayUpdater) return false;
+    await syncInstalledCliUpdate().catch(() => {});
+    return overlayUpdater.applyStagedUpdate({ relaunch: true });
+  }
+
   ipcMain.handle("get-update-state", () => ({
     updateStatus: overlayUpdater ? overlayUpdater.getSnapshot() : null,
     skippedUpdateVersion:
@@ -2102,6 +2171,7 @@ app.whenReady().then(async () => {
         currentConfig.preferences.skippedUpdateVersion) ||
       "",
     autoUpdate: !currentConfig || currentConfig.preferences.autoUpdate !== false,
+    hasCliBinary: !!resolveStep23CliBin(),
   }));
 
   ipcMain.handle("check-for-updates", async () => {
@@ -2115,13 +2185,16 @@ app.whenReady().then(async () => {
     });
     if (snap && (snap.state === "ready" || snap.state === "available")) {
       openUpdatePromptWindow();
+    } else if (snap && snap.state === "up_to_date" && autoOn) {
+      // Keep the installed 23step CLI + running serve/reconcile daemons in sync
+      // even when the Overlay bundle itself is already up to date.
+      syncInstalledCliUpdate().catch(() => {});
     }
     return snap;
   });
 
-  ipcMain.handle("apply-update", () => {
-    if (!overlayUpdater) return false;
-    return overlayUpdater.applyStagedUpdate({ relaunch: true });
+  ipcMain.handle("apply-update", async () => {
+    return applyUpdateWithCli();
   });
 
   ipcMain.handle("install-update-now", async () => {
@@ -2143,17 +2216,22 @@ app.whenReady().then(async () => {
           skippedUpdateVersion: "",
         }),
       });
+      writeSharedUpdatePrefsSafe({ skippedUpdateVersion: "" });
       broadcastSettings();
     }
     if (overlayUpdater.hasStagedUpdate()) {
-      const applied = overlayUpdater.applyStagedUpdate({ relaunch: true });
+      const applied = await applyUpdateWithCli();
       return { ok: applied, applied };
     }
     const nextSnap = await overlayUpdater.checkForUpdates({
       download: true,
-      applyNow: true,
+      applyNow: false,
       interactive: true,
     });
+    if (nextSnap && nextSnap.state === "ready" && overlayUpdater.hasStagedUpdate()) {
+      const applied = await applyUpdateWithCli();
+      return { ok: applied, applied, status: nextSnap };
+    }
     return {
       ok: nextSnap && nextSnap.state !== "error",
       applied: !!(nextSnap && nextSnap.state === "up_to_date"),
@@ -2189,6 +2267,7 @@ app.whenReady().then(async () => {
         preferences: mergedPrefs,
         hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
       });
+      writeSharedUpdatePrefsSafe({ skippedUpdateVersion: key });
       dismissedUpdatePromptKey = key;
       if (overlayUpdater) {
         overlayUpdater.discardStagedUpdate({ reason: "skipped", skippedVersion: key });
@@ -2210,6 +2289,7 @@ app.whenReady().then(async () => {
         preferences: mergedPrefs,
         hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
       });
+      writeSharedUpdatePrefsSafe({ skippedUpdateVersion: "" });
       dismissedUpdatePromptKey = "";
       broadcastSettings();
     }

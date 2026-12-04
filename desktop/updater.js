@@ -6,7 +6,7 @@ const http = require("http");
 const https = require("https");
 const os = require("os");
 const path = require("path");
-const { execFileSync, spawnSync } = require("child_process");
+const { execFile, execFileSync, spawnSync } = require("child_process");
 
 // Electron patches Node's `fs` module to treat `.asar` files as virtual
 // read-only directories, causing `fs.rmSync` / `fs.renameSync` on staged or
@@ -1881,6 +1881,88 @@ function resolveLocalHostname(env = process.env) {
   }
 }
 
+/**
+ * Runs `<cliBin> update --json` so the installed `23step` CLI binary and any
+ * detached `23step serve` / `23step reconcile --watch` services update in sync
+ * with 23step Overlay. Never rejects so an offline or package-managed CLI
+ * cannot block an Overlay restart.
+ */
+function updateInstalledCliBinary({
+  cliBin = "",
+  updateUrl = "",
+  timeoutMs = 25000,
+  env = process.env,
+} = {}) {
+  return new Promise((resolve) => {
+    const bin = String(cliBin || "").trim();
+    if (!bin || !rawExistsSync(bin)) {
+      resolve({ ok: false, skipped: true, reason: "cli_not_found" });
+      return;
+    }
+    const noAuto = ["1", "true", "yes", "on"].includes(
+      String((env && env.STEP23_NO_AUTO_UPDATE) || "").trim().toLowerCase()
+    );
+    if (noAuto) {
+      resolve({ ok: false, skipped: true, reason: "auto_update_disabled" });
+      return;
+    }
+    const args = ["update", "--json"];
+    const customUrl = String(updateUrl || "").trim();
+    if (customUrl && customUrl !== DEFAULT_UPDATE_URL) {
+      args.push("--url", customUrl);
+    }
+    const childEnv = { ...(env || process.env) };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+
+    try {
+      execFile(
+        bin,
+        args,
+        {
+          env: childEnv,
+          timeout: Math.max(2000, Number(timeoutMs) || 25000),
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+        },
+        (err, stdout, stderr) => {
+          const rawOut = String(stdout || "").trim();
+          let parsed = null;
+          if (rawOut) {
+            try {
+              parsed = JSON.parse(rawOut);
+            } catch (_e) {}
+          }
+          if (err) {
+            resolve({
+              ok: false,
+              updated: false,
+              error: (stderr && String(stderr).trim()) || err.message || "cli update failed",
+              result: parsed,
+            });
+            return;
+          }
+          resolve({
+            ok: true,
+            updated: !!(parsed && parsed.updated),
+            managedBy: (parsed && parsed.managed_by) || "",
+            upgradeCommand: (parsed && parsed.upgrade_command) || "",
+            currentVersion: (parsed && parsed.current_version) || "",
+            remoteVersion: (parsed && parsed.remote_version) || "",
+            services: (parsed && Array.isArray(parsed.services) && parsed.services) || [],
+            result: parsed,
+          });
+        }
+      );
+    } catch (err) {
+      resolve({
+        ok: false,
+        updated: false,
+        error: (err && err.message) || "failed to spawn cli update",
+      });
+    }
+  });
+}
+
 module.exports = {
   APP_PAYLOAD_ASSET,
   DEFAULT_UPDATE_URL,
@@ -1888,6 +1970,7 @@ module.exports = {
   normalizeReleaseKey,
   buildReleaseNotesUrl,
   shouldPromptForUpdate,
+  updateInstalledCliBinary,
   fullBundleAssetName,
   resolveUpdateFeedUrls,
   resolveAssetDownloadUrl,

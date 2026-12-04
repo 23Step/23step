@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/23Step/23step/cli/internal/hooksinstall"
+	"github.com/23Step/23step/cli/internal/localserver"
 	"github.com/23Step/23step/cli/pkg/selfupdate"
 )
 
@@ -57,6 +58,9 @@ func updateCmd(args []string) int {
 		res, err = selfupdate.Update(ctx, opt)
 		if err == nil {
 			selfupdate.RecordAutoCheck("23step", res.RemoteSHA256, res.Updated)
+			if res.Updated {
+				clearSharedSkippedUpdateVersionIfMatched(res.RemoteVersion)
+			}
 		}
 	}
 	if err != nil {
@@ -320,4 +324,188 @@ func shortDigestCLI(s string) string {
 		return s[:12]
 	}
 	return s
+}
+
+type sharedUpdatePrefs struct {
+	SkippedVersion     string
+	AutoUpdateExplicit *bool
+}
+
+func readSharedUpdatePrefs() sharedUpdatePrefs {
+	var out sharedUpdatePrefs
+	p := localserver.DefaultSharedPrefsFile()
+	if p == "" {
+		return out
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return out
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return out
+	}
+	for _, k := range []string{"skipped_update_version", "skippedUpdateVersion"} {
+		if v, ok := doc[k].(string); ok && strings.TrimSpace(v) != "" {
+			out.SkippedVersion = normalizeVersionTag(v)
+			break
+		}
+	}
+	for _, k := range []string{"auto_update", "autoUpdate"} {
+		if v, ok := doc[k].(bool); ok {
+			b := v
+			out.AutoUpdateExplicit = &b
+			break
+		}
+	}
+	return out
+}
+
+func clearSharedSkippedUpdateVersionIfMatched(installedVer string) {
+	inst := normalizeVersionTag(installedVer)
+	if inst == "" {
+		return
+	}
+	p := localserver.DefaultSharedPrefsFile()
+	if p == "" {
+		return
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return
+	}
+	changed := false
+	for _, k := range []string{"skipped_update_version", "skippedUpdateVersion"} {
+		if v, ok := doc[k].(string); ok && normalizeVersionTag(v) == inst {
+			delete(doc, k)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	enc, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return
+	}
+	enc = append(enc, '\n')
+	tmp := fmt.Sprintf("%s.tmp.%d", p, os.Getpid())
+	if os.WriteFile(tmp, enc, 0o600) == nil {
+		_ = os.Rename(tmp, p)
+	}
+}
+
+func shouldSkipAutoUpdateForPrefs(prefs sharedUpdatePrefs, remoteVer string) bool {
+	if prefs.AutoUpdateExplicit != nil && !*prefs.AutoUpdateExplicit && strings.TrimSpace(os.Getenv("STEP23_AUTO_UPDATE")) == "" {
+		return true
+	}
+	if prefs.SkippedVersion != "" && remoteVer != "" && strings.EqualFold(prefs.SkippedVersion, normalizeVersionTag(remoteVer)) {
+		return true
+	}
+	return false
+}
+
+// internalAutoUpdateCmd handles the silent detached `__internal-auto-update`
+// child invocation for `23step`. Unlike the generic selfupdate helper, after a
+// successful binary replacement it also gracefully restarts detached `23step
+// serve` and `23step reconcile --watch` processes belonging to this binary.
+func internalAutoUpdateCmd(args []string) int {
+	fs := flag.NewFlagSet(selfupdate.InternalAutoUpdateSubcommand, flag.ContinueOnError)
+	urlFlag := fs.String("url", "", "update feed URL")
+	apiFlag := fs.String("api", "", "legacy alias for --url")
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		return 0
+	}
+	prefs := readSharedUpdatePrefs()
+	if prefs.AutoUpdateExplicit != nil && !*prefs.AutoUpdateExplicit && strings.TrimSpace(os.Getenv("STEP23_AUTO_UPDATE")) == "" {
+		return 0
+	}
+	explicit := strings.TrimSpace(*urlFlag)
+	if explicit == "" {
+		explicit = strings.TrimSpace(*apiFlag)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	defer cancel()
+
+	opt := selfupdate.Options{
+		BinaryName: "23step",
+		APIBase:    explicit,
+	}
+	chk, err := selfupdate.Check(ctx, opt)
+	if err != nil {
+		selfupdate.RecordAutoCheck("23step", selfupdate.SelfSHA256(), false)
+		return 0
+	}
+	if !chk.UpdateAvailable || chk.ManagedBy != "" {
+		selfupdate.RecordAutoCheck("23step", chk.RemoteSHA256, false)
+		return 0
+	}
+	if shouldSkipAutoUpdateForPrefs(prefs, chk.RemoteVersion) {
+		selfupdate.RecordAutoCheck("23step", selfupdate.SelfSHA256(), false)
+		return 0
+	}
+
+	res, err := selfupdate.Update(ctx, opt)
+	if err != nil {
+		selfupdate.RecordAutoCheck("23step", selfupdate.SelfSHA256(), false)
+		return 0
+	}
+	selfupdate.RecordAutoCheck("23step", res.RemoteSHA256, res.Updated)
+	if res.Updated {
+		targetBin := res.TargetPath
+		if targetBin == "" {
+			if exe, e := os.Executable(); e == nil {
+				targetBin = exe
+			}
+		}
+		running := discoverRunningServices(targetBin)
+		_ = restartDiscoveredServices(running, targetBin, false, false, defaultServiceRestartOps())
+	}
+	return 0
+}
+
+// startPeriodicAutoUpdateLoop runs in long-lived daemons (`serve`, `reconcile --watch`,
+// `start`) and periodically spawns the detached `__internal-auto-update` child so
+// both the CLI binary and detached background daemons stay up to date automatically.
+func startPeriodicAutoUpdateLoop(ctx context.Context, period time.Duration) {
+	if !selfupdate.AutoUpdateEnabled() {
+		return
+	}
+	if period <= 0 {
+		period = 30 * time.Minute
+	}
+	if raw := strings.TrimSpace(os.Getenv("STEP23_UPDATE_CHECK_INTERVAL")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 && d < period {
+			period = d
+		}
+	}
+	initialDelay := 3 * time.Second
+	if raw := strings.TrimSpace(os.Getenv("STEP23_UPDATE_INITIAL_DELAY")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+			initialDelay = d
+		}
+	}
+	timer := time.NewTimer(initialDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
+	}
+	ticker := time.NewTicker(period)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
+		}
+	}
 }

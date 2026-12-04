@@ -22,6 +22,7 @@
 
   let latestStatus = null;
   let installing = false;
+  let hasCliBinary = false;
 
   function formatVersionLabel(ver, commit) {
     const v = String(ver || "").trim();
@@ -63,7 +64,7 @@
     if (nextVerEl) nextVerEl.textContent = nextLabel;
 
     const isManaged = !!(u.managedBy && u.upgradeCommand);
-    const isBusy = installing || u.state === "downloading" || u.state === "checking";
+    const isBusy = installing || !!u.cliUpdating || u.state === "downloading" || u.state === "checking";
 
     if (errorNote) {
       if (u.state === "error" && u.detail) {
@@ -78,8 +79,9 @@
       progressRow.hidden = !isBusy;
     }
     if (progressLabel && isBusy) {
-      progressLabel.textContent =
-        u.state === "checking"
+      progressLabel.textContent = u.cliUpdating
+        ? "Updating 23step CLI and restarting services…"
+        : u.state === "checking"
           ? "Checking release manifest…"
           : `Downloading & verifying ${nextLabel}…`;
     }
@@ -114,11 +116,17 @@
       if (isManaged) {
         detailEl.textContent = `Your install is managed by ${mgrName}. Run the command below to upgrade, then restart 23step Overlay.`;
       } else if (u.state === "ready" && /installed on disk/i.test(String(u.detail || ""))) {
-        detailEl.textContent = `23step ${nextLabel} is already installed on disk. Restart 23step Overlay to switch to the new release.`;
+        detailEl.textContent = hasCliBinary
+          ? `23step ${nextLabel} is installed on disk. Restart now to apply it and update the 23step CLI + local services.`
+          : `23step ${nextLabel} is already installed on disk. Restart 23step Overlay to switch to the new release.`;
       } else if (u.state === "ready") {
-        detailEl.textContent = `23step ${nextLabel} has been downloaded and verified. Restart 23step Overlay now to apply it, or skip this release.`;
+        detailEl.textContent = hasCliBinary
+          ? `23step ${nextLabel} has been verified. Restart now to update both 23step Overlay and the 23step CLI (+ local services), or skip this release.`
+          : `23step ${nextLabel} has been downloaded and verified. Restart 23step Overlay now to apply it, or skip this release.`;
       } else {
-        detailEl.textContent = `A new signed release (${nextLabel}) is available. Download and restart to upgrade, or skip this release.`;
+        detailEl.textContent = hasCliBinary
+          ? `A new signed release (${nextLabel}) is available. Download and restart to update both Overlay and the 23step CLI, or skip this release.`
+          : `A new signed release (${nextLabel}) is available. Download and restart to upgrade, or skip this release.`;
       }
     }
 
@@ -219,7 +227,7 @@
 
   if (typeof bridge.onUpdateState === "function") {
     bridge.onUpdateState((snap) => {
-      if (snap && snap.state !== "downloading" && snap.state !== "checking") {
+      if (snap && !snap.cliUpdating && snap.state !== "downloading" && snap.state !== "checking") {
         installing = false;
       }
       renderStatus(snap);
@@ -230,6 +238,9 @@
     bridge
       .getUpdateState()
       .then((res) => {
+        if (res && typeof res.hasCliBinary === "boolean") {
+          hasCliBinary = res.hasCliBinary;
+        }
         if (res && res.updateStatus) {
           renderStatus(res.updateStatus);
         }

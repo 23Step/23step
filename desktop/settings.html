@@ -81,6 +81,24 @@
 
         <div class="divider"></div>
 
+        <div class="setting-row setting-row-stack">
+          <div class="setting-row-top">
+            <div class="setting-info">
+              <span class="setting-title">Monitor / Display</span>
+              <span class="setting-desc" id="dock-display-desc">Choose which monitor displays the floating overlay.</span>
+            </div>
+            <div class="display-picker-controls">
+              <select id="pref-dock-display" class="display-select" aria-label="Overlay monitor">
+                <option value="">Primary display (Auto)</option>
+              </select>
+              <button type="button" class="btn-sm-ghost" id="btn-next-display" title="Move overlay to the next connected monitor" hidden>Next monitor</button>
+            </div>
+          </div>
+          <div class="display-map" id="display-map" role="group" aria-label="Connected monitors" hidden></div>
+        </div>
+
+        <div class="divider"></div>
+
         <div class="setting-row setting-row-wrap">
           <div class="setting-info">
             <span class="setting-title">Widget position &amp; orientation</span>

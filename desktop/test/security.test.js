@@ -37,6 +37,11 @@ const {
   clampDockOffsetPct,
   computeDockDragPlacement,
   computeOverlayWindowBounds,
+  sanitizeDockDisplayId,
+  normalizeDisplays,
+  resolveOverlayDisplay,
+  computeNextDisplayId,
+  computeDisplayMapLayout,
 } = require("../token-store");
 const {
   startBrowserOAuthLogin,
@@ -1497,4 +1502,134 @@ test("dock edge sanitization, drag placement hysteresis, and 4-edge overlay wind
     layout: { dragging: true },
   });
   assert.deepEqual(dragBounds, wa);
+});
+
+test("multi-monitor display sanitization, resolution, fallback, cycling, and map layout", () => {
+  assert.equal(sanitizeDockDisplayId(""), "");
+  assert.equal(sanitizeDockDisplayId("primary"), "");
+  assert.equal(sanitizeDockDisplayId("AUTO"), "");
+  assert.equal(sanitizeDockDisplayId(null), "");
+  assert.equal(sanitizeDockDisplayId(undefined), "");
+  assert.equal(sanitizeDockDisplayId(0), "0");
+  assert.equal(sanitizeDockDisplayId("0"), "0");
+  assert.equal(sanitizeDockDisplayId(2077751267), "2077751267");
+  assert.equal(sanitizeDockDisplayId(" -42 "), "-42");
+  assert.equal(sanitizeDockDisplayId("bad;id"), "");
+  assert.equal(sanitizeDockDisplayId(NaN), "");
+  assert.equal(sanitizeDockDisplayId(Infinity), "");
+
+  const primaryMac = {
+    id: 1,
+    label: "Built-in Retina Display",
+    bounds: { x: 0, y: 200, width: 1512, height: 982 },
+    workArea: { x: 0, y: 238, width: 1512, height: 944 },
+    scaleFactor: 2,
+  };
+  const externalLeft = {
+    id: 2077751267,
+    label: "DELL U2723QE",
+    bounds: { x: -2560, y: 0, width: 2560, height: 1440 },
+    workArea: { x: -2560, y: 25, width: 2560, height: 1415 },
+    scaleFactor: 1,
+  };
+
+  // Spatial sorting places the left external monitor first and adds Left/Right hints.
+  const normalized = normalizeDisplays([primaryMac, externalLeft], primaryMac);
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].id, "2077751267");
+  assert.equal(normalized[0].index, 1);
+  assert.equal(normalized[0].isPrimary, false);
+  assert.equal(normalized[0].positionHint, "Left");
+  assert.match(normalized[0].label, /Display 1 · DELL U2723QE \(Left · 2560×1440\)/);
+  assert.equal(normalized[1].id, "1");
+  assert.equal(normalized[1].index, 2);
+  assert.equal(normalized[1].isPrimary, true);
+  assert.equal(normalized[1].positionHint, "Right");
+  assert.match(normalized[1].label, /Display 2 · Built-in Retina Display \(Right · 1512×982 · Primary\)/);
+
+  // Auto ("") resolves to primary display.
+  const autoState = resolveOverlayDisplay([primaryMac, externalLeft], primaryMac, "");
+  assert.equal(autoState.activeDisplayId, "1");
+  assert.equal(autoState.selectedDisplayId, "");
+  assert.equal(autoState.isSelectedDisconnected, false);
+  assert.deepEqual(autoState.activeDisplay.workArea, primaryMac.workArea);
+
+  // Explicit secondary monitor ID resolves to that monitor's negative-X workArea.
+  const extState = resolveOverlayDisplay([primaryMac, externalLeft], primaryMac, "2077751267");
+  assert.equal(extState.activeDisplayId, "2077751267");
+  assert.equal(extState.selectedDisplayId, "2077751267");
+  assert.equal(extState.isSelectedDisconnected, false);
+  assert.deepEqual(extState.activeDisplay.workArea, externalLeft.workArea);
+
+  // Overlay bounds on negative-X secondary monitor anchor cleanly to its right/left/top/bottom edges.
+  const extRight = computeOverlayWindowBounds({
+    workArea: extState.activeDisplay.workArea,
+    dockEdge: "right",
+    panelWidthPx: 400,
+  });
+  assert.deepEqual(extRight, { x: -2560 + 2560 - 464, y: 25, width: 464, height: 1415 });
+  const extLeft = computeOverlayWindowBounds({
+    workArea: extState.activeDisplay.workArea,
+    dockEdge: "left",
+    panelWidthPx: 400,
+  });
+  assert.deepEqual(extLeft, { x: -2560, y: 25, width: 464, height: 1415 });
+
+  // Unplugging the saved monitor gracefully falls back to primary while preserving selectedDisplayId.
+  const unplugged = resolveOverlayDisplay([primaryMac], primaryMac, "2077751267");
+  assert.equal(unplugged.activeDisplayId, "1");
+  assert.equal(unplugged.selectedDisplayId, "2077751267");
+  assert.equal(unplugged.isSelectedDisconnected, true);
+
+  // Replugging restores the saved monitor automatically.
+  const replugged = resolveOverlayDisplay([primaryMac, externalLeft], primaryMac, unplugged.selectedDisplayId);
+  assert.equal(replugged.activeDisplayId, "2077751267");
+  assert.equal(replugged.isSelectedDisconnected, false);
+
+  // Display ID 0 (e.g. Xvfb/Linux) is treated as a valid concrete display ID, not auto.
+  const dispZero = {
+    id: 0,
+    label: "",
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+  };
+  const zeroState = resolveOverlayDisplay([dispZero], dispZero, "0");
+  assert.equal(zeroState.activeDisplayId, "0");
+  assert.equal(zeroState.selectedDisplayId, "0");
+  assert.equal(zeroState.isSelectedDisconnected, false);
+  assert.equal(zeroState.displays[0].label, "Display 1 (1920×1080 · Primary)");
+
+  // Cycling across 1, 2, and 3 monitors wraps cleanly.
+  assert.equal(computeNextDisplayId([normalized[0]], normalized[0].id), "");
+  assert.equal(computeNextDisplayId(normalized, "2077751267"), "1");
+  assert.equal(computeNextDisplayId(normalized, "1"), "2077751267");
+
+  const thirdRight = {
+    id: 3,
+    label: "Studio Display",
+    bounds: { x: 1512, y: 0, width: 2560, height: 1440 },
+    workArea: { x: 1512, y: 25, width: 2560, height: 1415 },
+  };
+  const triple = normalizeDisplays([thirdRight, primaryMac, externalLeft], primaryMac);
+  assert.deepEqual(
+    triple.map((d) => [d.id, d.positionHint]),
+    [
+      ["2077751267", "Left"],
+      ["1", "Center"],
+      ["3", "Right"],
+    ]
+  );
+  assert.equal(computeNextDisplayId(triple, "2077751267"), "1");
+  assert.equal(computeNextDisplayId(triple, "1"), "3");
+  assert.equal(computeNextDisplayId(triple, "3"), "2077751267");
+
+  // Map layout produces non-overlapping proportional tiles inside 0..100%.
+  const mapTiles = computeDisplayMapLayout(triple);
+  assert.equal(mapTiles.length, 3);
+  assert.ok(mapTiles[0].leftPct < mapTiles[1].leftPct && mapTiles[1].leftPct < mapTiles[2].leftPct);
+  for (const tile of mapTiles) {
+    assert.ok(tile.leftPct >= 0 && tile.leftPct + tile.widthPct <= 100.1);
+    assert.ok(tile.topPct >= 0 && tile.topPct + tile.heightPct <= 100.1);
+    assert.ok(tile.widthPct > 0 && tile.heightPct > 0);
+  }
 });

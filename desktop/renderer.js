@@ -12,6 +12,7 @@
     dockEdge: "right",
     dockOffsetPct: 50,
     dockLocked: false,
+    dockDisplayId: "",
     notifyBackground: false,
     notifyPlugins: false,
     notifySquads: true,
@@ -404,6 +405,7 @@
   const notifStageInputs = Array.from(document.querySelectorAll("[data-notif-stage]"));
   const notifSurfaceFlashInput = document.querySelector('[data-notif-option="question_surface_flash"]');
   const notifOpenSettingsBtn = document.querySelector("[data-notif-open-settings]");
+  const nextDisplayBtn = document.querySelector("[data-next-display]");
   const openSettingsBtn = document.querySelector("[data-open-settings]");
   const collapseBtn = document.querySelector("[data-dock-collapse]");
   const statusBanner = document.querySelector("[data-status-banner]");
@@ -713,6 +715,8 @@
   let isResizingPanel = false;
   let isDraggingDock = false;
   let screenWorkArea = null;
+  let connectedDisplays = [];
+  let activeDisplayId = "";
   let suppressNextClickUntil = 0;
 
   function updateScreenWorkArea(wa) {
@@ -730,6 +734,36 @@
         width: Number(wa.width),
         height: Number(wa.height),
       };
+    }
+  }
+
+  function findNextDisplayTarget() {
+    if (!Array.isArray(connectedDisplays) || connectedDisplays.length <= 1) return null;
+    const curId = String(activeDisplayId || "");
+    const idx = connectedDisplays.findIndex((d) => d && String(d.id) === curId);
+    const nextIdx = idx >= 0 ? (idx + 1) % connectedDisplays.length : 0;
+    return connectedDisplays[nextIdx] || null;
+  }
+
+  function updateDisplayMeta(meta) {
+    if (!meta || typeof meta !== "object") return;
+    if (meta.workArea) updateScreenWorkArea(meta.workArea);
+    if (Array.isArray(meta.displays)) {
+      connectedDisplays = meta.displays;
+    }
+    if (typeof meta.activeDisplayId === "string") {
+      activeDisplayId = meta.activeDisplayId;
+    }
+    if (nextDisplayBtn) {
+      const next = findNextDisplayTarget();
+      if (next) {
+        const label = next.shortLabel || next.name || "next monitor";
+        nextDisplayBtn.hidden = false;
+        nextDisplayBtn.title = `Move to ${label}`;
+        nextDisplayBtn.setAttribute("aria-label", `Move to ${label}`);
+      } else {
+        nextDisplayBtn.hidden = true;
+      }
     }
   }
 
@@ -1110,6 +1144,13 @@
 
   toggleBtn.addEventListener("click", () => setExpanded(!expanded));
   collapseBtn.addEventListener("click", () => setExpanded(false));
+  if (nextDisplayBtn) {
+    nextDisplayBtn.addEventListener("click", () => {
+      const next = findNextDisplayTarget();
+      if (!next || !bridge || typeof bridge.updateSettings !== "function") return;
+      bridge.updateSettings({ dockDisplayId: String(next.id) });
+    });
+  }
   openSettingsBtn.addEventListener("click", () => bridge.openSettingsWindow());
   bannerCfgBtn.addEventListener("click", () => bridge.openSettingsWindow());
   railWarn.addEventListener("click", () => bridge.openSettingsWindow());
@@ -5656,14 +5697,24 @@
   });
 
   bridge.onSettingsUpdated((incomingPrefs) => {
+    let cleanPrefs = incomingPrefs;
     if (incomingPrefs && typeof incomingPrefs === "object") {
+      updateDisplayMeta(incomingPrefs);
       if (typeof incomingPrefs.hasLocalShowProgressBar === "boolean") {
         hasLocalShowProgressBar = incomingPrefs.hasLocalShowProgressBar;
       } else if (typeof incomingPrefs.showProgressBar === "boolean") {
         hasLocalShowProgressBar = true;
       }
+      const {
+        hasLocalShowProgressBar: _hl,
+        workArea: _wa,
+        displays: _ds,
+        activeDisplayId: _ad,
+        ...rest
+      } = incomingPrefs;
+      cleanPrefs = rest;
     }
-    applyPreferencesToDom(incomingPrefs);
+    applyPreferencesToDom(cleanPrefs);
     renderAll();
   });
 
@@ -5673,7 +5724,7 @@
 
   bridge.onConnectionState((info) => {
     if (!info) return;
-    if (info.workArea) updateScreenWorkArea(info.workArea);
+    updateDisplayMeta(info);
     let shouldRender = applyConnectionMeta(info);
     if (typeof info.hostname === "string" && info.hostname.trim()) {
       const nextHost = info.hostname.trim();
@@ -5712,7 +5763,7 @@
 
   bridge.getSettings().then((snap) => {
     applyConnectionMeta(snap);
-    if (snap && snap.workArea) updateScreenWorkArea(snap.workArea);
+    updateDisplayMeta(snap);
     if (snap && typeof snap.hostname === "string" && snap.hostname.trim()) {
       localHostname = snap.hostname.trim();
     }

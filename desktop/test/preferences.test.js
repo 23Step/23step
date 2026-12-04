@@ -47,6 +47,11 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /dockEdge:\s*"right"/, "DEFAULT_PREFERENCES must default dockEdge to right");
   assert.match(mainSrc, /dockOffsetPct:\s*50/, "DEFAULT_PREFERENCES must default dockOffsetPct to 50");
   assert.match(mainSrc, /dockLocked:\s*false/, "DEFAULT_PREFERENCES must default dockLocked to false");
+  assert.match(mainSrc, /dockDisplayId:\s*""/, "DEFAULT_PREFERENCES must default dockDisplayId to empty (primary)");
+  assert.match(mainSrc, /resolveOverlayDisplay\(/, "main.js must resolve target monitor via resolveOverlayDisplay");
+  assert.match(mainSrc, /label:\s*"Monitor"/, "tray menu must include Monitor submenu");
+  assert.match(mainSrc, /Move to Next Monitor/, "tray menu must include Move to Next Monitor item");
+  assert.match(mainSrc, /dockDisplayId:\s*currentConfig\.preferences\.dockDisplayId/, "reset-blink-settings must preserve dockDisplayId");
   assert.match(mainSrc, /donePopupSec:\s*12\.0/, "DEFAULT_PREFERENCES must default donePopupSec to 12.0s");
   assert.match(mainSrc, /notifyBackground:\s*false/, "DEFAULT_PREFERENCES must have notifyBackground: false");
   assert.match(mainSrc, /notifyPlugins:\s*false/, "DEFAULT_PREFERENCES must have notifyPlugins: false");
@@ -156,6 +161,10 @@ test("desktop overlay JS files parse cleanly and default background notification
     "pref-show-progress",
     "pref-panel-width",
     "val-panel-width",
+    "pref-dock-display",
+    "dock-display-desc",
+    "btn-next-display",
+    "display-map",
     "btn-reset-dock-pos",
     "pref-dock-locked",
     "pref-stage-pulse",
@@ -209,14 +218,21 @@ test("desktop overlay JS files parse cleanly and default background notification
 
   assert.match(indexHtml, /data-panel-resize/);
   assert.match(indexHtml, /data-dock-drag/);
+  assert.match(indexHtml, /data-next-display/);
   assert.match(indexHtml, /data-dock-stack/);
   assert.match(indexHtml, /data-dock-edge="right"/);
   assert.match(indexHtml, /data-dock-locked="false"/);
   for (const edge of ["right", "left", "top", "bottom"]) {
     assert.ok(settingsHtml.includes(`data-dock-edge-btn="${edge}"`), `settings.html must include edge button ${edge}`);
   }
+  assert.match(settingsSrc, /pref-dock-display/);
+  assert.match(settingsSrc, /btn-next-display/);
+  assert.match(settingsSrc, /display-map/);
+  assert.match(settingsSrc, /renderDisplayPicker\(/);
   assert.match(settingsSrc, /pref-dock-locked/);
   assert.match(settingsSrc, /btn-reset-dock-pos/);
+  assert.match(rendererSrc, /updateDisplayMeta\(/);
+  assert.match(rendererSrc, /findNextDisplayTarget\(/);
   assert.match(rendererSrc, /computeDockDragPlacement\(/);
   assert.match(rendererSrc, /applyDockPositionToDom\(/);
   assert.match(indexHtml, /data-shot-harness-cli/);

@@ -138,3 +138,26 @@ EOF
 else
   echo "No .rpm packages found in ${PKG_DIR}; skipping RPM repo build."
 fi
+
+# ---------------------------------------------------------------------------
+# 3. Upgrade staged open.23step.com APT instructions when GPG signing is active
+# ---------------------------------------------------------------------------
+if [[ "${GPG_SIGNED}" == "1" && -f "${SITE_DIR}/index.html" ]]; then
+  SITE_INDEX="${SITE_DIR}/index.html" BASE_URL="${BASE_URL}" python3 - <<'PY'
+import os
+from pathlib import Path
+
+p = Path(os.environ["SITE_INDEX"])
+base = os.environ["BASE_URL"].rstrip("/")
+raw = p.read_text(encoding="utf-8")
+old = f'echo "deb [arch=$(dpkg --print-architecture) trusted=yes] {base}/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null'
+new = (
+    "sudo install -m 0755 -d /usr/share/keyrings\n"
+    f"curl -fsSL {base}/23step.gpg | sudo tee /usr/share/keyrings/23step.gpg &gt;/dev/null\n"
+    f'echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/23step.gpg] {base}/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null'
+)
+if old in raw:
+    p.write_text(raw.replace(old, new, 1), encoding="utf-8")
+    print("Upgraded staged index.html APT snippet to GPG signed-by.")
+PY
+fi

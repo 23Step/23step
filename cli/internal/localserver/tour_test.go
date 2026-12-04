@@ -6,12 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -306,8 +306,7 @@ func TestLocalProductTourBrowserE2E(t *testing.T) {
 	_ = json.NewDecoder(runResp.Body).Decode(&created)
 	runResp.Body.Close()
 
-	port, chromeLog := startTourTestChrome(t, chrome, ts.URL+"/")
-	ws := waitTourCDPPage(t, port, chromeLog)
+	ws := startAndConnectTourChrome(t, chrome, ts.URL+"/")
 	defer ws.Close(websocket.StatusNormalClosure, "")
 
 	shotDir := strings.TrimSpace(os.Getenv("STEP23_TOUR_SHOT_DIR"))
@@ -595,37 +594,76 @@ func findTourTestChrome() string {
 	return ""
 }
 
-func freeLoopbackPort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+var tourDevToolsWSRe = regexp.MustCompile(`DevTools listening on ws://(?:\[::1\]|127\.0\.0\.1|localhost):(\d+)/`)
+
+func tourDevToolsPort(profileDir, stderrText string) int {
+	if raw, err := os.ReadFile(filepath.Join(profileDir, "DevToolsActivePort")); err == nil {
+		if line, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n"); line != "" {
+			if p, perr := strconv.Atoi(strings.TrimSpace(line)); perr == nil && p > 0 {
+				return p
+			}
+		}
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-	return port
+	if m := tourDevToolsWSRe.FindStringSubmatch(stderrText); len(m) == 2 {
+		if p, perr := strconv.Atoi(m[1]); perr == nil && p > 0 {
+			return p
+		}
+	}
+	return 0
 }
 
-func startTourTestChrome(t *testing.T, chromeBin, initialURL string) (int, *tourSyncBuf) {
+func tourCleanChromeEnv() []string {
+	env := os.Environ()
+	if runtime.GOOS != "linux" {
+		return env
+	}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		// GitHub Actions ubuntu-latest often exports a synthetic/disabled D-Bus address
+		// that causes headless Chrome to spam dbus/bus.cc parse errors and stall startup.
+		if strings.HasPrefix(kv, "DBUS_SESSION_BUS_ADDRESS=") || strings.HasPrefix(kv, "DBUS_SYSTEM_BUS_ADDRESS=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+func startAndConnectTourChrome(t *testing.T, chromeBin, initialURL string) *websocket.Conn {
 	t.Helper()
-	port := freeLoopbackPort(t)
+	var lastErr error
+	var lastLogs string
+	for attempt := 0; attempt < 2; attempt++ {
+		ws, logs, err := startTourTestChromeOnce(t, chromeBin, initialURL)
+		if err == nil {
+			return ws
+		}
+		lastErr = err
+		lastLogs = logs
+		time.Sleep(300 * time.Millisecond)
+	}
+	t.Fatalf("headless Chrome CDP target failed after 2 attempts: %v\n%s", lastErr, lastLogs)
+	return nil
+}
+
+func startTourTestChromeOnce(t *testing.T, chromeBin, initialURL string) (*websocket.Conn, string, error) {
+	t.Helper()
 	profileDir, err := os.MkdirTemp("", "step23-tour-chrome-*")
 	if err != nil {
-		t.Fatal(err)
+		return nil, "", err
 	}
-	// Register directory removal before process kill (LIFO cleanup) so Chrome
-	// exits first and trailing helper writes cannot fail the test via t.TempDir.
-	t.Cleanup(func() {
+	removeProfile := func() {
 		for i := 0; i < 5; i++ {
 			if err := os.RemoveAll(profileDir); err == nil {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-	})
+	}
 	args := []string{
 		"--remote-debugging-address=127.0.0.1",
-		"--remote-debugging-port=" + strconv.Itoa(port),
+		"--remote-debugging-port=0",
+		"--remote-allow-origins=*",
 		"--user-data-dir=" + profileDir,
 		"--no-sandbox",
 		"--disable-gpu",
@@ -633,6 +671,15 @@ func startTourTestChrome(t *testing.T, chromeBin, initialURL string) (int, *tour
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-extensions",
+		"--disable-background-networking",
+		"--disable-component-update",
+		"--disable-default-apps",
+		"--disable-sync",
+		"--metrics-recording-only",
+		"--mute-audio",
+		"--password-store=basic",
+		"--use-mock-keychain",
+		"--disable-features=Translate,BackForwardCache,MediaRouter,OptimizationHints",
 		"--window-size=1280,860",
 	}
 	if !isTourHeadlessShell(chromeBin) {
@@ -645,47 +692,81 @@ func startTourTestChrome(t *testing.T, chromeBin, initialURL string) (int, *tour
 
 	logBuf := &tourSyncBuf{}
 	cmd := exec.Command(chromeBin, args...)
+	cmd.Env = tourCleanChromeEnv()
 	cmd.Stdout = logBuf
 	cmd.Stderr = logBuf
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start chrome %s: %v", chromeBin, err)
+		removeProfile()
+		return nil, "", fmt.Errorf("start chrome %s: %w", chromeBin, err)
 	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	})
-	return port, logBuf
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	killProc := func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		select {
+		case <-exited:
+		case <-time.After(2 * time.Second):
+		}
+	}
+
+	ws, err := waitTourCDPPage(profileDir, logBuf, exited)
+	if err != nil {
+		killProc()
+		removeProfile()
+		return nil, logBuf.String(), err
+	}
+	// Register directory removal before process kill (LIFO cleanup) so Chrome
+	// exits first and trailing helper writes cannot leak temp files.
+	t.Cleanup(removeProfile)
+	t.Cleanup(killProc)
+	return ws, logBuf.String(), nil
 }
 
-func waitTourCDPPage(t *testing.T, port int, logBuf *tourSyncBuf) *websocket.Conn {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	listURL := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
+func waitTourCDPPage(profileDir string, logBuf *tourSyncBuf, exited <-chan error) (*websocket.Conn, error) {
+	deadline := time.Now().Add(30 * time.Second)
+	client := &http.Client{Timeout: 2 * time.Second}
+	var lastErr error
 	for time.Now().Before(deadline) {
-		resp, err := http.Get(listURL)
-		if err == nil {
-			var targets []struct {
-				Type                 string `json:"type"`
-				WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
-			}
-			_ = json.NewDecoder(resp.Body).Decode(&targets)
-			resp.Body.Close()
-			for _, tgt := range targets {
-				if tgt.Type == "page" && tgt.WebSocketDebuggerURL != "" {
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					ws, _, dialErr := websocket.Dial(ctx, tgt.WebSocketDebuggerURL, nil)
-					cancel()
-					if dialErr == nil {
-						ws.SetReadLimit(16 << 20)
-						return ws
+		select {
+		case waitErr := <-exited:
+			return nil, fmt.Errorf("chrome exited before CDP was ready: %v", waitErr)
+		default:
+		}
+		port := tourDevToolsPort(profileDir, logBuf.String())
+		if port > 0 {
+			listURL := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
+			resp, err := client.Get(listURL)
+			if err != nil {
+				lastErr = err
+			} else {
+				var targets []struct {
+					Type                 string `json:"type"`
+					WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+				}
+				_ = json.NewDecoder(resp.Body).Decode(&targets)
+				resp.Body.Close()
+				for _, tgt := range targets {
+					if tgt.Type == "page" && tgt.WebSocketDebuggerURL != "" {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						ws, _, dialErr := websocket.Dial(ctx, tgt.WebSocketDebuggerURL, nil)
+						cancel()
+						if dialErr == nil {
+							ws.SetReadLimit(16 << 20)
+							return ws, nil
+						}
+						lastErr = dialErr
 					}
 				}
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("CDP page target never appeared on 127.0.0.1:%d\n%s", port, logBuf.String())
-	return nil
+	if lastErr != nil {
+		return nil, fmt.Errorf("CDP page target never appeared: %w", lastErr)
+	}
+	return nil, fmt.Errorf("CDP page target never appeared (DevToolsActivePort not written)")
 }
 
 var tourCDPMsgID int

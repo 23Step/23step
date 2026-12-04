@@ -19,6 +19,10 @@ const {
   readOnDiskBuildInfo,
   isNewerOnDiskInstall,
   compareSemver,
+  normalizeReleaseKey,
+  buildReleaseNotesUrl,
+  shouldPromptForUpdate,
+  updateInstalledCliBinary,
   cleanHostname,
   resolveLocalHostname,
   withNoAsar,
@@ -1060,4 +1064,234 @@ test("updater detects external Homebrew on-disk ASAR upgrade and stages Restart 
     bundleTargetDir: macApp,
   });
   assert.equal(readAsarFile(asarPath, "main.js").toString("utf8"), "// 0.3.3\n");
+});
+
+test("normalizeReleaseKey, buildReleaseNotesUrl, and shouldPromptForUpdate gate popups by skip and session dismissal", () => {
+  assert.equal(normalizeReleaseKey("v0.3.8", "abc1234"), "0.3.8");
+  assert.equal(normalizeReleaseKey("0.3.8+abc1234", "abc1234"), "0.3.8");
+  assert.equal(normalizeReleaseKey("", "abc1234"), "abc1234");
+  assert.equal(normalizeReleaseKey("0.0.0", "abc1234"), "abc1234");
+
+  assert.equal(
+    buildReleaseNotesUrl("0.3.8"),
+    "https://github.com/23Step/23step/releases/tag/v0.3.8"
+  );
+  assert.equal(
+    buildReleaseNotesUrl("dev"),
+    "https://github.com/23Step/23step/releases/latest"
+  );
+
+  const readySnap = {
+    state: "ready",
+    availableVersion: "0.3.8",
+    availableCommit: "abc1234",
+    releaseKey: "0.3.8",
+  };
+  assert.equal(shouldPromptForUpdate(readySnap, "", ""), true);
+  assert.equal(shouldPromptForUpdate(readySnap, "0.3.8", ""), false, "skipped version must not prompt");
+  assert.equal(shouldPromptForUpdate(readySnap, "v0.3.8", ""), false, "v-prefixed skip must match");
+  assert.equal(shouldPromptForUpdate(readySnap, "", "0.3.8"), false, "session-dismissed version must not re-prompt");
+  assert.equal(shouldPromptForUpdate(readySnap, "0.3.7", ""), true, "skipping an older version still prompts for a newer release");
+  assert.equal(
+    shouldPromptForUpdate({ ...readySnap, state: "available" }, "", ""),
+    true
+  );
+  assert.equal(
+    shouldPromptForUpdate({ ...readySnap, state: "skipped" }, "", ""),
+    false
+  );
+  assert.equal(
+    shouldPromptForUpdate({ ...readySnap, state: "up_to_date" }, "", ""),
+    false
+  );
+  assert.equal(
+    shouldPromptForUpdate({ ...readySnap, state: "dev_mode" }, "", ""),
+    false
+  );
+});
+
+test("updater waits for prompt confirmation, skips skipped releases on background polls, and prompts again on newer releases", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-skip-prompt-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const installedAppDir = path.join(tmp, "Resources", "app");
+  fs.mkdirSync(installedAppDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(installedAppDir, "package.json"),
+    JSON.stringify({ name: "23step-desktop-overlay", version: "0.3.7" })
+  );
+  fs.writeFileSync(
+    path.join(installedAppDir, "build-info.json"),
+    JSON.stringify({ version: "0.3.7", commit: "7777777", electron_version: "35.7.5" })
+  );
+  fs.writeFileSync(path.join(installedAppDir, "main.js"), "// v0.3.7\n");
+
+  const tgz38 = makeAppTarGz(tmp, "0.3.8", "8888888");
+  const sha38 = sha256Hex(tgz38);
+  const tgz39 = makeAppTarGz(tmp, "0.3.9", "9999999");
+  const sha39 = sha256Hex(tgz39);
+
+  let currentRelease = { version: "0.3.8", commit: "8888888", bytes: tgz38, sha: sha38 };
+  let downloadCount = 0;
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/dist/manifest.json") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          version: currentRelease.version,
+          commit: currentRelease.commit,
+          electron_version: "35.7.5",
+          assets: {
+            [APP_PAYLOAD_ASSET]: {
+              sha256: currentRelease.sha,
+              size: currentRelease.bytes.length,
+              version: currentRelease.version,
+              commit: currentRelease.commit,
+              electron_version: "35.7.5",
+              url: `/dist/${APP_PAYLOAD_ASSET}`,
+            },
+          },
+        })
+      );
+      return;
+    }
+    if (req.url === `/dist/${APP_PAYLOAD_ASSET}.sha256`) {
+      res.end(`${currentRelease.sha}  ${APP_PAYLOAD_ASSET}\n`);
+      return;
+    }
+    if (req.url === `/dist/${APP_PAYLOAD_ASSET}`) {
+      downloadCount += 1;
+      res.end(currentRelease.bytes);
+      return;
+    }
+    res.statusCode = 404;
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const apiUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const prevTarget = process.env.STEP23_OVERLAY_APP_TARGET;
+  process.env.STEP23_OVERLAY_APP_TARGET = installedAppDir;
+  t.after(() => {
+    if (prevTarget === undefined) delete process.env.STEP23_OVERLAY_APP_TARGET;
+    else process.env.STEP23_OVERLAY_APP_TARGET = prevTarget;
+  });
+
+  let skippedVersion = "";
+  let relaunched = false;
+  const updater = createOverlayUpdater({
+    appDir: installedAppDir,
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "linux",
+    arch: "x64",
+    getApiUrl: () => apiUrl,
+    isAutoUpdateEnabled: () => true,
+    getSkippedVersion: () => skippedVersion,
+    promptBeforeRestart: true,
+    canAutoRestartNow: () => true,
+    onRelaunch: () => {
+      relaunched = true;
+    },
+  });
+
+  // 1. New release 0.3.8 stages cleanly and waits for prompt (does not silently relaunch).
+  const snap38 = await updater.checkForUpdates({ download: true });
+  assert.equal(snap38.state, "ready");
+  assert.equal(snap38.releaseKey, "0.3.8");
+  assert.equal(snap38.releaseNotesUrl, "https://github.com/23Step/23step/releases/tag/v0.3.8");
+  assert.equal(updater.hasStagedUpdate(), true);
+  assert.equal(downloadCount, 1);
+  assert.equal(relaunched, false);
+  assert.equal(shouldPromptForUpdate(snap38, skippedVersion, ""), true);
+
+  // 2. User clicks "Skip This Version": staged update is discarded and skipped state emitted.
+  skippedVersion = "0.3.8";
+  updater.discardStagedUpdate({ reason: "skipped", skippedVersion: "0.3.8" });
+  assert.equal(updater.hasStagedUpdate(), false);
+  assert.equal(updater.getSnapshot().state, "skipped");
+  assert.equal(updater.getSnapshot().skippedVersion, "0.3.8");
+
+  // 3. Subsequent background poll sees 0.3.8 is skipped and performs zero downloads.
+  const pollSkipped = await updater.checkForUpdates({ download: true });
+  assert.equal(pollSkipped.state, "skipped");
+  assert.equal(downloadCount, 1);
+  assert.equal(shouldPromptForUpdate(pollSkipped, skippedVersion, ""), false);
+
+  // 4. Manual interactive check bypasses skip so the user can always install a skipped release later.
+  const manual38 = await updater.checkForUpdates({ download: true, interactive: true });
+  assert.equal(manual38.state, "ready");
+  assert.equal(manual38.releaseKey, "0.3.8");
+  assert.equal(downloadCount, 2);
+
+  // Discard again and simulate shipping a brand-new release 0.3.9.
+  updater.discardStagedUpdate({ reason: "skipped", skippedVersion: "0.3.8" });
+  currentRelease = { version: "0.3.9", commit: "9999999", bytes: tgz39, sha: sha39 };
+
+  // 5. Background poll for 0.3.9 ignores the skip of 0.3.8, downloads 0.3.9, and triggers prompt.
+  const snap39 = await updater.checkForUpdates({ download: true });
+  assert.equal(snap39.state, "ready");
+  assert.equal(snap39.releaseKey, "0.3.9");
+  assert.equal(downloadCount, 3);
+  assert.equal(shouldPromptForUpdate(snap39, skippedVersion, ""), true);
+});
+
+test("updateInstalledCliBinary invokes <cli> update --json, forwards custom feeds, and honors STEP23_NO_AUTO_UPDATE", async (t) => {
+  if (process.platform === "win32") return;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-cli-upd-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const argsLog = path.join(tmp, "args.log");
+  const fakeCli = path.join(tmp, "23step");
+  fs.writeFileSync(
+    fakeCli,
+    `#!/bin/sh
+echo "$@" > "${argsLog}"
+echo '{"updated":true,"current_version":"0.3.7","remote_version":"0.3.8","services":[{"kind":"serve","action":"restarted"}]}'
+`,
+    { mode: 0o755 }
+  );
+
+  // 1. Default update URL invokes `23step update --json` without redundant --url flag.
+  const resDefault = await updateInstalledCliBinary({
+    cliBin: fakeCli,
+    updateUrl: DEFAULT_UPDATE_URL,
+    env: { PATH: process.env.PATH || "/usr/bin:/bin" },
+  });
+  assert.equal(resDefault.ok, true);
+  assert.equal(resDefault.updated, true);
+  assert.equal(resDefault.remoteVersion, "0.3.8");
+  assert.equal(resDefault.services.length, 1);
+  assert.equal(fs.readFileSync(argsLog, "utf8").trim(), "update --json");
+
+  // 2. Custom update URL is forwarded via --url.
+  const resCustom = await updateInstalledCliBinary({
+    cliBin: fakeCli,
+    updateUrl: "https://dev.23step.com/dist",
+    env: { PATH: process.env.PATH || "/usr/bin:/bin" },
+  });
+  assert.equal(resCustom.ok, true);
+  assert.equal(
+    fs.readFileSync(argsLog, "utf8").trim(),
+    "update --json --url https://dev.23step.com/dist"
+  );
+
+  // 3. STEP23_NO_AUTO_UPDATE=1 skips cleanly without running the CLI.
+  fs.unlinkSync(argsLog);
+  const resDisabled = await updateInstalledCliBinary({
+    cliBin: fakeCli,
+    env: { PATH: process.env.PATH || "/usr/bin:/bin", STEP23_NO_AUTO_UPDATE: "1" },
+  });
+  assert.equal(resDisabled.skipped, true);
+  assert.equal(fs.existsSync(argsLog), false);
+
+  // 4. Missing CLI binary fails soft without throwing.
+  const resMissing = await updateInstalledCliBinary({
+    cliBin: path.join(tmp, "does-not-exist"),
+  });
+  assert.equal(resMissing.skipped, true);
+  assert.equal(resMissing.reason, "cli_not_found");
 });

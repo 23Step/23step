@@ -459,13 +459,18 @@
 
         <div class="setting-row">
           <div class="setting-info">
-            <span class="setting-title">Automatically install updates</span>
-            <span class="setting-desc">Download and apply verified overlay updates in the background when idle.</span>
+            <span class="setting-title">Automatically check &amp; download updates</span>
+            <span class="setting-desc">Download verified Overlay &amp; CLI updates in the background and show an update prompt before restarting.</span>
           </div>
           <label class="switch">
             <input id="pref-auto-update" type="checkbox" checked>
             <span class="switch-track"></span>
           </label>
+        </div>
+
+        <div class="upd-skipped-row" id="upd-skipped-row" hidden>
+          <span class="setting-desc" id="upd-skipped-text">Skipped release</span>
+          <button type="button" class="btn-sm-ghost" id="btn-clear-skip">Unskip &amp; Check</button>
         </div>
 
         <div class="form-foot">

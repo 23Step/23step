@@ -1186,6 +1186,12 @@ func RunVersionCLI(binaryName string, args []string) int {
 	return 0
 }
 
+// RecordAutoCheck persists the last update check timestamp and digest so
+// background auto-update honors its cooldown interval after a manual check.
+func RecordAutoCheck(binaryName, remoteSHA string, updated bool) {
+	recordAutoCheck(binaryName, remoteSHA, updated)
+}
+
 // RunUpdateCLI handles `<bin> update [--url URL] [--api URL] [--check] [--json]`.
 func RunUpdateCLI(binaryName string, args []string) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)

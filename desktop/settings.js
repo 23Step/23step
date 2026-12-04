@@ -52,6 +52,9 @@
   const tabUpdatesDot = document.getElementById("tab-updates-dot");
   const updVersionBadge = document.getElementById("upd-version-badge");
   const updStatusText = document.getElementById("upd-status-text");
+  const updSkippedRow = document.getElementById("upd-skipped-row");
+  const updSkippedText = document.getElementById("upd-skipped-text");
+  const clearSkipBtn = document.getElementById("btn-clear-skip");
   const restartApplyBtn = document.getElementById("btn-restart-apply");
   const checkUpdatesBtn = document.getElementById("btn-check-updates");
 
@@ -381,6 +384,7 @@
     if (autoUpdateEl) {
       autoUpdateEl.checked = p.autoUpdate !== false;
     }
+    renderSkippedUpdate(p.skippedUpdateVersion || "");
     if (snap.updateStatus) {
       renderUpdateStatus(snap.updateStatus);
     }
@@ -409,10 +413,29 @@
     }
   }
 
+  function renderSkippedUpdate(skippedVer) {
+    const clean = String(skippedVer || "").trim();
+    if (!updSkippedRow) return;
+    if (clean) {
+      const label = clean.startsWith("v") ? clean : `v${clean}`;
+      if (updSkippedText) {
+        updSkippedText.textContent = `Skipped release ${label} — future releases will still prompt.`;
+      }
+      updSkippedRow.hidden = false;
+    } else {
+      updSkippedRow.hidden = true;
+    }
+  }
+
   function renderUpdateStatus(u) {
     if (!u) return;
     if (tabUpdatesDot) {
-      tabUpdatesDot.hidden = u.state !== "ready";
+      tabUpdatesDot.hidden = u.state !== "ready" && u.state !== "available";
+    }
+    if (u.state === "skipped" && u.skippedVersion) {
+      renderSkippedUpdate(u.skippedVersion);
+    } else if (u.state === "up_to_date") {
+      renderSkippedUpdate("");
     }
     if (updVersionBadge) {
       const commitPart =
@@ -755,6 +778,18 @@
     checkUpdatesBtn.addEventListener("click", async () => {
       const snap = await bridge.checkForUpdates();
       if (snap) renderUpdateStatus(snap);
+    });
+  }
+
+  if (clearSkipBtn && bridge.clearSkippedUpdate) {
+    clearSkipBtn.addEventListener("click", async () => {
+      clearSkipBtn.disabled = true;
+      try {
+        const snap = await bridge.clearSkippedUpdate();
+        if (snap && snap.preferences) populateForm(snap);
+      } finally {
+        clearSkipBtn.disabled = false;
+      }
     });
   }
 

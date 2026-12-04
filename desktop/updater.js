@@ -6,7 +6,7 @@ const http = require("http");
 const https = require("https");
 const os = require("os");
 const path = require("path");
-const { execFileSync, spawnSync } = require("child_process");
+const { execFile, execFileSync, spawnSync } = require("child_process");
 
 // Electron patches Node's `fs` module to treat `.asar` files as virtual
 // read-only directories, causing `fs.rmSync` / `fs.renameSync` on staged or
@@ -302,15 +302,52 @@ const SOURCE_WATCH_FILES = [
   "preload.js",
   "renderer.js",
   "settings.js",
+  "update-prompt.js",
   "updater.js",
   "token-store.js",
   "oauth-store.js",
   "index.html",
   "settings.html",
+  "update-prompt.html",
   "styles.css",
   "settings.css",
+  "update-prompt.css",
   "package.json",
 ];
+
+function normalizeReleaseKey(version, commit = "") {
+  const rawVer = String(version || "").trim().replace(/^v/i, "").split("+")[0].trim();
+  if (rawVer && rawVer !== "0.0.0") {
+    return rawVer.slice(0, 64);
+  }
+  const rawCommit = String(commit || "").trim();
+  if (rawCommit && rawCommit !== "dev" && rawCommit !== "unknown") {
+    return rawCommit.slice(0, 64);
+  }
+  return "";
+}
+
+function buildReleaseNotesUrl(version) {
+  const clean = String(version || "").trim().replace(/^v/i, "").split("+")[0].trim();
+  if (/^\d+\.\d+\.\d+/.test(clean)) {
+    return `https://github.com/23Step/23step/releases/tag/v${clean}`;
+  }
+  return "https://github.com/23Step/23step/releases/latest";
+}
+
+function shouldPromptForUpdate(snap, skippedVersion = "", dismissedKey = "") {
+  if (!snap || typeof snap !== "object") return false;
+  if (snap.state !== "ready" && snap.state !== "available") return false;
+  const key =
+    String(snap.releaseKey || "").trim() ||
+    normalizeReleaseKey(snap.availableVersion, snap.availableCommit);
+  if (!key) return false;
+  const skipped = normalizeReleaseKey(skippedVersion);
+  if (skipped && skipped === key) return false;
+  const dismissed = normalizeReleaseKey(dismissedKey);
+  if (dismissed && dismissed === key) return false;
+  return true;
+}
 
 function computeSourceFingerprint(appDir) {
   if (!appDir) return "";
@@ -786,6 +823,8 @@ function createOverlayUpdater(opts) {
     getUpdateUrl = null,
     getApiUrl = null,
     isAutoUpdateEnabled = () => true,
+    getSkippedVersion = () => "",
+    promptBeforeRestart = false,
     canAutoRestartNow = () => false,
     onRelaunch = () => {},
     onStatusChange = () => {},
@@ -822,6 +861,9 @@ function createOverlayUpdater(opts) {
     electronVersion: localInfo.electronVersion,
     availableVersion: "",
     availableCommit: "",
+    releaseKey: "",
+    releaseNotesUrl: "",
+    skippedVersion: "",
     lastCheckedAt: "",
   };
 
@@ -1037,7 +1079,17 @@ function createOverlayUpdater(opts) {
     return v || c || "latest";
   }
 
-  function checkExternalDiskUpdate() {
+  function isVersionSkipped(version, commit) {
+    const key = normalizeReleaseKey(version, commit);
+    if (!key) return false;
+    const skipped = normalizeReleaseKey(
+      typeof getSkippedVersion === "function" ? getSkippedVersion() : ""
+    );
+    return !!(skipped && skipped === key);
+  }
+
+  function checkExternalDiskUpdate(options = {}) {
+    const { interactive = false } = options || {};
     if (!forcePackaged) return false;
     if (stagedPlan && stagedPlan.kind !== "external_restart") {
       return false;
@@ -1046,6 +1098,25 @@ function createOverlayUpdater(opts) {
     const diskInfo = readOnDiskBuildInfo(paths, diskFs);
     if (!isNewerOnDiskInstall(runningInfo, diskInfo)) {
       return false;
+    }
+    const releaseKey = normalizeReleaseKey(diskInfo.version, diskInfo.commit);
+    if (!interactive && isVersionSkipped(diskInfo.version, diskInfo.commit)) {
+      stagedPlan = null;
+      emit({
+        state: "skipped",
+        detail: `Update ${formatBuildLabel(diskInfo.version, diskInfo.commit)} skipped`,
+        currentVersion: runningInfo.version,
+        currentCommit: runningInfo.commit,
+        availableVersion: diskInfo.version || "",
+        availableCommit: diskInfo.commit || "",
+        releaseKey,
+        releaseNotesUrl: buildReleaseNotesUrl(diskInfo.version),
+        skippedVersion: releaseKey,
+        managedBy: "",
+        upgradeCommand: "",
+        lastCheckedAt: new Date().toISOString(),
+      });
+      return true;
     }
     const readyDir =
       paths.bundleTargetDir || paths.appAsarPath || paths.appPayloadDir || appDir;
@@ -1073,6 +1144,9 @@ function createOverlayUpdater(opts) {
       currentCommit: runningInfo.commit,
       availableVersion: diskInfo.version || "",
       availableCommit: diskInfo.commit || "",
+      releaseKey,
+      releaseNotesUrl: buildReleaseNotesUrl(diskInfo.version),
+      skippedVersion: "",
       managedBy: pkgMgr || "",
       upgradeCommand: "",
       lastCheckedAt: new Date().toISOString(),
@@ -1084,6 +1158,7 @@ function createOverlayUpdater(opts) {
     const {
       download = isAutoUpdateEnabled() && !noAutoEnv,
       applyNow = false,
+      interactive = false,
     } = options;
     if (busy) return getSnapshot();
     busy = true;
@@ -1097,7 +1172,7 @@ function createOverlayUpdater(opts) {
         return getSnapshot();
       }
 
-      if (checkExternalDiskUpdate()) {
+      if (checkExternalDiskUpdate({ interactive })) {
         return getSnapshot();
       }
 
@@ -1298,6 +1373,11 @@ function createOverlayUpdater(opts) {
           detail: "Up to date",
           availableVersion: "",
           availableCommit: "",
+          releaseKey: "",
+          releaseNotesUrl: "",
+          skippedVersion: "",
+          managedBy: "",
+          upgradeCommand: "",
           lastCheckedAt: new Date().toISOString(),
         });
         return getSnapshot();
@@ -1317,8 +1397,32 @@ function createOverlayUpdater(opts) {
       }
 
       const buildLabel = formatBuildLabel(remoteVersion, remoteCommit);
+      const releaseKey = normalizeReleaseKey(remoteVersion, remoteCommit);
+      const releaseNotesUrl = buildReleaseNotesUrl(remoteVersion);
 
       const pkgMgr = detectPackageManager(paths.bundleTargetDir);
+      if (!interactive && isVersionSkipped(remoteVersion, remoteCommit)) {
+        if (stagedPlan && stagedPlan.workRoot) {
+          try {
+            removePathSync(stagedPlan.workRoot, { recursive: true, force: true }, diskFs);
+          } catch (_e) {}
+        }
+        stagedPlan = null;
+        emit({
+          state: "skipped",
+          detail: `Update ${buildLabel} skipped`,
+          availableVersion: remoteVersion,
+          availableCommit: remoteCommit,
+          releaseKey,
+          releaseNotesUrl,
+          skippedVersion: releaseKey,
+          managedBy: pkgMgr || "",
+          upgradeCommand: pkgMgr ? packageUpgradeHint(pkgMgr) : "",
+          lastCheckedAt: new Date().toISOString(),
+        });
+        return getSnapshot();
+      }
+
       if (pkgMgr) {
         const upgradeCmd = packageUpgradeHint(pkgMgr);
         emit({
@@ -1326,6 +1430,9 @@ function createOverlayUpdater(opts) {
           detail: `Update ${buildLabel} available (managed by ${pkgMgr}) — run: ${upgradeCmd}`,
           availableVersion: remoteVersion,
           availableCommit: remoteCommit,
+          releaseKey,
+          releaseNotesUrl,
+          skippedVersion: "",
           managedBy: pkgMgr,
           upgradeCommand: upgradeCmd,
           lastCheckedAt: new Date().toISOString(),
@@ -1343,6 +1450,11 @@ function createOverlayUpdater(opts) {
           detail: `Update ${buildLabel} ready to install`,
           availableVersion: remoteVersion,
           availableCommit: remoteCommit,
+          releaseKey,
+          releaseNotesUrl,
+          skippedVersion: "",
+          managedBy: "",
+          upgradeCommand: "",
           lastCheckedAt: new Date().toISOString(),
         });
         if (applyNow && !noAutoEnv) {
@@ -1360,6 +1472,11 @@ function createOverlayUpdater(opts) {
           : `Update ${buildLabel} available`,
         availableVersion: remoteVersion,
         availableCommit: remoteCommit,
+        releaseKey,
+        releaseNotesUrl,
+        skippedVersion: "",
+        managedBy: "",
+        upgradeCommand: "",
         lastCheckedAt: new Date().toISOString(),
       });
 
@@ -1501,6 +1618,11 @@ function createOverlayUpdater(opts) {
         detail: `Update ${buildLabel} ready`,
         availableVersion: remoteVersion,
         availableCommit: remoteCommit,
+        releaseKey,
+        releaseNotesUrl,
+        skippedVersion: "",
+        managedBy: "",
+        upgradeCommand: "",
       });
 
       if (applyNow && !noAutoEnv) {
@@ -1553,6 +1675,9 @@ function createOverlayUpdater(opts) {
         currentCommit: plan.commit || runningInfo.commit,
         availableVersion: "",
         availableCommit: "",
+        releaseKey: "",
+        releaseNotesUrl: "",
+        skippedVersion: "",
       });
       if (relaunch) {
         onRelaunch({
@@ -1600,6 +1725,9 @@ function createOverlayUpdater(opts) {
       currentCommit: plan.commit || localInfo.commit,
       availableVersion: "",
       availableCommit: "",
+      releaseKey: "",
+      releaseNotesUrl: "",
+      skippedVersion: "",
     });
 
     if (relaunch) {
@@ -1611,11 +1739,44 @@ function createOverlayUpdater(opts) {
     return true;
   }
 
+  function discardStagedUpdate({ reason = "skipped", skippedVersion = "" } = {}) {
+    if (idleApplyTimer) {
+      clearTimeout(idleApplyTimer);
+      idleApplyTimer = null;
+    }
+    const prevPlan = stagedPlan;
+    stagedPlan = null;
+    if (prevPlan && prevPlan.workRoot) {
+      try {
+        removePathSync(prevPlan.workRoot, { recursive: true, force: true }, diskFs);
+      } catch (_e) {}
+    }
+    const skipKey =
+      normalizeReleaseKey(skippedVersion) ||
+      status.releaseKey ||
+      normalizeReleaseKey(status.availableVersion, status.availableCommit);
+    const label = formatBuildLabel(
+      status.availableVersion || skipKey,
+      status.availableCommit
+    );
+    emit({
+      state: reason === "skipped" ? "skipped" : "idle",
+      detail:
+        reason === "skipped" && skipKey
+          ? `Update ${label} skipped`
+          : "Up to date",
+      skippedVersion: reason === "skipped" ? skipKey : "",
+    });
+    return true;
+  }
+
   function maybeScheduleIdleRestart() {
     if (idleApplyTimer) clearTimeout(idleApplyTimer);
+    if (promptBeforeRestart) return;
     if (!stagedPlan || !isAutoUpdateEnabled() || noAutoEnv) return;
     idleApplyTimer = setTimeout(() => {
       idleApplyTimer = null;
+      if (promptBeforeRestart) return;
       if (!stagedPlan || !isAutoUpdateEnabled() || noAutoEnv) return;
       if (canAutoRestartNow()) {
         try {
@@ -1631,6 +1792,7 @@ function createOverlayUpdater(opts) {
   }
 
   function notifyIdleStateChanged() {
+    if (promptBeforeRestart) return;
     if (stagedPlan && isAutoUpdateEnabled() && !noAutoEnv && canAutoRestartNow()) {
       maybeScheduleIdleRestart();
     }
@@ -1691,6 +1853,7 @@ function createOverlayUpdater(opts) {
     checkForUpdates,
     checkExternalDiskUpdate,
     applyStagedUpdate,
+    discardStagedUpdate,
     hasStagedUpdate: () => !!stagedPlan,
     notifyIdleStateChanged,
     startBackgroundLoop,
@@ -1718,10 +1881,96 @@ function resolveLocalHostname(env = process.env) {
   }
 }
 
+/**
+ * Runs `<cliBin> update --json` so the installed `23step` CLI binary and any
+ * detached `23step serve` / `23step reconcile --watch` services update in sync
+ * with 23step Overlay. Never rejects so an offline or package-managed CLI
+ * cannot block an Overlay restart.
+ */
+function updateInstalledCliBinary({
+  cliBin = "",
+  updateUrl = "",
+  timeoutMs = 25000,
+  env = process.env,
+} = {}) {
+  return new Promise((resolve) => {
+    const bin = String(cliBin || "").trim();
+    if (!bin || !rawExistsSync(bin)) {
+      resolve({ ok: false, skipped: true, reason: "cli_not_found" });
+      return;
+    }
+    const noAuto = ["1", "true", "yes", "on"].includes(
+      String((env && env.STEP23_NO_AUTO_UPDATE) || "").trim().toLowerCase()
+    );
+    if (noAuto) {
+      resolve({ ok: false, skipped: true, reason: "auto_update_disabled" });
+      return;
+    }
+    const args = ["update", "--json"];
+    const customUrl = String(updateUrl || "").trim();
+    if (customUrl && customUrl !== DEFAULT_UPDATE_URL) {
+      args.push("--url", customUrl);
+    }
+    const childEnv = { ...(env || process.env) };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+
+    try {
+      execFile(
+        bin,
+        args,
+        {
+          env: childEnv,
+          timeout: Math.max(2000, Number(timeoutMs) || 25000),
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+        },
+        (err, stdout, stderr) => {
+          const rawOut = String(stdout || "").trim();
+          let parsed = null;
+          if (rawOut) {
+            try {
+              parsed = JSON.parse(rawOut);
+            } catch (_e) {}
+          }
+          if (err) {
+            resolve({
+              ok: false,
+              updated: false,
+              error: (stderr && String(stderr).trim()) || err.message || "cli update failed",
+              result: parsed,
+            });
+            return;
+          }
+          resolve({
+            ok: true,
+            updated: !!(parsed && parsed.updated),
+            managedBy: (parsed && parsed.managed_by) || "",
+            upgradeCommand: (parsed && parsed.upgrade_command) || "",
+            currentVersion: (parsed && parsed.current_version) || "",
+            remoteVersion: (parsed && parsed.remote_version) || "",
+            services: (parsed && Array.isArray(parsed.services) && parsed.services) || [],
+            result: parsed,
+          });
+        }
+      );
+    } catch (err) {
+      resolve({
+        ok: false,
+        updated: false,
+        error: (err && err.message) || "failed to spawn cli update",
+      });
+    }
+  });
+}
+
 module.exports = {
   APP_PAYLOAD_ASSET,
   DEFAULT_UPDATE_URL,
   compareSemver,
+  normalizeReleaseKey,
+  buildReleaseNotesUrl,
+  shouldPromptForUpdate,
+  updateInstalledCliBinary,
   fullBundleAssetName,
   resolveUpdateFeedUrls,
   resolveAssetDownloadUrl,

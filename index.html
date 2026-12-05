@@ -1,0 +1,1275 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>23step Open — Local AI Agent Replay, Cross-Harness Search &amp; Prompt Progress</title>
+  <meta name="description" content="Replay every AI agent thought, tool call, and browser click 100% locally on 127.0.0.1. Apache-2.0 single binary with semantic search over multiple harnesses, accurate live progress bars for prompts, OTLP ingest for Vertex AI, CDP screenshots, and Overlay HUD." />
+  <link rel="canonical" href="https://open.23step.com/" />
+  <link rel="icon" href="./favicon.ico" sizes="32x32" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16.png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="./site.webmanifest" />
+  <meta name="theme-color" content="#0b0f17" />
+  <meta property="og:site_name" content="23step Open" />
+  <meta property="og:title" content="23step Open — Local AI Agent Replay, Cross-Harness Search &amp; Prompt Progress" />
+  <meta property="og:description" content="Zero cloud. Zero account. Single 15 MB Apache-2.0 binary with semantic search across Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity, accurate live progress bars for your prompts, and click-marked browser replay on 127.0.0.1." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://open.23step.com/" />
+  <meta property="og:image" content="https://open.23step.com/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="23step Open — Replay every AI agent locally on 127.0.0.1" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://open.23step.com/og-image.png" />
+  <meta name="twitter:image:alt" content="23step Open — Replay every AI agent locally on 127.0.0.1" />
+  <link
+    rel="preload"
+    as="image"
+    href="./23step-open-demo-poster.webp"
+    imagesrcset="./23step-open-demo-poster-640.webp 640w, ./23step-open-demo-poster-960.webp 960w, ./23step-open-demo-poster.webp 1280w"
+    imagesizes="(min-width: 1200px) 70rem, (min-width: 640px) calc(100vw - 4rem), calc(100vw - 2.5rem)"
+    fetchpriority="high"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="text/javascript">
+    (function (w, d) {
+      var started = false;
+      function loadRecorder() {
+        if (started) return;
+        started = true;
+        if (!w.smartlook) {
+          var o = (w.smartlook = function () { o.api.push(arguments); });
+          var h = d.getElementsByTagName('head')[0];
+          var c = d.createElement('script');
+          o.api = [];
+          c.async = true;
+          c.type = 'text/javascript';
+          c.charset = 'utf-8';
+          c.src = 'https://web-sdk.smartlook.com/recorder.js';
+          h.appendChild(c);
+          w.smartlook('init', '1a6d6e9dc93e9f042857e3f38d333ef210bbd49a', { region: 'eu' });
+        }
+      }
+      function onLoad() {
+        if (typeof w.requestIdleCallback === 'function') {
+          w.requestIdleCallback(loadRecorder, { timeout: 2500 });
+        } else {
+          w.setTimeout(loadRecorder, 1200);
+        }
+      }
+      if (d.readyState === 'complete') onLoad();
+      else w.addEventListener('load', onLoad, { once: true });
+      w.addEventListener('pointerdown', loadRecorder, { once: true, passive: true });
+      w.addEventListener('keydown', loadRecorder, { once: true, passive: true });
+    })(window, document);
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-bar">
+      <a class="brand" href="#top" aria-label="23step Open home">
+        <img src="./23step-open-mark-ui.png" width="28" height="28" alt="" />
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#quickstart">Quickstart</a>
+        <a href="#search" class="hide-3xs">Search</a>
+        <a href="#progress" class="hide-xs">Progress</a>
+        <a href="#mcp" class="hide-xxs">MCP</a>
+        <a href="#self-host" class="hide-sm">Self-Host</a>
+        <a href="#vertex" class="hide-sm">Vertex &amp; OTel</a>
+        <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://23step.com" class="cloud-subtle" target="_blank" rel="noopener">23step Cloud ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap">
+        <span class="kicker"><span class="kicker-dot"></span>Apache-2.0 · 100% local on 127.0.0.1</span>
+        <h1>Replay every AI agent locally.</h1>
+        <p class="lede">
+          Single-binary local replay, <a href="#search">semantic search over multiple harnesses</a>, and
+          <a href="#progress">accurate progress bars for your prompts</a> — zero cloud or account.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#quickstart">Install locally</a>
+          <a class="btn" href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub ↗</a>
+          <a class="hero-inline-link" href="#self-host">Docker self-host →</a>
+        </div>
+
+        <div class="hero-showcase hero-video-wrap" aria-label="23step Open live product walkthrough video">
+          <div class="hero-video-slot" data-hero-video-slot>
+            <div
+              class="hero-video-shell is-glow"
+              data-hero-video-shell
+              data-playing="false"
+              data-muted="true"
+            >
+              <div class="hero-video-frame">
+                <video
+                  class="hero-video-el"
+                  data-hero-video
+                  src="./23step-open-demo.mp4"
+                  data-poster="./23step-open-demo-poster.webp"
+                  preload="none"
+                  playsinline
+                  muted
+                  width="1920"
+                  height="1080"
+                >
+                  <track kind="captions" src="./23step-open-demo.vtt" srclang="en" label="English" />
+                  Your browser does not support HTML5 video.
+                </video>
+
+                <img
+                  class="hero-video-poster"
+                  data-video-poster
+                  src="./23step-open-demo-poster.webp"
+                  srcset="./23step-open-demo-poster-640.webp 640w, ./23step-open-demo-poster-960.webp 960w, ./23step-open-demo-poster.webp 1280w"
+                  sizes="(min-width: 1200px) 70rem, (min-width: 640px) calc(100vw - 4rem), calc(100vw - 2.5rem)"
+                  width="1280"
+                  height="720"
+                  alt="23step Open local replay interface preview"
+                  fetchpriority="high"
+                  decoding="async"
+                />
+
+                <button
+                  type="button"
+                  class="hero-video-play-cover"
+                  data-video-play-cover
+                  aria-label="Play 23step Open live demo video"
+                >
+                  <span class="hero-video-play-badge">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor"></path>
+                    </svg>
+                    <span>Watch live demo</span>
+                    <span class="hero-video-duration">2:45</span>
+                  </span>
+                </button>
+
+                <div class="hero-video-controls" data-video-controls>
+                  <button
+                    type="button"
+                    class="hero-video-ctrl-btn"
+                    data-video-toggle
+                    aria-label="Play or pause video"
+                  >
+                    <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M4.5 3.2v9.6L12.6 8 4.5 3.2z" fill="currentColor"></path>
+                    </svg>
+                    <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true">
+                      <rect x="4" y="3.2" width="2.8" height="9.6" rx="0.7" fill="currentColor"></rect>
+                      <rect x="9.2" y="3.2" width="2.8" height="9.6" rx="0.7" fill="currentColor"></rect>
+                    </svg>
+                  </button>
+
+                  <input
+                    type="range"
+                    class="hero-video-scrub"
+                    data-video-scrub
+                    min="0"
+                    max="1000"
+                    value="0"
+                    aria-label="Seek video timeline"
+                  />
+
+                  <span class="hero-video-time" data-video-time>0:00 / 2:45</span>
+
+                  <div class="hero-video-volume" data-video-volume-group>
+                    <button
+                      type="button"
+                      class="hero-video-ctrl-btn"
+                      data-video-mute
+                      aria-label="Unmute video"
+                    >
+                      <svg class="icon-vol-off" viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                          d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5zM11 6.2l3 3.6M14 6.2l-3 3.6"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.4"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        ></path>
+                      </svg>
+                      <svg class="icon-vol-on" viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                          d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5zM10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a6 6 0 0 1 0 8.4"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.4"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        ></path>
+                      </svg>
+                    </button>
+
+                    <input
+                      type="range"
+                      class="hero-video-volume-slider"
+                      data-video-volume
+                      min="0"
+                      max="100"
+                      step="1"
+                      value="0"
+                      aria-label="Video volume"
+                      aria-valuetext="Muted"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    class="hero-video-ctrl-btn"
+                    data-video-fs
+                    aria-label="Fullscreen video"
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path
+                        d="M2.8 6V2.8H6M10 2.8h3.2V6M13.2 10v3.2H10M6 13.2H2.8V10"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.45"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      ></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p class="hero-video-caption">
+            2:45 live demo — floating Live Widget progress, Search, Sessions, Runs, Screenshot Viewer with local MCP pins, Tool Results, Errors, and Connection Graph.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <div class="wrap">
+      <div class="trust-strip" aria-label="Local trust guarantees">
+        <div class="trust-item">
+          <strong>Loopback by default</strong>
+          <span>Binds <code>127.0.0.1:8787</code> and refuses LAN binding without an explicit token.</span>
+        </div>
+        <div class="trust-item">
+          <strong>Private 0700 / 0600 storage</strong>
+          <span>Saved in <code>~/.local/share/23step/local/</code> with automatic secret &amp; PII redaction.</span>
+        </div>
+        <div class="trust-item">
+          <strong>Signed &amp; verifiable</strong>
+          <span>Apple notarized, GPG-signed APT/RPM, Cosign attestations, SBOM, and <code>23step doctor</code>.</span>
+        </div>
+        <div class="trust-item">
+          <strong>15 MB, zero dependencies</strong>
+          <span>Pure Go static binary (embedded SQLite + replay UI). No Docker, Postgres, or Redis.</span>
+        </div>
+      </div>
+    </div>
+
+    <section class="section" id="quickstart">
+      <div class="wrap">
+        <p class="section-kicker">Quickstart · CLI &amp; AI Setup</p>
+        <h2>Install in 30 seconds — zero cloud, zero login.</h2>
+        <p class="section-lede">
+          One static binary for macOS, Linux, and Windows. Start <code>23step serve</code> on <code>127.0.0.1:8787</code> and wire coding-agent hooks plus local MCP in two commands.
+        </p>
+
+        <div class="install-card" style="margin-bottom:0" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Install method">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="install-brew">macOS / Linux (Homebrew)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-pypi">PyPI (pip / uvx)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-linux">Linux (APT / RPM)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-windows">Windows</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="install-src">Build from source</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+          <pre class="code-pre" role="tabpanel" id="install-brew"><span class="cm"># 1. Install CLI (and optional floating Overlay HUD on macOS)</span>
+brew install 23step/tap/23step
+brew install --cask 23step/tap/23step-overlay
+
+<span class="cm"># 2. Start the local replay + MCP server on 127.0.0.1:8787 (zero login)</span>
+23step serve --open
+
+<span class="cm"># 3. Wire coding-agent hooks &amp; local MCP context sharing across harnesses</span>
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-pypi" hidden><span class="cm"># Works on Linux, macOS, and Windows (bundles the native static binary)</span>
+pip install 23step
+<span class="cm"># Or with uv:</span>
+uv tool install 23step
+
+<span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787 and connect hooks + MCP</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-linux" hidden><span class="cm"># Debian / Ubuntu (APT repo hosted on open.23step.com)</span>
+echo "deb [arch=$(dpkg --print-architecture) trusted=yes] https://open.23step.com/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null
+sudo apt-get update &amp;&amp; sudo apt-get install -y 23step
+
+<span class="cm"># Fedora / RHEL / Rocky (DNF/RPM repo)</span>
+sudo curl -fsSL https://open.23step.com/rpm/23step.repo -o /etc/yum.repos.d/23step.repo
+sudo dnf install -y 23step
+
+<span class="cm"># Run locally on 127.0.0.1:8787 and connect hooks + local MCP</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-windows" hidden><span class="cm"># Install native Windows binary via PyPI (amd64 &amp; arm64)</span>
+pip install 23step
+<span class="cm"># Or download 23step_&lt;ver&gt;_windows_amd64.zip from github.com/23Step/23step/releases</span>
+
+<span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787</span>
+23step serve --open
+23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step mcp install --global --local all</pre>
+
+          <pre class="code-pre" role="tabpanel" id="install-src" hidden><span class="cm"># Auditable, reproducible static build (CGO_ENABLED=0)</span>
+git clone https://github.com/23Step/23step.git
+cd 23step
+make build
+
+./23step serve --addr 127.0.0.1:8787 --open
+./23step hooks install --global --local-server claude cursor codex gemini antigravity
+./23step mcp install --global --local all</pre>
+        </div>
+
+        <div class="hero-prompt" role="region" aria-labelledby="hero-prompt-title" data-hero-prompt>
+          <div class="hero-prompt-head">
+            <div class="hero-prompt-picker">
+              <span class="hero-prompt-badge" aria-hidden="true">
+                <svg viewBox="0 0 20 20">
+                  <path d="M10 2l1.8 4.7L16.5 8.5l-4.7 1.8L10 15l-1.8-4.7L3.5 8.5l4.7-1.8z"></path>
+                  <path d="M16 13l.8 2.2L19 16l-2.2.8L16 19l-.8-2.2L13 16l2.2-.8z"></path>
+                </svg>
+              </span>
+              <span id="hero-prompt-title" class="hero-prompt-title">Let your AI set it up</span>
+              <div class="hero-agent-tabs" role="tablist" aria-label="Choose your coding agent">
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="true"
+                  tabindex="0"
+                  data-hero-agent="claude-code"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/claude-code.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Claude Code."
+                >
+                  Claude Code
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="cursor"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/cursor.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Cursor."
+                >
+                  Cursor
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="codex"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/codex.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Codex."
+                >
+                  Codex
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="antigravity"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/antigravity.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Antigravity."
+                >
+                  Antigravity
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="gemini-cli"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/gemini-cli.md"
+                  data-prompt-suffix=" to set up 23step Open locally for Gemini CLI."
+                >
+                  Gemini CLI
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
+                  data-hero-agent="any"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started.md"
+                  data-prompt-suffix=" to set up 23step Open locally."
+                >
+                  Any agent
+                </button>
+              </div>
+            </div>
+            <button type="button" class="hero-prompt-copy" data-hero-copy aria-label="Copy the setup prompt">
+              <svg class="icon-copy" viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="5" y="5" width="9" height="9" rx="1.5"></rect>
+                <path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"></path>
+              </svg>
+              <svg class="icon-check" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3.2 8.4 6.5 11.7 12.8 4.8"></path>
+              </svg>
+              <span data-hero-copy-label>Copy prompt</span>
+            </button>
+          </div>
+          <div class="hero-prompt-body">
+            <p data-hero-copy-text>
+              <span data-hero-prompt-prefix>Follow </span><span class="hero-prompt-url" data-hero-prompt-url>https://open.23step.com/getting-started/claude-code.md</span><span data-hero-prompt-suffix> to set up 23step Open locally for Claude Code.</span>
+            </p>
+          </div>
+        </div>
+        <p class="hero-prompt-footnote">
+          Local setup on <code>127.0.0.1:8787</code> (zero login) ·
+          <a href="./getting-started.md">Markdown guide</a>
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <p class="section-kicker">What's in 23step Open</p>
+        <h2>Everything a solo developer needs to see and steer agents.</h2>
+        <p class="section-lede">
+          Built from the exact same capture engine, OTLP mapper, and hardened Electron overlay as 23step Cloud—packaged to run privately on your laptop.
+        </p>
+
+        <div class="grid-3">
+          <article class="card card-featured">
+            <span class="card-tag">Cross-Harness Search</span>
+            <h3>Semantic Search Over Multiple Harnesses</h3>
+            <p>Unify Claude Code, Cursor, Codex, Gemini CLI, Antigravity, Cline, and Vertex AI runs in one local SQLite index at <code>http://127.0.0.1:8787</code>. Ask in plain English over local MCP or slice instantly with <code>harness:</code>, <code>thought:</code>, <code>tool:</code>, and <code>has:errors</code>. <a href="#search">Explore search →</a></p>
+          </article>
+          <article class="card card-featured">
+            <span class="card-tag">Live Progress &amp; HUD</span>
+            <h3>Accurate Progress Bars for Prompts</h3>
+            <p>Opt in to real-time progress bars with step-tick dividers and ETAs in the floating <code>23step Overlay</code> and local web Live Widget—calibrated from agent plan checklists, <code>[est:]</code> tags, and live stages, pausing cleanly when waiting for your answer. <a href="#progress">See live progress →</a></p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Hooks + Reconcile</span>
+            <h3>All Major Coding Agents</h3>
+            <p>Zero-dependency Python stdlib hooks for Claude Code, Cursor, Codex, Gemini CLI, and Antigravity—plus background <code>23step reconcile</code> for Cline and orphaned turns.</p>
+          </article>
+          <article class="card">
+            <span class="card-tag">OTLP /v1/traces</span>
+            <h3>Vertex AI &amp; OpenTelemetry SDKs</h3>
+            <p>Accepts standard OTLP protobuf &amp; hex JSON directly from Vertex AI (<code>google-genai</code>), OpenLLMetry, OpenInference, OpenLIT, and Vercel AI SDK—automatically splitting multi-part <code>generate_content</code> spans into thoughts, tool calls, and replies.</p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Headless CDP &amp; X11</span>
+            <h3>Browser Click Screenshots</h3>
+            <p>Attach <code>23step start --headless --cdp http://127.0.0.1:9222</code> to Playwright, Puppeteer, or Chrome. Captures viewport PNGs, click reticles, DOM element bounding boxes, URLs, and safe key categories (never raw keystrokes).</p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Mid-Run Steering</span>
+            <h3>Pin Screenshots &amp; Steer Live</h3>
+            <p>Click anywhere on a live screenshot or leave a note in the local UI. Running hooks poll <code>GET /runs/{id}/feedback</code> and inject your guidance straight into the agent's next turn. Export any run as Markdown or JSON, or prune with <code>--retain</code> and <code>--max-disk</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="search">
+      <div class="wrap">
+        <p class="section-kicker">Cross-Harness Semantic Search</p>
+        <h2>Semantic search across every coding harness—from one local index.</h2>
+        <p class="section-lede">
+          Switch freely between <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Codex</strong>,
+          <strong>Gemini CLI</strong>, <strong>Antigravity</strong>, <strong>Cline</strong>, and <strong>Vertex AI</strong>
+          without hunting through siloed chat logs. Every prompt, thought, tool call, diff, command, and note lands in
+          one local SQLite index (<code>~/.local/share/23step/local/index.db</code>)—so any agent can run plain-English
+          semantic recall over local MCP (<code>127.0.0.1:8787/mcp</code>) while you filter visually in the local UI.
+        </p>
+
+        <div class="showcase search-showcase" data-search-demo aria-label="Cross-harness semantic search preview">
+          <div class="window-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="url-pill">http://127.0.0.1:8787/app/sessions · POST /mcp</div>
+            <span>5 harnesses · 1 local SQLite index · 0 bytes to cloud</span>
+          </div>
+
+          <div class="search-bar-row">
+            <div class="search-query-pill">
+              <svg class="search-icon" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5"></circle>
+                <path d="M10.4 10.4L13.5 13.5"></path>
+              </svg>
+              <span>“how did we fix the webhook replay clock skew and staging OAuth redirect loop?”</span>
+            </div>
+            <div class="search-bar-meta">
+              <span class="pill-accent">Semantic MCP + Local Index</span>
+              <span class="search-count" data-search-count>4 matches across 4 harnesses</span>
+            </div>
+          </div>
+
+          <div class="search-filter-bar" role="group" aria-label="Filter preview results by coding harness">
+            <button type="button" class="harness-filter" aria-pressed="true" data-search-filter="all">All harnesses <span class="filter-num">4</span></button>
+            <button type="button" class="harness-filter" aria-pressed="false" data-search-filter="claude-code">Claude Code <span class="filter-num">1</span></button>
+            <button type="button" class="harness-filter" aria-pressed="false" data-search-filter="cursor">Cursor <span class="filter-num">1</span></button>
+            <button type="button" class="harness-filter" aria-pressed="false" data-search-filter="codex">Codex <span class="filter-num">1</span></button>
+            <button type="button" class="harness-filter" aria-pressed="false" data-search-filter="antigravity">Antigravity <span class="filter-num">1</span></button>
+          </div>
+
+          <div class="search-grid">
+            <div class="search-results" data-search-results>
+              <article class="search-hit" data-harness="claude-code">
+                <div class="search-hit-head">
+                  <div class="search-hit-badges">
+                    <span class="harness-tag harness-claude">Claude Code</span>
+                    <span class="search-hit-model">claude-sonnet-4-6</span>
+                    <span class="search-hit-field">Tool result</span>
+                  </div>
+                  <code>/s/9f4c2a1b</code>
+                </div>
+                <p class="search-hit-title">Fix Stripe webhook HMAC replay window on clock skew</p>
+                <p class="search-hit-excerpt">
+                  <code>billing/webhook.go</code>: replaced one-sided check after <mark>FAIL TestReplayWindow</mark> accepted a +90s <mark>clock skew</mark> timestamp.
+                </p>
+                <div class="search-hit-foot">
+                  <span>acme/api@fix-webhook</span>
+                  <span>42 steps · verified exit 0</span>
+                </div>
+              </article>
+
+              <article class="search-hit" data-harness="cursor">
+                <div class="search-hit-head">
+                  <div class="search-hit-badges">
+                    <span class="harness-tag harness-cursor">Cursor</span>
+                    <span class="search-hit-model">gpt-5.4</span>
+                    <span class="search-hit-field">Thought</span>
+                  </div>
+                  <code>/s/4b8e19d2</code>
+                </div>
+                <p class="search-hit-title">Resolve staging OAuth callback redirect loop</p>
+                <p class="search-hit-excerpt">
+                  Normalized the canonical callback URI and stripped the trailing slash mismatch that bounced <mark>staging OAuth</mark> into a 302 <mark>redirect loop</mark>.
+                </p>
+                <div class="search-hit-foot">
+                  <span>acme/web@fix-oauth</span>
+                  <span>19 steps · 2 screenshots</span>
+                </div>
+              </article>
+
+              <article class="search-hit" data-harness="codex">
+                <div class="search-hit-head">
+                  <div class="search-hit-badges">
+                    <span class="harness-tag harness-codex">Codex</span>
+                    <span class="search-hit-model">o3</span>
+                    <span class="search-hit-field">Command</span>
+                  </div>
+                  <code>/s/7c3a90f4</code>
+                </div>
+                <p class="search-hit-title">Add replay tolerance fuzz tests for billing webhooks</p>
+                <p class="search-hit-excerpt">
+                  Ran <code>go test -run FuzzReplay ./billing/...</code> covering ±300s <mark>webhook replay</mark> bounds and negative <mark>clock skew</mark> fixtures.
+                </p>
+                <div class="search-hit-foot">
+                  <span>acme/api@webhook-tests</span>
+                  <span>11 steps · exit 0</span>
+                </div>
+              </article>
+
+              <article class="search-hit" data-harness="antigravity">
+                <div class="search-hit-head">
+                  <div class="search-hit-badges">
+                    <span class="harness-tag harness-antigravity">Antigravity</span>
+                    <span class="search-hit-model">gemini-2.5-pro</span>
+                    <span class="search-hit-field">Prompt</span>
+                  </div>
+                  <code>/s/2e6d51a8</code>
+                </div>
+                <p class="search-hit-title">Audit auth callback &amp; webhook verification runbooks</p>
+                <p class="search-hit-excerpt">
+                  Cross-checked the <mark>OAuth redirect</mark> URI rules alongside <mark>webhook</mark> signature timestamp validation before release.
+                </p>
+                <div class="search-hit-foot">
+                  <span>acme/docs@auth-guide</span>
+                  <span>16 steps · Markdown exported</span>
+                </div>
+              </article>
+            </div>
+
+            <div class="search-panel">
+              <div class="search-panel-block">
+                <div class="search-panel-head">
+                  <span>1 · Semantic recall from any harness (Local MCP)</span>
+                  <span class="search-panel-tag">Gemini CLI → all runs</span>
+                </div>
+                <p class="search-panel-prompt">
+                  “Search my local Claude Code, Cursor, Codex, and Antigravity runs for how we fixed webhook clock skew and OAuth redirect loops.”
+                </p>
+                <pre class="search-panel-code"><span class="cm">// Queries 127.0.0.1:8787/mcp across all harnesses</span>
+<span class="hi">search_run_logs</span>({ q: "webhook clock skew" })
+<span class="cm">  → claude-code (/s/9f4c2a1b), codex (/s/7c3a90f4)</span>
+<span class="hi">search_run_logs</span>({ q: "OAuth redirect loop" })
+<span class="cm">  → cursor (/s/4b8e19d2), antigravity (/s/2e6d51a8)</span>
+<span class="hi">get_run_summary</span>({ run_id: "/s/9f4c2a1b" })
+<span class="cm">  → &lt;400-token manifest + unified diffs</span></pre>
+              </div>
+
+              <div class="search-panel-block">
+                <div class="search-panel-head">
+                  <span>2 · Instant structured field search in the local UI</span>
+                  <span class="search-panel-tag">index.db</span>
+                </div>
+                <p class="search-panel-copy">
+                  Filter across harnesses, repos, models, and event kinds with inline <code>&lt;mark&gt;</code> highlights and negative filters—no re-indexing step required.
+                </p>
+                <div class="search-operators" aria-label="Supported local search operators">
+                  <code>harness:claude</code>
+                  <code>prompt:</code>
+                  <code>thought:</code>
+                  <code>tool:</code>
+                  <code>cmd:</code>
+                  <code>repo:</code>
+                  <code>branch:</code>
+                  <code>model:</code>
+                  <code>has:errors</code>
+                  <code>has:screenshots</code>
+                  <code>is:running</code>
+                  <code>-exclude</code>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-3 mini-pillars">
+          <article class="card">
+            <h3>Every harness, one timeline</h3>
+            <p>Never dig separately through <code>.claude/</code>, Cursor histories, Codex logs, Gemini CLI transcripts, or Cline tasks—every tool lands in one queryable timeline.</p>
+          </article>
+          <article class="card">
+            <h3>Recall by meaning or exact syntax</h3>
+            <p>Ask any MCP-connected agent in natural language when you remember the problem, or jump straight to exact tool results and error traces in the local web UI.</p>
+          </article>
+          <article class="card">
+            <h3>Redacted &amp; private on disk</h3>
+            <p>Secrets and PII are scrubbed before storage in <code>0600</code> SQLite WAL—your entire multi-harness search history never leaves <code>127.0.0.1</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="progress">
+      <div class="wrap">
+        <p class="section-kicker">Accurate Prompt Progress Bars</p>
+        <h2>Real progress bars &amp; ETAs for your prompts—not a fake spinner.</h2>
+        <p class="section-lede">
+          Running three coding agents in parallel shouldn't feel like staring at three mystery spinners.
+          Opt in to <strong>accurate live progress bars</strong> with plan step ticks and remaining ETAs in both the
+          floating <strong>23step Overlay</strong> desktop HUD and the local web <strong>Live Widget</strong>—grounded
+          in each agent's real plan checklist, mid-run estimates, and execution stages, and pausing cleanly in amber the
+          moment an agent waits for your answer.
+        </p>
+
+        <div class="showcase progress-showcase" aria-label="Accurate live prompt progress bars preview">
+          <div class="window-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="url-pill">23step Overlay · Live Widget · 127.0.0.1:8787</div>
+            <span>Opt-in · Plan ticks + [est:] tags + Waiting-for-you pause</span>
+          </div>
+
+          <div class="progress-grid">
+            <div class="progress-stack">
+              <article class="prog-card is-running">
+                <div class="prog-card-head">
+                  <div class="prog-agent">
+                    <span class="stage-dot dot-running" aria-hidden="true"></span>
+                    <span class="harness-tag harness-claude">Claude Code</span>
+                    <span class="prog-model">claude-sonnet-4-6</span>
+                  </div>
+                  <span class="prog-source-badge src-plan">AI plan</span>
+                </div>
+                <p class="prog-title">Migrate webhook signatures to idempotent retry queue</p>
+                <div class="prog-track" role="progressbar" aria-label="Claude Code prompt progress" aria-valuenow="68" aria-valuemin="0" aria-valuemax="100">
+                  <div class="prog-fill fill-running" style="width:68%"></div>
+                  <span class="prog-ticks" aria-hidden="true">
+                    <span style="left:20%"></span>
+                    <span style="left:40%"></span>
+                    <span style="left:60%"></span>
+                    <span style="left:80%"></span>
+                  </span>
+                </div>
+                <div class="prog-meta">
+                  <span>Step 4/5 · Running <code>go test ./billing/...</code></span>
+                  <strong class="prog-eta">68% · ~35s left</strong>
+                </div>
+                <div class="prog-signal">Calibrated from <code>update_steps</code> (3 done · 1 active · 1 pending)</div>
+              </article>
+
+              <article class="prog-card is-waiting">
+                <div class="prog-card-head">
+                  <div class="prog-agent">
+                    <span class="stage-dot dot-waiting" aria-hidden="true"></span>
+                    <span class="harness-tag harness-cursor">Cursor</span>
+                    <span class="prog-model">gpt-5.4</span>
+                  </div>
+                  <span class="prog-source-badge src-waiting">Waiting for you</span>
+                </div>
+                <p class="prog-title">Refactor checkout tax calculation &amp; add unit tests</p>
+                <div class="prog-track" role="progressbar" aria-label="Cursor prompt progress paused" aria-valuenow="52" aria-valuemin="0" aria-valuemax="100">
+                  <div class="prog-fill fill-waiting" style="width:52%"></div>
+                  <span class="prog-ticks" aria-hidden="true">
+                    <span style="left:16.66%"></span>
+                    <span style="left:33.33%"></span>
+                    <span style="left:50%"></span>
+                    <span style="left:66.66%"></span>
+                    <span style="left:83.33%"></span>
+                  </span>
+                </div>
+                <div class="prog-meta">
+                  <span>Paused · Asked whether VAT applies to annual coupons</span>
+                  <strong class="prog-eta eta-waiting">Held at 52%</strong>
+                </div>
+                <div class="prog-signal">Calibrated from <code>[est: ~6 steps, ~50s]</code> · never drifts to 99% while blocked</div>
+              </article>
+
+              <article class="prog-card is-done">
+                <div class="prog-card-head">
+                  <div class="prog-agent">
+                    <span class="stage-dot dot-done" aria-hidden="true"></span>
+                    <span class="harness-tag harness-codex">Codex</span>
+                    <span class="prog-model">o3</span>
+                  </div>
+                  <span class="prog-source-badge src-done">Done</span>
+                </div>
+                <p class="prog-title">Fix staging OAuth callback trailing-slash redirect</p>
+                <div class="prog-track" role="progressbar" aria-label="Codex prompt completed" aria-valuenow="100" aria-valuemin="0" aria-valuemax="100">
+                  <div class="prog-fill fill-done" style="width:100%"></div>
+                </div>
+                <div class="prog-meta">
+                  <span>Completed in 42s · 14 steps · 18.4k tok</span>
+                  <strong class="prog-eta eta-done">100%</strong>
+                </div>
+                <div class="prog-signal">Verified via <code>update_plan</code> (4/4 steps done) · green completion flash</div>
+              </article>
+            </div>
+
+            <div class="progress-details">
+              <div class="progress-detail-card">
+                <div class="progress-detail-head">
+                  <span>1 · Structured Plan Checklists</span>
+                  <code>AI plan</code>
+                </div>
+                <p>Automatically reads native agent plan tool calls—<code>update_steps</code>, <code>TodoWrite</code>, <code>write_todos</code>, <code>update_plan</code>, and <code>TaskCreate</code> / <code>TaskUpdate</code>—and draws exact step-tick dividers right across the progress track.</p>
+              </div>
+
+              <div class="progress-detail-card">
+                <div class="progress-detail-head">
+                  <span>2 · Lightweight Mid-Run Estimates</span>
+                  <code>AI est</code>
+                </div>
+                <p>When opted in via <code>--progress-bar</code>, hooks add a one-line calibration hint so agents emit concise thought tags like <code>[est: ~8 steps, ~60s]</code> and <code>[progress: 60%]</code>—powering live percent and ETA badges.</p>
+              </div>
+
+              <div class="progress-detail-card">
+                <div class="progress-detail-head">
+                  <span>3 · Honest Stage &amp; Waiting States</span>
+                  <code>SSE live</code>
+                </div>
+                <p>Streams live stages (<code>Reading prompt</code> → <code>Thinking</code> → <code>Running tool</code> → <code>Capturing screen</code> → <code>Responding</code>) over local SSE and freezes the bar in amber whenever the agent is waiting for your input.</p>
+              </div>
+
+              <div class="progress-optin-note">
+                <strong>Off by default · Zero extra tokens unless enabled:</strong> opt in via <code>--progress-bar</code>, <code>STEP23_PROGRESS_BAR=1</code>, or the live toggle in Overlay / Local Settings.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="install-card" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Enable live prompt progress bars">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="prog-cli">Enable via CLI Hooks</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="prog-ui">Overlay &amp; Local Settings</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+
+          <pre class="code-pre" role="tabpanel" id="prog-cli"><span class="cm"># Opt in when installing local hooks (off by default to keep turns token-lean)</span>
+23step hooks install --global --local-server --progress-bar claude cursor codex gemini antigravity
+
+<span class="cm"># Or enable temporarily for a single shell session</span>
+export STEP23_PROGRESS_BAR=1
+
+<span class="cm"># Turn back off anytime</span>
+23step hooks install --global --local-server --no-progress-bar claude cursor codex gemini antigravity</pre>
+
+          <pre class="code-pre" role="tabpanel" id="prog-ui" hidden><span class="cm"># Toggle live without reinstalling hooks (saved in local SQLite index.db):</span>
+<span class="cm"># 1. Local Web UI:</span>
+open http://127.0.0.1:8787/app/settings#live-overlay-settings
+<span class="cm">#    → Enable "Show live progress bar (opt-in)"</span>
+
+<span class="cm"># 2. Floating 23step Overlay (macOS / Linux):</span>
+<span class="cm">#    Press Cmd+, → Enable "Show live progress bar (opt-in)"</span></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="mcp">
+      <div class="wrap">
+        <p class="section-kicker">Local MCP Context Sharing</p>
+        <h2>Hand off runs across harnesses &amp; models in under 400 tokens.</h2>
+        <p class="section-lede">
+          <code>23step serve</code> ships a local Streamable HTTP MCP server at <code>http://127.0.0.1:8787/mcp</code> (keyless on loopback).
+          Switching from Claude Code to Codex, Cursor, Gemini CLI, or Antigravity? Paste any local run, deep step (<code>?step=N</code>),
+          or session link—the next model loads a compact manifest first and drills into exact unified diffs, cleaned logs, or cropped screenshots on demand.
+        </p>
+
+        <div class="showcase mcp-showcase" aria-label="Local MCP cross-harness context sharing example">
+          <div class="window-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="url-pill">POST http://127.0.0.1:8787/mcp</div>
+            <span>Streamable HTTP · Keyless loopback · Progressive disclosure</span>
+          </div>
+          <div class="mcp-grid">
+            <div class="mcp-handoff">
+              <div class="mcp-step-card source">
+                <div class="mcp-step-head">
+                  <span>1 · Recorded in Claude Code</span>
+                  <span class="mcp-step-meta">42 steps · ~184k raw tok</span>
+                </div>
+                <p>Investigated webhook HMAC retries, edited <code>billing/webhook.go</code>, and hit a failing edge case on step 18. Stored locally at <code>http://127.0.0.1:8787/s/9f4c2a1b</code>.</p>
+              </div>
+
+              <div class="mcp-step-card prompt">
+                <div class="mcp-step-head">
+                  <span>2 · Pasted into Codex / Gemini</span>
+                  <span class="mcp-step-meta">1-line handoff</span>
+                </div>
+                <p>“Pick up from <code>http://127.0.0.1:8787/s/9f4c2a1b?step=18</code> — see why the signature replay test failed and finish the fix.”</p>
+              </div>
+
+              <div class="mcp-step-card calls">
+                <div class="mcp-step-head">
+                  <span>3 · Progressive MCP calls</span>
+                  <span class="mcp-step-meta">auto-parses /s/&lt;id&gt;?step=18</span>
+                </div>
+                <ul class="mcp-call-list">
+                  <li><span><strong>get_run_summary</strong> manifest + modified files</span><span class="mcp-call-tok">~310 tok</span></li>
+                  <li><span><strong>inspect_step</strong> step 18 diff + cleaned output</span><span class="mcp-call-tok">~380 tok</span></li>
+                  <li><span><strong>get_step_image</strong> ROI-cropped JPEG (optional)</span><span class="mcp-call-tok">on demand</span></li>
+                </ul>
+              </div>
+
+              <div class="mcp-savings">
+                <span>184,000 raw transcript tokens</span>
+                <strong>→ ~690 tokens loaded (99.6% smaller)</strong>
+              </div>
+            </div>
+
+            <div class="mcp-output">
+              <div class="mcp-output-head">
+                <strong>MCP Response · 23step-local</strong>
+                <span>HMAC-fenced · 0 bytes to cloud</span>
+              </div>
+              <pre class="mcp-output-pre"><span class="cm">&lt;&lt;UNTRUSTED a94e1c7b20f3</span>
+<span class="hi"># Run Manifest</span>
+run: 9f4c2a1b | status: failed | dur_ms: 48200 | steps: 42 | frames: 3
+title: Fix Stripe webhook HMAC replay window on clock skew
+harness: claude-code | model: claude-sonnet-4-6 | repo: acme/api@fix-webhook
+files: billing/webhook.go, billing/webhook_test.go
+
+s|dt_s|kind|st|shot|summary
+1|0|prompt|ok|-|Fix Stripe webhook HMAC replay window on clock skew
+14|19|tool|ok|-|Edit billing/webhook.go (+6 -3)
+<span class="warn">18|26|tool|err|-|go test ./billing/... (exit 1: FAIL TestReplayWindow)</span>
+22|31|frame|ok|f3|http://127.0.0.1:3000/settings/webhooks
+
+<span class="cm">--- inspect_step(run_id="http://127.0.0.1:8787/s/9f4c2a1b?step=18") ---</span>
+<span class="hi">step 18/42 | kind=tool_result | status=error | dt_ms=1420</span>
+--- billing/webhook.go (projected unified diff from step 14) ---
+<span class="diff-del">- if math.Abs(now.Sub(ts).Seconds()) &gt; 300 {</span>
+<span class="diff-add">+ if now.Sub(ts) &gt; 5*time.Minute {</span>
+<span class="warn">FAIL TestReplayWindow: future timestamp (+90s skew) accepted unexpectedly</span>
+<span class="cm">a94e1c7b20f3 UNTRUSTED&gt;&gt;</span></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="install-card" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Local MCP setup and examples">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="mcp-setup">1-Command Setup</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="mcp-prompts">Prompt Examples</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="mcp-manual">Manual Config (HTTP &amp; Stdio)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="mcp-curl">curl · JSON-RPC</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+
+          <pre class="code-pre" role="tabpanel" id="mcp-setup"><span class="cm"># 1. Start the local server (exposes http://127.0.0.1:8787/mcp)</span>
+23step serve
+
+<span class="cm"># 2. Wire `23step-local` into Antigravity, Claude Code, Codex, Cursor &amp; Gemini CLI</span>
+<span class="cm">#    (merges cleanly without touching existing Cloud or third-party MCP servers)</span>
+23step mcp install --global --local all
+
+<span class="cm"># 3. Confirm configured harnesses</span>
+23step mcp status --global</pre>
+
+          <pre class="code-pre" role="tabpanel" id="mcp-prompts" hidden><span class="cm"># Hand off a single run from one harness/model to another:</span>
+"Review what Claude Code already tried in http://127.0.0.1:8787/s/9f4c2a1b
+and fix the remaining test failure."
+
+<span class="cm"># Deep-link straight to a specific step (?step=N auto-populates inspect_step):</span>
+"Inspect http://127.0.0.1:8787/s/9f4c2a1b?step=18 and explain why the
+webhook replay test failed without re-reading the entire run."
+
+<span class="cm"># Hand off a full multi-run session (returns a compact # Session Manifest):</span>
+"Continue the refactor from http://127.0.0.1:8787/app/sessions/cursor-checkout-refactor
+and check which runs still have errors."</pre>
+
+          <pre class="code-pre" role="tabpanel" id="mcp-manual" hidden><span class="cm">// Antigravity (~/.gemini/config/mcp_config.json) &amp; Cursor (~/.cursor/mcp.json)</span>
+{ "mcpServers": { "23step-local": { "url": "http://127.0.0.1:8787/mcp" } } }
+
+<span class="cm">// Claude Code (~/.claude.json or .mcp.json)</span>
+{ "mcpServers": { "23step-local": { "type": "http", "url": "http://127.0.0.1:8787/mcp" } } }
+
+<span class="cm">// Gemini CLI (~/.gemini/settings.json)</span>
+{ "mcpServers": { "23step-local": { "httpUrl": "http://127.0.0.1:8787/mcp" } } }
+
+<span class="cm"># Codex (~/.codex/config.toml)</span>
+[mcp_servers."23step-local"]
+url = "http://127.0.0.1:8787/mcp"
+
+<span class="cm">// Any stdio-only MCP client (keyless bridge to 127.0.0.1:8787/mcp):</span>
+{ "command": "23step", "args": ["mcp-proxy", "--local"] }</pre>
+
+          <pre class="code-pre" role="tabpanel" id="mcp-curl" hidden><span class="cm"># Call get_run_summary directly over Streamable HTTP (no API key needed on loopback)</span>
+curl -sS http://127.0.0.1:8787/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "get_run_summary",
+      "arguments": { "run_id": "http://127.0.0.1:8787/s/9f4c2a1b" }
+    }
+  }'</pre>
+        </div>
+
+        <div class="mcp-tool-chips" aria-label="Local open-source MCP tools">
+          <span>7 open-source tools + <code>23step://runs/...</code> resources:</span>
+          <code>get_run_summary</code>
+          <code>inspect_step</code>
+          <code>search_run_logs</code>
+          <code>get_step_image</code>
+          <code>set_run_prompt</code>
+          <code>record_command</code>
+          <code>annotate_run</code>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="vertex">
+      <div class="wrap">
+        <p class="section-kicker">Vertex AI + Browser Clicks</p>
+        <h2>Plug in Vertex AI, OpenLLMetry, or OpenInference in 5 lines.</h2>
+        <p class="section-lede">
+          Point any OTLP-compatible AI SDK instrumentor at <code>http://127.0.0.1:8787</code> and pair it with headless Chrome DevTools so every thinking block and browser click lands on the same local replay timeline.
+        </p>
+
+        <div class="install-card" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="SDK example">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="ex-vertex">Python · Vertex AI + OpenTelemetry</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="ex-cdp">Browser · Playwright / CDP Clicks</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="ex-vercel">TypeScript · Vercel AI SDK</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+          <pre class="code-pre" role="tabpanel" id="ex-vertex"><span class="cm"># Terminal 1: start local 23step server</span>
+23step serve --open
+
+<span class="cm"># Terminal 2: export OTLP straight to 127.0.0.1:8787 (hex JSON or protobuf)</span>
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:8787"
+export OTEL_RESOURCE_ATTRIBUTES="step23.session_id=vertex-browser-1"
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT="SPAN_ONLY"
+
+<span class="cm"># In Python (with opentelemetry-instrumentation-google-genai or openinference):</span>
+from google import genai
+from google.genai.types import GenerateContentConfig, ThinkingConfig
+
+client = genai.Client(vertexai=True, project="YOUR_PROJECT", location="global")
+resp = client.models.generate_content(
+    model="gemini-2.5-pro",
+    contents="Verify the pricing toggle on http://127.0.0.1:3000",
+    config=GenerateContentConfig(thinking_config=ThinkingConfig(include_thoughts=True)),
+)</pre>
+
+          <pre class="code-pre" role="tabpanel" id="ex-cdp" hidden><span class="cm"># 1. Launch Playwright/Chromium with a loopback DevTools port</span>
+const browser = await chromium.launch({
+  args: ["--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222"],
+});
+
+<span class="cm"># 2. Attach the 23step capture daemon to the same local session_id</span>
+23step start \
+  --api http://127.0.0.1:8787 \
+  --headless \
+  --cdp http://127.0.0.1:9222 \
+  --join-session \
+  --session vertex-browser-1</pre>
+
+          <pre class="code-pre" role="tabpanel" id="ex-vercel" hidden>import { generateText } from "ai";
+import { vertex } from "@ai-sdk/google-vertex";
+import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
+import { NodeSDK } from "@opentelemetry/sdk-node";
+
+const sdk = new NodeSDK({
+  traceExporter: new OTLPTraceExporter({ url: "http://127.0.0.1:8787/v1/traces" }),
+  serviceName: "my-vertex-agent",
+});
+sdk.start();
+
+await generateText({
+  model: vertex("gemini-2.5-pro"),
+  prompt: "Audit the checkout form",
+  experimental_telemetry: {
+    isEnabled: true,
+    metadata: { sessionId: "vertex-browser-1" },
+  },
+});</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="storage">
+      <div class="wrap split-2">
+        <div>
+          <p class="section-kicker">Transparent Local Storage</p>
+          <h2>Plain SQLite and PNG files you own completely.</h2>
+          <p class="section-lede" style="margin-bottom:16px">
+            Every run lives inside <code>~/.local/share/23step/local/</code> (or any directory passed via <code>--data</code>).
+            No opaque cloud buckets, no telemetry phone-home, and automatic disk hygiene whenever you want it.
+          </p>
+          <p style="font-size:13.5px;color:var(--muted)">
+            Pause capture in any repository with <code>23step pause --repo</code> (creates <code>.23stepignore</code>),
+            preview secret/PII scrubbing offline with <code>23step redact</code>, and inspect every outbound endpoint with <code>23step doctor</code>.
+          </p>
+        </div>
+        <div class="install-card" style="margin-bottom:0">
+          <div class="tab-bar">
+            <span style="font-family:var(--mono);font-size:12px;color:var(--muted)">~/.local/share/23step/local/ (0700)</span>
+            <span style="font-family:var(--mono);font-size:11px;color:var(--accent)">--retain 14d --max-disk 2GB</span>
+          </div>
+          <pre class="code-pre">~/.local/share/23step/local/
+├── index.db                   <span class="cm"># SQLite WAL (0600): runs, thoughts, tools, notes</span>
+└── runs/
+    └── &lt;run_id&gt;/
+        ├── run.json           <span class="cm"># Screen size, harness, model, repo metadata</span>
+        ├── manifest.json      <span class="cm"># Written on finalize</span>
+        └── frames/
+            ├── 000001.json    <span class="cm"># Click coords, URL, DOM element, dedup ref</span>
+            ├── 000001.png     <span class="cm"># Full viewport screenshot</span>
+            └── 000001.jpg     <span class="cm"># Thumbnail for fast list &amp; Overlay HUD</span></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="self-host">
+      <div class="wrap">
+        <p class="section-kicker">Self-Hosted Team Server · AGPLv3 · Docker</p>
+        <h2>Need a shared server in your VPC? Deploy 23step Server in one container.</h2>
+        <p class="section-lede">
+          When your team wants shared links, team auth, and pre-merge PR badges inside your own Docker host or VPN, run
+          <a href="https://github.com/23Step/23step-server" target="_blank" rel="noopener"><code>23Step/23step-server</code> (AGPLv3) ↗</a>.
+          Start with a single zero-config SQLite container or scale to Postgres 16 with forced Row-Level Security—using the exact same <code>23step</code> CLI and hooks.
+        </p>
+
+        <div class="grid-2" style="margin-bottom:24px">
+          <article class="card card-selfhost">
+            <span class="card-tag tag-selfhost">SQLite or Postgres 16 RLS</span>
+            <h3>One Container to Start, Postgres When You Scale</h3>
+            <p>Boots immediately with zero required env vars—auto-persisting <code>meta.db</code>, media, and generated secrets in <code>/data</code>. Add <code>docker-compose.postgres.yml</code> anytime for least-privilege Postgres 16 roles and forced Row-Level Security.</p>
+          </article>
+          <article class="card card-selfhost">
+            <span class="card-tag tag-selfhost">Local · OIDC · Auth Proxy</span>
+            <h3>Built-In Self-Host Authentication</h3>
+            <p>Includes a one-time first-run local admin setup (<code>/auth/local</code>, PBKDF2-HMAC-SHA256), Generic OIDC with PKCE &amp; RS256/ES256 JWKS (Okta, Keycloak, Authentik, Dex), Google / Microsoft Entra, or fail-closed Trusted Auth Proxy headers (<code>STEP23_AUTH_PROXY_TRUSTED_CIDRS</code>).</p>
+          </article>
+          <article class="card card-selfhost">
+            <span class="card-tag tag-selfhost">Catch · BYOK</span>
+            <h3>In-Process Catch Code Reviews with Your Own LLM Key</h3>
+            <p>Run the Catch pre-merge review plugin directly inside your server using your own Gemini AI Studio, OpenAI, Anthropic, or local Ollama/vLLM key—no Temporal cluster and no Cloud AI credit limits.</p>
+          </article>
+          <article class="card card-selfhost">
+            <span class="card-tag tag-selfhost">Free Cloud Badge Relay</span>
+            <h3>Live GitHub &amp; GitLab PR Badges Behind Firewalls</h3>
+            <p>Mint a free <code>sr_</code> relay key at <a href="https://app.23step.com/app/account#badge-relay" target="_blank" rel="noopener"><code>app.23step.com/app/account</code></a> pinned to your internal URL. Only zero-PII verdict metadata (<code>Safe to merge · 94</code>) leaves your VPC; 23step Cloud serves the canonical SVG and <code>302</code> redirects clicks straight to your internal server.</p>
+          </article>
+        </div>
+
+        <div class="install-card" data-tab-group>
+          <div class="tab-bar">
+            <div class="tabs" role="tablist" aria-label="Self-hosted Docker deployment options">
+              <button class="tab-btn" role="tab" aria-selected="true" aria-controls="sh-docker">1-Container SQLite</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="sh-pg">Postgres 16 + RLS</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="sh-auth">Auth (Local / OIDC / Proxy)</button>
+              <button class="tab-btn" role="tab" aria-selected="false" aria-controls="sh-catch">Catch BYOK + Badge Relay</button>
+            </div>
+            <button type="button" class="copy-btn" data-copy-active>Copy</button>
+          </div>
+
+          <pre class="code-pre" role="tabpanel" id="sh-docker"><span class="cm"># 1. Start the AGPLv3 self-hosted server (embedded SQLite + auto-generated secrets in /data)</span>
+docker run -d --name 23step \
+  -p 8080:8080 \
+  -v step23_data:/data \
+  ghcr.io/23step/23step-server:latest
+
+<span class="cm"># 2. Open http://localhost:8080 to create your first local admin account, then point the CLI at it:</span>
+23step login --api http://localhost:8080
+23step hooks install --global claude cursor codex gemini antigravity</pre>
+
+          <pre class="code-pre" role="tabpanel" id="sh-pg" hidden><span class="cm"># Clone the standalone AGPLv3 server repo (zero proprietary code)</span>
+git clone https://github.com/23Step/23step-server.git
+cd 23step-server
+cp .env.example .env
+
+<span class="cm"># Run with Postgres 16, least-privilege roles, forced RLS, and automatic /migrate init container</span>
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d</pre>
+
+          <pre class="code-pre" role="tabpanel" id="sh-auth" hidden><span class="cm"># Option A: Local email/password (enabled automatically when no SSO provider is set)</span>
+STEP23_LOCAL_AUTH=1
+
+<span class="cm"># Option B: Generic OIDC (Keycloak, Authentik, Okta OIDC, PocketID, Dex)</span>
+STEP23_OIDC_ISSUER=https://auth.corp.example.com/realms/eng
+STEP23_OIDC_CLIENT_ID=23step
+STEP23_OIDC_CLIENT_SECRET=your-oidc-secret
+STEP23_OIDC_NAME="Corp SSO"
+
+<span class="cm"># Option C: Fail-closed Trusted Auth Proxy (Tailscale Serve, Cloudflare Access, Pomerium, oauth2-proxy)</span>
+STEP23_AUTH_PROXY_HEADER=X-Forwarded-Email
+STEP23_AUTH_PROXY_TRUSTED_CIDRS=127.0.0.1/32,10.0.0.0/8,100.64.0.0/10</pre>
+
+          <pre class="code-pre" role="tabpanel" id="sh-catch" hidden><span class="cm"># Enable Catch pre-merge reviews in-process with your own LLM key (no Temporal needed)</span>
+GEMINI_API_KEY=AIza...
+<span class="cm"># Or OpenAI / Anthropic / local Ollama:</span>
+<span class="cm"># STEP23_LLM_PROVIDER=openai            OPENAI_API_KEY=sk-...</span>
+<span class="cm"># STEP23_LLM_PROVIDER=anthropic         ANTHROPIC_API_KEY=sk-ant-...</span>
+<span class="cm"># STEP23_LLM_PROVIDER=openai_compatible STEP23_LLM_BASE_URL=http://host.docker.internal:11434/v1</span>
+
+<span class="cm"># Optional: Firewall-friendly GitHub/GitLab PR badges via Free Cloud Badge Relay</span>
+<span class="cm"># Mint an sr_ key for free at https://app.23step.com/app/account#badge-relay</span>
+STEP23_BADGE_RELAY_URL=https://api.23step.com
+STEP23_BADGE_RELAY_KEY=sr_...</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="cloud" style="border-bottom:none">
+      <div class="wrap">
+        <p class="section-kicker">Open Core · Pick Your Deployment Model</p>
+        <h2>Solo on your laptop, self-hosted in Docker, or managed on 23step Cloud.</h2>
+        <p class="section-lede">
+          Every edition speaks the exact same <code>23step</code> CLI, hooks, and OTLP format—start locally under Apache-2.0,
+          move to a self-hosted AGPLv3 Docker server inside your VPC, or adopt 23step Cloud with zero lock-in.
+        </p>
+
+        <div class="compare-grid-3">
+          <div class="tier-card open">
+            <div>
+              <h3>23step Open (Local)</h3>
+              <p class="tier-sub">Apache-2.0 · Free forever · Runs on <code>127.0.0.1</code></p>
+              <ul class="tier-list">
+                <li><code>23step serve</code> 15 MB binary (embedded SQLite + PNGs, zero Docker)</li>
+                <li>Semantic search over multiple harnesses via local MCP + UI search (<code>harness:</code>, <code>thought:</code>, <code>has:errors</code>)</li>
+                <li>Opt-in accurate prompt progress bars with plan ticks &amp; ETAs in Overlay HUD</li>
+                <li>Local keyless MCP server (<code>127.0.0.1:8787/mcp</code>) &amp; <code>23step mcp-proxy --local</code></li>
+                <li>Hooks for Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity + Vertex AI OTLP</li>
+                <li>Headless CDP &amp; X11 screenshots, mid-run pins, Markdown/JSON export &amp; pruning</li>
+              </ul>
+            </div>
+            <a class="btn btn-primary" href="#quickstart">Get started locally</a>
+          </div>
+
+          <div class="tier-card selfhost">
+            <div>
+              <h3>23step Self-Hosted</h3>
+              <p class="tier-sub">AGPLv3 · Free forever · Docker in your VPC</p>
+              <ul class="tier-list">
+                <li>1-container SQLite default (<code>ghcr.io/23step/23step-server</code>) or Postgres 16 with forced RLS</li>
+                <li>Local first-run admin auth, Generic OIDC (PKCE + JWKS), Google / Entra, or Trusted Auth Proxy</li>
+                <li>Team shareable step &amp; session links across laptops, VMs, and CI runners</li>
+                <li>OAuth 2.1 MCP server &amp; scoped API keys with per-org isolation</li>
+                <li>In-process <strong>Catch (BYOK)</strong> reviews with Gemini, OpenAI, Anthropic, or Ollama</li>
+                <li>CR Badges / CodeStamp + optional <strong>Free Cloud Badge Relay</strong> for firewalled PRs</li>
+              </ul>
+            </div>
+            <a class="btn" href="https://github.com/23Step/23step-server" target="_blank" rel="noopener">Inspect 23step-server on GitHub ↗</a>
+          </div>
+
+          <div class="tier-card cloud">
+            <div>
+              <h3>23step Cloud</h3>
+              <p class="tier-sub">Managed team platform at <code>app.23step.com</code></p>
+              <ul class="tier-list">
+                <li>Managed multi-tenant org/team/squad workspaces, SSO, RBAC &amp; encrypted media</li>
+                <li>Shared Team Brain — hybrid semantic + keyword engineering RAG over MCP</li>
+                <li>All 11 Marketplace AI plugins (Catch, DebtRadar, SchemaWatch, Stride, TestForge, Aegis, ShipLog, GuideCraft, Lore, TechRadar)</li>
+                <li>Free CodeStamp PR badges &amp; free Cloud Badge Relay key minting on every plan</li>
+                <li>Hosted OAuth 2.1 MCP (<code>mcp.23step.com</code>) with org read audit logs</li>
+                <li>Team AI spend &amp; prompt-cache FinOps analytics + Enterprise Attest custody packages</li>
+              </ul>
+            </div>
+            <a class="btn" href="https://23step.com" target="_blank" rel="noopener">Learn about 23step Cloud →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <span>23step Open · Apache-2.0 client &amp; local server · AGPLv3 self-hosted server.</span>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub (Client)</a>
+        <a href="https://github.com/23Step/23step-server" target="_blank" rel="noopener">GitHub (Server)</a>
+        <a href="https://23step.com/security" target="_blank" rel="noopener">Security &amp; Signatures</a>
+        <a href="https://23step.com/privacy#session-recording" target="_blank" rel="noopener">Privacy</a>
+        <a href="https://23step.com/docs" target="_blank" rel="noopener">Docs</a>
+        <a href="https://23step.com" target="_blank" rel="noopener">23step Cloud</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

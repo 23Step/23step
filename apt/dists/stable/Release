@@ -1,0 +1,28 @@
+Architectures: amd64 arm64
+Codename: stable
+Components: main
+Date: Sat, 05 Dec 2026 03:30:20 +0000
+Description: Official 23step Open APT repository
+Label: 23step
+Origin: 23step
+Suite: stable
+MD5Sum:
+ 3911df1ae8cba1710d0712bba4c8b9e0             1746 main/binary-amd64/Packages
+ f6f3e7b942bcc05e2106b807b0ec8902              661 main/binary-amd64/Packages.gz
+ 10a98e215985ff0cc560affcc1f7d9cf             1746 main/binary-arm64/Packages
+ 5e4e1d276eb42ec9bca699993ad404dd              652 main/binary-arm64/Packages.gz
+SHA1:
+ cb480499c4a546e9422a872f8f55cbec335031ca             1746 main/binary-amd64/Packages
+ dfe269c35579bb7dbe45113b64e7de618e5e0ac7              661 main/binary-amd64/Packages.gz
+ 773a7bdb1e7c2c9b94fc03990d3303f6ca11ec18             1746 main/binary-arm64/Packages
+ 833a8049b7b03a384e54bc39da4f520ad2049231              652 main/binary-arm64/Packages.gz
+SHA256:
+ fcb7f7ec33e36b91a1afacdbc5aef54c8d017e09f8c18032aa2eaec9e2d4c9b6             1746 main/binary-amd64/Packages
+ 9e1b55b50e06f48c2c2bde61cfd9646e6d8f596bd6571ce4eadb26c6c6a626d1              661 main/binary-amd64/Packages.gz
+ 65c75030c88ee6fd2ccd2d37d9f7bf903c1c8086eb14fed6e8da60270271c098             1746 main/binary-arm64/Packages
+ 1017286061bdb9610919f7593c326b1a443f7f51423aa46d75f7a55182adf7ef              652 main/binary-arm64/Packages.gz
+SHA512:
+ f9afe9e653b4d684a01e62080dcd37afcae6afa040684b1d5106c12a078fa5a6ba4e785fc77a12c6d23a5a99d8cc7561ff82e92d05b815c125f6b2045aa9d910             1746 main/binary-amd64/Packages
+ dce551ca69937dc06a32dac5809be9cc4ee59998d271427def5c74d62ca4e4f84652ed2bd093fcc2e4acc46f713d11121018b92d14d3ddcbac6ace5aeb1dcae5              661 main/binary-amd64/Packages.gz
+ 4ce0a369a57804e8f87bef95d8d2ce827f60f4171ca3c9650f10591290b6b34daa521f9fa7f1446ec66e6c4b2d2de05c2fabfeb06441b06d0e01b9f38d5efa7b             1746 main/binary-arm64/Packages
+ 180c33189882e5e86bb339befb33e83a2f19ac2629252dd01eb8d4c35b24e2f7768174e18c5622a31dd8b9fb42ba4c137c607182094e6044af955bc6dc548887              652 main/binary-arm64/Packages.gz

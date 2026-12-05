@@ -37,6 +37,17 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	if !strings.Contains(string(StepJS), "syncActiveSearchMarks") {
 		t.Errorf("step.js missing syncActiveSearchMarks search highlight helper")
 	}
+	for _, needle := range []string{
+		"isSearchFilterActive",
+		"momentMatchesStageFilter",
+		"firstPlayableIndex",
+		"computeSearchMatches",
+		"reconcileActiveIndexAfterFilterChange",
+	} {
+		if !strings.Contains(string(StepJS), needle) {
+			t.Errorf("step.js missing expected filtered-playback helper %q", needle)
+		}
+	}
 
 	// Strict Cloud-only leakage guard: paid plugins, billing, Team Brain, and
 	// third-party analytics must never enter the shared open-source viewer assets.

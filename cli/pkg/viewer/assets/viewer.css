@@ -7617,28 +7617,24 @@ button.agent-session-head-btn.is-error {
   border-color: rgb(248 113 113 / 0.55);
   color: #fca5a5;
 }
-button.agent-session-bg-btn {
-  padding: 0 6px;
-  color: var(--ink-soft);
+button.agent-session-bg-btn.is-to-bg {
+  width: 22px;
+  padding: 0;
+  color: var(--mute);
 }
-button.agent-session-bg-btn:hover:not(:disabled) {
+button.agent-session-bg-btn.is-to-bg:hover:not(:disabled) {
   background: rgb(129 140 248 / 0.18);
   border-color: rgb(129 140 248 / 0.45);
   color: #c7d2fe;
+}
+button.agent-session-bg-btn.is-to-live {
+  padding: 0 6px;
+  color: var(--ink-soft);
 }
 button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
   background: rgb(56 189 248 / 0.16);
   border-color: rgb(56 189 248 / 0.45);
   color: #bae6fd;
-}
-button.agent-session-complete-btn {
-  width: 22px;
-  padding: 0;
-}
-button.agent-session-complete-btn:hover:not(:disabled) {
-  background: rgb(52 211 153 / 0.16);
-  border-color: rgb(52 211 153 / 0.45);
-  color: #6ee7b7;
 }
 .agent-session-actions {
   display: flex;

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -757,7 +758,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			explicitLevel = s.hub.getThinkingLevel(r.ID)
 		}
 		thinkLevel, thinkLabel := contract.ResolveThinkingLevel(explicitLevel, model, thoughtCount, progSum.ThoughtRunes, r.OutputTokens)
-		stage, stageLabel, stageColor, activity := inferStage(r, evs, frames, st.StepStatus)
+		stage, stageLabel, _, activity := inferStage(r, evs, frames, st.StepStatus)
 
 		frameCount := r.FrameCount
 		if len(frames) > frameCount {
@@ -916,7 +917,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			StatusDetail:    st.StepStatusDetail,
 			Stage:           stage,
 			StageLabel:      stageLabel,
-			StageColor:      stageColor,
+			StageColor:      resolveLiveDotColor(stage, st.StepStatus, r.Finalized, progEst.Progress),
 			Activity:        activity,
 			ThinkingLevel:   thinkLevel,
 			ThinkingLabel:   thinkLabel,
@@ -1005,30 +1006,87 @@ func extractLiveWaitingQuestion(evs []StoredEvent) string {
 	return "Awaiting input"
 }
 
+func liveProgressDotColor(pct int) string {
+	if pct <= 0 {
+		return "#3b82f6"
+	}
+	if pct >= 100 {
+		return "#34d399"
+	}
+	t := float64(pct) / 100.0
+	h := 217.2 + (158.1-217.2)*t
+	s := 0.912 + (0.644-0.912)*t
+	l := 0.598 + (0.516-0.598)*t
+	c := (1 - math.Abs(2*l-1)) * s
+	x := c * (1 - math.Abs(math.Mod(h/60.0, 2)-1))
+	m := l - c/2
+	var r, g, b float64
+	switch {
+	case h < 60:
+		r, g = c, x
+	case h < 120:
+		r, g = x, c
+	case h < 180:
+		g, b = c, x
+	case h < 240:
+		g, b = x, c
+	case h < 300:
+		r, b = x, c
+	default:
+		r, b = c, x
+	}
+	toByte := func(v float64) int {
+		n := int(math.Floor((v+m)*255 + 0.5))
+		if n < 0 {
+			return 0
+		}
+		if n > 255 {
+			return 255
+		}
+		return n
+	}
+	return fmt.Sprintf("#%02x%02x%02x", toByte(r), toByte(g), toByte(b))
+}
+
+func resolveLiveDotColor(stage, stepStatus string, finalized bool, progress int) string {
+	st := strings.ToLower(strings.TrimSpace(stepStatus))
+	sg := strings.ToLower(strings.TrimSpace(stage))
+	if st == contract.StepStatusWaitingForUser || sg == "waiting_for_user" || st == "waiting_for_question" || sg == "waiting_for_question" {
+		return "#ef4444"
+	}
+	if st == contract.StepStatusError || st == "failed" || st == contract.StepStatusQuotaExceeded || sg == "error" || sg == "failed" || sg == "quota" {
+		return "#f87171"
+	}
+	if finalized {
+		return "#34d399"
+	}
+	return liveProgressDotColor(progress)
+}
+
 func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, stepStatus string) (stage, label, color, activity string) {
 	if r.Finalized {
 		if r.Killed {
-			return "stopped", "Stopped", "#94a3b8", firstNonEmpty(r.OutcomeDetail, "Killed")
+			return "stopped", "Stopped", "#34d399", firstNonEmpty(r.OutcomeDetail, "Killed")
 		}
 		switch stepStatus {
 		case contract.StepStatusWaitingForUser:
-			return "waiting_for_user", "Waiting for you", "#f59e0b", extractLiveWaitingQuestion(evs)
+			return "waiting_for_user", "Waiting for you", "#ef4444", extractLiveWaitingQuestion(evs)
 		case contract.StepStatusQuotaExceeded:
-			return "quota", "Out of quota", "#fbbf24", r.OutcomeDetail
+			return "quota", "Out of quota", "#f87171", r.OutcomeDetail
 		case contract.StepStatusError:
-			return "failed", "Failed", "#ef4444", r.OutcomeDetail
+			return "failed", "Failed", "#f87171", r.OutcomeDetail
 		case contract.StepStatusStoppedByUser:
-			return "stopped", "Stopped", "#94a3b8", r.OutcomeDetail
+			return "stopped", "Stopped", "#34d399", r.OutcomeDetail
 		case contract.StepStatusInactive:
-			return "stopped", "Inactive", "#94a3b8", r.OutcomeDetail
+			return "stopped", "Inactive", "#34d399", r.OutcomeDetail
 		}
 		if strings.Contains(strings.ToLower(r.Status), "fail") || strings.Contains(strings.ToLower(r.Outcome), "error") {
-			return "failed", "Failed", "#ef4444", r.OutcomeDetail
+			return "failed", "Failed", "#f87171", r.OutcomeDetail
 		}
 		return "completed", "Done", "#34d399", ""
 	}
 	if stepStatus == contract.StepStatusWaitingForUser || contract.IsWaitingForUserStatus(r.Status) {
-		return "waiting_for_user", "Waiting for you", "#f59e0b", extractLiveWaitingQuestion(evs)
+		return "waiting_for_user", "Waiting for you", "#ef4444", extractLiveWaitingQuestion(evs)
 	}
 	var lastEv *StoredEvent
 	if len(evs) > 0 {

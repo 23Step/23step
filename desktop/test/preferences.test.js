@@ -311,6 +311,18 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(navSrc, /lastServerShowProgressBar/);
   assert.match(navSrc, /showProgressBarExplicit/);
   assert.match(navSrc, /addEventListener\("storage"/);
+
+  // Live widget dots transition smoothly from blue (#3b82f6) to green (#34d399) by progress percentage,
+  // preserving red for error and waiting_for_user / waiting_for_question states.
+  for (const [name, src] of [["renderer.js", rendererSrc], ["nav.js", navSrc]]) {
+    assert.match(src, /function progressDotColor\(/, `${name} must define progressDotColor`);
+    assert.match(src, /function resolveAgentDotColor\(/, `${name} must define resolveAgentDotColor`);
+    assert.match(src, /function isAgentError\(/, `${name} must define isAgentError`);
+    assert.match(src, /waiting_for_question/, `${name} must recognize waiting_for_question`);
+  }
+  assert.match(stylesCss, /--dot-color:\s*#3b82f6;/);
+  const settingsCss = fs.readFileSync(path.join(DESKTOP_DIR, "settings.css"), "utf8");
+  assert.match(settingsCss, /--dot-color:\s*#3b82f6;/);
 });
 
 test("serializeConfig preserves explicit showProgressBarExplicit flag only when boolean", () => {

@@ -610,7 +610,7 @@ button.preset-chip.is-active {
   color: var(--ink-soft);
 }
 .p-dot {
-  --dot-color: #a78bfa;
+  --dot-color: #3b82f6;
   position: relative;
   display: inline-block;
   width: 11px;

@@ -118,6 +118,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`data-plugins-upsell`, `isLocalPluginsUpsell`, `https://23step.com`, `https://open.23step.com/#self-host`,
 		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`,
 		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-red`,
+		`progressDotColor`, `resolveAgentDotColor`, `isAgentError`, `waiting_for_question`,
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,
 		`data-session-bg-btn`, `data-action-tip`, `/app/live/sessions/background`, `moveSessionBackground`, `makeSessionDismissIconSVG`, `manualBgOverrides`, `panelPointerDown`,
 		`data-panel-resize`, `panelWidthPx`, `donePopupSec`, `donePopMs`, `expandedPromptTitle`, `data-overlay-tab`,

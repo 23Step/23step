@@ -627,7 +627,10 @@
     if (clean) {
       const label = clean.startsWith("v") ? clean : `v${clean}`;
       if (updSkippedText) {
-        updSkippedText.textContent = `Skipped release ${label} — future releases will still prompt.`;
+        const autoOn = !autoUpdateEl || !!autoUpdateEl.checked;
+        updSkippedText.textContent = autoOn
+          ? `Skipped release ${label} — newer releases will still update automatically.`
+          : `Skipped release ${label} — newer releases will still appear when checking.`;
       }
       updSkippedRow.hidden = false;
     } else {

@@ -16,8 +16,20 @@ test("desktop overlay JS files parse cleanly and default background notification
 
   const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
   assert.match(mainSrc, /skippedUpdateVersion:\s*""/, "DEFAULT_PREFERENCES must include skippedUpdateVersion");
-  assert.match(mainSrc, /promptBeforeRestart:\s*true/, "main.js must prompt before restarting on updates");
+  assert.match(mainSrc, /promptBeforeRestart:\s*false/, "main.js must apply auto-updates without prompting");
+  assert.match(mainSrc, /canAutoRestartNow:\s*canAutoRestartOverlayNow/, "main.js must auto-restart when overlay is idle");
+  assert.match(
+    mainSrc,
+    /onAutoApply:\s*\(\)\s*=>\s*applyUpdateWithCli\(\{\s*requireIdle:\s*true\s*\}\)/,
+    "main.js must sync CLI and apply updates automatically when idle"
+  );
+  assert.doesNotMatch(
+    mainSrc,
+    /maybeOpenUpdatePrompt/,
+    "main.js must not open an update prompt automatically on background status changes"
+  );
   assert.match(mainSrc, /function openUpdatePromptWindow\(/);
+  assert.match(mainSrc, /async function runInteractiveUpdateCheck\(/);
   assert.match(mainSrc, /ipcMain\.handle\("skip-update-version"/);
   assert.match(mainSrc, /ipcMain\.handle\("defer-update"/);
   assert.match(mainSrc, /ipcMain\.handle\("install-update-now"/);
@@ -25,6 +37,10 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /updateInstalledCliBinary/);
   assert.match(mainSrc, /writeSharedUpdatePrefsSafe\(/);
   assert.match(mainSrc, /async function applyUpdateWithCli\(/);
+  assert.ok(
+    mainSrc.indexOf("async function applyUpdateWithCli(") < mainSrc.indexOf("function rebuildTrayMenu("),
+    "applyUpdateWithCli must be defined at module scope before rebuildTrayMenu"
+  );
   assert.match(mainSrc, /hasCliBinary:/);
 
   const updatePromptHtml = fs.readFileSync(path.join(DESKTOP_DIR, "update-prompt.html"), "utf8");
@@ -209,6 +225,8 @@ test("desktop overlay JS files parse cleanly and default background notification
     "settings.html must place #btn-use-cloud-server after #btn-use-local-server"
   );
   assert.match(settingsHtml, /id="btn-use-cloud-server"[^>]*>23step Cloud</);
+  assert.match(settingsHtml, /Automatically install updates/);
+  assert.doesNotMatch(settingsHtml, /show an update prompt before restarting/i);
   const settingsSrc = fs.readFileSync(path.join(DESKTOP_DIR, "settings.js"), "utf8");
   assert.match(settingsSrc, /btn-use-cloud-server/);
   assert.match(settingsSrc, /apiUrl:\s*"https:\/\/api\.23step\.com"/);

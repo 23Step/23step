@@ -1373,11 +1373,18 @@ async function postApiJson(urlPath, bodyObj, timeoutMs = 8000, allowRefreshRetry
             try {
               data = rawText ? JSON.parse(rawText) : null;
             } catch (_e) {}
+            let errMsg = (data && data.error) || "";
+            if (!errMsg && !(status >= 200 && status < 300)) {
+              errMsg =
+                status === 404
+                  ? "Not supported by server (404 — update or restart server)"
+                  : "Request failed (" + status + ")";
+            }
             resolve({
               ok: status >= 200 && status < 300,
               status,
               data,
-              error: (data && data.error) || (status >= 200 && status < 300 ? "" : ("Request failed (" + status + ")")),
+              error: errMsg,
             });
           });
         }

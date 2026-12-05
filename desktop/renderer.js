@@ -468,10 +468,43 @@
   const expandedSessions = {};
   const pendingSessionActions = {};
   const sessionActionErrors = {};
-  const manualCompletedIDs = {};
   const manualMovedIDs = {};
+  const manualBgOverrides = {};
+  let panelPointerDown = false;
+  let panelPointerHoldTimer = null;
+  let panelPointerFlushTimer = null;
+  let deferredRenderPending = false;
   let previewAgent = null;
   let previewExpireTimer = null;
+
+  function clearPanelPointerHold() {
+    panelPointerDown = false;
+    if (panelPointerHoldTimer) {
+      clearTimeout(panelPointerHoldTimer);
+      panelPointerHoldTimer = null;
+    }
+    if (panelPointerFlushTimer) {
+      clearTimeout(panelPointerFlushTimer);
+      panelPointerFlushTimer = null;
+    }
+  }
+
+  function schedulePanelPointerRelease() {
+    if (!panelPointerDown) return;
+    if (panelPointerHoldTimer) {
+      clearTimeout(panelPointerHoldTimer);
+      panelPointerHoldTimer = null;
+    }
+    if (panelPointerFlushTimer) return;
+    panelPointerFlushTimer = setTimeout(() => {
+      panelPointerFlushTimer = null;
+      panelPointerDown = false;
+      if (deferredRenderPending) {
+        deferredRenderPending = false;
+        renderAll(true);
+      }
+    }, 0);
+  }
 
   function sessionStateKey(sessionKey, tab) {
     return (tab || activeTab) + ":" + String(sessionKey || "");
@@ -486,7 +519,7 @@
     const k = sessionStateKey(sessionKey, tab);
     if (on) expandedSessions[k] = true;
     else delete expandedSessions[k];
-    renderAll();
+    renderAll(true);
   }
 
   function toggleSessionExpandedState(sessionKey, tab) {
@@ -1287,12 +1320,13 @@
       !promptTooltip.hidden &&
       (tipSlot === "item-title" ||
         tipSlot === "item-activity" ||
-        tipSlot === "session-title")
+        tipSlot === "session-title" ||
+        tipSlot === "action-tip")
     ) {
       hidePromptTooltip(true);
     }
     activeTab = nextTab;
-    renderAll();
+    renderAll(true);
   }
   if (tabLiveBtn) {
     tabLiveBtn.addEventListener("click", () => setActiveTab("live"));
@@ -2890,6 +2924,8 @@
       text = String(anchor.getAttribute("data-copy-tip") || "").trim();
     } else if (slot === "plugin-tip") {
       text = String(anchor.getAttribute("data-plugin-tip") || "").trim();
+    } else if (slot === "action-tip") {
+      text = String(anchor.getAttribute("data-action-tip") || "").trim();
     } else if (slot === "session-title") {
       text = sessionTooltipText(runID);
     } else {
@@ -2996,6 +3032,17 @@
         return;
       }
       text = String(nextAnchor.getAttribute("data-plugin-tip") || "").trim();
+    } else if (tipSlot === "action-tip") {
+      if (tipAnchorEl && tipAnchorEl.isConnected && !tipAnchorEl.hidden) {
+        nextAnchor = tipAnchorEl;
+      } else if (!panel.hidden && tipRunID.startsWith("bg:")) {
+        nextAnchor = findSessionBgBtnAnchor(tipRunID.slice(3));
+      }
+      if (!nextAnchor) {
+        hidePromptTooltip(true);
+        return;
+      }
+      text = String(nextAnchor.getAttribute("data-action-tip") || "").trim();
     } else if (tipSlot === "session-title") {
       nextAnchor = findSessionTitleAnchor(tipRunID);
       if (!nextAnchor) {
@@ -3041,6 +3088,7 @@
       (tipSlot === "item-title" ||
         tipSlot === "item-activity" ||
         tipSlot === "session-title" ||
+        tipSlot === "action-tip" ||
         (tipSlot === "copy-tip" &&
           (String(tipRunID).startsWith("copy:session-") ||
             String(tipRunID).startsWith("copy:row-")))) &&
@@ -3185,7 +3233,42 @@
     });
   }
 
+  function findSessionBgBtnAnchor(sessionKey) {
+    if (panel.hidden || !sessionKey) return null;
+    const btns = panel.querySelectorAll("[data-session-bg-btn]");
+    for (const btn of btns) {
+      if (btn.getAttribute("data-session-bg-btn") === sessionKey && !btn.hidden) {
+        return btn;
+      }
+    }
+    return null;
+  }
+
   if (panelBody) {
+    panelBody.addEventListener(
+      "pointerdown",
+      (ev) => {
+        if (ev.button !== 0) return;
+        if (panelPointerFlushTimer) {
+          clearTimeout(panelPointerFlushTimer);
+          panelPointerFlushTimer = null;
+        }
+        panelPointerDown = true;
+        if (panelPointerHoldTimer) clearTimeout(panelPointerHoldTimer);
+        panelPointerHoldTimer = setTimeout(() => {
+          panelPointerHoldTimer = null;
+          panelPointerDown = false;
+          if (deferredRenderPending) {
+            deferredRenderPending = false;
+            renderAll(true);
+          }
+        }, 1200);
+      },
+      true
+    );
+    window.addEventListener("pointerup", schedulePanelPointerRelease, true);
+    window.addEventListener("pointercancel", schedulePanelPointerRelease, true);
+    window.addEventListener("blur", schedulePanelPointerRelease);
     panelBody.addEventListener(
       "scroll",
       () => {
@@ -3194,6 +3277,7 @@
           (tipSlot === "item-title" ||
             tipSlot === "item-activity" ||
             tipSlot === "session-title" ||
+            tipSlot === "action-tip" ||
             tipSlot === "copy-tip")
         ) {
           syncOpenPromptTooltip();
@@ -3290,6 +3374,20 @@
     for (let i = 0; i < incoming.length; i++) {
       const a = incoming[i];
       if (!a || !a.run_id) continue;
+      const bgOv = manualBgOverrides[a.run_id];
+      if (bgOv) {
+        if (bgOv.until <= now || !!a.is_background === bgOv.bg) {
+          delete manualBgOverrides[a.run_id];
+        } else {
+          a.is_background = bgOv.bg;
+          if (bgOv.bg) {
+            if (!a.background_kind) a.background_kind = "background";
+          } else {
+            const ovKind = String(a.background_kind || "").toLowerCase();
+            if (!ovKind || ovKind === "background") a.background_kind = "";
+          }
+        }
+      }
       const prev = prevAgents[a.run_id];
       const anim = ensureAnim(a.run_id);
       const quiet = isAgentQuiet(a);
@@ -3421,7 +3519,6 @@
 
         const manualMoved = !!(manualMovedIDs[a.run_id] && manualMovedIDs[a.run_id] > now);
         const manualDone =
-          !!(manualCompletedIDs[a.run_id] && manualCompletedIDs[a.run_id] > now) ||
           String(a.status_detail || "").trim().toLowerCase() === "completed manually";
 
         if (justAskedQuestion) {
@@ -4181,18 +4278,13 @@
     return svg;
   }
 
-  function makeSessionBgIconSVG(toBackground) {
+  function makeSessionRestoreLiveIconSVG() {
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("aria-hidden", "true");
     const arrow = document.createElementNS(ns, "path");
-    arrow.setAttribute(
-      "d",
-      toBackground
-        ? "M8 2.5v6.5M5.25 6.5L8 9.25 10.75 6.5"
-        : "M8 9.75v-6.5M5.25 5.75L8 3 10.75 5.75"
-    );
+    arrow.setAttribute("d", "M8 9.75v-6.5M5.25 5.75L8 3 10.75 5.75");
     arrow.setAttribute("fill", "none");
     arrow.setAttribute("stroke", "currentColor");
     arrow.setAttribute("stroke-width", "1.7");
@@ -4209,7 +4301,7 @@
     return svg;
   }
 
-  function makeSessionCompleteIconSVG() {
+  function makeSessionDismissIconSVG() {
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
@@ -4222,75 +4314,6 @@
     path.setAttribute("stroke-linecap", "round");
     svg.appendChild(path);
     return svg;
-  }
-
-  async function forceCompleteSession(group) {
-    if (!group || !group.key || group.isPreview || pendingSessionActions[group.key]) return;
-    if (!bridge || typeof bridge.completeLiveSession !== "function") return;
-    const targetRuns = [];
-    for (const r of group.runningRuns || []) {
-      if (r && r.run_id && r.is_mine) targetRuns.push(r.run_id);
-    }
-    for (const d of group.doneRuns || []) {
-      if (d && d.run_id && d.is_mine && isAgentWaitingForUser(d)) {
-        if (!targetRuns.includes(d.run_id)) targetRuns.push(d.run_id);
-      }
-    }
-    if (targetRuns.length === 0) return;
-
-    pendingSessionActions[group.key] = "completing";
-    delete sessionActionErrors[group.key];
-    renderAll();
-
-    let res = null;
-    try {
-      res = await bridge.completeLiveSession({
-        session_id: group.key,
-        run_ids: targetRuns,
-      });
-    } catch (err) {
-      res = { ok: false, error: (err && err.message) || "Request failed" };
-    }
-    delete pendingSessionActions[group.key];
-    if (!res || !res.ok) {
-      sessionActionErrors[group.key] = {
-        msg: (res && res.error) || "Could not force session to completed state",
-        until: Date.now() + 5000,
-      };
-      renderAll();
-      return;
-    }
-
-    const nowMs = Date.now();
-    const doneSet = new Set(targetRuns);
-    for (const id of targetRuns) {
-      manualCompletedIDs[id] = nowMs + 30000;
-      clearWaitingAck(id);
-      if (flashRunID === id) hideShotPop();
-      const ag = agentsByID[id] || doneByID[id];
-      if (ag) {
-        ag.running = false;
-        ag.finalized = true;
-        ag.progress = 100;
-        ag.status = "completed";
-        ag.status_label = "Completed";
-        ag.status_detail = "Completed manually";
-        ag.stage = "completed";
-        ag.stage_label = "Completed";
-        ag.stage_color = "#34d399";
-        const anim = ensureAnim(id);
-        anim.maxProgress = 100;
-        anim.anchorProgress = 100;
-        anim.anchorCeiling = 100;
-        anim.flashYellowUntil = 0;
-        anim.flashGreenUntil = 0;
-        anim.pendingStartPopUntil = 0;
-        delete agentsByID[id];
-        addOrUpdateDone(ag, false);
-      }
-    }
-    runningOrder = runningOrder.filter((id) => !doneSet.has(id));
-    renderAll();
   }
 
   async function moveSessionBackground(group, targetBg) {
@@ -4317,7 +4340,7 @@
 
     pendingSessionActions[group.key] = "backgrounding";
     delete sessionActionErrors[group.key];
-    renderAll();
+    renderAll(true);
 
     let res = null;
     try {
@@ -4335,30 +4358,52 @@
         msg:
           (res && res.error) ||
           (targetBg ? "Could not move session to background" : "Could not move session to Live"),
-        until: Date.now() + 5000,
+        until: Date.now() + 6000,
       };
-      renderAll();
+      renderAll(true);
+      const errBtn = findSessionBgBtnAnchor(group.key);
+      if (errBtn) {
+        showPromptTooltip("bg:" + group.key, "action-tip", errBtn);
+      }
       return;
+    }
+
+    const returnedIDs =
+      res && res.data && Array.isArray(res.data.run_ids) ? res.data.run_ids : [];
+    for (const rid of returnedIDs) {
+      if (typeof rid === "string" && rid && !seen[rid]) {
+        seen[rid] = true;
+        targetIDs.push(rid);
+      }
     }
 
     const nowMs = Date.now();
     for (const id of targetIDs) {
       manualMovedIDs[id] = nowMs + 15000;
-      const ag = agentsByID[id] || doneByID[id];
-      if (!ag) continue;
+      manualBgOverrides[id] = { bg: !!targetBg, until: nowMs + 5000 };
       if (targetBg) {
-        ag.is_background = true;
-        if (!ag.background_kind) ag.background_kind = "background";
         if (flashRunID === id) hideShotPop();
-      } else {
-        const k = String(ag.background_kind || "").toLowerCase();
-        if (!k || k === "background") {
-          ag.is_background = false;
-          ag.background_kind = "";
+        if (activeHoverRunID === id) hideDotPopover(true);
+      }
+      const candidates = [agentsByID[id], doneByID[id]];
+      for (const ag of candidates) {
+        if (!ag) continue;
+        if (targetBg) {
+          ag.is_background = true;
+          if (!ag.background_kind) ag.background_kind = "background";
+        } else {
+          const k = String(ag.background_kind || "").toLowerCase();
+          if (!k || k === "background") {
+            ag.is_background = false;
+            ag.background_kind = "";
+          }
         }
       }
     }
-    renderAll();
+    if (tipSlot === "action-tip" && tipRunID === "bg:" + group.key) {
+      hidePromptTooltip(true);
+    }
+    renderAll(true);
   }
 
   function renderAgentRow(agent, isRunning, now, sessionHarnessSig) {
@@ -4718,60 +4763,43 @@
         const k = String(r.background_kind || "").toLowerCase();
         return k === "background" || (k === "" && !!String(r.prompt || "").trim());
       });
-    const canForceComplete = canManageSess && (isRunningSess || hasWaitingSess);
-    if (canMoveToBg || canMoveToLive || canForceComplete) {
+    if (canMoveToBg || canMoveToLive) {
       const headActions = document.createElement("div");
       headActions.className = "agent-session-head-actions";
       const pendingKind = pendingSessionActions[group.key] || "";
       const errObj = sessionActionErrors[group.key];
       const errMsg = errObj && errObj.until > now ? errObj.msg : "";
 
-      if (canMoveToBg || canMoveToLive) {
-        const toBg = canMoveToBg;
-        const bgBtn = document.createElement("button");
-        bgBtn.type = "button";
-        bgBtn.className =
-          "agent-session-head-btn agent-session-bg-btn" +
-          (toBg ? "" : " is-to-live") +
-          (pendingKind === "backgrounding" ? " is-busy" : "") +
-          (errMsg ? " is-error" : "");
-        bgBtn.setAttribute("data-session-bg-btn", group.key);
-        bgBtn.setAttribute("data-target-background", toBg ? "true" : "false");
-        const bgLabel = toBg ? "Move session to background" : "Move session back to Live";
-        bgBtn.title = errMsg ? bgLabel + " (" + errMsg + ")" : bgLabel;
-        bgBtn.setAttribute("aria-label", bgLabel);
-        bgBtn.disabled = !!pendingKind;
-        bgBtn.appendChild(makeSessionBgIconSVG(toBg));
+      const toBg = canMoveToBg;
+      const bgBtn = document.createElement("button");
+      bgBtn.type = "button";
+      bgBtn.className =
+        "agent-session-head-btn agent-session-bg-btn" +
+        (toBg ? " is-to-bg" : " is-to-live") +
+        (pendingKind === "backgrounding" ? " is-busy" : "") +
+        (errMsg ? " is-error" : "");
+      bgBtn.setAttribute("data-session-bg-btn", group.key);
+      bgBtn.setAttribute("data-target-background", toBg ? "true" : "false");
+      const bgLabel = toBg ? "Move session to background" : "Move session back to Live";
+      const bgTip = errMsg ? bgLabel + " (" + errMsg + ")" : bgLabel;
+      bgBtn.title = bgTip;
+      bgBtn.setAttribute("aria-label", bgLabel);
+      bgBtn.setAttribute("data-action-tip", bgTip);
+      bgBtn.disabled = !!pendingKind;
+      if (toBg) {
+        bgBtn.appendChild(makeSessionDismissIconSVG());
+      } else {
+        bgBtn.appendChild(makeSessionRestoreLiveIconSVG());
         const bgTxt = document.createElement("span");
-        bgTxt.textContent = toBg ? "Bg" : "Live";
+        bgTxt.textContent = "Live";
         bgBtn.appendChild(bgTxt);
-        bgBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          moveSessionBackground(group, toBg);
-        });
-        headActions.appendChild(bgBtn);
       }
-
-      if (canForceComplete) {
-        const completeBtn = document.createElement("button");
-        completeBtn.type = "button";
-        completeBtn.className =
-          "agent-session-head-btn agent-session-complete-btn" +
-          (pendingKind === "completing" ? " is-busy" : "") +
-          (errMsg ? " is-error" : "");
-        completeBtn.setAttribute("data-session-complete-btn", group.key);
-        const compLabel = "Force session to completed state";
-        completeBtn.title = errMsg ? compLabel + " (" + errMsg + ")" : compLabel;
-        completeBtn.setAttribute("aria-label", compLabel);
-        completeBtn.disabled = !!pendingKind;
-        completeBtn.appendChild(makeSessionCompleteIconSVG());
-        completeBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          forceCompleteSession(group);
-        });
-        headActions.appendChild(completeBtn);
-      }
-
+      bindPromptTooltipTarget(bgBtn, "bg:" + group.key, "action-tip");
+      bgBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        moveSessionBackground(group, toBg);
+      });
+      headActions.appendChild(bgBtn);
       head.appendChild(headActions);
     }
 
@@ -5585,7 +5613,14 @@
     }
   }
 
-  function renderAll() {
+  function renderAll(force) {
+    if (force) {
+      clearPanelPointerHold();
+      deferredRenderPending = false;
+    } else if (panelPointerDown) {
+      deferredRenderPending = true;
+      return;
+    }
     const now = Date.now();
     renderRail(now);
     renderPanel(now);
@@ -5608,6 +5643,13 @@
     if (quotaPulseUntil > 0 && quotaPulseUntil <= now) {
       quotaPulseUntil = 0;
       needsRefresh = true;
+    }
+    for (const errKey of Object.keys(sessionActionErrors)) {
+      const errObj = sessionActionErrors[errKey];
+      if (!errObj || errObj.until <= now) {
+        delete sessionActionErrors[errKey];
+        needsRefresh = true;
+      }
     }
     for (const id of Object.keys(animByID)) {
       const an = animByID[id];

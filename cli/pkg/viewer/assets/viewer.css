@@ -6473,7 +6473,7 @@ button.agent-dot-btn:focus-visible {
   background: rgb(255 255 255 / 0.06);
 }
 .agent-dot {
-  --dot-color: #a78bfa;
+  --dot-color: #3b82f6;
   position: relative;
   display: inline-block;
   width: 11px;
@@ -6526,7 +6526,7 @@ button.agent-dot-btn:focus-visible {
   opacity: 0.35;
 }
 .agent-dot.is-quota {
-  --dot-color: #fbbf24;
+  --dot-color: #f87171;
 }
 .agent-dot.is-quota::before {
   animation: none;
@@ -7822,7 +7822,7 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
   height: 100%;
   width: 0%;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--bar-color, #a78bfa), #34d399);
+  background: linear-gradient(90deg, #3b82f6, var(--bar-color, #34d399));
   transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1), background 0.35s ease;
   overflow: hidden;
 }
@@ -9748,7 +9748,7 @@ button.overlay-preset-chip.is-active {
   gap: 6px;
 }
 .p-dot {
-  --dot-color: #a78bfa;
+  --dot-color: #3b82f6;
   position: relative;
   display: inline-block;
   width: 11px;

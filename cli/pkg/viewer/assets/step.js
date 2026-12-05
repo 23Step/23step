@@ -4237,7 +4237,7 @@
         bar.setAttribute("aria-label", label);
         bar._label = label;
       }
-      bar.classList.toggle("is-filtered-out", !momentMatchesPlayerFilter(i));
+      bar.classList.toggle("is-filtered-out", !momentMatchesStageFilter(i));
       refreshMarkerComments(i);
     });
     syncMarkerCurrent();
@@ -4752,18 +4752,43 @@
     }
     return true;
   }
+  function firstPlayableIndex() {
+    if (!frames.length) return -1;
+    var isMulti = typeof multi === "boolean" && multi;
+    if (isMulti && Array.isArray(path) && typeof routeIndexes === "function") {
+      var plan = routeIndexes();
+      for (var r = 0; r < plan.route.length; r++) {
+        if (momentMatchesPlayerFilter(plan.route[r])) return plan.route[r];
+      }
+    }
+    return hasActiveStageFilter() ? nearestAllowedMomentIndex(0) : 0;
+  }
   function playStartIndex() {
     if (!frames.length) return 0;
-    var firstIdx = hasActiveStageFilter() ? nearestAllowedMomentIndex(0) : 0;
+    var firstIdx = firstPlayableIndex();
     if (firstIdx < 0) return -1;
-    if (!momentMatchesPlayerFilter(index)) return firstIdx;
-    var isMulti = typeof multi !== "undefined" ? multi : ((doc.branches || []).length > 1);
-    if (!isMulti && stepAhead().end) return firstIdx;
+    if (!momentMatchesPlayerFilter(index)) {
+      var isMulti = typeof multi === "boolean" && multi;
+      if (isMulti && Array.isArray(path) && typeof routeIndexes === "function") {
+        var plan = routeIndexes();
+        var at = plan.route.indexOf(index);
+        if (at >= 0) {
+          for (var r = at + 1; r < plan.route.length; r++) {
+            if (momentMatchesPlayerFilter(plan.route[r])) return plan.route[r];
+          }
+        }
+        return firstIdx;
+      }
+      var fwd = nextAllowedIndex(index, 1);
+      return fwd >= 0 ? fwd : firstIdx;
+    }
+    if (stepAhead().end) return firstIdx;
     return index;
   }
   function isLiveTail() {
     if (doc.finalized || playing) return false;
     if (!frames.length) return true;
+    if (hasActiveStageFilter() && !momentMatchesPlayerFilter(index)) return false;
     var lastAllowed = hasActiveStageFilter() ? nextAllowedIndex(frames.length, -1) : (frames.length - 1);
     if (lastAllowed < 0 || index < lastAllowed) return false;
     if (typeof multi !== "undefined" && multi && !stepAhead().end) return false;
@@ -5473,8 +5498,7 @@
     var isTextStage = isCmd || isTrace;
     strokes = (f.annotations && f.annotations.strokes) ? f.annotations.strokes.slice() : [];
     pins = (f.annotations && f.annotations.notes) ? f.annotations.notes.map(function (n) { return n; }) : [];
-    var fHasInteraction = pins.length > 0 || strokes.length > 0 || !!(f.annotations && trimStr(f.annotations.comment));
-    var filteredOutOnStage = (isScreenshotsFilterActive() && f.kind !== "frame") || (isInteractionFilterActive() && !fHasInteraction) || (isEventFilterActiveOnStage() && !frameMatchesEventFilter(f));
+    var filteredOutOnStage = !momentMatchesStageFilter(index);
     if (!sameLiveMoment) selected = null;
     var empty = document.getElementById("empty");
     var stage = document.getElementById("stage");
@@ -5483,7 +5507,15 @@
     if (stageEmptyShotsEl) {
       stageEmptyShotsEl.hidden = !filteredOutOnStage;
       if (filteredOutOnStage) {
-        if (isScreenshotsFilterActive() && isInteractionFilterActive()) {
+        if (isErrorsFilterActive() && isInteractionFilterActive()) {
+          stageEmptyShotsEl.textContent = "No errors with user interactions in this run";
+        } else if (isErrorsFilterActive()) {
+          stageEmptyShotsEl.textContent = isEventFilterActiveOnStage()
+            ? "No errors match the current filter in this run"
+            : (hasStepOutcomeOnlyError()
+              ? "No timeline steps with errors — see run error below"
+              : "No errors in this run");
+        } else if (isScreenshotsFilterActive() && isInteractionFilterActive()) {
           stageEmptyShotsEl.textContent = "No screenshots with user interactions in this run";
         } else if (isScreenshotsFilterActive()) {
           stageEmptyShotsEl.textContent = "No screenshots in this run";
@@ -6238,6 +6270,16 @@
     syncTopFiltersUI();
     updateModeSummary();
     renderEventFilters();
+    if (shownOnce && frames.length && isInteractionFilterActive()) {
+      if (playing && !momentMatchesPlayerFilter(index)) {
+        var nearPinPlay = nearestAllowedMomentIndex(index);
+        if (nearPinPlay >= 0) show(nearPinPlay, {instant: true, preserveStepPin: true});
+        else pause();
+      }
+      syncScrubReadout();
+      syncMarkerCurrent();
+      refreshPlay();
+    }
     if (ul) {
       ul.textContent = "";
       if (!totalItems) {
@@ -8652,8 +8694,14 @@
   function isEventFilterActiveOnStage() {
     return isStepFilterScopeView() && hasActiveEventFilter() && !bypassDefaultEventExclusions();
   }
-  function hasActiveStageFilter() {
+  function isSearchFilterActive() {
+    return !!(activeTerms && activeTerms.length > 0);
+  }
+  function hasActiveStageScopeFilter() {
     return isScreenshotsFilterActive() || isInteractionFilterActive() || isErrorsFilterActive() || isEventFilterActiveOnStage();
+  }
+  function hasActiveStageFilter() {
+    return hasActiveStageScopeFilter() || isSearchFilterActive();
   }
   function momentMatchesTopFilter(mIdx) {
     var f = frames[mIdx];
@@ -8663,9 +8711,14 @@
     if (isErrorsFilterActive() && !momentHasError(mIdx)) return false;
     return true;
   }
-  function momentMatchesPlayerFilter(mIdx) {
+  function momentMatchesStageFilter(mIdx) {
     if (!momentMatchesTopFilter(mIdx)) return false;
     if (isEventFilterActiveOnStage() && !frameMatchesActiveEventFilter(frames[mIdx])) return false;
+    return true;
+  }
+  function momentMatchesPlayerFilter(mIdx) {
+    if (!momentMatchesStageFilter(mIdx)) return false;
+    if (isSearchFilterActive() && !matchedFrames[mIdx]) return false;
     return true;
   }
   function frameEventFilterKey(f) {
@@ -8690,11 +8743,11 @@
     var parts = [];
     if (isErrorsFilterActive() && isInteractionFilterActive()) {
       var eiCount = 0;
-      frames.forEach(function (_f, i) { if (momentMatchesPlayerFilter(i)) eiCount++; });
+      frames.forEach(function (_f, i) { if (momentMatchesStageFilter(i)) eiCount++; });
       parts.push(eiCount === 1 ? "1 error with interaction" : (eiCount + " errors with interactions"));
     } else if (isErrorsFilterActive()) {
       var errSumCount = (!isScreenshotsFilterActive() && eventFilterMode !== "include" && hasStepOutcomeOnlyError()) ? 1 : 0;
-      frames.forEach(function (_f, i) { if (momentMatchesPlayerFilter(i)) errSumCount++; });
+      frames.forEach(function (_f, i) { if (momentMatchesStageFilter(i)) errSumCount++; });
       parts.push(errSumCount === 1 ? "1 error" : (errSumCount + " errors"));
     } else if (isScreenshotsFilterActive() && isInteractionFilterActive()) {
       var siCount = 0;
@@ -8704,11 +8757,11 @@
       parts.push(imageCount === 1 ? "1 screenshot" : (imageCount + " screenshots"));
     } else if (isInteractionFilterActive()) {
       var intCount = ((!isEventFilterActiveOnStage() || eventFilterAllowsUserPrompt()) && promptHasInteraction() ? 1 : 0) + ((!isEventFilterActiveOnStage() || eventFilterAllowsStepComments()) ? stepCommentsList().length : 0);
-      frames.forEach(function (_f, i) { if (momentMatchesPlayerFilter(i)) intCount++; });
+      frames.forEach(function (_f, i) { if (momentMatchesStageFilter(i)) intCount++; });
       parts.push(intCount === 1 ? "1 interaction" : (intCount + " interactions"));
     } else if (isEventFilterActiveOnStage()) {
       var efCount = 0;
-      frames.forEach(function (_f, i) { if (momentMatchesPlayerFilter(i)) efCount++; });
+      frames.forEach(function (_f, i) { if (momentMatchesStageFilter(i)) efCount++; });
       parts.push(efCount === 1 ? "1 step" : (efCount + " steps"));
       var efTokLabel = tokenPillLabel(stepTokens.total_tokens);
       if (efTokLabel) parts.push(efTokLabel);
@@ -8782,11 +8835,11 @@
   }
   function syncTopFiltersUI() {
     syncFilterBarLayout();
-    if (pinnedTipIndex >= 0 && !momentMatchesPlayerFilter(pinnedTipIndex)) {
+    if (pinnedTipIndex >= 0 && !momentMatchesStageFilter(pinnedTipIndex)) {
       hideMarkerTip(true);
     }
     markerBars.forEach(function (bar, i) {
-      bar.classList.toggle("is-filtered-out", !momentMatchesPlayerFilter(i));
+      bar.classList.toggle("is-filtered-out", !momentMatchesStageFilter(i));
     });
     if (scrub) {
       scrub.disabled = !frames.length || (hasActiveStageFilter() && nearestAllowedMomentIndex(0) < 0);
@@ -8794,6 +8847,15 @@
   }
   function syncScreenshotsOnlyUI() {
     syncTopFiltersUI();
+  }
+  function nearestStageAllowedMomentIndex(from) {
+    for (var i = from; i < frames.length; i++) {
+      if (momentMatchesStageFilter(i)) return i;
+    }
+    for (var j = from - 1; j >= 0; j--) {
+      if (momentMatchesStageFilter(j)) return j;
+    }
+    return -1;
   }
   function nearestAllowedMomentIndex(from) {
     for (var i = from; i < frames.length; i++) {
@@ -8803,6 +8865,27 @@
       if (momentMatchesPlayerFilter(j)) return j;
     }
     return -1;
+  }
+  function reconcileActiveIndexAfterFilterChange() {
+    if (activeTerms && activeTerms.length) {
+      computeSearchMatches();
+    }
+    syncTopFiltersUI();
+    updateModeSummary();
+    if (!frames.length) return;
+    if (!momentMatchesPlayerFilter(index)) {
+      var nearPlay = nearestAllowedMomentIndex(index);
+      if (nearPlay >= 0) {
+        show(nearPlay, {instant: true, preserveStepPin: true});
+      } else {
+        if (playing) pause();
+        var nearStage = isSearchFilterActive() ? nearestStageAllowedMomentIndex(index) : -1;
+        if (nearStage >= 0) show(nearStage, {instant: true, preserveStepPin: true});
+        else show(index, {instant: true, preserveStepPin: true});
+      }
+    } else {
+      show(index, {instant: true, keepTextScroll: true, keepContextScroll: true, preserveStepPin: true});
+    }
   }
   function nearestScreenshotIndex(from) {
     for (var i = from; i < frames.length; i++) {
@@ -8839,15 +8922,7 @@
       var qs = sp.toString();
       history.replaceState(null, "", location.pathname + (qs ? ("?" + qs) : ""));
     } catch (e) {}
-    syncTopFiltersUI();
-    updateModeSummary();
-    if (frames.length && !momentMatchesPlayerFilter(index)) {
-      var nearIdx = nearestAllowedMomentIndex(index);
-      if (nearIdx >= 0) show(nearIdx, {instant: true, preserveStepPin: true});
-      else { if (playing) pause(); show(index, {instant: true, preserveStepPin: true}); }
-    } else if (frames.length) {
-      show(index, {instant: true, keepTextScroll: true, keepContextScroll: true, preserveStepPin: true});
-    }
+    reconcileActiveIndexAfterFilterChange();
     renderEventFilters();
     refreshActiveModeViews();
     rebuildSearch({jump: false, syncURL: false});
@@ -8863,14 +8938,7 @@
       history.replaceState(null, "", location.pathname + (qs ? ("?" + qs) : ""));
     } catch (e) {}
     syncViewVisibility();
-    updateModeSummary();
-    if (frames.length && !momentMatchesPlayerFilter(index)) {
-      var nearIntIdx = nearestAllowedMomentIndex(index);
-      if (nearIntIdx >= 0) show(nearIntIdx, {instant: true, preserveStepPin: true});
-      else { if (playing) pause(); show(index, {instant: true, preserveStepPin: true}); }
-    } else if (frames.length) {
-      show(index, {instant: true, keepTextScroll: true, keepContextScroll: true, preserveStepPin: true});
-    }
+    reconcileActiveIndexAfterFilterChange();
     renderEventFilters();
     refreshActiveModeViews();
     rebuildSearch({jump: false, syncURL: false});
@@ -8902,14 +8970,7 @@
       history.replaceState(null, "", location.pathname + (qs ? ("?" + qs) : ""));
     } catch (e) {}
     syncViewVisibility();
-    updateModeSummary();
-    if (frames.length && !momentMatchesPlayerFilter(index)) {
-      var nearErrIdx = nearestAllowedMomentIndex(index);
-      if (nearErrIdx >= 0) show(nearErrIdx, {instant: true, preserveStepPin: true});
-      else { if (playing) pause(); show(index, {instant: true, preserveStepPin: true}); }
-    } else if (frames.length) {
-      show(index, {instant: true, keepTextScroll: true, keepContextScroll: true, preserveStepPin: true});
-    }
+    reconcileActiveIndexAfterFilterChange();
     renderEventFilters();
     refreshActiveModeViews();
     rebuildSearch({jump: false, syncURL: false});
@@ -9145,15 +9206,7 @@
       var qs = sp.toString();
       history.replaceState(null, "", location.pathname + (qs ? ("?" + qs) : ""));
     } catch (e) {}
-    syncTopFiltersUI();
-    updateModeSummary();
-    if (frames.length && !momentMatchesPlayerFilter(index)) {
-      var nearEvIdx = nearestAllowedMomentIndex(index);
-      if (nearEvIdx >= 0) show(nearEvIdx, {instant: true, preserveStepPin: true});
-      else { if (playing) pause(); show(index, {instant: true, preserveStepPin: true}); }
-    } else if (frames.length) {
-      show(index, {instant: true, keepTextScroll: true, keepContextScroll: true, preserveStepPin: true});
-    }
+    reconcileActiveIndexAfterFilterChange();
     renderEventFilters();
     refreshActiveModeViews();
     rebuildSearch({jump: false, syncURL: false});
@@ -10010,19 +10063,13 @@
     return lines.join("\n");
   }
   function setView(next) {
-    var prevStageFilter = hasActiveStageFilter();
+    var prevStageFilter = hasActiveStageScopeFilter();
     viewMode = normalizeViewMode(next) || "context";
     api.view = viewMode;
     syncViewVisibility();
     updateModeSummary();
-    if (prevStageFilter !== hasActiveStageFilter() && frames.length) {
-      if (!momentMatchesPlayerFilter(index)) {
-        var nearViewIdx = nearestAllowedMomentIndex(index);
-        if (nearViewIdx >= 0) show(nearViewIdx, {instant: true, preserveStepPin: true});
-        else { if (playing) pause(); show(index, {instant: true, preserveStepPin: true}); }
-      } else {
-        show(index, {instant: true, keepTextScroll: true, keepContextScroll: true, preserveStepPin: true});
-      }
+    if (prevStageFilter !== hasActiveStageScopeFilter() && frames.length) {
+      reconcileActiveIndexAfterFilterChange();
     }
     rebuildSearch({jump: false, syncURL: false});
     try {
@@ -10323,8 +10370,59 @@
     var next = searchPos < 0 ? (delta >= 0 ? 0 : searchHits.length - 1) : (searchPos + delta);
     focusSearchHit(next, true);
   }
+  function computeSearchMatches() {
+    matchedFrames = {};
+    searchHits = [];
+    if (!activeTerms.length) return;
+    var promptSearchHay = [doc.prompt || ""];
+    (promptAnn.notes || []).forEach(function (n) { if (n && n.text) promptSearchHay.push(n.text); });
+    (promptAnn.strokes || []).forEach(function (s) { if (s && s.text) promptSearchHay.push(s.text); });
+    var promptCanShow = !isScreenshotsFilterActive() && !isErrorsFilterActive() && (!isInteractionFilterActive() || promptHasInteraction()) && (!isEventFilterActiveOnStage() || eventFilterAllowsUserPrompt());
+    var commentsCanShow = !isScreenshotsFilterActive() && !isErrorsFilterActive() && (!isEventFilterActiveOnStage() || eventFilterAllowsStepComments());
+    if (promptCanShow && textMatchesTerms(promptSearchHay.join("\n"), activeTerms, "prompt")) {
+      searchHits.push({type: "prompt"});
+    }
+    frames.forEach(function (f, i) {
+      if (!momentMatchesTopFilter(i)) return;
+      if (isEventFilterActiveOnStage() && !frameMatchesActiveEventFilter(f)) return;
+      if (entryMatchesQuery(f, activeTerms)) {
+        matchedFrames[i] = true;
+        searchHits.push({type: "moment", index: i});
+      }
+    });
+    if (commentsCanShow) {
+      (doc.comments || []).forEach(function (c, ci) {
+        if (textMatchesTerms((c.author || "") + "\n" + (c.text || ""), activeTerms, "comment")) {
+          searchHits.push({type: "comment", commentIndex: ci});
+        }
+      });
+    }
+    // Cross-field run query fallback (e.g. "prompt:checkout tool:read_file" carried over from /app/runs):
+    // when a query combines distinct field qualifiers that live on different steps, highlight each matching step.
+    if (!searchHits.length && activeTerms._ast) {
+      var distinctFlds = {};
+      var fldCount = 0;
+      activeTerms.forEach(function (tm) {
+        if (tm && tm.field && !distinctFlds[tm.field]) { distinctFlds[tm.field] = true; fldCount++; }
+      });
+      if (fldCount >= 2) {
+        if (promptCanShow && activeTerms.some(function (tm) { return tm && !tm.noHighlight && (tm.field === "prompt" || !tm.field) && textMatchesTermSpecJS(promptSearchHay.join("\n"), tm); })) {
+          searchHits.push({type: "prompt"});
+        }
+        frames.forEach(function (f, i) {
+          if (!momentMatchesTopFilter(i)) return;
+          if (isEventFilterActiveOnStage() && !frameMatchesActiveEventFilter(f)) return;
+          if (activeTerms.some(function (tm) { return tm && !tm.noHighlight && entryMatchesTermSpec(f, tm, activeTerms._scope || ""); })) {
+            matchedFrames[i] = true;
+            searchHits.push({type: "moment", index: i});
+          }
+        });
+      }
+    }
+  }
   function rebuildSearch(opts) {
     opts = opts || {};
+    var prevBypassDefault = bypassDefaultEventExclusions();
     activeTerms = queryTerms(textQuery);
     if (stepSearchInput && opts.fromInput !== stepSearchInput && stepSearchInput.value !== textQuery) {
       stepSearchInput.value = textQuery;
@@ -10342,58 +10440,30 @@
         history.replaceState(null, "", location.pathname + (qs ? ("?" + qs) : ""));
       } catch (e) {}
     }
-    matchedFrames = {};
-    searchHits = [];
     searchFocusTarget = null;
-    if (activeTerms.length) {
-      var promptSearchHay = [doc.prompt || ""];
-      (promptAnn.notes || []).forEach(function (n) { if (n && n.text) promptSearchHay.push(n.text); });
-      (promptAnn.strokes || []).forEach(function (s) { if (s && s.text) promptSearchHay.push(s.text); });
-      var promptCanShow = !isScreenshotsFilterActive() && !isErrorsFilterActive() && (!isInteractionFilterActive() || promptHasInteraction()) && (!isEventFilterActiveOnStage() || eventFilterAllowsUserPrompt());
-      var commentsCanShow = !isScreenshotsFilterActive() && !isErrorsFilterActive() && (!isEventFilterActiveOnStage() || eventFilterAllowsStepComments());
-      if (promptCanShow && textMatchesTerms(promptSearchHay.join("\n"), activeTerms, "prompt")) {
-        searchHits.push({type: "prompt"});
-      }
-      frames.forEach(function (f, i) {
-        if (!momentMatchesTopFilter(i)) return;
-        if (isEventFilterActiveOnStage() && !frameMatchesActiveEventFilter(f)) return;
-        if (entryMatchesQuery(f, activeTerms)) {
-          matchedFrames[i] = true;
-          searchHits.push({type: "moment", index: i});
-        }
-      });
-      if (commentsCanShow) {
-        (doc.comments || []).forEach(function (c, ci) {
-          if (textMatchesTerms((c.author || "") + "\n" + (c.text || ""), activeTerms, "comment")) {
-            searchHits.push({type: "comment", commentIndex: ci});
-          }
-        });
-      }
-      // Cross-field run query fallback (e.g. "prompt:checkout tool:read_file" carried over from /app/runs):
-      // when a query combines distinct field qualifiers that live on different steps, highlight each matching step.
-      if (!searchHits.length && activeTerms._ast) {
-        var distinctFlds = {};
-        var fldCount = 0;
-        activeTerms.forEach(function (tm) {
-          if (tm && tm.field && !distinctFlds[tm.field]) { distinctFlds[tm.field] = true; fldCount++; }
-        });
-        if (fldCount >= 2) {
-          if (promptCanShow && activeTerms.some(function (tm) { return tm && !tm.noHighlight && (tm.field === "prompt" || !tm.field) && textMatchesTermSpecJS(promptSearchHay.join("\n"), tm); })) {
-            searchHits.push({type: "prompt"});
-          }
-          frames.forEach(function (f, i) {
-            if (!momentMatchesTopFilter(i)) return;
-            if (isEventFilterActiveOnStage() && !frameMatchesActiveEventFilter(f)) return;
-            if (activeTerms.some(function (tm) { return tm && !tm.noHighlight && entryMatchesTermSpec(f, tm, activeTerms._scope || ""); })) {
-              matchedFrames[i] = true;
-              searchHits.push({type: "moment", index: i});
-            }
-          });
-        }
-      }
+    computeSearchMatches();
+    var stageFilterChanged = prevBypassDefault !== bypassDefaultEventExclusions();
+    if (frames.length) {
+      syncTopFiltersUI();
     }
     if (!searchHits.length) {
       searchPos = -1;
+      if (shownOnce && frames.length && !opts.liveSync) {
+        if (!isSearchFilterActive() && stageFilterChanged && !momentMatchesStageFilter(index)) {
+          var nearAfterClear = nearestStageAllowedMomentIndex(index);
+          if (nearAfterClear >= 0) show(nearAfterClear, {instant: true, preserveStepPin: true});
+          else { if (playing) pause(); show(index, {instant: true, preserveStepPin: true}); }
+        } else {
+          if (playing && !momentMatchesPlayerFilter(index)) {
+            var nearPlayEmpty = nearestAllowedMomentIndex(index);
+            if (nearPlayEmpty >= 0) show(nearPlayEmpty, {instant: true, preserveStepPin: true});
+            else pause();
+          }
+          syncScrubReadout();
+          syncMarkerCurrent();
+          kickPreload(index);
+        }
+      }
       updateSearchControls();
       refreshSearchHighlights();
       return;
@@ -10409,9 +10479,29 @@
     var targetPos = keepPos >= 0 ? keepPos : (firstMomentPos >= 0 ? firstMomentPos : 0);
     if (opts.jump && shownOnce) {
       focusSearchHit(targetPos, false);
+      if (frames.length && !opts.liveSync && (!searchFocusTarget || searchFocusTarget.type !== "moment")) {
+        if (playing && !momentMatchesPlayerFilter(index)) {
+          var nearPlayNonMoment = nearestAllowedMomentIndex(index);
+          if (nearPlayNonMoment >= 0) show(nearPlayNonMoment, {instant: true, preserveStepPin: true});
+          else pause();
+        }
+        syncScrubReadout();
+        syncMarkerCurrent();
+        kickPreload(index);
+      }
     } else {
       searchPos = targetPos;
       searchFocusTarget = searchHits[searchPos];
+      if (shownOnce && frames.length && !opts.liveSync) {
+        if (playing && !momentMatchesPlayerFilter(index)) {
+          var nearPlayNoJump = nearestAllowedMomentIndex(index);
+          if (nearPlayNoJump >= 0) show(nearPlayNoJump, {instant: true, preserveStepPin: true});
+          else pause();
+        }
+        syncScrubReadout();
+        syncMarkerCurrent();
+        kickPreload(index);
+      }
       updateSearchControls();
       refreshSearchHighlights();
       if (shownOnce && searchFocusTarget && searchFocusTarget.type === "moment" && searchFocusTarget.index === index) {
@@ -11500,9 +11590,25 @@
         history.replaceState(null, "", location.pathname + "?" + params.toString());
         hideForks();
         var plan = routeIndexes();
-        var at = plan.route.indexOf(index);
-        if (at >= 0 && at < plan.route.length - 1) show(plan.route[at + 1]);
-        play();
+        var at = plan.route.indexOf(i);
+        if (at < 0) at = plan.route.indexOf(index);
+        if (at >= 0) {
+          var nextOnRoute = -1;
+          for (var r = at + 1; r < plan.route.length; r++) {
+            if (momentMatchesPlayerFilter(plan.route[r])) {
+              nextOnRoute = plan.route[r];
+              break;
+            }
+            if (plan.stop === r) {
+              showForks(plan.route[r]);
+              return;
+            }
+          }
+          if (nextOnRoute >= 0) {
+            show(nextOnRoute);
+            if (!stepAhead().end) play();
+          }
+        }
       });
       box.appendChild(btn);
     });
@@ -13402,14 +13508,15 @@
     if (multi) {
       var plan = routeIndexes();
       var at = plan.route.indexOf(index);
-      if (at < 0) at = 0;
-      if (plan.stop === at) return {fork: true};
-      for (var r = at + 1; r < plan.route.length; r++) {
-        var ri = plan.route[r];
-        if (momentMatchesPlayerFilter(ri)) return {i: ri};
-        if (plan.stop === r) return {fork: true};
+      if (at >= 0) {
+        if (plan.stop === at) return {fork: true, at: index};
+        for (var r = at + 1; r < plan.route.length; r++) {
+          var ri = plan.route[r];
+          if (momentMatchesPlayerFilter(ri)) return {i: ri};
+          if (plan.stop === r) return {fork: true, at: ri};
+        }
+        return {end: true};
       }
-      return {end: true};
     }
     var ni = nextAllowedIndex(index, 1);
     if (ni < 0) return {end: true};
@@ -13419,7 +13526,7 @@
     timer = null;
     if (!playing) return;
     var step = stepAhead();
-    if (step.fork) { showForks(index); return; }
+    if (step.fork) { showForks(step.at != null ? step.at : index); return; }
     if (step.end) { pause(); return; }
     var targetFrame = frames[step.i];
     if (!frameReady(step.i) && targetFrame) {
@@ -13428,7 +13535,7 @@
       ensureDecodedFrame(targetFrame).then(function () {
         if (!playing || waitTok !== playTickToken) return;
         var nextStep = stepAhead();
-        if (nextStep.fork) { showForks(index); return; }
+        if (nextStep.fork) { showForks(nextStep.at != null ? nextStep.at : index); return; }
         if (nextStep.end) { pause(); return; }
         if (!frameReady(nextStep.i)) {
           tick();
@@ -13449,14 +13556,26 @@
   }
   function play() {
     if (playing || !frames.length || playBtn.disabled || isLiveTail()) return;
-    var firstIdx = hasActiveStageFilter() ? nearestAllowedMomentIndex(0) : 0;
-    if (firstIdx < 0) return;
+    var startAt = playStartIndex();
+    if (startAt < 0) return;
+    if (!bufferReady(startAt)) { kickPreload(startAt); refreshPlay(); return; }
     var onDisallowed = !momentMatchesPlayerFilter(index);
     var hasMore = stepAhead();
-    var startAt = onDisallowed ? firstIdx : ((!multi && hasMore.end) ? firstIdx : index);
-    if (!bufferReady(startAt)) { kickPreload(startAt); refreshPlay(); return; }
-    if (multi && forksAt(startAt).length && !onDisallowed && !hasMore.end) { showForks(startAt); return; }
-    if (onDisallowed || (!multi && hasMore.end)) show(firstIdx);
+    if (multi && !onDisallowed && hasMore.fork) {
+      showForks(hasMore.at != null ? hasMore.at : index);
+      return;
+    }
+    if (startAt !== index) {
+      show(startAt);
+      if (isLiveTail()) return;
+    }
+    if (multi && forksAt(index).length) {
+      var afterStart = stepAhead();
+      if (afterStart.fork) {
+        showForks(afterStart.at != null ? afterStart.at : index);
+        return;
+      }
+    }
     setExpanded(false);
     playing = true;
     ++playTickToken;
@@ -14568,7 +14687,7 @@
         textDirty = true;
         if (activeTerms.length) {
           renderEventFilters();
-          rebuildSearch({jump: false, syncURL: false});
+          rebuildSearch({jump: false, syncURL: false, liveSync: true});
         } else {
           renderEventFilters();
           if (viewMode === "raw") renderTextView({reuse: true});
@@ -14594,6 +14713,9 @@
         if (hasActiveStageFilter() && !momentMatchesPlayerFilter(targetIdx) && nextLastAllowed >= 0) {
           var nearLive = nearestAllowedMomentIndex(targetIdx);
           if (nearLive >= 0) targetIdx = nearLive;
+        }
+        if (playing && hasActiveStageFilter() && nextLastAllowed < 0) {
+          pause();
         }
         var staysOnSameMoment = !!(prevKey && frames[targetIdx] && frameIdentity(frames[targetIdx]) === prevKey);
         if (!playing) {

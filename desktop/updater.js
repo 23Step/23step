@@ -826,9 +826,16 @@ function createOverlayUpdater(opts) {
     getSkippedVersion = () => "",
     promptBeforeRestart = false,
     canAutoRestartNow = () => false,
+    onAutoApply = null,
+    idleApplyDelayMs = 2500,
     onRelaunch = () => {},
     onStatusChange = () => {},
   } = opts || {};
+
+  const resolvedIdleApplyDelayMs =
+    typeof idleApplyDelayMs === "number" && Number.isFinite(idleApplyDelayMs)
+      ? Math.max(0, idleApplyDelayMs)
+      : 2500;
 
   const forcePackaged = detectPackagedBundle({
     isPackaged,
@@ -1151,6 +1158,7 @@ function createOverlayUpdater(opts) {
       upgradeCommand: "",
       lastCheckedAt: new Date().toISOString(),
     });
+    maybeScheduleIdleRestart();
     return true;
   }
 
@@ -1771,7 +1779,10 @@ function createOverlayUpdater(opts) {
   }
 
   function maybeScheduleIdleRestart() {
-    if (idleApplyTimer) clearTimeout(idleApplyTimer);
+    if (idleApplyTimer) {
+      clearTimeout(idleApplyTimer);
+      idleApplyTimer = null;
+    }
     if (promptBeforeRestart) return;
     if (!stagedPlan || !isAutoUpdateEnabled() || noAutoEnv) return;
     idleApplyTimer = setTimeout(() => {
@@ -1779,21 +1790,38 @@ function createOverlayUpdater(opts) {
       if (promptBeforeRestart) return;
       if (!stagedPlan || !isAutoUpdateEnabled() || noAutoEnv) return;
       if (canAutoRestartNow()) {
-        try {
-          applyStagedUpdate({ relaunch: true });
-        } catch (err) {
+        const handleErr = (err) => {
           emit({
             state: "error",
             detail: err && err.message ? err.message : "Failed to apply update",
           });
+        };
+        try {
+          const result =
+            typeof onAutoApply === "function"
+              ? onAutoApply()
+              : applyStagedUpdate({ relaunch: true });
+          if (result && typeof result.then === "function") {
+            result.catch(handleErr);
+          }
+        } catch (err) {
+          handleErr(err);
         }
       }
-    }, 2500);
+    }, resolvedIdleApplyDelayMs);
+    if (typeof idleApplyTimer.unref === "function") idleApplyTimer.unref();
   }
 
   function notifyIdleStateChanged() {
     if (promptBeforeRestart) return;
-    if (stagedPlan && isAutoUpdateEnabled() && !noAutoEnv && canAutoRestartNow()) {
+    if (!stagedPlan || !isAutoUpdateEnabled() || noAutoEnv || !canAutoRestartNow()) {
+      if (idleApplyTimer) {
+        clearTimeout(idleApplyTimer);
+        idleApplyTimer = null;
+      }
+      return;
+    }
+    if (!idleApplyTimer) {
       maybeScheduleIdleRestart();
     }
   }

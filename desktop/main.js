@@ -25,7 +25,6 @@ const {
   createOverlayUpdater,
   detectPackagedBundle,
   normalizeReleaseKey,
-  shouldPromptForUpdate,
   updateInstalledCliBinary,
   resolveLocalHostname,
 } = require("./updater");
@@ -1749,15 +1748,167 @@ function openUpdatePromptWindow() {
   });
 }
 
-function maybeOpenUpdatePrompt(snap) {
-  if (!snap || isAutoUpdateEnvDisabled()) return;
-  const skipped =
-    currentConfig && currentConfig.preferences
-      ? currentConfig.preferences.skippedUpdateVersion
-      : "";
-  if (shouldPromptForUpdate(snap, skipped, dismissedUpdatePromptKey)) {
+function isAutoUpdatePrefEnabled() {
+  return !currentConfig || currentConfig.preferences.autoUpdate !== false;
+}
+
+function isAutoUpdateActive() {
+  return isAutoUpdatePrefEnabled() && !isAutoUpdateEnvDisabled();
+}
+
+function canAutoRestartOverlayNow() {
+  return (
+    !currentLayout.expanded &&
+    !currentLayout.popover &&
+    !currentLayout.dragging &&
+    !currentLayout.resizing
+  );
+}
+
+function clearSkippedUpdateIfMatched(rawKey) {
+  const key = normalizeReleaseKey(rawKey);
+  if (
+    !key ||
+    !currentConfig ||
+    !currentConfig.preferences ||
+    currentConfig.preferences.skippedUpdateVersion !== key
+  ) {
+    return;
+  }
+  currentConfig = saveConfigToDisk({
+    ...currentConfig,
+    preferences: sanitizePreferences({
+      ...currentConfig.preferences,
+      skippedUpdateVersion: "",
+    }),
+    hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+  });
+  writeSharedUpdatePrefsSafe({ skippedUpdateVersion: "" });
+  broadcastSettings();
+}
+
+let applyUpdatePromise = null;
+let pendingForceApply = false;
+let cliSyncedReleaseKey = "";
+
+async function syncInstalledCliUpdate() {
+  if (isAutoUpdateEnvDisabled()) return { ok: false, skipped: true };
+  const cliBin = resolveStep23CliBin();
+  if (!cliBin) return { ok: false, skipped: true };
+  const snap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+  if (snap) {
+    broadcastUpdateState({
+      ...snap,
+      cliUpdating: true,
+      detail: "Updating 23step CLI and restarting services…",
+    });
+  }
+  const updateUrl =
+    String(process.env.STEP23_UPDATE_URL || "").trim() || DEFAULT_UPDATE_URL;
+  return updateInstalledCliBinary({ cliBin, updateUrl, timeoutMs: 25000 });
+}
+
+async function applyUpdateWithCli({ requireIdle = false } = {}) {
+  if (!overlayUpdater || !overlayUpdater.hasStagedUpdate()) return false;
+  if (!requireIdle) {
+    pendingForceApply = true;
+  }
+  if (applyUpdatePromise) {
+    return applyUpdatePromise;
+  }
+  applyUpdatePromise = (async () => {
+    try {
+      const snap = overlayUpdater.getSnapshot();
+      const releaseKey =
+        snap && typeof snap.releaseKey === "string" ? snap.releaseKey.trim() : "";
+      const key =
+        releaseKey ||
+        normalizeReleaseKey(snap && snap.availableVersion, snap && snap.availableCommit);
+      if (releaseKey && cliSyncedReleaseKey !== releaseKey) {
+        const res = await syncInstalledCliUpdate().catch(() => null);
+        if (res && (res.ok || res.skipped)) {
+          cliSyncedReleaseKey = releaseKey;
+        }
+      }
+      if (!overlayUpdater || !overlayUpdater.hasStagedUpdate()) return false;
+      if (requireIdle && !pendingForceApply) {
+        if (!isAutoUpdateActive() || !canAutoRestartOverlayNow()) {
+          broadcastUpdateState(overlayUpdater.getSnapshot());
+          return false;
+        }
+      }
+      clearSkippedUpdateIfMatched(key);
+      closeUpdatePromptWindow();
+      return overlayUpdater.applyStagedUpdate({ relaunch: true });
+    } catch (err) {
+      if (overlayUpdater) {
+        broadcastUpdateState({
+          ...overlayUpdater.getSnapshot(),
+          state: "error",
+          cliUpdating: false,
+          detail: err && err.message ? err.message : "Failed to apply update",
+        });
+      }
+      throw err;
+    } finally {
+      applyUpdatePromise = null;
+      pendingForceApply = false;
+    }
+  })();
+  return applyUpdatePromise;
+}
+
+async function runInteractiveUpdateCheck({ fromSettings = false } = {}) {
+  if (!overlayUpdater) return null;
+  dismissedUpdatePromptKey = "";
+  const autoPrefOn = isAutoUpdatePrefEnabled();
+  const envDisabled = isAutoUpdateEnvDisabled();
+  const autoOn = autoPrefOn && !envDisabled;
+  const snap = await overlayUpdater.checkForUpdates({
+    download: autoOn,
+    applyNow: false,
+    interactive: true,
+  });
+  if (autoOn && snap && snap.state === "ready" && overlayUpdater.hasStagedUpdate()) {
+    try {
+      await applyUpdateWithCli();
+      return overlayUpdater.getSnapshot();
+    } catch (err) {
+      return {
+        ...overlayUpdater.getSnapshot(),
+        state: "error",
+        cliUpdating: false,
+        detail: err && err.message ? err.message : "Failed to apply update",
+      };
+    }
+  }
+  if (autoOn && snap && snap.state === "up_to_date") {
+    // Keep the installed 23step CLI + running serve/reconcile daemons in sync
+    // even when the Overlay bundle itself is already up to date.
+    syncInstalledCliUpdate()
+      .catch(() => {})
+      .finally(() => {
+        if (overlayUpdater) {
+          broadcastUpdateState(overlayUpdater.getSnapshot());
+        }
+      });
+  } else if (
+    !envDisabled &&
+    !autoPrefOn &&
+    snap &&
+    (snap.state === "ready" || snap.state === "available")
+  ) {
+    openUpdatePromptWindow();
+  } else if (
+    !fromSettings &&
+    snap &&
+    snap.state === "available" &&
+    snap.managedBy &&
+    snap.upgradeCommand
+  ) {
     openUpdatePromptWindow();
   }
+  return snap;
 }
 
 function rebuildTrayMenu() {
@@ -1810,7 +1961,11 @@ function rebuildTrayMenu() {
                 : `Update Available (${availTag})…`,
             click: () => {
               dismissedUpdatePromptKey = "";
-              openUpdatePromptWindow();
+              if ((updSnap.managedBy && updSnap.upgradeCommand) || !isAutoUpdateActive()) {
+                openUpdatePromptWindow();
+              } else {
+                runInteractiveUpdateCheck({ fromSettings: false }).catch(() => {});
+              }
             },
           }
         : {
@@ -1822,18 +1977,7 @@ function rebuildTrayMenu() {
                   : "Check for Updates…",
             enabled: !updSnap || (updSnap.state !== "checking" && updSnap.state !== "downloading"),
             click: () => {
-              if (overlayUpdater) {
-                dismissedUpdatePromptKey = "";
-                const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
-                overlayUpdater
-                  .checkForUpdates({ download: autoOn, applyNow: false, interactive: true })
-                  .then((snap) => {
-                    if (snap && (snap.state === "ready" || snap.state === "available")) {
-                      openUpdatePromptWindow();
-                    }
-                  })
-                  .catch(() => {});
-              }
+              runInteractiveUpdateCheck({ fromSettings: false }).catch(() => {});
             },
           };
 
@@ -2125,15 +2269,15 @@ app.whenReady().then(async () => {
     resourcesPath: process.resourcesPath || "",
     getUpdateUrl: () =>
       String(process.env.STEP23_UPDATE_URL || "").trim() || DEFAULT_UPDATE_URL,
-    isAutoUpdateEnabled: () =>
-      !currentConfig || currentConfig.preferences.autoUpdate !== false,
+    isAutoUpdateEnabled: isAutoUpdatePrefEnabled,
     getSkippedVersion: () =>
       (currentConfig &&
         currentConfig.preferences &&
         currentConfig.preferences.skippedUpdateVersion) ||
       "",
-    promptBeforeRestart: true,
-    canAutoRestartNow: () => false,
+    promptBeforeRestart: false,
+    canAutoRestartNow: canAutoRestartOverlayNow,
+    onAutoApply: () => applyUpdateWithCli({ requireIdle: true }),
     onRelaunch: (plan) => {
       const hadSettingsOpen = !!(settingsWindow && !settingsWindow.isDestroyed());
       stopBackgroundReconciler();
@@ -2175,7 +2319,6 @@ app.whenReady().then(async () => {
     onStatusChange: (snap) => {
       broadcastUpdateState(snap);
       rebuildTrayMenu();
-      maybeOpenUpdatePrompt(snap);
     },
   });
   setupAppMenu();
@@ -2249,6 +2392,16 @@ app.whenReady().then(async () => {
     }
     if (autoUpdateChanged) {
       writeSharedUpdatePrefsSafe({ autoUpdate: mergedPrefs.autoUpdate });
+      if (mergedPrefs.autoUpdate) {
+        closeUpdatePromptWindow();
+        if (overlayUpdater && overlayUpdater.hasStagedUpdate()) {
+          overlayUpdater.notifyIdleStateChanged();
+        } else if (overlayUpdater && !isAutoUpdateEnvDisabled()) {
+          overlayUpdater.checkForUpdates({ download: true }).catch(() => {});
+        }
+      } else if (overlayUpdater) {
+        overlayUpdater.notifyIdleStateChanged();
+      }
     }
     broadcastSettings();
     return buildSettingsSnapshot();
@@ -2281,29 +2434,6 @@ app.whenReady().then(async () => {
     return buildSettingsSnapshot();
   });
 
-  async function syncInstalledCliUpdate() {
-    if (isAutoUpdateEnvDisabled()) return { ok: false, skipped: true };
-    const cliBin = resolveStep23CliBin();
-    if (!cliBin) return { ok: false, skipped: true };
-    const snap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
-    if (snap) {
-      broadcastUpdateState({
-        ...snap,
-        cliUpdating: true,
-        detail: "Updating 23step CLI and restarting services…",
-      });
-    }
-    const updateUrl =
-      String(process.env.STEP23_UPDATE_URL || "").trim() || DEFAULT_UPDATE_URL;
-    return updateInstalledCliBinary({ cliBin, updateUrl, timeoutMs: 25000 });
-  }
-
-  async function applyUpdateWithCli() {
-    if (!overlayUpdater) return false;
-    await syncInstalledCliUpdate().catch(() => {});
-    return overlayUpdater.applyStagedUpdate({ relaunch: true });
-  }
-
   ipcMain.handle("get-update-state", () => ({
     updateStatus: overlayUpdater ? overlayUpdater.getSnapshot() : null,
     skippedUpdateVersion:
@@ -2311,27 +2441,12 @@ app.whenReady().then(async () => {
         currentConfig.preferences &&
         currentConfig.preferences.skippedUpdateVersion) ||
       "",
-    autoUpdate: !currentConfig || currentConfig.preferences.autoUpdate !== false,
+    autoUpdate: isAutoUpdatePrefEnabled(),
     hasCliBinary: !!resolveStep23CliBin(),
   }));
 
   ipcMain.handle("check-for-updates", async () => {
-    if (!overlayUpdater) return null;
-    dismissedUpdatePromptKey = "";
-    const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
-    const snap = await overlayUpdater.checkForUpdates({
-      download: autoOn,
-      applyNow: false,
-      interactive: true,
-    });
-    if (snap && (snap.state === "ready" || snap.state === "available")) {
-      openUpdatePromptWindow();
-    } else if (snap && snap.state === "up_to_date" && autoOn) {
-      // Keep the installed 23step CLI + running serve/reconcile daemons in sync
-      // even when the Overlay bundle itself is already up to date.
-      syncInstalledCliUpdate().catch(() => {});
-    }
-    return snap;
+    return runInteractiveUpdateCheck({ fromSettings: true });
   });
 
   ipcMain.handle("apply-update", async () => {
@@ -2344,22 +2459,7 @@ app.whenReady().then(async () => {
     const key =
       (snap && snap.releaseKey) ||
       normalizeReleaseKey(snap && snap.availableVersion, snap && snap.availableCommit);
-    if (
-      key &&
-      currentConfig &&
-      currentConfig.preferences &&
-      currentConfig.preferences.skippedUpdateVersion === key
-    ) {
-      currentConfig = saveConfigToDisk({
-        ...currentConfig,
-        preferences: sanitizePreferences({
-          ...currentConfig.preferences,
-          skippedUpdateVersion: "",
-        }),
-      });
-      writeSharedUpdatePrefsSafe({ skippedUpdateVersion: "" });
-      broadcastSettings();
-    }
+    clearSkippedUpdateIfMatched(key);
     if (overlayUpdater.hasStagedUpdate()) {
       const applied = await applyUpdateWithCli();
       return { ok: applied, applied };
@@ -2435,15 +2535,7 @@ app.whenReady().then(async () => {
       broadcastSettings();
     }
     if (!overlayUpdater) return buildSettingsSnapshot();
-    const autoOn = !currentConfig || currentConfig.preferences.autoUpdate !== false;
-    const snap = await overlayUpdater.checkForUpdates({
-      download: autoOn,
-      applyNow: false,
-      interactive: true,
-    });
-    if (snap && (snap.state === "ready" || snap.state === "available")) {
-      openUpdatePromptWindow();
-    }
+    await runInteractiveUpdateCheck({ fromSettings: true });
     return buildSettingsSnapshot();
   });
 
@@ -2693,7 +2785,7 @@ app.whenReady().then(async () => {
     ) {
       updateWindowGeometry();
     }
-    if (!currentLayout.expanded && !currentLayout.popover && !currentLayout.dragging && overlayUpdater) {
+    if (overlayUpdater) {
       overlayUpdater.notifyIdleStateChanged();
     }
   });

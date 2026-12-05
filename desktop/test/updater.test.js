@@ -1295,3 +1295,247 @@ echo '{"updated":true,"current_version":"0.3.7","remote_version":"0.3.8","servic
   assert.equal(resMissing.skipped, true);
   assert.equal(resMissing.reason, "cli_not_found");
 });
+
+test("updater auto-applies staged updates when idle via async onAutoApply without prompting", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-auto-apply-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const installedAppDir = path.join(tmp, "Resources", "app");
+  fs.mkdirSync(installedAppDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(installedAppDir, "package.json"),
+    JSON.stringify({ name: "23step-desktop-overlay", version: "0.4.2" })
+  );
+  fs.writeFileSync(
+    path.join(installedAppDir, "build-info.json"),
+    JSON.stringify({ version: "0.4.2", commit: "4242424", electron_version: "35.7.5" })
+  );
+  fs.writeFileSync(path.join(installedAppDir, "main.js"), "// v0.4.2\n");
+
+  const tgz43 = makeAppTarGz(tmp, "0.4.3", "4343434");
+  const sha43 = sha256Hex(tgz43);
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/dist/manifest.json") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          version: "0.4.3",
+          commit: "4343434",
+          electron_version: "35.7.5",
+          assets: {
+            [APP_PAYLOAD_ASSET]: {
+              sha256: sha43,
+              size: tgz43.length,
+              version: "0.4.3",
+              commit: "4343434",
+              electron_version: "35.7.5",
+              url: `/dist/${APP_PAYLOAD_ASSET}`,
+            },
+          },
+        })
+      );
+      return;
+    }
+    if (req.url === `/dist/${APP_PAYLOAD_ASSET}.sha256`) {
+      res.end(`${sha43}  ${APP_PAYLOAD_ASSET}\n`);
+      return;
+    }
+    if (req.url === `/dist/${APP_PAYLOAD_ASSET}`) {
+      res.end(tgz43);
+      return;
+    }
+    res.statusCode = 404;
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const apiUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const prevTarget = process.env.STEP23_OVERLAY_APP_TARGET;
+  process.env.STEP23_OVERLAY_APP_TARGET = installedAppDir;
+  t.after(() => {
+    if (prevTarget === undefined) delete process.env.STEP23_OVERLAY_APP_TARGET;
+    else process.env.STEP23_OVERLAY_APP_TARGET = prevTarget;
+  });
+
+  let idle = false;
+  let autoApplyCalls = 0;
+  let relaunchedPlan = null;
+  let updater = null;
+  updater = createOverlayUpdater({
+    appDir: installedAppDir,
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "linux",
+    arch: "x64",
+    getApiUrl: () => apiUrl,
+    isAutoUpdateEnabled: () => true,
+    promptBeforeRestart: false,
+    idleApplyDelayMs: 60,
+    canAutoRestartNow: () => idle,
+    onAutoApply: async () => {
+      autoApplyCalls += 1;
+      await new Promise((r) => setTimeout(r, 15));
+      return updater.applyStagedUpdate({ relaunch: true });
+    },
+    onRelaunch: (plan) => {
+      relaunchedPlan = plan;
+    },
+  });
+
+  // 1. Update stages while user is interacting (idle=false) and does not restart yet.
+  const snap = await updater.checkForUpdates({ download: true });
+  assert.equal(snap.state, "ready");
+  assert.equal(updater.hasStagedUpdate(), true);
+  await new Promise((r) => setTimeout(r, 110));
+  assert.equal(autoApplyCalls, 0);
+  assert.equal(relaunchedPlan, null);
+
+  // 2. Becoming non-idle before the delay expires cancels the pending restart.
+  idle = true;
+  updater.notifyIdleStateChanged();
+  await new Promise((r) => setTimeout(r, 20));
+  idle = false;
+  updater.notifyIdleStateChanged();
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(autoApplyCalls, 0);
+  assert.equal(relaunchedPlan, null);
+
+  // 3. Repeated idle notifications while already idle do not starve/reset the timer.
+  idle = true;
+  updater.notifyIdleStateChanged();
+  const heartbeat = setInterval(() => {
+    updater.notifyIdleStateChanged();
+  }, 15);
+  t.after(() => clearInterval(heartbeat));
+
+  await new Promise((r) => setTimeout(r, 140));
+  clearInterval(heartbeat);
+
+  assert.equal(autoApplyCalls, 1);
+  assert.ok(relaunchedPlan, "expected automatic relaunch once idle");
+  assert.equal(relaunchedPlan.kind, "app_payload");
+  assert.equal(updater.hasStagedUpdate(), false);
+  assert.equal(updater.getSnapshot().state, "up_to_date");
+  assert.match(fs.readFileSync(path.join(installedAppDir, "main.js"), "utf8"), /0\.4\.3/);
+});
+
+test("updater surfaces async onAutoApply rejections as error state", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-auto-apply-err-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const bootMetaDir = path.join(tmp, "boot-meta");
+  const installedAppDir = path.join(tmp, "Resources", "app");
+  fs.mkdirSync(bootMetaDir, { recursive: true });
+  fs.mkdirSync(installedAppDir, { recursive: true });
+  fs.writeFileSync(path.join(bootMetaDir, "package.json"), JSON.stringify({ version: "0.4.2" }));
+  fs.writeFileSync(
+    path.join(bootMetaDir, "build-info.json"),
+    JSON.stringify({ version: "0.4.2", commit: "4242424", electron_version: "35.7.5" })
+  );
+  fs.writeFileSync(path.join(installedAppDir, "package.json"), JSON.stringify({ version: "0.4.3" }));
+  fs.writeFileSync(
+    path.join(installedAppDir, "build-info.json"),
+    JSON.stringify({ version: "0.4.3", commit: "4343434", electron_version: "35.7.5" })
+  );
+
+  const prevTarget = process.env.STEP23_OVERLAY_APP_TARGET;
+  process.env.STEP23_OVERLAY_APP_TARGET = installedAppDir;
+  t.after(() => {
+    if (prevTarget === undefined) delete process.env.STEP23_OVERLAY_APP_TARGET;
+    else process.env.STEP23_OVERLAY_APP_TARGET = prevTarget;
+  });
+
+  const updater = createOverlayUpdater({
+    appDir: bootMetaDir,
+    userDataDir: path.join(tmp, "userdata"),
+    isPackaged: true,
+    platform: "linux",
+    arch: "x64",
+    isAutoUpdateEnabled: () => true,
+    promptBeforeRestart: false,
+    idleApplyDelayMs: 25,
+    canAutoRestartNow: () => true,
+    onAutoApply: async () => {
+      throw new Error("simulated apply failure");
+    },
+  });
+
+  assert.equal(updater.checkExternalDiskUpdate(), true);
+  assert.equal(updater.getSnapshot().state, "ready");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(updater.getSnapshot().state, "error");
+  assert.match(updater.getSnapshot().detail, /simulated apply failure/);
+});
+
+test("checkExternalDiskUpdate auto-restarts silently when idle and autoUpdate is enabled", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-ext-auto-restart-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const bootMetaDir = path.join(tmp, "boot-meta");
+  const installedAppDir = path.join(tmp, "Resources", "app");
+  fs.mkdirSync(bootMetaDir, { recursive: true });
+  fs.mkdirSync(installedAppDir, { recursive: true });
+  fs.writeFileSync(path.join(bootMetaDir, "package.json"), JSON.stringify({ version: "0.4.2" }));
+  fs.writeFileSync(
+    path.join(bootMetaDir, "build-info.json"),
+    JSON.stringify({ version: "0.4.2", commit: "4242424", electron_version: "35.7.5" })
+  );
+  fs.writeFileSync(path.join(installedAppDir, "package.json"), JSON.stringify({ version: "0.4.3" }));
+  fs.writeFileSync(
+    path.join(installedAppDir, "build-info.json"),
+    JSON.stringify({ version: "0.4.3", commit: "4343434", electron_version: "35.7.5" })
+  );
+
+  const prevTarget = process.env.STEP23_OVERLAY_APP_TARGET;
+  process.env.STEP23_OVERLAY_APP_TARGET = installedAppDir;
+  t.after(() => {
+    if (prevTarget === undefined) delete process.env.STEP23_OVERLAY_APP_TARGET;
+    else process.env.STEP23_OVERLAY_APP_TARGET = prevTarget;
+  });
+
+  // Auto-update disabled: stages external restart but does not relaunch automatically.
+  let disabledRelaunched = false;
+  const updaterDisabled = createOverlayUpdater({
+    appDir: bootMetaDir,
+    userDataDir: path.join(tmp, "userdata-off"),
+    isPackaged: true,
+    platform: "linux",
+    arch: "x64",
+    isAutoUpdateEnabled: () => false,
+    promptBeforeRestart: false,
+    idleApplyDelayMs: 25,
+    canAutoRestartNow: () => true,
+    onRelaunch: () => {
+      disabledRelaunched = true;
+    },
+  });
+  assert.equal(updaterDisabled.checkExternalDiskUpdate(), true);
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(disabledRelaunched, false);
+  assert.equal(updaterDisabled.hasStagedUpdate(), true);
+
+  // Auto-update enabled: relaunches silently into the upgraded on-disk build.
+  let relaunchPlan = null;
+  const updaterEnabled = createOverlayUpdater({
+    appDir: bootMetaDir,
+    userDataDir: path.join(tmp, "userdata-on"),
+    isPackaged: true,
+    platform: "linux",
+    arch: "x64",
+    isAutoUpdateEnabled: () => true,
+    promptBeforeRestart: false,
+    idleApplyDelayMs: 25,
+    canAutoRestartNow: () => true,
+    onRelaunch: (plan) => {
+      relaunchPlan = plan;
+    },
+  });
+  assert.equal(updaterEnabled.checkExternalDiskUpdate(), true);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(relaunchPlan);
+  assert.equal(relaunchPlan.kind, "external_restart");
+  assert.equal(updaterEnabled.getSnapshot().state, "up_to_date");
+});

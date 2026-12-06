@@ -30,6 +30,7 @@ func localNavHTML(active string) string {
 		{"dashboard", "/app/dashboard", "Dashboard"},
 		{"sessions", "/app/sessions", "Sessions"},
 		{"runs", "/app/runs", "Runs"},
+		{"launch", "/app/launch", "Launch"},
 		{"plugins", "/app/plugins", "Plugins"},
 		{"settings", "/app/settings", "Settings"},
 	}

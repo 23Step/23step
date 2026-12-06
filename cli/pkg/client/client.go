@@ -23,6 +23,25 @@ var ErrUnauthorized = errors.New("unauthorized")
 // ErrFinalized is returned when the run is already closed.
 var ErrFinalized = errors.New("run is finalized")
 
+// HTTPStatusError captures non-2xx HTTP responses while retaining the "http N: msg" string format.
+type HTTPStatusError struct {
+	StatusCode int
+	Message    string
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("http %d: %s", e.StatusCode, e.Message)
+}
+
+// IsUnsupportedStatus reports whether err represents a 404, 405, or 501 response from an older server.
+func IsUnsupportedStatus(err error) bool {
+	var se *HTTPStatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	return se.StatusCode == http.StatusNotFound || se.StatusCode == http.StatusMethodNotAllowed || se.StatusCode == http.StatusNotImplemented
+}
+
 // TokenSource yields bearer tokens and refreshes on expiry or HTTP 401.
 type TokenSource interface {
 	Token(ctx context.Context) (string, error)
@@ -237,6 +256,22 @@ func (c *Client) Reconcile(ctx context.Context, in contract.ReconcileRequest) (c
 	return out, err
 }
 
+// ClaimSessionLaunches heartbeats this host daemon and atomically claims pending CLI launch jobs.
+func (c *Client) ClaimSessionLaunches(ctx context.Context, in contract.ClaimSessionLaunchesRequest) (contract.ClaimSessionLaunchesResponse, error) {
+	var out contract.ClaimSessionLaunchesResponse
+	err := c.post(ctx, "/sessions/launches/claim", in, &out)
+	return out, err
+}
+
+// UpdateSessionLaunchStatus reports progress or completion for a claimed session launch job.
+func (c *Client) UpdateSessionLaunchStatus(ctx context.Context, launchID string, in contract.UpdateSessionLaunchStatusRequest) error {
+	id := strings.TrimSpace(launchID)
+	if id == "" {
+		return fmt.Errorf("launch id is required")
+	}
+	return c.post(ctx, "/sessions/launches/"+url.PathEscape(id)+"/status", in, nil)
+}
+
 func (c *Client) get(ctx context.Context, path string, dest any) error {
 	resp, err := c.doAuth(ctx, func(tok string) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
@@ -265,7 +300,7 @@ func (c *Client) get(ctx context.Context, path string, dest any) error {
 		if e.Error == "" {
 			e.Error = strings.TrimSpace(string(respBody))
 		}
-		return fmt.Errorf("http %d: %s", resp.StatusCode, e.Error)
+		return &HTTPStatusError{StatusCode: resp.StatusCode, Message: e.Error}
 	}
 	if dest == nil || len(respBody) == 0 {
 		return nil
@@ -309,7 +344,7 @@ func (c *Client) post(ctx context.Context, path string, body any, dest any) erro
 		if e.Error == "" {
 			e.Error = strings.TrimSpace(string(respBody))
 		}
-		return fmt.Errorf("http %d: %s", resp.StatusCode, e.Error)
+		return &HTTPStatusError{StatusCode: resp.StatusCode, Message: e.Error}
 	}
 	if dest == nil || len(respBody) == 0 {
 		return nil

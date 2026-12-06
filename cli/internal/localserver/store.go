@@ -387,6 +387,61 @@ CREATE TABLE IF NOT EXISTS kv_prefs (
 	key TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS host_harnesses (
+	host_key TEXT NOT NULL,
+	hostname TEXT NOT NULL,
+	harness TEXT NOT NULL,
+	run_count INTEGER NOT NULL DEFAULT 1,
+	first_seen_at TEXT NOT NULL DEFAULT '',
+	last_seen_at TEXT NOT NULL DEFAULT '',
+	last_seen_unix INTEGER NOT NULL DEFAULT 0,
+	last_workspace TEXT NOT NULL DEFAULT '',
+	last_model TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (host_key, harness)
+);
+CREATE INDEX IF NOT EXISTS idx_host_harnesses_last ON host_harnesses(last_seen_unix DESC);
+
+CREATE TABLE IF NOT EXISTS host_daemons (
+	host_key TEXT PRIMARY KEY,
+	hostname TEXT NOT NULL,
+	cli_version TEXT NOT NULL DEFAULT '',
+	last_seen_at TEXT NOT NULL DEFAULT '',
+	last_seen_unix INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS session_launch_requests (
+	id TEXT PRIMARY KEY,
+	host_key TEXT NOT NULL,
+	hostname TEXT NOT NULL,
+	harness TEXT NOT NULL,
+	workspace TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	permission_mode TEXT NOT NULL DEFAULT 'default',
+	prompt TEXT NOT NULL,
+	effective_prompt TEXT NOT NULL,
+	mode TEXT NOT NULL,
+	mode_reason TEXT NOT NULL DEFAULT '',
+	resume_session_id TEXT NOT NULL DEFAULT '',
+	resume_conversation_id TEXT NOT NULL DEFAULT '',
+	context_items_json TEXT NOT NULL DEFAULT '[]',
+	command_preview TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	pid INTEGER NOT NULL DEFAULT 0,
+	log_path TEXT NOT NULL DEFAULT '',
+	output_tail TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	claimed_by_host TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	created_unix INTEGER NOT NULL,
+	claimed_at TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL DEFAULT '',
+	finished_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL,
+	updated_unix INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_launch_req_claim ON session_launch_requests(host_key, status, created_unix ASC);
+CREATE INDEX IF NOT EXISTS idx_launch_req_created ON session_launch_requests(created_unix DESC);
 `
 	_, err := db.Exec(ddl)
 	return err
@@ -627,6 +682,9 @@ func (s *Store) insertRunLocked(ctx context.Context, rec RunRecord, correlationI
 		rec.FrameCount, rec.EventCount, rec.ThoughtCount, rec.CommentCount,
 		rec.CreatedAt, rec.CreatedUnix, rec.UpdatedUnix,
 	)
+	if err == nil && rec.Hostname != "" && rec.Harness != "" {
+		s.upsertHostHarnessLocked(ctx, rec.Hostname, rec.Harness, rec.Workspace, rec.Model, rec.CreatedAt, rec.UpdatedUnix, 1)
+	}
 	return err
 }
 
@@ -830,6 +888,9 @@ func (s *Store) StoreTraceEvents(ctx context.Context, events []otelmap.Event, re
 			run.GitRepo, run.GitBranch, run.Workspace, run.ConversationID,
 			run.SessionTitle, run.AgentName, run.AgentRole, run.Status, run.UpdatedUnix, run.ID,
 		)
+		if run.Hostname != "" && run.Harness != "" {
+			s.upsertHostHarnessLocked(ctx, run.Hostname, run.Harness, run.Workspace, run.Model, run.CreatedAt, run.UpdatedUnix, 0)
+		}
 	}
 
 	for rid := range touched {

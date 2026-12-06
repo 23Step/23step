@@ -50,6 +50,10 @@ type Server struct {
 	mcpFenceKey    [32]byte
 	mcpFPCache     sync.Map
 	openHarnessURL func(ctx context.Context, safeURL string) error
+	localHostname  string
+	launchHomeDir  string
+	launchLogDir   string
+	launchLookPath func(string) (string, error)
 }
 
 // New opens the local store and builds the HTTP server handler.
@@ -135,6 +139,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /runs", s.handlePostRun)
 	m.HandleFunc("GET /runs/reconcile/open", s.handleOpenReconcile)
 	m.HandleFunc("POST /runs/reconcile", s.handlePostReconcile)
+	m.HandleFunc("POST /sessions/launches/claim", s.handleClaimSessionLaunches)
+	m.HandleFunc("POST /sessions/launches/{id}/status", s.handleUpdateSessionLaunchStatus)
 	m.HandleFunc("POST /runs/{id}/frames", s.handlePostFrames)
 	m.HandleFunc("POST /runs/{id}/frames/{seq}/note", s.handlePostFrameNote)
 	m.HandleFunc("POST /runs/{id}/artifacts", s.handlePostArtifact)
@@ -194,6 +200,10 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /app/dashboard", s.handleDashboardPage)
 	m.HandleFunc("GET /app", s.handleDashboardPage)
 	m.HandleFunc("GET /app/plugins", s.handlePluginsPage)
+	m.HandleFunc("GET /app/launch", s.handleLaunchPage)
+	m.HandleFunc("GET /app/launch/data", s.handleLaunchData)
+	m.HandleFunc("POST /app/launch", s.handlePostLaunch)
+	m.HandleFunc("POST /app/launch/{id}/cancel", s.handleCancelLaunch)
 	m.HandleFunc("GET /app/settings", s.handleSettingsPage)
 	m.HandleFunc("POST /app/settings", s.handlePostSettings)
 	m.HandleFunc("GET /s/{id}", s.handleStepPage)

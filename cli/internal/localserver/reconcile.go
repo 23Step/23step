@@ -866,6 +866,9 @@ func (s *Store) reconcileOneSessionLocked(
 				cur.UpdatedUnix, cur.ID,
 			)
 			s.writeRunJSON(cur)
+			if cur.Hostname != "" && cur.Harness != "" {
+				s.upsertHostHarnessLocked(ctx, cur.Hostname, cur.Harness, cur.Workspace, cur.Model, cur.CreatedAt, cur.UpdatedUnix, 0)
+			}
 		}
 
 		insCount, enrCount := s.reconcileRunStepsLocked(ctx, cur, harness, host, prepped[i].in.Model, redactPII, prepped[i].in.Steps, prepped[i].createdTime)
@@ -1102,6 +1105,9 @@ func (s *Store) updateSessionRunsMetaLocked(
 			r.GitRepo, r.GitBranch, r.Workspace, r.Hostname, r.Harness,
 			boolInt(r.Killed), now.UnixNano(), r.ID,
 		)
+		if r.Hostname != "" && r.Harness != "" {
+			s.upsertHostHarnessLocked(ctx, r.Hostname, r.Harness, r.Workspace, r.Model, r.CreatedAt, now.UnixNano(), 0)
+		}
 		anyChanged = true
 	}
 	return anyChanged

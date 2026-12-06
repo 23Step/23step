@@ -45,9 +45,16 @@ type Options struct {
 	IdleExit            time.Duration
 	Lookback            time.Duration
 	OpenRefreshInterval time.Duration
+	DisableLaunches     bool
+	AllowFullAuto       bool
+	CLIVersion          string
 
 	// Explicit path overrides (primarily for hermetic tests).
 	Hermetic                  bool
+	EnableLaunchesInHermetic  bool
+	LaunchHomeDir             string
+	LaunchLogDir              string
+	LaunchLookPath            func(string) (string, error)
 	AgySummaryDB              string
 	AgyBrainDir               string
 	GeminiTmpDir              string
@@ -76,6 +83,8 @@ type Stats struct {
 	RunsFinalized     int  `json:"runs_finalized"`
 	StepsInserted     int  `json:"steps_inserted"`
 	StepsEnriched     int  `json:"steps_enriched"`
+	LaunchesClaimed   int  `json:"launches_claimed,omitempty"`
+	LaunchesStarted   int  `json:"launches_started,omitempty"`
 }
 
 type persistedState struct {
@@ -198,7 +207,7 @@ func RunLoop(ctx context.Context, opt Options) error {
 			return nil
 		}
 		st, _ := runOnceLocked(ctx, opt, stateDir, epHash)
-		active := st.OpenServerRuns > 0 || st.SessionsSent > 0 || st.RunsFinalized > 0 || st.RunsCreated > 0 || st.StepsInserted > 0
+		active := st.OpenServerRuns > 0 || st.SessionsSent > 0 || st.RunsFinalized > 0 || st.RunsCreated > 0 || st.StepsInserted > 0 || st.LaunchesClaimed > 0 || st.LaunchesStarted > 0
 		if active {
 			lastActive = time.Now()
 		} else if opt.IdleExit > 0 && time.Since(lastActive) >= opt.IdleExit {
@@ -306,6 +315,11 @@ func runOnceLocked(ctx context.Context, opt Options, stateDir, epHash string) (S
 				openConvIDs[r.ConversationID] = true
 			}
 		}
+	}
+
+	// 1b. Heartbeat this host daemon and claim/spawn any pending CLI session launches.
+	if !opt.DisableLaunches && (!opt.Hermetic || opt.EnableLaunchesInHermetic) && host != "" {
+		processPendingLaunches(ctx, cl, host, opt, &stats)
 	}
 
 	// 2. Also inspect local hook `s23-<uid>-conv-*.json` files in /tmp (or HookTempDir)

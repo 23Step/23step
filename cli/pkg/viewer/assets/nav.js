@@ -272,49 +272,16 @@
       doneFlashEnabled: true,
       shotBlinkEnabled: true
     },
-    question: {
+    question_shot: {
       shotPopupEnabled: true,
       startPopupsEnabled: false,
       questionPopupsEnabled: true,
-      donePopupsEnabled: false,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: true,
-      doneFlashEnabled: false,
-      shotBlinkEnabled: false
-    },
-    done: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: false,
-      donePopupsEnabled: true,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: false,
-      doneFlashEnabled: true,
-      shotBlinkEnabled: false
-    },
-    shot: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: false,
       donePopupsEnabled: false,
       screenshotPopupsEnabled: true,
       startFlashEnabled: false,
-      questionFlashEnabled: false,
+      questionFlashEnabled: true,
       doneFlashEnabled: false,
       shotBlinkEnabled: true
-    },
-    question_done: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: true,
-      donePopupsEnabled: true,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: true,
-      doneFlashEnabled: true,
-      shotBlinkEnabled: false
     },
     quiet: {
       shotPopupEnabled: false,
@@ -342,21 +309,15 @@
     var shf = src.shotBlinkEnabled !== false;
     if (!sp && !qp && !dp && !shp && !sf && !qf && !df && !shf) return "quiet";
     if (sp && qp && dp && shp && sf && qf && df && shf) return "all";
-    if (!sp && qp && !dp && !shp && !sf && qf && !df && !shf) return "question";
-    if (!sp && !qp && dp && !shp && !sf && !qf && df && !shf) return "done";
-    if (!sp && !qp && !dp && shp && !sf && !qf && !df && shf) return "shot";
-    if (!sp && qp && dp && !shp && !sf && qf && df && !shf) return "question_done";
+    if (!sp && qp && !dp && shp && !sf && qf && !df && shf) return "question_shot";
     return "custom";
   }
 
   function formatNotificationSummary(p) {
     var src = p || DEFAULT_UI_PREFS;
     var preset = detectNotificationPreset(src);
-    if (preset === "all") return "All events";
-    if (preset === "question") return "Questions only";
-    if (preset === "done") return "Completed only";
-    if (preset === "shot") return "Screenshots only";
-    if (preset === "question_done") return "Questions & Done";
+    if (preset === "all") return "All";
+    if (preset === "question_shot") return "Questions & Screenshots";
     if (preset === "quiet") return "Quiet";
     var popMaster = src.shotPopupEnabled !== false;
     var anyPop = popMaster && (src.startPopupsEnabled !== false || src.questionPopupsEnabled !== false || src.donePopupsEnabled !== false || src.screenshotPopupsEnabled !== false);
@@ -1342,14 +1303,11 @@
         '<div class="agent-notif-drawer" id="agent-notif-drawer" data-notif-drawer hidden>' +
           '<div class="agent-notif-head">' +
             '<span class="agent-notif-heading">Notify on</span>' +
-            '<span class="agent-notif-summary" data-notif-summary>All events</span>' +
+            '<span class="agent-notif-summary" data-notif-summary>All</span>' +
           '</div>' +
           '<div class="agent-notif-presets" role="group" aria-label="Notification presets">' +
             '<button type="button" class="agent-notif-preset" data-notif-preset="all">All</button>' +
-            '<button type="button" class="agent-notif-preset" data-notif-preset="question">Questions</button>' +
-            '<button type="button" class="agent-notif-preset" data-notif-preset="done">Completed</button>' +
-            '<button type="button" class="agent-notif-preset" data-notif-preset="shot">Screenshots</button>' +
-            '<button type="button" class="agent-notif-preset" data-notif-preset="question_done">Questions &amp; Done</button>' +
+            '<button type="button" class="agent-notif-preset" data-notif-preset="question_shot">Questions &amp; Screenshots</button>' +
             '<button type="button" class="agent-notif-preset" data-notif-preset="quiet">Quiet</button>' +
           '</div>' +
           '<div class="agent-notif-stages">' +
@@ -6506,10 +6464,6 @@
       valPanelWidth: document.getElementById("val-panel-width"),
       dockLockedEl: document.getElementById("pref-dock-locked"),
       notifyPrivateEl: document.getElementById("pref-notify-private"),
-      notifyStartEl: document.getElementById("pref-notify-start"),
-      notifyQuestionEl: document.getElementById("pref-notify-question"),
-      notifyDoneEl: document.getElementById("pref-notify-done"),
-      notifyScreenshotsEl: document.getElementById("pref-notify-screenshots"),
       modeNotifyStartEl: document.getElementById("mode-notify-start"),
       modeNotifyQuestionEl: document.getElementById("mode-notify-question"),
       modeNotifyDoneEl: document.getElementById("mode-notify-done"),
@@ -6676,19 +6630,15 @@
     var ovPopMaster = prefs.shotPopupEnabled !== false;
     var ovSp = ovPopMaster && prefs.startPopupsEnabled !== false;
     var ovSf = prefs.startFlashEnabled !== false;
-    if (dom.notifyStartEl) dom.notifyStartEl.checked = ovSp || ovSf;
     updateOverlayModeBadge(dom.modeNotifyStartEl, ovSp, ovSf);
     var ovQp = ovPopMaster && prefs.questionPopupsEnabled !== false;
     var ovQf = prefs.questionFlashEnabled !== false;
-    if (dom.notifyQuestionEl) dom.notifyQuestionEl.checked = ovQp || ovQf;
     updateOverlayModeBadge(dom.modeNotifyQuestionEl, ovQp, ovQf);
     var ovDp = ovPopMaster && prefs.donePopupsEnabled !== false;
     var ovDf = prefs.doneFlashEnabled !== false;
-    if (dom.notifyDoneEl) dom.notifyDoneEl.checked = ovDp || ovDf;
     updateOverlayModeBadge(dom.modeNotifyDoneEl, ovDp, ovDf);
     var ovShp = ovPopMaster && prefs.screenshotPopupsEnabled !== false;
     var ovShf = prefs.shotBlinkEnabled !== false;
-    if (dom.notifyScreenshotsEl) dom.notifyScreenshotsEl.checked = ovShp || ovShf;
     updateOverlayModeBadge(dom.modeNotifyScreenshotsEl, ovShp, ovShf);
     var ovPopDep = dom.uiSettingsCard.querySelectorAll("[data-popup-dependent]");
     for (var pdi = 0; pdi < ovPopDep.length; pdi++) {
@@ -6951,7 +6901,7 @@
           };
         };
 
-        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.dockLockedEl, dom.notifyPrivateEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl, dom.bgShotPopupEl];
+        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.dockLockedEl, dom.notifyPrivateEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.bgShotPopupEl];
         for (var ti = 0; ti < toggleInputs.length; ti++) {
           if (toggleInputs[ti]) {
             toggleInputs[ti].addEventListener("change", function () {
@@ -6959,41 +6909,26 @@
             });
           }
         }
-        var eventNotifBindings = [
-          { el: dom.notifyStartEl, stage: "start" },
-          { el: dom.notifyQuestionEl, stage: "question" },
-          { el: dom.notifyDoneEl, stage: "done" },
-          { el: dom.notifyScreenshotsEl, stage: "shot" }
-        ];
-        for (var eni = 0; eni < eventNotifBindings.length; eni++) {
-          (function (binding) {
-            if (!binding.el) return;
-            binding.el.addEventListener("change", function () {
-              var on = !!binding.el.checked;
-              var patch = {};
-              if (on && !prefs.shotPopupEnabled) {
-                patch.startPopupsEnabled = binding.stage === "start";
-                patch.questionPopupsEnabled = binding.stage === "question";
-                patch.donePopupsEnabled = binding.stage === "done";
-                patch.screenshotPopupsEnabled = binding.stage === "shot";
-                patch.shotPopupEnabled = true;
+        var eventPopupInputs = [dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl];
+        for (var epi = 0; epi < eventPopupInputs.length; epi++) {
+          (function (el) {
+            if (!el) return;
+            el.addEventListener("change", function () {
+              var d = getSettingsDom();
+              if (el.checked && d.shotPopupEl && !d.shotPopupEl.checked) {
+                var othersOn = false;
+                var allPop = [d.startPopupsEl, d.questionPopupsEl, d.donePopupsEl, d.screenshotPopupsEl];
+                for (var oi = 0; oi < allPop.length; oi++) {
+                  if (allPop[oi] && allPop[oi] !== el && allPop[oi].checked) {
+                    othersOn = true;
+                    break;
+                  }
+                }
+                if (!othersOn) d.shotPopupEl.checked = true;
               }
-              if (binding.stage === "start") {
-                patch.startPopupsEnabled = on;
-                patch.startFlashEnabled = on;
-              } else if (binding.stage === "question") {
-                patch.questionPopupsEnabled = on;
-                patch.questionFlashEnabled = on;
-              } else if (binding.stage === "done") {
-                patch.donePopupsEnabled = on;
-                patch.doneFlashEnabled = on;
-              } else if (binding.stage === "shot") {
-                patch.screenshotPopupsEnabled = on;
-                patch.shotBlinkEnabled = on;
-              }
-              updateUIPrefs(patch, true);
+              updateUIPrefs(collectUIPrefsFromInputs(), true);
             });
-          })(eventNotifBindings[eni]);
+          })(eventPopupInputs[epi]);
         }
         var dockEdgeBtns = dom.uiSettingsCard.querySelectorAll("[data-dock-edge-btn]");
         for (var deb = 0; deb < dockEdgeBtns.length; deb++) {

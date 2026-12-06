@@ -138,19 +138,16 @@
           <h2 id="sec-notif-events">Events &amp; Presets</h2>
           <button type="button" class="btn-sm-ghost" id="btn-reset-notifs" data-reset-blink>Reset defaults</button>
         </div>
-        <p class="card-sub">Pick a preset or toggle each event across pop-ups and blinks (or disable its pop-up alone).</p>
+        <p class="card-sub">Pick a preset or toggle preview pop-up cards for each event. Dot blinks stay configurable in Animations.</p>
 
         <div class="preset-box">
           <div class="preset-head">
             <span class="preset-label">Quick presets</span>
-            <span class="preset-active-label" id="notif-preset-summary">All events</span>
+            <span class="preset-active-label" id="notif-preset-summary">All</span>
           </div>
           <div class="preset-chips" role="group" aria-label="Notification event presets">
-            <button type="button" class="preset-chip" data-notif-preset="all">All events</button>
-            <button type="button" class="preset-chip" data-notif-preset="question">Questions only</button>
-            <button type="button" class="preset-chip" data-notif-preset="done">Completed only</button>
-            <button type="button" class="preset-chip" data-notif-preset="shot">Screenshots only</button>
-            <button type="button" class="preset-chip" data-notif-preset="question_done">Questions &amp; Done</button>
+            <button type="button" class="preset-chip" data-notif-preset="all">All</button>
+            <button type="button" class="preset-chip" data-notif-preset="question_shot">Questions &amp; Screenshots</button>
             <button type="button" class="preset-chip" data-notif-preset="quiet">Quiet</button>
           </div>
         </div>
@@ -159,7 +156,6 @@
           <div class="notif-matrix-head" aria-hidden="true">
             <span>Event</span>
             <span class="notif-matrix-col">Pop-up</span>
-            <span class="notif-matrix-col">All</span>
           </div>
 
           <div class="notif-matrix-row">
@@ -168,14 +164,8 @@
               <span class="setting-desc">When an agent or plugin run starts.</span>
             </div>
             <div class="notif-matrix-cell" data-popup-dependent>
-              <label class="switch switch-sm" title="Run started preview pop-up card">
+              <label class="switch" title="Run started preview pop-up card">
                 <input id="pref-start-popups" type="checkbox" checked aria-label="Run started preview popups">
-                <span class="switch-track"></span>
-              </label>
-            </div>
-            <div class="notif-matrix-cell">
-              <label class="switch" title="Run started notifications (pop-up and yellow blink)">
-                <input id="pref-notify-start" type="checkbox" data-notif-event="start" checked aria-label="Run started notifications">
                 <span class="switch-track"></span>
               </label>
             </div>
@@ -187,14 +177,8 @@
               <span class="setting-desc">&ldquo;Answer &rarr;&rdquo; alert while an agent waits for your input.</span>
             </div>
             <div class="notif-matrix-cell" data-popup-dependent>
-              <label class="switch switch-sm" title="Ask a question preview pop-up card">
+              <label class="switch" title="Ask a question preview pop-up card">
                 <input id="pref-question-popups" type="checkbox" checked aria-label="Ask a question preview popups">
-                <span class="switch-track"></span>
-              </label>
-            </div>
-            <div class="notif-matrix-cell">
-              <label class="switch" title="Ask a question notifications (pop-up and red blink)">
-                <input id="pref-notify-question" type="checkbox" data-notif-event="question" checked aria-label="Ask a question notifications">
                 <span class="switch-track"></span>
               </label>
             </div>
@@ -206,14 +190,8 @@
               <span class="setting-desc">When an agent or plugin run finishes.</span>
             </div>
             <div class="notif-matrix-cell" data-popup-dependent>
-              <label class="switch switch-sm" title="Completion preview pop-up card">
+              <label class="switch" title="Completion preview pop-up card">
                 <input id="pref-done-popups" type="checkbox" checked aria-label="Completion preview popups">
-                <span class="switch-track"></span>
-              </label>
-            </div>
-            <div class="notif-matrix-cell">
-              <label class="switch" title="Completed notifications (pop-up and blue blink)">
-                <input id="pref-notify-done" type="checkbox" data-notif-event="done" checked aria-label="Completed notifications">
                 <span class="switch-track"></span>
               </label>
             </div>
@@ -225,14 +203,8 @@
               <span class="setting-desc">Live screenshot thumbnails and shutter blinks when any agent captures a screen.</span>
             </div>
             <div class="notif-matrix-cell" data-popup-dependent>
-              <label class="switch switch-sm" title="Screenshot preview pop-ups and thumbnails">
+              <label class="switch" title="Screenshot preview pop-ups and thumbnails">
                 <input id="pref-screenshot-popups" type="checkbox" checked aria-label="Screenshot preview popups">
-                <span class="switch-track"></span>
-              </label>
-            </div>
-            <div class="notif-matrix-cell">
-              <label class="switch" title="Screenshot notifications (pop-up and shutter blink)">
-                <input id="pref-notify-screenshots" type="checkbox" data-notif-event="shot" checked aria-label="Screenshot notifications">
                 <span class="switch-track"></span>
               </label>
             </div>

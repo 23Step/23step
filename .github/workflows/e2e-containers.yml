@@ -72,7 +72,7 @@ jobs:
         run: docker run --rm --init 23step-e2e-sandbox:local python3 /opt/e2e/test_local_e2e.py
 
   e2e-selfhost-onboarding:
-    name: Self-Hosted Docker Onboarding (SQLite · Postgres 16 RLS · OIDC · Auth Proxy · Catch BYOK · Badge Relay)
+    name: Self-Hosted Docker Onboarding (SQLite · Postgres 16 RLS · OIDC · Auth Proxy · LastLook BYOK · Badge Relay)
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'selfhost'
     runs-on: ubuntu-latest
     timeout-minutes: 30

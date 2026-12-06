@@ -3,7 +3,7 @@
 
 Starts two HTTP servers in a single process (zero external dependencies beyond Python stdlib + openssl):
   1. Mock OpenAI-compatible BYOK LLM API (default port 18080)
-     - POST /v1/chat/completions  -> returns structured Catch review JSON
+     - POST /v1/chat/completions  -> returns structured LastLook review JSON
      - GET  /health               -> 200 OK
      - GET  /test/stats           -> call count, last Authorization header, last model
   2. Mock Generic OIDC Identity Provider with real RS256 JWKS & PKCE S256 (default port 18090)
@@ -33,11 +33,11 @@ OIDC_PORT = int(os.environ.get("MOCK_OIDC_PORT", "18090"))
 OIDC_ISSUER = os.environ.get("MOCK_OIDC_ISSUER", f"http://mock-services:{OIDC_PORT}").rstrip("/")
 OIDC_CLIENT_ID = os.environ.get("MOCK_OIDC_CLIENT_ID", "23step-e2e")
 
-SAMPLE_CATCH_JSON = json.dumps(
+SAMPLE_LASTLOOK_JSON = json.dumps(
     {
         "score": 94,
         "verdict": "Safe to merge",
-        "verdict_reason": "Self-hosted BYOK Catch verified commands, diff scope, and zero secrets leaked.",
+        "verdict_reason": "Self-hosted BYOK LastLook verified commands, diff scope, and zero secrets leaked.",
         "tldr": "Implemented self-hosted E2E verification flow with clean test pass.",
         "diff_triage": [
             {
@@ -50,7 +50,7 @@ SAMPLE_CATCH_JSON = json.dumps(
                 "lines_removed": 3,
             }
         ],
-        "what_catch_caught": [
+        "what_lastlook_caught": [
             {
                 "severity": "verified",
                 "category": "Verification",
@@ -89,7 +89,7 @@ SAMPLE_CATCH_JSON = json.dumps(
                 "outcome": "passed",
             }
         ],
-        "background": "Self-hosted E2E Catch BYOK verification.",
+        "background": "Self-hosted E2E LastLook BYOK verification.",
         "decisions": [
             {
                 "decision": "Use Cloud Badge Relay",
@@ -203,7 +203,7 @@ class MockLLMHandler(BaseHTTPRequestHandler):
                 "choices": [
                     {
                         "index": 0,
-                        "message": {"role": "assistant", "content": SAMPLE_CATCH_JSON},
+                        "message": {"role": "assistant", "content": SAMPLE_LASTLOOK_JSON},
                         "finish_reason": "stop",
                     }
                 ],

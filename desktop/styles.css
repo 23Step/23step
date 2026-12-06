@@ -1386,7 +1386,7 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
 .agent-session-actions:not(:has(> :not([hidden]))) {
   display: none;
 }
-.agent-session-actions button.agent-catch-pill {
+.agent-session-actions button.agent-lastlook-pill {
   flex: 1;
   min-width: 0;
   justify-content: center;
@@ -2118,7 +2118,7 @@ button.agent-quota-upgrade:hover {
   gap: 6px;
   font-size: 0.72rem;
 }
-button.agent-catch-pill {
+button.agent-lastlook-pill {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -2129,17 +2129,17 @@ button.agent-catch-pill {
   white-space: nowrap;
   flex: none;
 }
-button.agent-catch-pill.is-pending {
+button.agent-lastlook-pill.is-pending {
   color: #ddd6fe;
   background: rgb(167 139 250 / 0.16);
   border: 1px solid rgb(167 139 250 / 0.42);
 }
-button.agent-catch-pill.is-ready {
+button.agent-lastlook-pill.is-ready {
   color: #6ee7b7;
   background: rgb(16 185 129 / 0.18);
   border: 1px solid rgb(52 211 153 / 0.45);
 }
-button.agent-catch-pill.is-ready:hover {
+button.agent-lastlook-pill.is-ready:hover {
   background: rgb(16 185 129 / 0.28);
   color: #ecfdf5;
 }

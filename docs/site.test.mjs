@@ -143,7 +143,7 @@ test("open-site highlights accurate opt-in prompt progress bars and calibration 
   assert.match(html, /id="prog-ui"/);
 });
 
-test("open-site documents AGPLv3 Docker self-hosted server, auth modes, BYOK Catch, and Cloud Badge Relay without RoboCop", () => {
+test("open-site documents AGPLv3 Docker self-hosted server, auth modes, BYOK LastLook, and Cloud Badge Relay without RoboCop", () => {
   assert.match(html, /href="#self-host"/);
   assert.match(html, /id="self-host"/);
   assert.match(html, /https:\/\/github\.com\/23Step\/23step-server/);

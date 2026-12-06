@@ -988,7 +988,7 @@ function resolveExternalPluginUrl(item) {
   const pid =
     item && typeof item.plugin_id === "string" && item.plugin_id.trim()
       ? item.plugin_id.trim().toLowerCase()
-      : "catch";
+      : "lastlook";
   const pluginPath =
     item && typeof item.plugin_url === "string" && item.plugin_url.startsWith("/")
       ? item.plugin_url
@@ -1000,23 +1000,23 @@ function resolveExternalPluginUrl(item) {
   return base.replace(/\/+$/, "") + pluginPath;
 }
 
-function resolveExternalCatchUrl(item) {
+function resolveExternalLastLookUrl(item) {
   if (
     item &&
-    typeof item.catch_web_url === "string" &&
-    /^https?:\/\//i.test(item.catch_web_url)
+    typeof item.lastlook_web_url === "string" &&
+    /^https?:\/\//i.test(item.lastlook_web_url)
   ) {
-    return item.catch_web_url;
+    return item.lastlook_web_url;
   }
-  const catchPath =
-    item && typeof item.catch_url === "string" && item.catch_url.startsWith("/")
-      ? item.catch_url
+  const lastlookPath =
+    item && typeof item.lastlook_url === "string" && item.lastlook_url.startsWith("/")
+      ? item.lastlook_url
       : item && item.session_id
-        ? "/app/marketplace/catch/" + encodeURIComponent(String(item.session_id))
-        : "/app/marketplace/catch";
+        ? "/app/marketplace/lastlook/" + encodeURIComponent(String(item.session_id))
+        : "/app/marketplace/lastlook";
   const base =
     (currentConfig && currentConfig.appUrl) || "https://app.23step.com";
-  return base.replace(/\/+$/, "") + catchPath;
+  return base.replace(/\/+$/, "") + lastlookPath;
 }
 
 function transformPayload(payload) {
@@ -1029,8 +1029,8 @@ function transformPayload(payload) {
     if (a.harness_cli) {
       copy.harness_cli = resolveDesktopAgentHarnessCli(a, { localHostname: localHost });
     }
-    if (a.catch_status) {
-      copy.catch_open_url = resolveExternalCatchUrl(a);
+    if (a.lastlook_status) {
+      copy.lastlook_open_url = resolveExternalLastLookUrl(a);
     }
     if (a.latest_shot) {
       const rawThumb = a.latest_shot.thumb_url || a.latest_shot.image_url;
@@ -1069,10 +1069,10 @@ function transformPayload(payload) {
   waitingCount = visibleActive.filter(
     (a) => a.status === "waiting_for_user" || a.stage === "waiting_for_user"
   ).length;
-  const catches = Array.isArray(payload.catches)
-    ? payload.catches.map((c) => ({
+  const lastlooks = Array.isArray(payload.lastlooks)
+    ? payload.lastlooks.map((c) => ({
         ...c,
-        open_url: resolveExternalCatchUrl(c),
+        open_url: resolveExternalLastLookUrl(c),
         session_open_url: resolveExternalSessionUrl(c),
       }))
     : [];
@@ -1083,7 +1083,7 @@ function transformPayload(payload) {
         session_open_url: resolveExternalSessionUrl(p),
       }))
     : [];
-  const out = { ...payload, agents, catches, plugins };
+  const out = { ...payload, agents, lastlooks, plugins };
   const isLocalPayload =
     typeof payload.mode === "string" &&
     payload.mode.trim().toLowerCase() === "local";

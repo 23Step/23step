@@ -542,7 +542,7 @@
         a.status || "", a.stage || "", a.progress || 0,
         a.progress_source || "", a.plan_done || 0, a.plan_total || 0, a.progress_label || "",
         a.total_tokens || 0, a.frame_count || 0, a.event_count || 0, a.command_count || 0, a.error_count || 0,
-        shotSeq, a.activity || "", a.label || "", a.prompt || "", a.catch_status || "", a.catch_verdict || "",
+        shotSeq, a.activity || "", a.label || "", a.prompt || "", a.lastlook_status || "", a.lastlook_verdict || "",
         a.harness_id || "", a.harness_url || "", a.harness_web_url || "", a.harness_cli || ""
       ].join("|"));
     }
@@ -552,7 +552,7 @@
       if (!p) continue;
       parts.push(["P", p.id || "", p.plugin_id || "", p.session_id || "", p.status || "", p.score || 0, p.verdict || "", p.summary || "", p.updated_unix_ms || 0].join("|"));
     }
-    var cts = Array.isArray(body.catches) ? body.catches : [];
+    var cts = Array.isArray(body.lastlooks) ? body.lastlooks : [];
     for (var ci = 0; ci < cts.length; ci++) {
       var c = cts[ci];
       if (!c) continue;
@@ -641,7 +641,7 @@
         if (body && typeof body === "object") {
           var ags = Array.isArray(body.agents) ? body.agents : [];
           var pls = Array.isArray(body.plugins) ? body.plugins : [];
-          var cts = Array.isArray(body.catches) ? body.catches : [];
+          var cts = Array.isArray(body.lastlooks) ? body.lastlooks : [];
           var runningAny = false;
           for (var i = 0; i < ags.length; i++) {
             if (ags[i] && ags[i].running) {
@@ -1409,7 +1409,7 @@
                   '<strong>Self-Host</strong>' +
                   '<span class="agent-upsell-tag">AGPLv3 \u00b7 Docker</span>' +
                 '</div>' +
-                '<p>1-container Docker server in your VPC with Catch (BYOK), OIDC/SSO &amp; free Badge Relay.</p>' +
+                '<p>1-container Docker server in your VPC with LastLook (BYOK), OIDC/SSO &amp; free Badge Relay.</p>' +
                 '<a class="agent-upsell-btn is-selfhost" data-upsell-selfhost href="https://open.23step.com/#self-host" target="_blank" rel="noopener">Self-Host Guide \u2192</a>' +
               '</div>' +
             '</div>' +
@@ -2053,7 +2053,7 @@
   if (Array.isArray(savedDonePlugins)) {
     for (var spIdx = 0; spIdx < savedDonePlugins.length; spIdx++) {
       var dpItem = savedDonePlugins[spIdx];
-      var dpKey = dpItem && (dpItem.id || ((dpItem.plugin_id || "catch") + ":" + dpItem.session_id));
+      var dpKey = dpItem && (dpItem.id || ((dpItem.plugin_id || "lastlook") + ":" + dpItem.session_id));
       if (dpItem && dpItem.session_id && dpKey && !pluginsDoneByID[dpKey]) {
         dpItem.id = dpKey;
         pluginsDoneByID[dpKey] = dpItem;
@@ -2857,8 +2857,8 @@
     scheduleShotPopHide(kind || "shot");
   }
 
-  var catchesBySession = {};
-  var catchesOrder = [];
+  var lastlooksBySession = {};
+  var lastlooksOrder = [];
   var seenPluginStatus = {};
 
   var PLUGIN_META_FALLBACK = (window.__step23CloudNav && window.__step23CloudNav.pluginMeta) || {};
@@ -2866,7 +2866,7 @@
   function pluginItemKey(p) {
     if (!p) return "";
     if (p.id) return String(p.id);
-    return String(p.plugin_id || "catch").toLowerCase() + ":" + String(p.session_id || "");
+    return String(p.plugin_id || "lastlook").toLowerCase() + ":" + String(p.session_id || "");
   }
 
   function isPluginRunning(p) {
@@ -2903,7 +2903,7 @@
 
   function normalizePluginItem(raw) {
     if (!raw || !raw.session_id) return null;
-    var pid = String(raw.plugin_id || "catch").toLowerCase();
+    var pid = String(raw.plugin_id || "lastlook").toLowerCase();
     var fb = PLUGIN_META_FALLBACK[pid] || {
       name: raw.plugin_name || pid,
       icon: raw.plugin_icon || "\u2726",
@@ -2915,7 +2915,7 @@
     var stageLbl = raw.stage_label || (st === "queued" ? "Queued" : (isPend ? fb.verb : (st === "failed" ? "Failed" : (fb.name + " ready"))));
     var statusLbl = raw.status_label || (isPend ? fb.verb : (st === "failed" ? "Failed" : (fb.name + " ready")));
     var pBase = (window.__step23CloudNav && window.__step23CloudNav.pluginPathPrefix) || "/app/sessions/";
-    var pUrl = raw.plugin_url || raw.catch_url || (pBase + encodeURIComponent(pid) + "/" + encodeURIComponent(raw.session_id));
+    var pUrl = raw.plugin_url || raw.lastlook_url || (pBase + encodeURIComponent(pid) + "/" + encodeURIComponent(raw.session_id));
     var sUrl = raw.session_url || ("/app/sessions/" + encodeURIComponent(raw.session_id));
     return {
       id: raw.id || (pid + ":" + raw.session_id),
@@ -2945,26 +2945,26 @@
   function normalizeIncomingPlugins(payload) {
     var out = [];
     var i, norm;
-    if (Array.isArray(payload.plugins) && (payload.plugins.length > 0 || !Array.isArray(payload.catches) || payload.catches.length === 0)) {
+    if (Array.isArray(payload.plugins) && (payload.plugins.length > 0 || !Array.isArray(payload.lastlooks) || payload.lastlooks.length === 0)) {
       for (i = 0; i < payload.plugins.length; i++) {
         norm = normalizePluginItem(payload.plugins[i]);
         if (norm && !isPluginHiddenByScope(norm)) out.push(norm);
       }
       return out;
     }
-    if (Array.isArray(payload.catches)) {
-      for (i = 0; i < payload.catches.length; i++) {
-        var c = payload.catches[i];
+    if (Array.isArray(payload.lastlooks)) {
+      for (i = 0; i < payload.lastlooks.length; i++) {
+        var c = payload.lastlooks[i];
         if (!c) continue;
         norm = normalizePluginItem({
-          id: "catch:" + c.session_id,
-          plugin_id: "catch",
+          id: "lastlook:" + c.session_id,
+          plugin_id: "lastlook",
           session_id: c.session_id,
           title: c.title,
           status: c.status,
           verdict: c.verdict,
           tldr: c.tldr,
-          catch_url: c.catch_url,
+          lastlook_url: c.lastlook_url,
           session_url: c.session_url,
           visibility: c.visibility,
           is_mine: c.is_mine,
@@ -4265,17 +4265,17 @@
     agentsByID = nextByID;
     runningOrder = nextRunning;
 
-    var incomingCatches = Array.isArray(payload.catches) ? payload.catches : [];
-    var nextCatchesBySess = {};
-    var nextCatchesOrd = [];
-    for (var ci = 0; ci < incomingCatches.length; ci++) {
-      var cObj = incomingCatches[ci];
+    var incomingLastLooks = Array.isArray(payload.lastlooks) ? payload.lastlooks : [];
+    var nextLastLooksBySess = {};
+    var nextLastLooksOrd = [];
+    for (var ci = 0; ci < incomingLastLooks.length; ci++) {
+      var cObj = incomingLastLooks[ci];
       if (!cObj || !cObj.session_id) continue;
-      nextCatchesBySess[cObj.session_id] = cObj;
-      nextCatchesOrd.push(cObj.session_id);
+      nextLastLooksBySess[cObj.session_id] = cObj;
+      nextLastLooksOrd.push(cObj.session_id);
     }
-    catchesBySession = nextCatchesBySess;
-    catchesOrder = nextCatchesOrd;
+    lastlooksBySession = nextLastLooksBySess;
+    lastlooksOrder = nextLastLooksOrd;
 
     var incomingPlugins = normalizeIncomingPlugins(payload);
     var nextPlugRunByID = {};
@@ -5747,12 +5747,12 @@
     var rowActions = document.createElement("div");
     rowActions.className = "agent-pop-actions agent-item-actions";
     var pillLink = document.createElement("a");
-    pillLink.className = "agent-catch-pill " + (isRunning ? "is-pending" : "is-ready");
+    pillLink.className = "agent-lastlook-pill " + (isRunning ? "is-pending" : "is-ready");
     pillLink.setAttribute("data-dock-plugin", pKey);
     pillLink.setAttribute("data-plugin-status", p.status);
-    if (p.plugin_id === "catch") {
-      pillLink.setAttribute("data-dock-catch", p.session_id);
-      pillLink.setAttribute("data-catch-status", p.status);
+    if (p.plugin_id === "lastlook") {
+      pillLink.setAttribute("data-dock-lastlook", p.session_id);
+      pillLink.setAttribute("data-lastlook-status", p.status);
     }
     pillLink.href = href;
     pillLink.textContent = formatPluginActionPillText(p, false);
@@ -5855,12 +5855,12 @@
       var repKey = pluginItemKey(rep);
       var repTip = pluginTooltipForItem(rep);
       var quickLink = document.createElement("a");
-      quickLink.className = "agent-catch-pill is-ready";
+      quickLink.className = "agent-lastlook-pill is-ready";
       quickLink.setAttribute("data-dock-plugin", repKey);
       quickLink.setAttribute("data-plugin-status", rep.status);
-      if (rep.plugin_id === "catch") {
-        quickLink.setAttribute("data-dock-catch", rep.session_id);
-        quickLink.setAttribute("data-catch-status", rep.status);
+      if (rep.plugin_id === "lastlook") {
+        quickLink.setAttribute("data-dock-lastlook", rep.session_id);
+        quickLink.setAttribute("data-lastlook-status", rep.status);
       }
       quickLink.href = safeHref(rep.plugin_url);
       quickLink.textContent = formatPluginActionPillText(rep, true);
@@ -7135,10 +7135,10 @@
     getNotifPreset: function () { return detectNotificationPreset(prefs); },
     isNotifDrawerOpen: function () { return notifDrawerOpen; },
     setNotifDrawerOpen: function (open) { setNotifDrawerOpen(open); },
-    getCatches: function () {
+    getLastLooks: function () {
       var out = [];
-      for (var i = 0; i < catchesOrder.length; i++) {
-        if (catchesBySession[catchesOrder[i]]) out.push(catchesBySession[catchesOrder[i]]);
+      for (var i = 0; i < lastlooksOrder.length; i++) {
+        if (lastlooksBySession[lastlooksOrder[i]]) out.push(lastlooksBySession[lastlooksOrder[i]]);
       }
       return out;
     },

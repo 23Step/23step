@@ -29,7 +29,7 @@ __LOCAL_HEAD__
   <section class="card local-plugins-hero">
     <span class="local-plugins-kicker">Local Mode · Plugins</span>
     <h1>Run AI review plugins on every session</h1>
-    <p>You&rsquo;re running 23step locally at <code>{{.BaseURL}}</code> &mdash; traces, screenshots, and MCP stay 100% on this machine. Connect <strong>23step Cloud</strong> for the full managed AI plugin suite, or <strong>Self-Host</strong> <code>23step-server</code> in Docker to run Catch reviews and PR badges inside your own VPC.</p>
+    <p>You&rsquo;re running 23step locally at <code>{{.BaseURL}}</code> &mdash; traces, screenshots, and MCP stay 100% on this machine. Connect <strong>23step Cloud</strong> for the full managed AI plugin suite, or <strong>Self-Host</strong> <code>23step-server</code> in Docker to run LastLook reviews and PR badges inside your own VPC.</p>
   </section>
 
   <section class="local-plugins-grid" aria-label="23step Cloud and Self-Host options">
@@ -41,9 +41,9 @@ __LOCAL_HEAD__
         </div>
         <p class="local-plugins-sub">Hosted multi-tenant workspaces at <code>app.23step.com</code> &mdash; zero infrastructure to manage.</p>
         <ul class="local-plugins-list">
-          <li><strong>All 11+ automated AI plugins</strong> &mdash; Catch pre-merge reviews, security &amp; compliance audits, architecture wiki sync, efficiency coaching, test synthesis, and changelogs.</li>
+          <li><strong>All 11+ automated AI plugins</strong> &mdash; LastLook pre-merge reviews, security &amp; compliance audits, architecture wiki sync, efficiency coaching, test synthesis, and changelogs.</li>
           <li><strong>Shared Team Brain</strong> &mdash; hybrid semantic + keyword engineering RAG across teammates over hosted OAuth 2.1 MCP (<code>mcp.23step.com</code>).</li>
-          <li><strong>Free CodeStamp &amp; Catch PR badges</strong> &mdash; live GitHub &amp; GitLab review badges included on every plan.</li>
+          <li><strong>Free CodeStamp &amp; LastLook PR badges</strong> &mdash; live GitHub &amp; GitLab review badges included on every plan.</li>
           <li><strong>Team workspaces &amp; SSO</strong> &mdash; org/team/squad sharing, RBAC, encrypted media, and live AI spend analytics.</li>
         </ul>
         <div class="local-plugins-snippet">
@@ -72,7 +72,7 @@ __LOCAL_HEAD__
         <p class="local-plugins-sub">Deploy inside your own Docker host, VPN, or private VPC with zero vendor lock-in.</p>
         <ul class="local-plugins-list">
           <li><strong>1-container SQLite or Postgres 16 RLS</strong> &mdash; boots immediately with zero required env vars; scale to Postgres 16 with forced Row-Level Security anytime.</li>
-          <li><strong>In-process Catch (BYOK) plugin</strong> &mdash; run automated pre-merge reviews with your own Gemini, OpenAI, Anthropic, or local Ollama/vLLM key.</li>
+          <li><strong>In-process LastLook (BYOK) plugin</strong> &mdash; run automated pre-merge reviews with your own Gemini, OpenAI, Anthropic, or local Ollama/vLLM key.</li>
           <li><strong>Built-in enterprise auth</strong> &mdash; local admin setup, Generic OIDC (Okta, Keycloak, Authentik, Dex), Google / Entra, or fail-closed Trusted Auth Proxy.</li>
           <li><strong>Free Cloud Badge Relay</strong> &mdash; render live GitHub &amp; GitLab PR badges behind firewalls without exposing source code or opening inbound ports.</li>
         </ul>

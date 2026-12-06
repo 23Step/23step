@@ -87,7 +87,7 @@ def _derive_step_badge_url(step_url: str, explicit_url: str = "") -> str:
     return ""
 
 
-def _normalize_prsync_plugin_badges(raw_badges, catch_url: str = "", catch_badge_url: str = "", include_catch: bool = True) -> list:
+def _normalize_prsync_plugin_badges(raw_badges, lastlook_url: str = "", lastlook_badge_url: str = "", include_lastlook: bool = True) -> list:
     out = []
     seen = set()
     if isinstance(raw_badges, list):
@@ -116,17 +116,17 @@ def _normalize_prsync_plugin_badges(raw_badges, catch_url: str = "", catch_badge
                 "url": url,
                 "badge_url": badge_url,
             })
-    if not out and include_catch:
-        cu = (catch_url or "").strip()
-        bu = (catch_badge_url or "").strip()
+    if not out and include_lastlook:
+        cu = (lastlook_url or "").strip()
+        bu = (lastlook_badge_url or "").strip()
         if not bu and cu:
             bu = cu.rstrip("/") + "/badge.svg"
         if cu and bu:
             out.append({
-                "plugin_id": "catch",
-                "name": "Catch",
-                "label": "23step Catch",
-                "trailer": "23step-Catch",
+                "plugin_id": "lastlook",
+                "name": "LastLook",
+                "label": "23step LastLook",
+                "trailer": "23step-LastLook",
                 "url": cu,
                 "badge_url": bu,
             })
@@ -174,14 +174,14 @@ def format_prsync_instruction(prsync_cfg: dict, current_step_url: str = "") -> s
     inc_prs = bool(prsync_cfg.get("include_prs"))
     step_url = str(current_step_url or prsync_cfg.get("step_url") or "").strip()
     step_badge_url = _derive_step_badge_url(step_url, str(prsync_cfg.get("step_badge_url") or ""))
-    catch_url = str(prsync_cfg.get("catch_url") or "").strip()
-    catch_badge_url = str(prsync_cfg.get("catch_badge_url") or "").strip()
+    lastlook_url = str(prsync_cfg.get("lastlook_url") or "").strip()
+    lastlook_badge_url = str(prsync_cfg.get("lastlook_badge_url") or "").strip()
     want_step = bool(prsync_cfg.get("include_step_link")) and bool(step_url)
     plugin_badges = _normalize_prsync_plugin_badges(
         prsync_cfg.get("plugin_badges"),
-        catch_url=catch_url,
-        catch_badge_url=catch_badge_url,
-        include_catch=bool(prsync_cfg.get("include_catch_badge")),
+        lastlook_url=lastlook_url,
+        lastlook_badge_url=lastlook_badge_url,
+        include_lastlook=bool(prsync_cfg.get("include_lastlook_badge")),
     )
     plugin_previews = (
         _normalize_prsync_plugin_previews(prsync_cfg.get("plugin_previews"))
@@ -250,10 +250,10 @@ def format_prsync_instruction(prsync_cfg: dict, current_step_url: str = "") -> s
 def merge_prsync_footer_into_body(
     body: str,
     step_url: str = "",
-    catch_url: str = "",
-    catch_badge_url: str = "",
+    lastlook_url: str = "",
+    lastlook_badge_url: str = "",
     want_step: bool = True,
-    want_catch: bool = True,
+    want_lastlook: bool = True,
     step_badge_url: str = "",
     plugin_badges=None,
     plugin_previews=None,
@@ -263,9 +263,9 @@ def merge_prsync_footer_into_body(
     step_badge_u = _derive_step_badge_url(step_u, step_badge_url)
     badges = _normalize_prsync_plugin_badges(
         plugin_badges,
-        catch_url=catch_url,
-        catch_badge_url=catch_badge_url,
-        include_catch=want_catch,
+        lastlook_url=lastlook_url,
+        lastlook_badge_url=lastlook_badge_url,
+        include_lastlook=want_lastlook,
     )
     previews = _normalize_prsync_plugin_previews(plugin_previews)
 
@@ -456,21 +456,21 @@ def maybe_auto_attach_prsync_after_tool(
         or str(prsync_cfg.get("step_url") or "").strip()
     )
     step_badge_url = _derive_step_badge_url(cur_step_url, str(prsync_cfg.get("step_badge_url") or ""))
-    catch_url = str(prsync_cfg.get("catch_url") or "").strip()
-    catch_badge_url = str(prsync_cfg.get("catch_badge_url") or "").strip()
+    lastlook_url = str(prsync_cfg.get("lastlook_url") or "").strip()
+    lastlook_badge_url = str(prsync_cfg.get("lastlook_badge_url") or "").strip()
     want_step = bool(prsync_cfg.get("include_step_link")) and bool(cur_step_url)
     plugin_badges = _normalize_prsync_plugin_badges(
         prsync_cfg.get("plugin_badges"),
-        catch_url=catch_url,
-        catch_badge_url=catch_badge_url,
-        include_catch=bool(prsync_cfg.get("include_catch_badge")),
+        lastlook_url=lastlook_url,
+        lastlook_badge_url=lastlook_badge_url,
+        include_lastlook=bool(prsync_cfg.get("include_lastlook_badge")),
     )
     plugin_previews = (
         _normalize_prsync_plugin_previews(prsync_cfg.get("plugin_previews"))
         if prsync_cfg.get("include_pr_previews")
         else []
     )
-    want_catch = bool(prsync_cfg.get("include_catch_badge")) and bool(catch_url) and bool(catch_badge_url)
+    want_lastlook = bool(prsync_cfg.get("include_lastlook_badge")) and bool(lastlook_url) and bool(lastlook_badge_url)
     if not want_step and not plugin_badges and not plugin_previews:
         return False
 
@@ -521,10 +521,10 @@ def maybe_auto_attach_prsync_after_tool(
             new_body, changed = merge_prsync_footer_into_body(
                 view.stdout,
                 step_url=cur_step_url,
-                catch_url=catch_url,
-                catch_badge_url=catch_badge_url,
+                lastlook_url=lastlook_url,
+                lastlook_badge_url=lastlook_badge_url,
                 want_step=want_step,
-                want_catch=want_catch,
+                want_lastlook=want_lastlook,
                 step_badge_url=step_badge_url,
                 plugin_badges=plugin_badges,
                 plugin_previews=plugin_previews,
@@ -577,10 +577,10 @@ def maybe_auto_attach_prsync_after_tool(
             new_body, changed = merge_prsync_footer_into_body(
                 cur_desc,
                 step_url=cur_step_url,
-                catch_url=catch_url,
-                catch_badge_url=catch_badge_url,
+                lastlook_url=lastlook_url,
+                lastlook_badge_url=lastlook_badge_url,
                 want_step=want_step,
-                want_catch=want_catch,
+                want_lastlook=want_lastlook,
                 step_badge_url=step_badge_url,
                 plugin_badges=plugin_badges,
                 plugin_previews=plugin_previews,

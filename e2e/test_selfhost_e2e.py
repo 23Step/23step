@@ -27,13 +27,13 @@ containers. Covers ALL self-hosted onboarding paths:
       trusted CIDR auto-provisioning accepted (`sh-proxy-trusted`)
       (fail-closed boot without `STEP23_AUTH_PROXY_TRUSTED_CIDRS` verified in `test_selfhost_e2e.sh`)
 
-  Path 3D — Catch BYOK (In-Process LLM) + Free Cloud Badge Relay:
+  Path 3D — LastLook BYOK (In-Process LLM) + Free Cloud Badge Relay:
     - Free account on `sh-cloud-relay` (`STEP23_EDITION=cloud`) renders Badge Relay card on `/app/account`
     - Enterprise `sh-enterprise` (`STEP23_EDITION=oss`) configured with mock OpenAI-compatible BYOK LLM
       and the free `sr_` relay key pinned to `https://23step.internal.corp`
-    - 1-click activation of Catch + CR Badges (`pr_sync`), recording a coding-agent session,
-      triggering Catch BYOK synthesis -> verifies mock LLM received Bearer BYOK key & Catch doc reaches `ready`
-    - Calls `GET /runs/<id>/feedback` -> confirms relayed `catch_badge_url` and `catch_url`
+    - 1-click activation of LastLook + CR Badges (`pr_sync`), recording a coding-agent session,
+      triggering LastLook BYOK synthesis -> verifies mock LLM received Bearer BYOK key & LastLook doc reaches `ready`
+    - Calls `GET /runs/<id>/feedback` -> confirms relayed `lastlook_badge_url` and `lastlook_url`
     - Public unauthenticated fetch of `/x/{id}/badge.svg` (200, `image/svg+xml`, sandbox CSP, ETag + `304`, score `94`)
     - Public unauthenticated click of `/x/{id}` (`302 Found`, `Referrer-Policy: no-referrer`, `Location: https://23step.internal.corp/c/<share>`)
     - Base URL update (`https://23step-v2.internal.corp`) updates historical redirects immediately
@@ -706,8 +706,8 @@ def test_path_3c_oidc_and_auth_proxy() -> None:
     log("PASS [Path 3C]: Generic OIDC (RS256/PKCE + domain allowlist) & Trusted Auth Proxy verified.")
 
 
-def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
-    log("=== [Path 3D] Catch BYOK (In-Process LLM) + Free Cloud Badge Relay & 302 Enterprise Redirect ===")
+def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
+    log("=== [Path 3D] LastLook BYOK (In-Process LLM) + Free Cloud Badge Relay & 302 Enterprise Redirect ===")
     # 1. Verify Free Cloud Relay account page renders Badge Relay card
     code, _, _, acc_html = http_req("GET", f"{CLOUD_RELAY_URL}/app/account", cookie=RELAY_COOKIE, headers={"Accept": "text/html"})
     assert code == 200 and b"Self-hosted badge relay" in acc_html, f"Cloud /app/account missing badge relay card (code={code})"
@@ -717,8 +717,8 @@ def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
         ENTERPRISE_URL, "eng@internal.corp", "enterprise-secret-pass", "Enterprise Eng"
     )
 
-    # 3. Enable Catch (BYOK) & CR Badges (`cr-badges`) in 1 click (zero Stripe!)
-    for plugin_id in ("catch", "cr-badges"):
+    # 3. Enable LastLook (BYOK) & CR Badges (`cr-badges`) in 1 click (zero Stripe!)
+    for plugin_id in ("lastlook", "cr-badges"):
         code, _, _, body = http_req(
             "POST",
             f"{ENTERPRISE_URL}/app/marketplace/plugins/{plugin_id}/subscribe",
@@ -737,7 +737,7 @@ def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
             proxy.url,
             ent_key,
             repo_dir,
-            "sh-ent-catch-sess-1",
+            "sh-ent-lastlook-sess-1",
             "Implement self-hosted OIDC login and run pytest before git push",
         )
         run_id, _ = find_run_id_for_session(ENTERPRISE_URL, ent_cookie, sess_id)
@@ -745,33 +745,33 @@ def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     finally:
         proxy.close()
 
-    # 5. Trigger Catch BYOK synthesis in-process (`POST /app/marketplace/catch/<session_id>/generate`)
+    # 5. Trigger LastLook BYOK synthesis in-process (`POST /app/marketplace/lastlook/<session_id>/generate`)
     code, _, _, gen_body = http_req(
         "POST",
-        f"{ENTERPRISE_URL}/app/marketplace/catch/{urllib.parse.quote(sess_id)}/generate",
+        f"{ENTERPRISE_URL}/app/marketplace/lastlook/{urllib.parse.quote(sess_id)}/generate",
         cookie=ent_cookie,
         headers={"Sec-Fetch-Site": "same-origin", "Accept": "application/json"},
         json_body={},
     )
-    assert code in (200, 202), f"POST catch generate -> {code}: {gen_body!r}"
+    assert code in (200, 202), f"POST lastlook generate -> {code}: {gen_body!r}"
 
-    # Poll Catch doc until status == ready (in-process BYOK worker hits mock-services:18080/v1/chat/completions)
+    # Poll LastLook doc until status == ready (in-process BYOK worker hits mock-services:18080/v1/chat/completions)
     deadline = time.time() + 20.0
-    catch_ready = False
+    lastlook_ready = False
     last_snippet = ""
     while time.time() < deadline:
         code, _, _, doc_html = http_req(
             "GET",
-            f"{ENTERPRISE_URL}/app/marketplace/catch/{urllib.parse.quote(sess_id)}",
+            f"{ENTERPRISE_URL}/app/marketplace/lastlook/{urllib.parse.quote(sess_id)}",
             cookie=ent_cookie,
             headers={"Accept": "text/html"},
         )
         last_snippet = doc_html[:300].decode("utf-8", errors="replace")
         if code == 200 and b"Implemented self-hosted E2E verification flow" in doc_html:
-            catch_ready = True
+            lastlook_ready = True
             break
         time.sleep(0.35)
-    assert catch_ready, f"Catch BYOK document did not reach ready with mock LLM output! last code={code} snippet={last_snippet!r}"
+    assert lastlook_ready, f"LastLook BYOK document did not reach ready with mock LLM output! last code={code} snippet={last_snippet!r}"
 
     # Verify Mock OpenAI-compatible BYOK LLM was genuinely called with our Bearer BYOK key!
     code, _, _, stats_raw = http_req("GET", f"{MOCK_LLM_URL}/test/stats")
@@ -779,7 +779,7 @@ def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     stats = json.loads(stats_raw.decode("utf-8"))
     assert stats["calls"] >= 1, f"Expected mock BYOK LLM to be called, got: {stats}"
     assert stats["last_auth"] == "Bearer test-byok-key", f"Unexpected BYOK LLM auth header: {stats}"
-    log(f"  BYOK Catch synthesis completed via mock LLM: calls={stats['calls']} model={stats['last_model']}")
+    log(f"  BYOK LastLook synthesis completed via mock LLM: calls={stats['calls']} model={stats['last_model']}")
 
     # 6. Fetch `/runs/<run_id>/feedback` -> verifies CR Badges automatically pushed & returned relayed Cloud URLs!
     code, _, _, fb_raw = http_req(
@@ -790,13 +790,13 @@ def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     assert code == 200, f"GET /runs/{run_id}/feedback -> {code}: {fb_raw!r}"
     fb = json.loads(fb_raw.decode("utf-8"))
     pr_sync = fb.get("pr_sync") or {}
-    badge_url = pr_sync.get("catch_badge_url", "")
-    redirect_url = pr_sync.get("catch_url", "")
+    badge_url = pr_sync.get("lastlook_badge_url", "")
+    redirect_url = pr_sync.get("lastlook_url", "")
     assert badge_url.startswith(f"{CLOUD_RELAY_URL}/x/") and badge_url.endswith("/badge.svg"), (
-        f"Expected relayed catch_badge_url on {CLOUD_RELAY_URL}/x/..., got pr_sync={pr_sync}"
+        f"Expected relayed lastlook_badge_url on {CLOUD_RELAY_URL}/x/..., got pr_sync={pr_sync}"
     )
-    assert redirect_url.startswith(f"{CLOUD_RELAY_URL}/x/"), f"Unexpected catch_url: {redirect_url}"
-    log(f"  Relayed Catch PR badge: svg={badge_url} redirect={redirect_url}")
+    assert redirect_url.startswith(f"{CLOUD_RELAY_URL}/x/"), f"Unexpected lastlook_url: {redirect_url}"
+    log(f"  Relayed LastLook PR badge: svg={badge_url} redirect={redirect_url}")
 
     # 7. Public unauthenticated GitHub Camo SVG fetch -> 200, image/svg+xml, sandbox CSP, ETag + 304, zero PII!
     code, svg_hdrs, _, svg_body = http_req("GET", badge_url)
@@ -805,7 +805,7 @@ def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     assert "sandbox" in svg_hdrs.get("content-security-policy", ""), svg_hdrs
     etag = svg_hdrs.get("etag", "")
     assert etag, f"Missing ETag on relayed badge.svg: {svg_hdrs}"
-    assert b"<svg" in svg_body and b"Catch" in svg_body, f"Unexpected relayed SVG content: {svg_body[:300]!r}"
+    assert b"<svg" in svg_body and b"LastLook" in svg_body, f"Unexpected relayed SVG content: {svg_body[:300]!r}"
     assert b"eng@internal.corp" not in svg_body, "PII leaked into relayed SVG!"
 
     code, _, _, _ = http_req("GET", badge_url, headers={"If-None-Match": etag})
@@ -840,7 +840,7 @@ def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
         f"{CLOUD_RELAY_URL}/v1/relay/badges",
         headers={"Authorization": f"Bearer {RELAY_KEY}"},
         json_body={
-            "kind": "catch",
+            "kind": "lastlook",
             "external_share_id": "evil123",
             "target_path": "https://evil.example/phish",
             "status": "ready",
@@ -862,7 +862,7 @@ def test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     code, _, _, _ = http_req("GET", badge_url)
     assert code == 404, f"Expected 404 on badge.svg after revoking relay key, got {code}"
 
-    log("PASS [Path 3D]: Catch BYOK + Free Cloud Badge Relay (SVG/ETag/302/base-url/open-redirect/revoke) verified.")
+    log("PASS [Path 3D]: LastLook BYOK + Free Cloud Badge Relay (SVG/ETag/302/base-url/open-redirect/revoke) verified.")
 
 
 def main() -> int:
@@ -877,7 +877,7 @@ def main() -> int:
         test_path_3a_sqlite_and_bootstrap(repo_dir)
         test_path_3b_postgres_forced_rls(repo_dir)
         test_path_3c_oidc_and_auth_proxy()
-        test_path_3d_catch_byok_and_cloud_badge_relay(repo_dir)
+        test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir)
         log("=== ALL SELF-HOSTED DOCKER ONBOARDING PATHS (3A, 3B, 3C, 3D) PASSED! ===")
         return 0
     finally:

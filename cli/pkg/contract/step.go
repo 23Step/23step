@@ -192,12 +192,12 @@ type PRSyncInfo struct {
 	IncludeCommits    bool                `json:"include_commits,omitempty"`
 	IncludePRs        bool                `json:"include_prs,omitempty"`
 	IncludeStepLink   bool                `json:"include_step_link,omitempty"`
-	IncludeCatchBadge bool                `json:"include_catch_badge,omitempty"`
+	IncludeLastLookBadge bool                `json:"include_lastlook_badge,omitempty"`
 	IncludePRPreviews bool                `json:"include_pr_previews,omitempty"`
 	StepURL           string              `json:"step_url,omitempty"`
 	StepBadgeURL      string              `json:"step_badge_url,omitempty"`
-	CatchURL          string              `json:"catch_url,omitempty"`
-	CatchBadgeURL     string              `json:"catch_badge_url,omitempty"`
+	LastLookURL          string              `json:"lastlook_url,omitempty"`
+	LastLookBadgeURL     string              `json:"lastlook_badge_url,omitempty"`
 	PluginBadges      []PRSyncPluginBadge `json:"plugin_badges,omitempty"`
 	PluginPreviews    []PRSyncPluginBadge `json:"plugin_previews,omitempty"`
 }
@@ -364,12 +364,12 @@ type StepDocument struct {
 	DurationMS       int64          `json:"duration_ms"`
 	DurationLabel    string         `json:"duration_label,omitempty"`
 	LiveStartMS      int64          `json:"live_start_ms,omitempty"`
-	CatchSubscribed  bool           `json:"catch_subscribed,omitempty"`
-	CatchEnabled     bool           `json:"catch_enabled,omitempty"`
-	CatchSessionID   string         `json:"catch_session_id,omitempty"`
-	CatchStatus      string         `json:"catch_status,omitempty"`
-	CatchVerdict     string         `json:"catch_verdict,omitempty"`
-	CatchURL         string         `json:"catch_url,omitempty"`
+	LastLookSubscribed  bool           `json:"lastlook_subscribed,omitempty"`
+	LastLookEnabled     bool           `json:"lastlook_enabled,omitempty"`
+	LastLookSessionID   string         `json:"lastlook_session_id,omitempty"`
+	LastLookStatus      string         `json:"lastlook_status,omitempty"`
+	LastLookVerdict     string         `json:"lastlook_verdict,omitempty"`
+	LastLookURL         string         `json:"lastlook_url,omitempty"`
 }
 
 // StepDelta is an incremental live update to a StepDocument when the prefix

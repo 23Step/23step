@@ -7675,10 +7675,10 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
 .agent-session-actions:not(:has(> :not([hidden]))) {
   display: none;
 }
-.agent-session-actions a.agent-catch-pill,
-.agent-session-actions button.agent-catch-pill,
-.agent-item-actions a.agent-catch-pill,
-.agent-item-actions button.agent-catch-pill {
+.agent-session-actions a.agent-lastlook-pill,
+.agent-session-actions button.agent-lastlook-pill,
+.agent-item-actions a.agent-lastlook-pill,
+.agent-item-actions button.agent-lastlook-pill {
   flex: 1;
   min-width: 0;
   justify-content: center;

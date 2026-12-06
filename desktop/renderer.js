@@ -2195,12 +2195,12 @@
     scheduleShotPopHide();
   }
 
-  let catchesBySession = {};
-  let catchesOrder = [];
+  let lastlooksBySession = {};
+  let lastlooksOrder = [];
   const seenPluginStatus = {};
 
   const PLUGIN_META_FALLBACK = {
-    catch: { name: "Catch", icon: "✦", unit: "brief", verb: "Synthesizing" },
+    lastlook: { name: "LastLook", icon: "✦", unit: "brief", verb: "Synthesizing" },
     aegis: { name: "Aegis", icon: "🛡", unit: "scan", verb: "Scanning" },
     attest: { name: "Attest", icon: "✓", unit: "attestation", verb: "Auditing" },
     lore: { name: "Lore", icon: "📚", unit: "sync", verb: "Syncing" },
@@ -2216,7 +2216,7 @@
   function pluginItemKey(p) {
     if (!p) return "";
     if (p.id) return String(p.id);
-    return String(p.plugin_id || "catch").toLowerCase() + ":" + String(p.session_id || "");
+    return String(p.plugin_id || "lastlook").toLowerCase() + ":" + String(p.session_id || "");
   }
 
   function isPluginRunning(p) {
@@ -2253,7 +2253,7 @@
 
   function normalizePluginItem(raw) {
     if (!raw || !raw.session_id) return null;
-    const pid = String(raw.plugin_id || "catch").toLowerCase();
+    const pid = String(raw.plugin_id || "lastlook").toLowerCase();
     const fb = PLUGIN_META_FALLBACK[pid] || {
       name: raw.plugin_name || pid,
       icon: raw.plugin_icon || "✦",
@@ -2276,7 +2276,7 @@
       (isPend ? fb.verb : st === "failed" ? "Failed" : fb.name + " ready");
     const pUrl =
       raw.plugin_url ||
-      raw.catch_url ||
+      raw.lastlook_url ||
       "/app/marketplace/" + encodeURIComponent(pid) + "/" + encodeURIComponent(raw.session_id);
     const sUrl =
       raw.session_url || "/app/sessions/" + encodeURIComponent(raw.session_id);
@@ -2296,8 +2296,8 @@
       verdict: raw.verdict || "",
       summary: raw.summary || raw.tldr || "",
       plugin_url: pUrl,
-      plugin_web_url: raw.plugin_web_url || raw.catch_web_url || "",
-      open_url: raw.open_url || raw.plugin_web_url || raw.catch_web_url || pUrl,
+      plugin_web_url: raw.plugin_web_url || raw.lastlook_web_url || "",
+      open_url: raw.open_url || raw.plugin_web_url || raw.lastlook_web_url || pUrl,
       session_url: sUrl,
       session_web_url: raw.session_web_url || "",
       session_open_url: raw.session_open_url || raw.session_web_url || sUrl,
@@ -2310,7 +2310,7 @@
   }
 
   function normalizeIncomingPlugins(payload) {
-    if (Array.isArray(payload.plugins) && (payload.plugins.length > 0 || !Array.isArray(payload.catches) || payload.catches.length === 0)) {
+    if (Array.isArray(payload.plugins) && (payload.plugins.length > 0 || !Array.isArray(payload.lastlooks) || payload.lastlooks.length === 0)) {
       const out = [];
       for (const raw of payload.plugins) {
         const norm = normalizePluginItem(raw);
@@ -2318,10 +2318,10 @@
       }
       return out;
     }
-    if (Array.isArray(payload.catches)) {
+    if (Array.isArray(payload.lastlooks)) {
       const out = [];
-      for (const c of payload.catches) {
-        const norm = normalizePluginItem({ ...c, plugin_id: "catch" });
+      for (const c of payload.lastlooks) {
+        const norm = normalizePluginItem({ ...c, plugin_id: "lastlook" });
         if (norm && !isPluginHiddenByScope(norm)) out.push(norm);
       }
       return out;
@@ -2338,7 +2338,7 @@
   }
 
   const PLUGIN_PURPOSE_BY_ID = {
-    catch: "Synthesizes AI engineering briefs with merge verdict, triaged diffs, risk findings, and visual proof",
+    lastlook: "Synthesizes AI engineering briefs with merge verdict, triaged diffs, risk findings, and visual proof",
     lore: "Syncs completed sessions into a living, step-cited engineering wiki with architecture guides and runbooks",
     stride: "Scores session execution efficiency (0–100), spots retry loops & file churn, and generates AGENTS.md rules",
     debtradar: "Scans reasoning traces and diffs for silent workarounds, weakened tests, and hidden pre-merge shortcuts",
@@ -3705,16 +3705,16 @@
       }
     }
 
-    const incomingCatches = Array.isArray(payload.catches) ? payload.catches : [];
-    const nextCatchesBySess = {};
-    const nextCatchesOrd = [];
-    for (const cObj of incomingCatches) {
+    const incomingLastLooks = Array.isArray(payload.lastlooks) ? payload.lastlooks : [];
+    const nextLastLooksBySess = {};
+    const nextLastLooksOrd = [];
+    for (const cObj of incomingLastLooks) {
       if (!cObj || !cObj.session_id) continue;
-      nextCatchesBySess[cObj.session_id] = cObj;
-      nextCatchesOrd.push(cObj.session_id);
+      nextLastLooksBySess[cObj.session_id] = cObj;
+      nextLastLooksOrd.push(cObj.session_id);
     }
-    catchesBySession = nextCatchesBySess;
-    catchesOrder = nextCatchesOrd;
+    lastlooksBySession = nextLastLooksBySess;
+    lastlooksOrder = nextLastLooksOrd;
 
     const incomingPlugins = normalizeIncomingPlugins(payload);
     const nextPlugRunByID = {};
@@ -5165,12 +5165,12 @@
     const pillBtn = document.createElement("button");
     pillBtn.type = "button";
     pillBtn.className =
-      "agent-catch-pill " + (isRunning ? "is-pending" : "is-ready");
+      "agent-lastlook-pill " + (isRunning ? "is-pending" : "is-ready");
     pillBtn.setAttribute("data-dock-plugin", pKey);
     pillBtn.setAttribute("data-plugin-status", p.status);
-    if (p.plugin_id === "catch") {
-      pillBtn.setAttribute("data-dock-catch", p.session_id);
-      pillBtn.setAttribute("data-catch-status", p.status);
+    if (p.plugin_id === "lastlook") {
+      pillBtn.setAttribute("data-dock-lastlook", p.session_id);
+      pillBtn.setAttribute("data-lastlook-status", p.status);
     }
     pillBtn.textContent = formatPluginActionPillText(p, false);
     bindPluginTipElement(pillBtn, "pill:" + pKey, rowTip);
@@ -5366,12 +5366,12 @@
       const repKey = pluginItemKey(rep);
       const quickBtn = document.createElement("button");
       quickBtn.type = "button";
-      quickBtn.className = "agent-catch-pill is-ready";
+      quickBtn.className = "agent-lastlook-pill is-ready";
       quickBtn.setAttribute("data-dock-plugin", repKey);
       quickBtn.setAttribute("data-plugin-status", rep.status);
-      if (rep.plugin_id === "catch") {
-        quickBtn.setAttribute("data-dock-catch", rep.session_id);
-        quickBtn.setAttribute("data-catch-status", rep.status);
+      if (rep.plugin_id === "lastlook") {
+        quickBtn.setAttribute("data-dock-lastlook", rep.session_id);
+        quickBtn.setAttribute("data-lastlook-status", rep.status);
       }
       quickBtn.textContent = formatPluginActionPillText(rep, true);
       bindPluginTipElement(quickBtn, "pill:" + repKey, pluginTooltipForItem(rep));
@@ -5593,7 +5593,7 @@
         : activeTab === "background"
           ? "No background agents right now. Subagents and background tasks appear here."
           : activeTab === "plugins"
-            ? "No plugin activity right now. Catch, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog runs appear here."
+            ? "No plugin activity right now. LastLook, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog runs appear here."
             : "No active agents right now. Cloud & local runs flash here live.";
     emptyEl.hidden = hasVisibleItems || showPluginsUpsell;
   }

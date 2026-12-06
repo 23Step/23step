@@ -9,7 +9,7 @@
 #       unprivileged `step23_runtime`, pg_class `relforcerowsecurity` verification)
 #   3C. Generic OIDC (RS256 + PKCE S256 + allowed domains) & Trusted Auth Proxy
 #       (fail-closed boot without CIDRs, untrusted spoof blocked, trusted CIDR allowed)
-#   3D. Catch BYOK (in-process OpenAI-compatible mock LLM) + Free Cloud Badge Relay
+#   3D. LastLook BYOK (in-process OpenAI-compatible mock LLM) + Free Cloud Badge Relay
 #       (mint sr_ key, sandboxed SVG + ETag/304, 302 enterprise redirect, base_url update,
 #       open-redirect defense, key revocation)
 set -euo pipefail

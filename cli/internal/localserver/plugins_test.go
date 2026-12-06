@@ -41,7 +41,7 @@ func TestLocalPluginsPageAndNavigation(t *testing.T) {
 		`https://github.com/23Step/23step-server`,
 		`ghcr.io/23step/23step-server:latest`,
 		`23step login --api http://localhost:8080`,
-		`Catch (BYOK)`,
+		`LastLook (BYOK)`,
 		`href="/app/sessions"`,
 		`href="/app/settings"`,
 		localAssetURL("viewer.css"),

@@ -19,10 +19,19 @@
   const dockEdgeButtons = Array.from(document.querySelectorAll("[data-dock-edge-btn]"));
   const resetDockPosBtn = document.getElementById("btn-reset-dock-pos");
   const dockLockedEl = document.getElementById("pref-dock-locked");
+  const notifyPrivateEl = document.getElementById("pref-notify-private");
   const notifyBackgroundEl = document.getElementById("pref-notify-background");
   const notifyPluginsEl = document.getElementById("pref-notify-plugins");
   const notifySquadsEl = document.getElementById("pref-notify-squads");
   const notifyTeamsEl = document.getElementById("pref-notify-teams");
+  const notifyStartEl = document.getElementById("pref-notify-start");
+  const notifyQuestionEl = document.getElementById("pref-notify-question");
+  const notifyDoneEl = document.getElementById("pref-notify-done");
+  const notifyScreenshotsEl = document.getElementById("pref-notify-screenshots");
+  const modeNotifyStartEl = document.getElementById("mode-notify-start");
+  const modeNotifyQuestionEl = document.getElementById("mode-notify-question");
+  const modeNotifyDoneEl = document.getElementById("mode-notify-done");
+  const modeNotifyScreenshotsEl = document.getElementById("mode-notify-screenshots");
   const stagePulseEl = document.getElementById("pref-stage-pulse");
   const pulseDurEl = document.getElementById("pref-pulse-dur");
   const valPulseDur = document.getElementById("val-pulse-dur");
@@ -338,7 +347,10 @@
   });
 
   if (tabButtons.length > 0) {
-    setActiveTab(activeTabName);
+    const hashTab = String(window.location.hash || "").replace(/^#/, "").trim().toLowerCase();
+    const hasHashTab =
+      !!hashTab && tabButtons.some((btn) => btn.getAttribute("data-settings-tab") === hashTab);
+    setActiveTab(hasHashTab ? hashTab : activeTabName, hasHashTab ? { userInitiated: true } : undefined);
   }
 
   function renderConnBadge(state, detail) {
@@ -474,6 +486,49 @@
     return active.length > 0 ? "Custom · " + active.join(", ") : "Quiet";
   }
 
+  function updateEventModeBadge(el, popOn, flashOn) {
+    if (!el) return;
+    if (popOn && flashOn) {
+      el.textContent = "Popups & blinks";
+      el.classList.remove("is-partial", "is-off");
+    } else if (popOn) {
+      el.textContent = "Popups only";
+      el.classList.add("is-partial");
+      el.classList.remove("is-off");
+    } else if (flashOn) {
+      el.textContent = "Blinks only";
+      el.classList.add("is-partial");
+      el.classList.remove("is-off");
+    } else {
+      el.textContent = "Off";
+      el.classList.add("is-off");
+      el.classList.remove("is-partial");
+    }
+  }
+
+  function syncEventNotifToggles(p) {
+    const popMaster = p.shotPopupEnabled !== false;
+    const sp = popMaster && p.startPopupsEnabled !== false;
+    const sf = p.startFlashEnabled !== false;
+    if (notifyStartEl) notifyStartEl.checked = sp || sf;
+    updateEventModeBadge(modeNotifyStartEl, sp, sf);
+
+    const qp = popMaster && p.questionPopupsEnabled !== false;
+    const qf = p.questionFlashEnabled !== false;
+    if (notifyQuestionEl) notifyQuestionEl.checked = qp || qf;
+    updateEventModeBadge(modeNotifyQuestionEl, qp, qf);
+
+    const dp = popMaster && p.donePopupsEnabled !== false;
+    const df = p.doneFlashEnabled !== false;
+    if (notifyDoneEl) notifyDoneEl.checked = dp || df;
+    updateEventModeBadge(modeNotifyDoneEl, dp, df);
+
+    const shp = popMaster && p.screenshotPopupsEnabled !== false;
+    const shf = p.shotBlinkEnabled !== false;
+    if (notifyScreenshotsEl) notifyScreenshotsEl.checked = shp || shf;
+    updateEventModeBadge(modeNotifyScreenshotsEl, shp, shf);
+  }
+
   function syncPresetChips(p) {
     const activePreset = detectNotificationPreset(p);
     presetButtons.forEach((btn) => {
@@ -485,6 +540,7 @@
     if (presetSummaryEl) {
       presetSummaryEl.textContent = formatNotificationSummary(p);
     }
+    syncEventNotifToggles(p);
   }
 
   function applyPreviewCssVars(p) {
@@ -556,6 +612,7 @@
     renderDisplayPicker();
     syncDockEdgeButtons(currentDockEdge);
     if (dockLockedEl) dockLockedEl.checked = p.dockLocked === true;
+    if (notifyPrivateEl) notifyPrivateEl.checked = p.notifyPrivate !== false;
     if (notifyBackgroundEl) notifyBackgroundEl.checked = !!p.notifyBackground;
     if (notifyPluginsEl) notifyPluginsEl.checked = !!p.notifyPlugins;
     notifySquadsEl.checked = p.notifySquads !== false;
@@ -696,6 +753,7 @@
       dockOffsetPct: currentDockOffsetPct,
       dockLocked: dockLockedEl ? !!dockLockedEl.checked : false,
       dockDisplayId: currentDockDisplayId,
+      notifyPrivate: notifyPrivateEl ? !!notifyPrivateEl.checked : true,
       notifyBackground: notifyBackgroundEl ? !!notifyBackgroundEl.checked : false,
       notifyPlugins: notifyPluginsEl ? !!notifyPluginsEl.checked : false,
       notifySquads: !!notifySquadsEl.checked,
@@ -750,6 +808,7 @@
     showLogoEl,
     showProgressEl,
     dockLockedEl,
+    notifyPrivateEl,
     notifyBackgroundEl,
     notifyPluginsEl,
     notifySquadsEl,
@@ -772,6 +831,28 @@
     .forEach((el) => {
       el.addEventListener("change", () => pushPreferenceUpdate(true));
     });
+
+  [
+    { el: notifyStartEl, pop: startPopupsEl, flash: startFlashEl },
+    { el: notifyQuestionEl, pop: questionPopupsEl, flash: questionFlashEl },
+    { el: notifyDoneEl, pop: donePopupsEl, flash: doneFlashEl },
+    { el: notifyScreenshotsEl, pop: screenshotPopupsEl, flash: shotBlinkEl },
+  ].forEach(({ el, pop, flash }) => {
+    if (!el) return;
+    el.addEventListener("change", () => {
+      const on = !!el.checked;
+      if (on && shotPopupEl && !shotPopupEl.checked) {
+        if (startPopupsEl) startPopupsEl.checked = false;
+        if (questionPopupsEl) questionPopupsEl.checked = false;
+        if (donePopupsEl) donePopupsEl.checked = false;
+        if (screenshotPopupsEl) screenshotPopupsEl.checked = false;
+        shotPopupEl.checked = true;
+      }
+      if (pop) pop.checked = on;
+      if (flash) flash.checked = on;
+      pushPreferenceUpdate(true);
+    });
+  });
 
   if (dockDisplayEl) {
     dockDisplayEl.addEventListener("change", () => {
@@ -1043,6 +1124,12 @@
   bridge.onSettingsUpdated((snap) => {
     if (snap && snap.preferences) populateForm(snap);
   });
+
+  if (bridge.onSelectTab) {
+    bridge.onSelectTab((tab) => {
+      if (tab) setActiveTab(String(tab), { userInitiated: true });
+    });
+  }
 
   if (bridge.onUpdateState) {
     bridge.onUpdateState((snap) => {

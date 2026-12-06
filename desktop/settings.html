@@ -17,6 +17,7 @@
 
   <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
     <button type="button" class="settings-tab is-active" role="tab" id="tab-general" aria-selected="true" aria-controls="panel-general" data-settings-tab="general">General</button>
+    <button type="button" class="settings-tab" role="tab" id="tab-notifications" aria-selected="false" aria-controls="panel-notifications" data-settings-tab="notifications">Notifications</button>
     <button type="button" class="settings-tab" role="tab" id="tab-popups" aria-selected="false" aria-controls="panel-popups" data-settings-tab="popups">Popups</button>
     <button type="button" class="settings-tab" role="tab" id="tab-animations" aria-selected="false" aria-controls="panel-animations" data-settings-tab="animations">Animations</button>
     <button type="button" class="settings-tab" role="tab" id="tab-connection" aria-selected="false" aria-controls="panel-connection" data-settings-tab="connection">Connection</button>
@@ -24,7 +25,7 @@
   </nav>
 
   <main class="settings-main">
-    <!-- Tab 1: General (Overlay Appearance, Width & Notification Sources) -->
+    <!-- Tab 1: General (Overlay Appearance & Layout) -->
     <div class="settings-tab-panel" id="panel-general" role="tabpanel" aria-labelledby="tab-general" data-settings-panel="general">
       <section class="settings-card" aria-labelledby="sec-overlay">
         <div class="card-head">
@@ -128,11 +129,27 @@
           </label>
         </div>
       </section>
+    </div>
 
+    <!-- Tab 2: Notifications (Sources & Per-Event Toggles) -->
+    <div class="settings-tab-panel" id="panel-notifications" role="tabpanel" aria-labelledby="tab-notifications" data-settings-panel="notifications" hidden>
       <section class="settings-card" aria-labelledby="sec-sources">
         <div class="card-head">
           <h2 id="sec-sources">Notification Sources</h2>
         </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Private notifications</span>
+            <span class="setting-desc">Show live preview pop-ups for private runs. When off, private runs stop popping up notifications but remain visible in the Live tab with rail dots and blinks.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-private" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
 
         <div class="setting-row">
           <div class="setting-info">
@@ -178,9 +195,61 @@
           </label>
         </div>
       </section>
+
+      <section class="settings-card" aria-labelledby="sec-notif-events">
+        <div class="card-head">
+          <h2 id="sec-notif-events">Notification Events</h2>
+          <button type="button" class="btn-sm-ghost" id="btn-reset-notifs" data-reset-blink>Reset defaults</button>
+        </div>
+        <p class="card-sub">Disable specific event types separately across pop-ups and blinks. Fine-tune pop-ups or blinks individually in their own tabs.</p>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title notif-title-row"><span class="notif-event-dot is-start" aria-hidden="true"></span>Run started <span class="notif-mode-badge" id="mode-notify-start">Popups &amp; blinks</span></span>
+            <span class="setting-desc">Yellow blink and preview pop-up when an agent or plugin run starts.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-start" type="checkbox" data-notif-event="start" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title notif-title-row"><span class="notif-event-dot is-question" aria-hidden="true"></span>Ask a question <span class="notif-mode-badge" id="mode-notify-question">Popups &amp; blinks</span></span>
+            <span class="setting-desc">Red status light blink and &ldquo;Answer &rarr;&rdquo; pop-up while an agent waits for your input.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-question" type="checkbox" data-notif-event="question" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title notif-title-row"><span class="notif-event-dot is-done" aria-hidden="true"></span>Completed <span class="notif-mode-badge" id="mode-notify-done">Popups &amp; blinks</span></span>
+            <span class="setting-desc">Green blink and completion preview pop-up when an agent or plugin run finishes.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-done" type="checkbox" data-notif-event="done" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title notif-title-row"><span class="notif-event-dot is-shot" aria-hidden="true"></span>Screenshots <span class="notif-mode-badge" id="mode-notify-screenshots">Popups &amp; blinks</span></span>
+            <span class="setting-desc">Shutter ring blink and live screenshot preview pop-ups when any agent captures a screen.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-notify-screenshots" type="checkbox" data-notif-event="shot" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+      </section>
     </div>
 
-    <!-- Tab 2: Popups & Timing -->
+    <!-- Tab 3: Popups & Timing -->
     <div class="settings-tab-panel" id="panel-popups" role="tabpanel" aria-labelledby="tab-popups" data-settings-panel="popups" hidden>
       <section class="settings-card" aria-labelledby="sec-popups">
         <div class="card-head">

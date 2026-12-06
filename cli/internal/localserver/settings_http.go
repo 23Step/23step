@@ -53,25 +53,6 @@ __LOCAL_HEAD__
   </div>
 </div>
 
-<section class="card">
-  <h2>Live Notifications</h2>
-  <p class="muted">Configure live blinks, popups, and rail dots. Background agents (subagents, background commands, and schedules) live in the separate <strong>Background</strong> tab with notifications off by default.</p>
-  <form method="POST" action="/app/settings" id="live-notif-form" data-notif-endpoint="/app/live/preferences" class="stack-sm">
-    <input type="hidden" name="action" value="notifications">
-    <div class="overlay-setting-row">
-      <div class="overlay-setting-info">
-        <span class="overlay-setting-title">Background agent notifications</span>
-        <span class="overlay-setting-desc">Blink, pop up start/done previews, and show rail dots for background agents (subagents, background commands, and schedules). Background screenshots still pop up unless disabled below; background agents always appear in the separate Background tab.</span>
-      </div>
-      <label class="overlay-switch">
-        <input id="pref-notify-background" type="checkbox" name="notify_background" value="1"{{if .NotifyBackground}} checked{{end}} aria-label="Background agent notifications">
-        <span class="overlay-switch-track"></span>
-      </label>
-    </div>
-    <p class="row"><button type="submit">Save notification settings</button> <span id="live-notif-status" class="muted"></span></p>
-  </form>
-</section>
-
 {{.LiveOverlayCard}}
 
 <section class="card" id="local-server-mcp">
@@ -125,14 +106,34 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 		maxDiskLabel = formatByteLimit(s.cfg.MaxDiskBytes)
 	}
 
+	bgChecked := ""
+	if notifyBg {
+		bgChecked = " checked"
+	}
+	localNotifSourcesHTML := template.HTML(`<form method="POST" action="/app/settings" id="live-notif-form" data-notif-endpoint="/app/live/preferences" class="stack-sm">
+          <input type="hidden" name="action" value="notifications">
+          <div class="overlay-setting-row">
+            <div class="overlay-setting-info">
+              <span class="overlay-setting-title">Background agent notifications</span>
+              <span class="overlay-setting-desc">Blink, pop up start/done previews, and show rail dots for background agents (subagents, background commands, and schedules). Background screenshots still pop up unless disabled in Popups; background agents always appear in the separate Background tab.</span>
+            </div>
+            <label class="overlay-switch">
+              <input id="pref-notify-background" type="checkbox" name="notify_background" value="1"` + bgChecked + ` aria-label="Background agent notifications">
+              <span class="overlay-switch-track"></span>
+            </label>
+          </div>
+          <p class="row"><button type="submit">Save notification settings</button> <span id="live-notif-status" class="muted"></span></p>
+        </form>`)
+
 	data := localSettingsPageData{
 		Header:           s.localPageHeader(r.Context(), "settings"),
 		NotifyBackground: notifyBg,
 		LiveOverlayCard: viewer.RenderLiveOverlaySettingsCard(viewer.LiveOverlaySettingsOptions{
-			UIPrefsJSON:        uiPrefsJSON,
-			Endpoint:           "/app/live/preferences",
-			DesktopAppHTML:     localDesktopOverlayHTML,
-			IncludePluginsNote: false,
+			UIPrefsJSON:             uiPrefsJSON,
+			Endpoint:                "/app/live/preferences",
+			DesktopAppHTML:          localDesktopOverlayHTML,
+			NotificationSourcesHTML: localNotifSourcesHTML,
+			IncludePluginsNote:      false,
 		}),
 		BaseURL:      base,
 		MCPEndpoint:  base + "/mcp",

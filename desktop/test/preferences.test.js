@@ -68,7 +68,9 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /label:\s*"Monitor"/, "tray menu must include Monitor submenu");
   assert.match(mainSrc, /Move to Next Monitor/, "tray menu must include Move to Next Monitor item");
   assert.match(mainSrc, /dockDisplayId:\s*currentConfig\.preferences\.dockDisplayId/, "reset-blink-settings must preserve dockDisplayId");
+  assert.match(mainSrc, /notifyPrivate:\s*currentConfig\.preferences\.notifyPrivate/, "reset-blink-settings must preserve notifyPrivate");
   assert.match(mainSrc, /donePopupSec:\s*12\.0/, "DEFAULT_PREFERENCES must default donePopupSec to 12.0s");
+  assert.match(mainSrc, /notifyPrivate:\s*true/, "DEFAULT_PREFERENCES must have notifyPrivate: true");
   assert.match(mainSrc, /notifyBackground:\s*false/, "DEFAULT_PREFERENCES must have notifyBackground: false");
   assert.match(mainSrc, /notifyPlugins:\s*false/, "DEFAULT_PREFERENCES must have notifyPlugins: false");
   assert.match(mainSrc, /notifySquads:\s*true/, "DEFAULT_PREFERENCES must have notifySquads: true");
@@ -150,6 +152,10 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /isImmutableImg/);
 
   const settingsHtml = fs.readFileSync(path.join(DESKTOP_DIR, "settings.html"), "utf8");
+  const privMatch = settingsHtml.match(/<input[^>]*id="pref-notify-private"[^>]*>/);
+  assert.ok(privMatch, "settings.html must include #pref-notify-private");
+  assert.ok(/\bchecked\b/i.test(privMatch[0]), "#pref-notify-private must be checked (on) by default");
+
   const bgMatch = settingsHtml.match(/<input[^>]*id="pref-notify-background"[^>]*>/);
   assert.ok(bgMatch, "settings.html must include #pref-notify-background");
   assert.ok(!/\bchecked\b/i.test(bgMatch[0]), "#pref-notify-background must be unchecked (off) by default");
@@ -179,6 +185,16 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.ok(!/\bchecked\b/i.test(dockLockMatch[0]), "#pref-dock-locked must be unchecked (unlocked) by default");
 
   for (const id of [
+    "pref-notify-private",
+    "pref-notify-start",
+    "pref-notify-question",
+    "pref-notify-done",
+    "pref-notify-screenshots",
+    "mode-notify-start",
+    "mode-notify-question",
+    "mode-notify-done",
+    "mode-notify-screenshots",
+    "btn-reset-notifs",
     "pref-show-logo",
     "pref-show-progress",
     "pref-panel-width",
@@ -231,10 +247,34 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(settingsSrc, /btn-use-cloud-server/);
   assert.match(settingsSrc, /apiUrl:\s*"https:\/\/api\.23step\.com"/);
   assert.match(settingsSrc, /appUrl:\s*"https:\/\/app\.23step\.com"/);
-  for (const tab of ["general", "popups", "animations", "connection", "updates"]) {
+  for (const tab of ["general", "notifications", "popups", "animations", "connection", "updates"]) {
     assert.ok(settingsHtml.includes(`data-settings-tab="${tab}"`), `settings.html must include menu tab ${tab}`);
     assert.ok(settingsHtml.includes(`data-settings-panel="${tab}"`), `settings.html must include menu tab panel ${tab}`);
   }
+  const notifPanelStart = settingsHtml.indexOf('id="panel-notifications"');
+  const popupsPanelStart = settingsHtml.indexOf('id="panel-popups"');
+  assert.ok(notifPanelStart > 0 && popupsPanelStart > notifPanelStart, "panel-notifications must precede panel-popups");
+  const notifPanelHtml = settingsHtml.slice(notifPanelStart, popupsPanelStart);
+  for (const id of [
+    "pref-notify-private",
+    "pref-notify-background",
+    "pref-notify-plugins",
+    "pref-notify-squads",
+    "pref-notify-teams",
+    "pref-notify-start",
+    "pref-notify-question",
+    "pref-notify-done",
+    "pref-notify-screenshots",
+  ]) {
+    assert.ok(notifPanelHtml.includes(`id="${id}"`), `panel-notifications must contain #${id}`);
+  }
+  const generalPanelHtml = settingsHtml.slice(settingsHtml.indexOf('id="panel-general"'), notifPanelStart);
+  assert.ok(!generalPanelHtml.includes('id="pref-notify-squads"'), "Notification Sources must move out of General into Notifications tab");
+  assert.match(rendererSrc, /isPrivatePopupMuted\(/);
+  assert.match(rendererSrc, /canShowStartPopupForAgent\(/);
+  assert.match(rendererSrc, /canShowQuestionPopupForAgent\(/);
+  assert.match(rendererSrc, /canShowDonePopupForAgent\(/);
+  assert.match(mainSrc, /select-settings-tab/);
   for (const preset of ["all", "question", "done", "shot", "question_done", "quiet"]) {
     assert.ok(settingsHtml.includes(`data-notif-preset="${preset}"`), `settings.html must include preset button ${preset}`);
   }
@@ -308,6 +348,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(stylesCss, /button\.agent-session-bg-btn\.is-to-bg/);
   assert.match(stylesCss, /button\.agent-session-bg-btn\.is-to-live/);
   const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
+  assert.match(preloadSrc, /onSelectTab:/);
   assert.match(preloadSrc, /openHarness:/);
   assert.match(preloadSrc, /completeLiveSession:/);
   assert.match(preloadSrc, /setLiveSessionBackground:/);

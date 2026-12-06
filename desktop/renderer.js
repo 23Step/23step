@@ -13,6 +13,7 @@
     dockOffsetPct: 50,
     dockLocked: false,
     dockDisplayId: "",
+    notifyPrivate: true,
     notifyBackground: false,
     notifyPlugins: false,
     notifySquads: true,
@@ -204,6 +205,26 @@
   }
   function canShowDonePopup() {
     return !!prefs.shotPopupEnabled && prefs.donePopupsEnabled !== false;
+  }
+  function isPrivateNotifEnabled() {
+    return prefs.notifyPrivate !== false;
+  }
+  function isPrivateVisibility(item) {
+    if (!item || item.is_preview) return false;
+    const vis = String(item.visibility || "private").toLowerCase();
+    return vis === "private";
+  }
+  function isPrivatePopupMuted(item) {
+    return !isPrivateNotifEnabled() && isPrivateVisibility(item);
+  }
+  function canShowStartPopupForAgent(agent) {
+    return canShowStartPopup() && !isPrivatePopupMuted(agent);
+  }
+  function canShowQuestionPopupForAgent(agent) {
+    return canShowQuestionPopup() && !isPrivatePopupMuted(agent);
+  }
+  function canShowDonePopupForAgent(agent) {
+    return canShowDonePopup() && !isPrivatePopupMuted(agent);
   }
 
   function detectNotificationPreset(p) {
@@ -1131,7 +1152,7 @@
     });
   }
   if (notifOpenSettingsBtn) {
-    notifOpenSettingsBtn.addEventListener("click", () => bridge.openSettingsWindow());
+    notifOpenSettingsBtn.addEventListener("click", () => bridge.openSettingsWindow("notifications"));
   }
   for (const btn of notifPresetBtns) {
     btn.addEventListener("click", () => {
@@ -1162,6 +1183,10 @@
         return;
       }
       if (on && !prefs.shotPopupEnabled) {
+        patch.startPopupsEnabled = stage === "start";
+        patch.questionPopupsEnabled = stage === "question";
+        patch.donePopupsEnabled = stage === "done";
+        patch.screenshotPopupsEnabled = stage === "shot";
         patch.shotPopupEnabled = true;
       }
       pushQuickNotifPatch(patch);
@@ -1240,13 +1265,15 @@
     if (prefs.screenshotPopupsEnabled === false) return false;
     if (agent.is_preview) return true;
     if (isScopeMuted(agent)) return false;
+    if (isPrivatePopupMuted(agent)) return false;
     if (agent.is_background && prefs.backgroundShotPopupEnabled === false) return false;
     return true;
   }
   function reconcileOpenShotPopWithPrefs() {
-    if (!canShowStartPopup()) {
-      for (const id of Object.keys(animByID)) {
-        if (animByID[id]) animByID[id].pendingStartPopUntil = 0;
+    for (const id of Object.keys(animByID)) {
+      if (!animByID[id] || !animByID[id].pendingStartPopUntil) continue;
+      if (!canShowStartPopup() || (agentsByID[id] && isPrivatePopupMuted(agentsByID[id]))) {
+        animByID[id].pendingStartPopUntil = 0;
       }
     }
     if (dotPopover && !dotPopover.hidden && activeHoverRunID) {
@@ -1260,6 +1287,10 @@
     }
     const curKind = shotPop.getAttribute("data-flash-kind");
     const curAgent = flashRunID ? lookupAgent(flashRunID) : null;
+    if (curAgent && isPrivatePopupMuted(curAgent)) {
+      hideShotPop();
+      return;
+    }
     if (curKind === "start" && !canShowStartPopup()) {
       hideShotPop();
       return;
@@ -2070,6 +2101,7 @@
 
   function showFlashPop(agent, kind, shot) {
     if (!agent || !prefs.shotPopupEnabled) return;
+    if (isPrivatePopupMuted(agent)) return;
     if (kind === "shot" && !canShowShotPopupForAgent(agent)) return;
     if (kind === "start" && !canShowStartPopup()) return;
     if (kind === "question" && !canShowQuestionPopup()) return;
@@ -2399,7 +2431,7 @@
   }
 
   function showPluginFlashPop(p) {
-    if (!p || !prefs.shotPopupEnabled || isPluginQuiet(p)) return;
+    if (!p || !prefs.shotPopupEnabled || isPluginQuiet(p) || isPrivatePopupMuted(p)) return;
     const isReady = p.status === "ready";
     const isErr = p.status === "failed";
     if (isReady || isErr) {
@@ -2494,6 +2526,10 @@
 
   function syncOpenFlashPop(agent) {
     if (shotPop.hidden || !agent || flashRunID !== agent.run_id) return;
+    if (isPrivatePopupMuted(agent)) {
+      hideShotPop();
+      return;
+    }
     shotTokens.textContent = agent.token_summary || "0 tokens";
     shotTokens.title = agent.token_detail || "";
     if (!agent.is_preview) {
@@ -3581,7 +3617,7 @@
               shotSeqVal >= anim.lastShotSeq &&
               anim.shotBlinkUntil < now));
         const willPopShot = newShot && canShowShotPopupForAgent(a);
-        const willPopQuestion = justAskedQuestion && canShowQuestionPopup();
+        const willPopQuestion = justAskedQuestion && canShowQuestionPopupForAgent(a);
 
         const manualMoved = !!(manualMovedIDs[a.run_id] && manualMovedIDs[a.run_id] > now);
         const manualDone =
@@ -3598,7 +3634,7 @@
           anim.startUpgraded = false;
           if (!manualMoved) {
             if (yMs > 0) anim.flashYellowUntil = now + yMs;
-            if (!willPopShot && canShowStartPopup()) {
+            if (!willPopShot && canShowStartPopupForAgent(a)) {
               if (hasStartContext(a)) {
                 anim.pendingStartPopUntil = 0;
                 showFlashPop(a, "start", a.latest_shot || null);
@@ -3608,7 +3644,7 @@
             }
           }
         } else if (anim.pendingStartPopUntil > 0) {
-          if (!a.running || justFinished || willPopShot || !canShowStartPopup()) {
+          if (!a.running || justFinished || willPopShot || !canShowStartPopupForAgent(a)) {
             anim.pendingStartPopUntil = 0;
           } else if (hasStartContext(a) || now >= anim.pendingStartPopUntil) {
             anim.pendingStartPopUntil = 0;
@@ -3638,7 +3674,7 @@
           addOrUpdateDone(a, false);
           if (manualDone) {
             if (flashRunID === a.run_id) hideShotPop();
-          } else if (!willPopShot && canShowDonePopup()) {
+          } else if (!willPopShot && canShowDonePopupForAgent(a)) {
             showFlashPop(a, "done", a.latest_shot || null);
           }
         } else if (a.finalized) {
@@ -5726,7 +5762,7 @@
           pendingAgent &&
           pendingAgent.running &&
           !isAgentQuiet(pendingAgent) &&
-          canShowStartPopup()
+          canShowStartPopupForAgent(pendingAgent)
         ) {
           showFlashPop(pendingAgent, "start", pendingAgent.latest_shot || null);
         }

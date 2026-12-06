@@ -123,7 +123,7 @@ body {
 }
 button.settings-tab {
   appearance: none;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
   position: relative;
   display: inline-flex;
@@ -136,7 +136,7 @@ button.settings-tab {
   background: transparent;
   color: var(--mute);
   font: inherit;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -798,4 +798,52 @@ button.btn-primary:hover {
   font-family: var(--mono);
   color: var(--accent);
   user-select: all;
+}
+
+.notif-title-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.notif-event-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--accent);
+}
+.notif-event-dot.is-start {
+  background: #facc15;
+}
+.notif-event-dot.is-question {
+  background: #ef4444;
+}
+.notif-event-dot.is-done {
+  background: #34d399;
+}
+.notif-event-dot.is-shot {
+  background: #60a5fa;
+}
+.notif-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1.35;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--line-soft);
+  color: var(--mute);
+}
+.notif-mode-badge.is-partial {
+  background: rgb(52 211 153 / 0.1);
+  border-color: rgb(52 211 153 / 0.32);
+  color: #a7f3d0;
+}
+.notif-mode-badge.is-off {
+  background: rgb(107 114 128 / 0.12);
+  border-color: rgb(107 114 128 / 0.25);
+  color: var(--faint);
 }

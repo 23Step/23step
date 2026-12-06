@@ -133,6 +133,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,
 		`data-session-bg-btn`, `data-action-tip`, `/app/live/sessions/background`, `moveSessionBackground`, `makeSessionDismissIconSVG`, `manualBgOverrides`, `panelPointerDown`,
 		`data-panel-resize`, `panelWidthPx`, `donePopupSec`, `donePopMs`, `expandedPromptTitle`, `data-overlay-tab`,
+		`notifyPrivate`, `isPrivatePopupMuted`, `canShowDonePopupForAgent`, `pref-notify-private`, `pref-notify-done`, `pref-notify-screenshots`,
 		`dockEdge`, `dockOffsetPct`, `dockLocked`, `computeDockDragPlacement`, `data-dock-drag`, `pref-dock-locked`, `btn-reset-dock-pos`, `data-dock-edge-btn`,
 	} {
 		if !strings.Contains(string(NavJS), needle) {
@@ -156,11 +157,20 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`id="live-overlay-settings"`,
 		`data-ui-endpoint="/app/live/preferences"`,
 		`data-overlay-tab="display"`,
+		`data-overlay-tab="notifications"`,
 		`data-overlay-tab="popups"`,
 		`data-overlay-tab="animations"`,
 		`data-overlay-panel="display"`,
+		`data-overlay-panel="notifications"`,
 		`data-overlay-panel="popups"`,
 		`data-overlay-panel="animations"`,
+		`id="pref-notify-private"`,
+		`id="pref-notify-start"`,
+		`id="pref-notify-question"`,
+		`id="pref-notify-done"`,
+		`id="pref-notify-screenshots"`,
+		`id="mode-notify-done"`,
+		`id="mode-notify-screenshots"`,
 		`id="web-overlay-toggle"`,
 		`id="pref-show-logo"`,
 		`id="pref-show-progress"`,
@@ -200,11 +210,23 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 	}
 
 	cloudHTML := string(RenderLiveOverlaySettingsCard(LiveOverlaySettingsOptions{
+		UIPrefsJSON:             `{"showLogo":false}`,
+		CSRF:                    "tok_123",
+		IncludePluginsNote:      true,
+		NotificationSourcesHTML: `<form id="custom-sources"></form>`,
+	}))
+	if !strings.Contains(cloudHTML, `data-ui-csrf="tok_123"`) || !strings.Contains(cloudHTML, "when an agent or plugin run starts.") {
+		t.Errorf("Cloud live overlay settings card missing CSRF or plugin copy")
+	}
+	if !strings.Contains(cloudHTML, `<form id="custom-sources"></form>`) {
+		t.Errorf("Cloud live overlay settings card missing injected NotificationSourcesHTML")
+	}
+	cloudFallbackHTML := string(RenderLiveOverlaySettingsCard(LiveOverlaySettingsOptions{
 		UIPrefsJSON:        `{"showLogo":false}`,
 		CSRF:               "tok_123",
 		IncludePluginsNote: true,
 	}))
-	if !strings.Contains(cloudHTML, `data-ui-csrf="tok_123"`) || !strings.Contains(cloudHTML, "when an agent or plugin run starts.") {
-		t.Errorf("Cloud live overlay settings card missing CSRF or plugin copy")
+	if !strings.Contains(cloudFallbackHTML, `href="#live-notif-form"`) {
+		t.Errorf("Cloud live overlay settings card missing fallback link to #live-notif-form when NotificationSourcesHTML is empty")
 	}
 }

@@ -1670,11 +1670,11 @@ a.step-host-link.is-active {
   flex: none;
 }
 .chip-duration.is-completed {
-  color: #d1fae5;
-  background: rgb(52 211 153 / 0.08);
-  border-color: rgb(52 211 153 / 0.28);
+  color: #bae6fd;
+  background: rgb(56 189 248 / 0.12);
+  border-color: rgb(56 189 248 / 0.36);
 }
-.chip-duration.is-completed .chip-icon { color: var(--accent); }
+.chip-duration.is-completed .chip-icon { color: #38bdf8; }
 .chip-duration.is-quota {
   color: #fde68a;
   background: rgb(245 158 11 / 0.14);
@@ -2715,11 +2715,12 @@ body.is-sg-fullscreen {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #34d399;
+  background: #38bdf8;
   flex: none;
 }
 .sg-dot.is-error { background: var(--bad); }
-.sg-dot.is-stopped, .sg-dot.is-quota { background: #fbbf24; }
+.sg-dot.is-stopped { background: #38bdf8; }
+.sg-dot.is-quota { background: #fbbf24; }
 .sg-dot.is-waiting { background: #f59e0b; box-shadow: 0 0 6px rgb(245 158 11 / 0.7); }
 .sg-title {
   font: 600 0.78rem/1.3 var(--sans);
@@ -6640,17 +6641,25 @@ button.agent-dot-btn:focus-visible {
   animation: agent-blink-yellow-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
 }
 
-/* Finishing an agent: Flash blue */
+/* Finishing an agent: Blink blue continuously while lingering on the rail until clicked */
 .agent-dot.is-flash-blue {
   --dot-color: #38bdf8 !important;
   --dot-progress: 100 !important;
-  background: #7dd3fc !important;
-  animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+  background: #38bdf8;
+  animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
 }
 .agent-dot.is-flash-blue::before {
   background: #38bdf8 !important;
   filter: blur(calc(var(--dot-blur-radius, 6px) + 3px));
-  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
+}
+.agent-dot.is-flash-blue::after {
+  inset: -4px;
+  background: transparent;
+  -webkit-mask: none;
+  mask: none;
+  border: 1.5px solid rgb(56 189 248 / 0.9);
+  animation: agent-waiting-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
 /* Captured screenshot: Shutter blink over the dot */
@@ -6710,24 +6719,26 @@ button.agent-dot-btn:focus-visible {
 }
 @keyframes agent-blink-blue-core {
   0%, 100% {
-    transform: scale(0.92);
+    transform: scale(0.88);
+    background: #0284c7;
     box-shadow: 0 0 4px rgb(56 189 248 / 0.35);
-    opacity: 0.55;
+    opacity: 0.38;
   }
   50% {
-    transform: scale(1.34);
-    box-shadow: 0 0 18px #38bdf8, 0 0 30px rgb(14 165 233 / 0.9);
+    transform: scale(1.38);
+    background: #bae6fd;
+    box-shadow: 0 0 18px #38bdf8, 0 0 32px rgb(14 165 233 / 0.95);
     opacity: 1;
   }
 }
 @keyframes agent-blink-blue-halo {
   0%, 100% {
-    opacity: 0.15;
+    opacity: 0.12;
     transform: scale(0.75);
   }
   50% {
     opacity: 1;
-    transform: scale(1.9);
+    transform: scale(1.95);
   }
 }
 @keyframes agent-shot-flash {
@@ -9276,7 +9287,7 @@ a.is-active-pill {
 }
 .bar-tone-ok { background: var(--accent); }
 .bar-tone-session { background: #a78bfa; }
-.bar-tone-run { background: #6ee7b7; }
+.bar-tone-run { background: var(--accent); }
 .bar-tone-warn { background: #fbbf24; }
 .bar-tone-info { background: #38bdf8; }
 .bar-tone-err { background: var(--bad); }
@@ -10045,12 +10056,12 @@ button.overlay-preset-chip.is-active {
 .p-dot.is-blue {
   --dot-color: #38bdf8;
   --dot-progress: 100;
-  background: #7dd3fc;
-  animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
+  background: #38bdf8;
+  animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
 .p-dot.is-blue::before {
   background: #38bdf8;
-  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
+  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
 .p-dot.is-shot::after {
   content: "";

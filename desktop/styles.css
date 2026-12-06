@@ -434,13 +434,21 @@ button.agent-dot-btn:focus-visible {
 .agent-dot.is-flash-blue {
   --dot-color: #38bdf8 !important;
   --dot-progress: 100 !important;
-  background: #7dd3fc !important;
-  animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+  background: #38bdf8;
+  animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
 }
 .agent-dot.is-flash-blue::before {
   background: #38bdf8 !important;
   filter: blur(calc(var(--dot-blur-radius, 6px) + 3px));
-  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
+}
+.agent-dot.is-flash-blue::after {
+  inset: -4px;
+  background: transparent;
+  -webkit-mask: none;
+  mask: none;
+  border: 1.5px solid rgb(56 189 248 / 0.9);
+  animation: agent-waiting-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
 .agent-dot.is-shot-blink::after {
@@ -470,12 +478,12 @@ button.agent-dot-btn:focus-visible {
   50% { transform: scale(1.24); box-shadow: 0 0 16px #facc15, 0 0 24px rgb(250 204 21 / 0.78); opacity: 1; }
 }
 @keyframes agent-blink-blue-core {
-  0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(56 189 248 / 0.35); opacity: 0.55; }
-  50% { transform: scale(1.34); box-shadow: 0 0 18px #38bdf8, 0 0 30px rgb(14 165 233 / 0.9); opacity: 1; }
+  0%, 100% { transform: scale(0.88); background: #0284c7; box-shadow: 0 0 4px rgb(56 189 248 / 0.35); opacity: 0.38; }
+  50% { transform: scale(1.38); background: #bae6fd; box-shadow: 0 0 18px #38bdf8, 0 0 32px rgb(14 165 233 / 0.95); opacity: 1; }
 }
 @keyframes agent-blink-blue-halo {
-  0%, 100% { opacity: 0.15; transform: scale(0.75); }
-  50% { opacity: 1; transform: scale(1.9); }
+  0%, 100% { opacity: 0.12; transform: scale(0.75); }
+  50% { opacity: 1; transform: scale(1.95); }
 }
 @keyframes agent-shot-flash {
   0% { opacity: 1; transform: scale(0.65); }

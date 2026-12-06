@@ -110,8 +110,9 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	for _, needle := range []string{
 		".overlay-tuning-card", ".overlay-settings-tabs", "button.overlay-settings-tab",
 		".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
-		".p-dot.is-yellow", ".p-dot.is-blue", ".p-dot.is-red", ".agent-dot.is-flash-yellow", ".agent-dot.is-flash-blue", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
+		".p-dot.is-yellow", ".p-dot.is-blue", ".p-dot.is-red", ".agent-dot.is-flash-yellow", ".agent-dot.is-flash-blue", ".agent-dot.is-flash-blue::after", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
 		".agent-rail-section", ".agent-rail-section-label", ".agent-rail-section-dots", "@keyframes agent-blink-yellow-core", "@keyframes agent-blink-blue-core", "@keyframes agent-quota-pulse",
+		".chip-duration.is-completed .chip-icon { color: #38bdf8; }", ".sg-dot.is-stopped { background: #38bdf8; }",
 		".agent-panel-resize", "--dock-panel-width", ".agent-shot-actions",
 		".agent-rail-grip", ".agent-dock-stack", `[data-dock-edge="left"]`, `[data-dock-edge="top"]`, `[data-dock-edge="bottom"]`, `[data-dock-locked="true"]`,
 		".overlay-edge-picker", "button.overlay-edge-btn",
@@ -128,7 +129,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	for _, needle := range []string{
 		`"/app/settings#live-overlay-settings"`, `"/app/settings"`, `"/app/plugins"`,
 		`data-plugins-upsell`, `isLocalPluginsUpsell`, `https://23step.com`, `https://open.23step.com/#self-host`,
-		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`,
+		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`, `isDoneFlashActive`, `acknowledgeDoneFlash`, `acknowledgeAllDoneFlashes`,
 		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-yellow`, `is-flash-blue`, `is-flash-red`,
 		`DONE_RAIL_LINGER_MS = 30000`, `railDoneUntil`, `RAIL_SECTIONS`, `railSectionForAgent`, `data-rail-section`,
 		`progressDotColor`, `setDotStyle`, `isAgentStarting`, `resolveAgentDotColor`, `resolvePluginDotProgress`, `isAgentError`, `waiting_for_question`, `--dot-progress`,

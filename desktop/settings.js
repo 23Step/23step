@@ -921,13 +921,13 @@
       }, Math.max(2400, count * speed + 400));
     } else if (kind === "done") {
       previewCaption.textContent = doneFlashEl.checked
-        ? `Done blink (${count}× blue)`
+        ? "Done blink (blue dot for 30s until clicked)"
         : "Done blink disabled";
       if (doneFlashEl.checked) previewDot.classList.add("is-blue");
       localAnimTimer = setTimeout(() => {
         previewDot.classList.remove("is-blue");
         previewCaption.textContent = "Live dot preview";
-      }, count * speed + 200);
+      }, Math.max(2400, count * speed + 400));
     } else if (kind === "shot") {
       previewCaption.textContent = shotBlinkEl.checked
         ? "Screenshot shutter blink"

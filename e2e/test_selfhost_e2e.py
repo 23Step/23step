@@ -717,8 +717,8 @@ def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
         ENTERPRISE_URL, "eng@internal.corp", "enterprise-secret-pass", "Enterprise Eng"
     )
 
-    # 3. Enable LastLook (BYOK) & CR Badges (`cr-badges`) in 1 click (zero Stripe!)
-    for plugin_id in ("lastlook", "cr-badges"):
+    # 3. Enable LastLook (BYOK) & CodeStamp (`codestamp`) in 1 click (zero Stripe!)
+    for plugin_id in ("lastlook", "codestamp"):
         code, _, _, body = http_req(
             "POST",
             f"{ENTERPRISE_URL}/app/marketplace/plugins/{plugin_id}/subscribe",

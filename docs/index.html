@@ -806,7 +806,7 @@ make build
               </div>
 
               <div class="progress-optin-note">
-                <strong>Off by default · Zero extra tokens unless enabled:</strong> opt in via <code>--progress-bar</code>, <code>STEP23_PROGRESS_BAR=1</code>, or the live toggle in Overlay / Local Settings.
+                <strong>Rough estimate by default · Zero extra tokens unless enabled:</strong> opt in to accurate agent estimates via <code>--progress-bar</code>, <code>STEP23_PROGRESS_BAR=1</code>, or <strong>Use accurate progress bar</strong> in Overlay / Local Settings.
               </div>
             </div>
           </div>
@@ -833,10 +833,10 @@ export STEP23_PROGRESS_BAR=1
           <pre class="code-pre" role="tabpanel" id="prog-ui" hidden><span class="cm"># Toggle live without reinstalling hooks (saved in local SQLite index.db):</span>
 <span class="cm"># 1. Local Web UI:</span>
 open http://127.0.0.1:8787/app/settings#live-overlay-settings
-<span class="cm">#    → Enable "Show live progress bar (opt-in)"</span>
+<span class="cm">#    → Enable "Use accurate progress bar"</span>
 
 <span class="cm"># 2. Floating 23step Overlay (macOS / Linux):</span>
-<span class="cm">#    Press Cmd+, → Enable "Show live progress bar (opt-in)"</span></pre>
+<span class="cm">#    Press Cmd+, → Enable "Use accurate progress bar"</span></pre>
         </div>
       </div>
     </section>

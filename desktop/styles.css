@@ -1617,6 +1617,8 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
   overflow: hidden;
 }
 .agent-progress-sm {
+  flex: none;
+  width: 100%;
   height: 5px;
 }
 .agent-progress-fill {

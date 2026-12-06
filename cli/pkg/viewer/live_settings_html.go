@@ -65,11 +65,11 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
     <div class="overlay-setting-row">
       <div class="overlay-setting-info">
-        <span class="overlay-setting-title">Show live progress bar (opt-in)</span>
-        <span class="overlay-setting-desc">Display estimated progress bars and step/ETA badges on active runs in live widgets. Off by default because progress calibration uses extra tokens and can slow down agent turns.</span>
+        <span class="overlay-setting-title">Use accurate progress bar</span>
+        <span class="overlay-setting-desc">Use agent-provided progress estimates (plan checklists and scope tags) instead of a rough estimate based on steps, time, and run history. Off by default because agent estimates use extra tokens and can slow down turns.</span>
       </div>
       <label class="overlay-switch">
-        <input id="pref-show-progress" type="checkbox" aria-label="Show live progress bar">
+        <input id="pref-show-progress" type="checkbox" aria-label="Use accurate progress bar">
         <span class="overlay-switch-track"></span>
       </label>
     </div>

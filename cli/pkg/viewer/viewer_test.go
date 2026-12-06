@@ -181,6 +181,7 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`id="web-overlay-toggle"`,
 		`id="pref-show-logo"`,
 		`id="pref-show-progress"`,
+		`Use accurate progress bar`,
 		`id="pref-panel-width"`,
 		`id="val-panel-width"`,
 		`id="pref-dock-locked"`,

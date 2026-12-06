@@ -101,6 +101,72 @@ func TestComputeLiveProgressSignalsAndSurvivalCalibration(t *testing.T) {
 	if waiting.ProgressCeiling != waiting.Progress || waiting.ETASeconds != 0 || waiting.Label != "Step 2/4 · waiting for user" {
 		t.Fatalf("unexpected waiting_for_user estimate: %+v", waiting)
 	}
+
+	// 5. DisableAIEstimates falls back to rough estimate (dashboard or telemetry) and strips plan ticks.
+	roughActive := ComputeLiveProgress(ProgressInput{
+		Stage:              "running_tool",
+		ThinkingLevel:      "medium",
+		Model:              "claude-sonnet-4-6",
+		Harness:            "claude-code",
+		DurationMS:         35_000,
+		ThoughtCount:       4,
+		LogicalToolCount:   8,
+		PlanTotal:          5,
+		PlanDone:           4,
+		PlanActive:         1,
+		PlanStepTitle:      "Finish",
+		HasAIEstimate:      true,
+		AIEstimatePct:      88,
+		AIEstimatedSteps:   10,
+		LatestNote:         "[progress: 90%]",
+		HasHubEstimate:     true,
+		HubEstimate:        LiveRunEstimate{Pct: 91, EstSteps: 9},
+		DisableAIEstimates: true,
+		Calibration:        heavyHistory,
+	})
+	if roughActive.Source != "dashboard" || roughActive.PlanTotal != 0 || roughActive.PlanDone != 0 {
+		t.Fatalf("expected rough dashboard estimate without plan ticks, got %+v", roughActive)
+	}
+	if roughActive.Progress >= 75 {
+		t.Fatalf("expected rough active progress to ignore 88-91%% agent estimates, got %d%%", roughActive.Progress)
+	}
+	roughCold := ComputeLiveProgress(ProgressInput{
+		Stage:              "running_tool",
+		ThinkingLevel:      "medium",
+		DurationMS:         12_000,
+		ThoughtCount:       1,
+		LogicalToolCount:   2,
+		PlanTotal:          4,
+		PlanDone:           3,
+		HasAIEstimate:      true,
+		AIEstimatePct:      82,
+		DisableAIEstimates: true,
+	})
+	if roughCold.Source != "telemetry" || roughCold.PlanTotal != 0 || !strings.HasPrefix(roughCold.Detail, "Rough estimate from ") {
+		t.Fatalf("expected rough telemetry estimate without calibration, got %+v", roughCold)
+	}
+	roughWaiting := ComputeLiveProgress(ProgressInput{
+		Stage:              "waiting_for_user",
+		ThinkingLevel:      "medium",
+		DurationMS:         25_000,
+		ThoughtCount:       2,
+		LogicalToolCount:   4,
+		PlanTotal:          4,
+		PlanDone:           2,
+		DisableAIEstimates: true,
+	})
+	if roughWaiting.Source != "telemetry" || roughWaiting.PlanTotal != 0 || roughWaiting.Label != "Waiting for your answer" {
+		t.Fatalf("expected rough waiting label without step count, got %+v", roughWaiting)
+	}
+	roughFinal := ComputeLiveProgress(ProgressInput{
+		Finalized:          true,
+		PlanTotal:          4,
+		HasAIEstimate:      true,
+		DisableAIEstimates: true,
+	})
+	if roughFinal.Source != "telemetry" || roughFinal.PlanTotal != 0 || roughFinal.Progress != 100 {
+		t.Fatalf("expected finalized rough estimate without ai_plan source, got %+v", roughFinal)
+	}
 }
 
 func TestSummarizeProgressTracesHandlesLocalCommandsAndPlans(t *testing.T) {

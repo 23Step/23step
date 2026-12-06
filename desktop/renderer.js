@@ -77,7 +77,7 @@
   let hasLocalShowProgressBar = false;
   let serverShowProgressBar = null;
 
-  function isProgressBarEnabled() {
+  function isAccurateProgressEnabled() {
     if (hasLocalShowProgressBar) {
       return prefs.showProgressBar === true;
     }
@@ -1941,7 +1941,7 @@
     if (src === "ai_plan") return "AI plan";
     if (src === "ai_estimate") return "AI est";
     if (src === "dashboard") return "Dashboard";
-    return "Live est";
+    return "Rough est";
   }
 
   function formatLiveETACompact(secs) {
@@ -2844,7 +2844,7 @@
     popThinking.textContent = "Thinking: " + (agent.thinking_label || "Medium");
     popThinking.setAttribute("data-level", agent.thinking_level || "medium");
 
-    if (isProgressBarEnabled()) {
+    {
       const livePct = popPct;
       const roundedPct = Math.round(livePct);
       popStage.textContent =
@@ -2880,10 +2880,6 @@
       } else if (popProgMeta.parentNode) {
         popProgMeta.parentNode.removeChild(popProgMeta);
       }
-    } else {
-      popStage.textContent = agent.stage_label || "Running";
-      if (popTrack.parentNode) popTrack.parentNode.removeChild(popTrack);
-      if (popProgMeta.parentNode) popProgMeta.parentNode.removeChild(popProgMeta);
     }
 
     if (agent.activity) {
@@ -3644,10 +3640,26 @@
           prog,
           Math.min(96, Number(a.progress_ceiling) || prog + 6)
         );
+        const curAccurateMode = isAccurateProgressEnabled();
+        const modeChanged =
+          typeof anim.accurateMode === "boolean" &&
+          anim.accurateMode !== curAccurateMode;
+        anim.accurateMode = curAccurateMode;
+        const curSrc = a.progress_source || "telemetry";
+        const prevSrc = anim.lastProgressSource || "";
+        const wasAgentSrc = prevSrc === "ai_plan" || prevSrc === "ai_estimate";
+        const isAgentSrc = curSrc === "ai_plan" || curSrc === "ai_estimate";
+        const reanchor =
+          modeChanged ||
+          (wasAgentSrc && !isAgentSrc) ||
+          (reason === "settings_changed" &&
+            prevSrc !== "" &&
+            wasAgentSrc !== isAgentSrc);
+        anim.lastProgressSource = curSrc;
         const prevSnapshotProg = anim.anchorProgress || 0;
         anim.anchorProgress = prog;
         anim.anchorCeiling = ceil;
-        if (reopened || !anim.anchorAtMs || prog !== prevSnapshotProg) {
+        if (reopened || reanchor || !anim.anchorAtMs || prog !== prevSnapshotProg) {
           anim.anchorAtMs = now;
         }
         if (reopened) {
@@ -3660,6 +3672,8 @@
           ) {
             hideShotPop();
           }
+        } else if (reanchor) {
+          anim.maxProgress = prog;
         } else if (prog < anim.maxProgress) {
           prog = Math.min(96, Math.round(anim.maxProgress));
         } else {
@@ -4050,16 +4064,20 @@
             : kind === "shot"
               ? 68
               : 54,
-      progress_source: "ai_plan",
+      progress_source: isAccurateProgressEnabled() ? "ai_plan" : "telemetry",
       progress_label:
         kind === "question"
           ? "Waiting for your answer"
           : kind === "done"
             ? "Completed"
-            : "Step 3/5 · ~20s left",
-      progress_detail: "AI checklist: 2 of 5 steps completed (preview)",
-      plan_done: kind === "done" ? 5 : 2,
-      plan_total: 5,
+            : isAccurateProgressEnabled()
+              ? "Step 3/5 · ~20s left"
+              : "4 / ~10 steps · ~20s left",
+      progress_detail: isAccurateProgressEnabled()
+        ? "AI checklist: 2 of 5 steps completed (preview)"
+        : "Rough estimate from high thinking profile (preview)",
+      plan_done: isAccurateProgressEnabled() ? (kind === "done" ? 5 : 2) : 0,
+      plan_total: isAccurateProgressEnabled() ? 5 : 0,
       expected_ms: 24000,
       activity:
         kind === "question"
@@ -4856,7 +4874,7 @@
       stageRow.appendChild(thinkPill);
       li.appendChild(stageRow);
 
-      if (isProgressBarEnabled()) {
+      {
         const livePct = computeLiveProgressPct(agent, anim, now);
         const roundedPct = Math.round(livePct);
 
@@ -6094,7 +6112,7 @@
               );
             }
           }
-          if (isProgressBarEnabled()) {
+          {
             const tickRound = Math.round(tickPct);
             const fillEl = panel.querySelector(`[data-agent-bar-fill="${safeSel}"]`);
             if (fillEl) {
@@ -6124,16 +6142,12 @@
             true
           );
         }
-        if (isProgressBarEnabled()) {
-          popStage.textContent =
-            (ha.stage_label || "Running") + " · " + String(Math.round(hPct)) + "%";
-          popBar.style.width = hPct.toFixed(1) + "%";
-          popBar.style.setProperty("--bar-color", hDotColor);
-          if (popProgLabel && popProgMeta.parentNode) {
-            popProgLabel.textContent = formatLiveProgressLabel(ha, now);
-          }
-        } else {
-          popStage.textContent = ha.stage_label || "Running";
+        popStage.textContent =
+          (ha.stage_label || "Running") + " · " + String(Math.round(hPct)) + "%";
+        popBar.style.width = hPct.toFixed(1) + "%";
+        popBar.style.setProperty("--bar-color", hDotColor);
+        if (popProgLabel && popProgMeta.parentNode) {
+          popProgLabel.textContent = formatLiveProgressLabel(ha, now);
         }
       }
     }

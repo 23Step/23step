@@ -101,9 +101,10 @@ type ProgressInput struct {
 	AIEstimatedSteps int
 	AIEstimatedSecs  int
 	ActionsSinceEst  int
-	HubEstimate      LiveRunEstimate
-	HasHubEstimate   bool
-	Calibration      []ProgressSample
+	HubEstimate        LiveRunEstimate
+	HasHubEstimate     bool
+	DisableAIEstimates bool
+	Calibration        []ProgressSample
 }
 
 type weightedScalar struct {
@@ -421,6 +422,22 @@ func ComputeLiveProgress(in ProgressInput) LiveProgressEstimate {
 	workSteps := in.ThoughtCount + in.LogicalToolCount + in.CommandCount + in.FrameCount
 	if workSteps < 0 {
 		workSteps = 0
+	}
+
+	if in.DisableAIEstimates {
+		in.PlanTotal = 0
+		in.PlanDone = 0
+		in.PlanActive = 0
+		in.PlanStepTitle = ""
+		in.ActionsSincePlan = 0
+		in.HasAIEstimate = false
+		in.AIEstimatePct = 0
+		in.AIEstimatedSteps = 0
+		in.AIEstimatedSecs = 0
+		in.ActionsSinceEst = 0
+		in.LatestNote = ""
+		in.HubEstimate = LiveRunEstimate{}
+		in.HasHubEstimate = false
 	}
 
 	if in.Finalized {
@@ -1034,7 +1051,7 @@ func buildProgressCopy(source string, planDone, planTotal int, planTitle string,
 		} else {
 			scope = scope + " dashboard"
 		}
-		detail = fmt.Sprintf("Calibrated from %d %s runs · %d of ~%d steps", sampleCount, scope, workSteps, expectedSteps)
+		detail = fmt.Sprintf("Rough estimate calibrated from %d %s runs · %d of ~%d steps", sampleCount, scope, workSteps, expectedSteps)
 		if phaseNote != "" {
 			detail += " · " + phaseNote
 		}
@@ -1050,7 +1067,7 @@ func buildProgressCopy(source string, planDone, planTotal int, planTitle string,
 		if etaText != "" {
 			label += " · " + etaText
 		}
-		detail = fmt.Sprintf("Estimated from %s thinking profile · %d of ~%d steps", strings.ToLower(FormatThinkingLabel(thinkingLevel)), workSteps, expectedSteps)
+		detail = fmt.Sprintf("Rough estimate from %s thinking profile · %d of ~%d steps", strings.ToLower(FormatThinkingLabel(thinkingLevel)), workSteps, expectedSteps)
 		if phaseNote != "" {
 			detail += " · " + phaseNote
 		}

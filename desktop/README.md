@@ -14,7 +14,7 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
 
 - **Right-edge floating dock:** Non-activating transparent overlay pinned to the right edge of your screen (click-through outside interactive pills/cards) with a macOS Menu Bar / Linux System Tray icon.
 - **Live animations:**
-  - **3× yellow flash** when a new agent starts (with live token count)
+  - **3× blue flash** when a new agent starts (with live token count)
   - **Smooth radial-blur pulse** colored by the active thinking stage (`Starting`, `Reading prompt`, `Thinking`, `Running <tool>`, `Running command`, `Capturing screen`, `Analyzing output`, `Subagent active`, `Synthesizing`)
   - **Screenshot shutter flash + expanding preview card** above the dock showing the live screenshot thumbnail, caption, step link, and **tokens used**
   - **3× green flash** when an agent finishes; completed runs stay in the expanded view with a direct `Open step →` link

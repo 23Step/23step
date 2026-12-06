@@ -250,14 +250,14 @@ func TestLocalSettingsNotificationsTabBrowser(t *testing.T) {
 	evalTourJS(t, ws, `document.getElementById("pref-notify-private").click(); "ok"`)
 	waitTourJS(t, ws, `document.getElementById("pref-notify-private").checked === false && document.getElementById("ui-prefs-status").textContent === "Saved"`)
 
-	// Start a new local (private) run -> rail dot and yellow blink appear, but popup stays hidden!
+	// Start a new local (private) run -> rail dot and blue blink appear, but popup stays hidden!
 	runResp, err := http.Post(ts.URL+"/runs", "application/json", strings.NewReader(`{"session_id":"sess-priv-quiet","session_title":"Private local task","prompt":"Private local task","hostname":"mac-dev","screen_w":1280,"screen_h":720,"scale":1}`))
 	if err != nil || runResp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /runs err=%v status=%v", err, runResp)
 	}
 	runResp.Body.Close()
 	evalTourJS(t, ws, `window.__step23Live.refresh(); "ok"`)
-	waitTourJS(t, ws, `document.querySelectorAll("[data-rail-dots] [data-run-id]").length === 1 && !!document.querySelector("[data-rail-dots] .agent-dot.is-flash-yellow") && document.querySelector("[data-tab-live-count]").textContent === "1"`)
+	waitTourJS(t, ws, `document.querySelectorAll("[data-rail-dots] [data-run-id]").length === 1 && !!document.querySelector("[data-rail-dots] .agent-dot.is-flash-blue") && document.querySelector("[data-tab-live-count]").textContent === "1"`)
 	if got := evalTourJS(t, ws, `String(document.querySelector("[data-shot-pop]").hidden)`); got != "true" {
 		t.Fatalf("expected private run popup to stay hidden when notifyPrivate=false, got hidden=%s", got)
 	}

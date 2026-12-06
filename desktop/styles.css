@@ -236,11 +236,51 @@ button.agent-dock-arrow:hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 2px 0;
+  width: 100%;
 }
 .agent-rail-dots:empty {
   display: none;
+}
+.agent-rail-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+.agent-rail-section + .agent-rail-section {
+  padding-top: 7px;
+  border-top: 1px solid rgb(255 255 255 / 0.14);
+}
+.agent-rail-section-label {
+  font-size: 0.48rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mute);
+  user-select: none;
+  cursor: default;
+  white-space: nowrap;
+  padding: 1.5px 3px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.05);
+}
+.agent-rail-section[data-rail-section="team"] .agent-rail-section-label {
+  color: #93c5fd;
+  background: rgb(96 165 250 / 0.13);
+}
+.agent-rail-section[data-rail-section="org"] .agent-rail-section-label {
+  color: #fde68a;
+  background: rgb(251 191 36 / 0.12);
+}
+.agent-rail-section-dots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
 
 /* Color-Coded Agent Dots & Radial Blur / 3x Flash Animations */
@@ -375,15 +415,15 @@ button.agent-dot-btn:focus-visible {
   animation: agent-waiting-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
-.agent-dot.is-flash-yellow {
-  --dot-color: #facc15 !important;
-  background: #fde047 !important;
-  animation: agent-blink-yellow-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+.agent-dot.is-flash-blue {
+  --dot-color: #38bdf8 !important;
+  background: #7dd3fc !important;
+  animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
 }
-.agent-dot.is-flash-yellow::before {
-  background: #facc15 !important;
+.agent-dot.is-flash-blue::before {
+  background: #38bdf8 !important;
   filter: blur(calc(var(--dot-blur-radius, 6px) + 2px));
-  animation: agent-blink-yellow-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
 }
 
 .agent-dot.is-flash-green {
@@ -412,13 +452,17 @@ button.agent-dot-btn:focus-visible {
   0%, 100% { opacity: 0.24; transform: scale(0.84); }
   50% { opacity: 0.92; transform: scale(var(--dot-blur-scale, 1.48)); }
 }
-@keyframes agent-blink-yellow-core {
-  0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(250 204 21 / 0.35); opacity: 0.55; }
-  50% { transform: scale(1.32); box-shadow: 0 0 18px #facc15, 0 0 28px rgb(250 204 21 / 0.85); opacity: 1; }
+@keyframes agent-blink-blue-core {
+  0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(56 189 248 / 0.35); opacity: 0.55; }
+  50% { transform: scale(1.32); box-shadow: 0 0 18px #38bdf8, 0 0 28px rgb(56 189 248 / 0.85); opacity: 1; }
 }
-@keyframes agent-blink-yellow-halo {
+@keyframes agent-blink-blue-halo {
   0%, 100% { opacity: 0.15; transform: scale(0.75); }
   50% { opacity: 1; transform: scale(1.85); }
+}
+@keyframes agent-quota-pulse {
+  0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(250 204 21 / 0.35); opacity: 0.65; }
+  50% { transform: scale(1.24); box-shadow: 0 0 16px #facc15, 0 0 24px rgb(250 204 21 / 0.78); opacity: 1; }
 }
 @keyframes agent-blink-green-core {
   0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(52 211 153 / 0.35); opacity: 0.55; }
@@ -443,7 +487,7 @@ button.agent-dot-btn:focus-visible {
 }
 @keyframes agent-card-start-flash {
   0%, 100% { border-color: var(--line-strong); background: rgb(22 32 50 / 0.65); }
-  50% { border-color: rgb(250 204 21 / 0.85); background: rgb(250 204 21 / 0.16); }
+  50% { border-color: rgb(56 189 248 / 0.85); background: rgb(56 189 248 / 0.16); }
 }
 @keyframes agent-card-red-flash {
   0%, 100% { border-color: rgb(239 68 68 / 0.48); background: rgb(42 15 20 / 0.65); }
@@ -503,8 +547,8 @@ button.agent-dot-btn:focus-visible {
   gap: 7px;
 }
 .agent-shot-pop[data-flash-kind="start"] {
-  border-color: rgb(250 204 21 / 0.55);
-  box-shadow: var(--shadow), 0 0 24px -8px rgb(250 204 21 / 0.35);
+  border-color: rgb(56 189 248 / 0.58);
+  box-shadow: var(--shadow), 0 0 24px -8px rgb(56 189 248 / 0.38);
 }
 .agent-shot-pop[data-flash-kind="question"] {
   border-color: rgb(245 158 11 / 0.65);
@@ -1125,7 +1169,7 @@ button.agent-notif-preset.is-active {
   border-radius: 999px;
   flex: none;
 }
-.agent-notif-dot.is-start { background: #facc15; box-shadow: 0 0 6px rgb(250 204 21 / 0.6); }
+.agent-notif-dot.is-start { background: #38bdf8; box-shadow: 0 0 6px rgb(56 189 248 / 0.6); }
 .agent-notif-dot.is-question { background: #ef4444; box-shadow: 0 0 6px rgb(239 68 68 / 0.72); }
 .agent-notif-dot.is-done { background: #34d399; box-shadow: 0 0 6px rgb(52 211 153 / 0.6); }
 .agent-notif-dot.is-shot { background: #60a5fa; box-shadow: 0 0 6px rgb(96 165 250 / 0.6); }
@@ -1206,7 +1250,7 @@ button.agent-clear-btn:hover {
 .agent-session.is-flash-green {
   animation: agent-card-done-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
-.agent-session.is-flash-yellow {
+.agent-session.is-flash-blue {
   animation: agent-card-start-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
 .agent-session.is-waiting {
@@ -1456,7 +1500,7 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
 .agent-item.is-flash-green {
   animation: agent-card-done-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
-.agent-item.is-flash-yellow {
+.agent-item.is-flash-blue {
   animation: agent-card-start-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
 .agent-item.is-waiting {
@@ -2056,7 +2100,7 @@ button.agent-rail-quota[data-quota-state="limit"] {
   color: #fecaca;
 }
 button.agent-rail-quota.is-pulse {
-  animation: agent-blink-yellow-core 0.56s ease-in-out 3;
+  animation: agent-quota-pulse 0.56s ease-in-out 3;
 }
 .agent-quota-banner {
   padding: 9px 10px;
@@ -2338,7 +2382,27 @@ button.agent-quota-link:hover {
 .agent-dock[data-dock-edge="top"] .agent-rail-dots,
 .agent-dock[data-dock-edge="bottom"] .agent-rail-dots {
   flex-direction: row;
+  width: auto;
+  gap: 6px;
   padding: 0 2px;
+}
+.agent-dock[data-dock-edge="top"] .agent-rail-section,
+.agent-dock[data-dock-edge="bottom"] .agent-rail-section {
+  flex-direction: row;
+  width: auto;
+  gap: 4px;
+}
+.agent-dock[data-dock-edge="top"] .agent-rail-section + .agent-rail-section,
+.agent-dock[data-dock-edge="bottom"] .agent-rail-section + .agent-rail-section {
+  padding-top: 0;
+  border-top: 0;
+  padding-left: 7px;
+  border-left: 1px solid rgb(255 255 255 / 0.14);
+}
+.agent-dock[data-dock-edge="top"] .agent-rail-section-dots,
+.agent-dock[data-dock-edge="bottom"] .agent-rail-section-dots {
+  flex-direction: row;
+  gap: 6px;
 }
 .agent-dock[data-dock-edge="top"] .agent-dock-panel,
 .agent-dock[data-dock-edge="bottom"] .agent-dock-panel {

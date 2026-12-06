@@ -957,11 +957,11 @@
 
     if (kind === "start") {
       previewCaption.textContent = startFlashEl.checked
-        ? `Start blink (${count}× yellow)`
+        ? `Start blink (${count}× blue)`
         : "Start blink disabled";
-      if (startFlashEl.checked) previewDot.classList.add("is-yellow");
+      if (startFlashEl.checked) previewDot.classList.add("is-blue");
       localAnimTimer = setTimeout(() => {
-        previewDot.classList.remove("is-yellow");
+        previewDot.classList.remove("is-blue");
         previewCaption.textContent = "Live dot preview";
       }, count * speed + 200);
     } else if (kind === "question") {

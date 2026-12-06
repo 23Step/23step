@@ -55,6 +55,7 @@ type ReconcileRun struct {
 	BackgroundKind string          `json:"background_kind,omitempty"`
 	PreviousRunID   string          `json:"previous_run_id,omitempty"`
 	Model           string          `json:"model,omitempty"`
+	ThinkingLevel   string          `json:"thinking_level,omitempty"`
 	CreateIfMissing bool            `json:"create_if_missing,omitempty"`
 	Steps           []ReconcileStep `json:"steps,omitempty"`
 }

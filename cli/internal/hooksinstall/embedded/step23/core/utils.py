@@ -334,24 +334,231 @@ def _parse_invocation_num(payload: dict):
     return None
 
 
-def extract_reasoning_effort(payload: dict) -> str:
-    if not isinstance(payload, dict):
+_EFFORT_KEYS = (
+    "perTurnEffort",
+    "per_turn_effort",
+    "reasoning_effort",
+    "reasoningEffort",
+    "thinking_level",
+    "thinkingLevel",
+    "effort_level",
+    "effortLevel",
+    "effort",
+)
+
+_EFFORT_PARAM_IDS = frozenset(
+    (
+        "reasoning_effort",
+        "reasoningeffort",
+        "thinking_level",
+        "thinkinglevel",
+        "effort",
+        "effort_level",
+        "effortlevel",
+        "per_turn_effort",
+        "perturneffort",
+    )
+)
+
+_BUDGET_KEYS = (
+    "thinking_budget",
+    "thinkingBudget",
+    "budget_tokens",
+    "budgetTokens",
+    "maxThinkingTokens",
+    "max_thinking_tokens",
+)
+
+_BUDGET_PARAM_IDS = frozenset(k.lower() for k in _BUDGET_KEYS)
+
+_MODEL_HIGH_TOKENS = frozenset(
+    (
+        "xhigh",
+        "xxhigh",
+        "extrahigh",
+        "ultrahigh",
+        "veryhigh",
+        "high",
+        "highest",
+        "max",
+        "maximum",
+        "ultrathink",
+        "megathink",
+        "deepthink",
+    )
+)
+
+_MODEL_MEDIUM_TOKENS = frozenset(("medium", "med", "moderate"))
+
+_MODEL_LOW_TOKENS = frozenset(
+    (
+        "xlow",
+        "xxlow",
+        "extralow",
+        "verylow",
+        "low",
+        "lowest",
+        "minimal",
+        "none",
+        "off",
+        "disabled",
+        "nothinking",
+        "nonthinking",
+    )
+)
+
+_MODEL_SELECTION_CHANGE_RE = re.compile(
+    r"The user changed setting `Model Selection` from .+? to ([^.\r\n]+)",
+)
+
+
+def _budget_to_thinking_level(raw) -> str:
+    if raw is None or isinstance(raw, bool):
         return ""
-    direct = first_str(payload, ("reasoning_effort", "reasoningEffort", "thinking_level", "thinkingLevel", "effort"))
-    if direct:
+    try:
+        tokens = int(raw)
+    except (TypeError, ValueError):
+        return ""
+    if tokens < 4096:
+        return "low"
+    if tokens <= 12288:
+        return "medium"
+    return "high"
+
+
+def extract_thinking_level_from_model(model: str) -> str:
+    """Return 'low', 'medium', or 'high' when an explicit effort token appears in a model name."""
+    s = (model or "").strip().lower()
+    if not s:
+        return ""
+    tokens = re.findall(r"[a-z0-9]+", s)
+    if len(tokens) < 2:
+        return ""
+    # Scan right-to-left skipping index 0 so trailing explicit qualifiers beat base tier names
+    # (e.g. "gpt-5.1-codex-max-low" -> "low", "grok-4.7-xhigh-fast" -> "high") and prefixes like
+    # "med-palm" or substrings like "min" inside "gemini" never misfire.
+    for i in range(len(tokens) - 1, 0, -1):
+        tok = tokens[i]
+        if tok in ("thinking", "reasoning") and tokens[i - 1] in ("no", "non"):
+            return "low"
+        if tok in _MODEL_HIGH_TOKENS:
+            return "high"
+        if tok in _MODEL_MEDIUM_TOKENS:
+            return "medium"
+        if tok in _MODEL_LOW_TOKENS:
+            return "low"
+    return ""
+
+
+def _extract_model_selection_setting_label(content: str) -> str:
+    if not isinstance(content, str) or "<USER_SETTINGS_CHANGE>" not in content:
+        return ""
+    # Only inspect metadata outside </USER_REQUEST> so pasted text inside a prompt is ignored.
+    search_text = content
+    end_req = content.rfind("</USER_REQUEST>")
+    if end_req >= 0:
+        search_text = content[end_req:]
+    idx = search_text.rfind("<USER_SETTINGS_CHANGE>")
+    if idx < 0:
+        return ""
+    tail = search_text[idx:]
+    end_idx = tail.find("</USER_SETTINGS_CHANGE>")
+    block = tail[:end_idx] if end_idx >= 0 else tail
+    matches = _MODEL_SELECTION_CHANGE_RE.findall(block)
+    return matches[-1].strip() if matches else ""
+
+
+def _extract_reasoning_effort_dict(obj: dict, depth: int = 0) -> str:
+    if not isinstance(obj, dict) or depth > 3:
+        return ""
+    direct = first_str(obj, _EFFORT_KEYS)
+    if direct and len(direct) <= 32:
         return direct
-    params = payload.get("model_params") or payload.get("modelParams")
+    params = obj.get("model_params") or obj.get("modelParams")
     if isinstance(params, list):
+        budget_fb = ""
         for item in params:
             if not isinstance(item, dict):
                 continue
             pid = str(item.get("id") or item.get("name") or "").strip().lower()
-            if pid in ("reasoning_effort", "thinking_level", "effort"):
+            if pid in _EFFORT_PARAM_IDS:
                 val = str(item.get("value") or "").strip()
-                if val:
+                if val and len(val) <= 32:
                     return val
+            elif pid in _BUDGET_PARAM_IDS and not budget_fb:
+                budget_fb = _budget_to_thinking_level(item.get("value"))
+        if budget_fb:
+            return budget_fb
     elif isinstance(params, dict):
-        return first_str(params, ("reasoning_effort", "reasoningEffort", "thinking_level", "thinkingLevel", "effort"))
+        hit = first_str(params, _EFFORT_KEYS)
+        if hit and len(hit) <= 32:
+            return hit
+        for bk in _BUDGET_KEYS:
+            if bk in params:
+                bl = _budget_to_thinking_level(params.get(bk))
+                if bl:
+                    return bl
+    for meta_key in ("thinkingMetadata", "thinking_metadata"):
+        tm = obj.get(meta_key)
+        if isinstance(tm, dict):
+            if tm.get("disabled") is True:
+                return "none"
+            lvl = first_str(tm, ("level",) + _EFFORT_KEYS)
+            if lvl and len(lvl) <= 32:
+                return lvl
+            for bk in _BUDGET_KEYS:
+                if bk in tm:
+                    bl = _budget_to_thinking_level(tm.get(bk))
+                    if bl:
+                        return bl
+    for th_key in ("thinking", "reasoning"):
+        th = obj.get(th_key)
+        if isinstance(th, dict):
+            ttype = str(th.get("type") or "").strip().lower()
+            if ttype in ("disabled", "none", "off"):
+                return "none"
+            lvl = first_str(th, ("effort", "level") + _EFFORT_KEYS)
+            if lvl and len(lvl) <= 32:
+                return lvl
+            for bk in _BUDGET_KEYS:
+                if bk in th:
+                    bl = _budget_to_thinking_level(th.get(bk))
+                    if bl:
+                        return bl
+    for sub_key in (
+        "thinkingConfig",
+        "thinking_config",
+        "generationConfig",
+        "generation_config",
+        "model_config",
+        "modelConfig",
+        "collaboration_mode",
+        "collaborationMode",
+        "llm_request",
+        "llmRequest",
+        "config",
+        "settings",
+        "metadata",
+    ):
+        sub = obj.get(sub_key)
+        if isinstance(sub, dict):
+            hit = _extract_reasoning_effort_dict(sub, depth + 1)
+            if hit:
+                return hit
+    for bk in _BUDGET_KEYS:
+        if bk in obj:
+            bl = _budget_to_thinking_level(obj.get(bk))
+            if bl:
+                return bl
+    return ""
+
+
+def extract_reasoning_effort(payload: dict, model: str = "") -> str:
+    hit = _extract_reasoning_effort_dict(payload, 0) if isinstance(payload, dict) else ""
+    if hit:
+        return hit
+    if model:
+        return extract_thinking_level_from_model(model)
     return ""
 
 

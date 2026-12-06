@@ -111,21 +111,116 @@ type weightedScalar struct {
 	weight float64
 }
 
-// NormalizeThinkingLevel maps model/harness reasoning effort strings to low, medium, or high.
-func NormalizeThinkingLevel(raw string) string {
+func splitThinkingTokens(raw string) []string {
 	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return nil
+	}
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
+}
+
+func hasThinkingToken(tokens []string, want ...string) bool {
+	for _, tok := range tokens {
+		for _, w := range want {
+			if tok == w {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// NormalizeThinkingBudget maps an explicit thinking token budget to low, medium, or high.
+func NormalizeThinkingBudget(tokens int) string {
 	switch {
-	case s == "":
-		return ""
-	case strings.Contains(s, "none") || strings.Contains(s, "min") || strings.Contains(s, "low") || s == "1":
+	case tokens <= 0:
 		return "low"
-	case strings.Contains(s, "xhigh") || strings.Contains(s, "max") || strings.Contains(s, "high") || strings.Contains(s, "deep") || s == "3" || s == "4":
-		return "high"
-	case strings.Contains(s, "med") || strings.Contains(s, "std") || strings.Contains(s, "auto") || s == "2":
+	case tokens < 4096:
+		return "low"
+	case tokens <= 12288:
 		return "medium"
 	default:
+		return "high"
+	}
+}
+
+// NormalizeThinkingLevel maps model/harness reasoning effort strings to low, medium, or high.
+func NormalizeThinkingLevel(raw string) string {
+	tokens := splitThinkingTokens(raw)
+	if len(tokens) == 0 {
 		return ""
 	}
+	for i := len(tokens) - 1; i >= 0; i-- {
+		tok := tokens[i]
+		if i > 0 && (tok == "thinking" || tok == "reasoning") && (tokens[i-1] == "no" || tokens[i-1] == "non") {
+			return "low"
+		}
+		switch tok {
+		case "xhigh", "xxhigh", "extrahigh", "ultrahigh", "veryhigh",
+			"high", "highest", "max", "maximum",
+			"ultra", "ultrathink", "megathink", "deep", "deepthink", "extended", "heavy":
+			return "high"
+		case "medium", "med", "moderate", "mid", "middle":
+			return "medium"
+		case "none", "off", "disabled", "disable", "nothinking", "nonthinking",
+			"minimal", "min", "lowest",
+			"xlow", "xxlow", "extralow", "verylow", "low", "light":
+			return "low"
+		case "0", "1":
+			if len(tokens) == 1 || (i > 0 && (tokens[i-1] == "level" || tokens[i-1] == "effort" || tokens[i-1] == "tier")) {
+				return "low"
+			}
+		case "2":
+			if len(tokens) == 1 || (i > 0 && (tokens[i-1] == "level" || tokens[i-1] == "effort" || tokens[i-1] == "tier")) {
+				return "medium"
+			}
+		case "3", "4", "5":
+			if len(tokens) == 1 || (i > 0 && (tokens[i-1] == "level" || tokens[i-1] == "effort" || tokens[i-1] == "tier")) {
+				return "high"
+			}
+		}
+	}
+	for i := len(tokens) - 1; i >= 0; i-- {
+		switch tokens[i] {
+		case "standard", "std", "normal", "balanced", "default", "auto", "dynamic", "adaptive", "think":
+			return "medium"
+		}
+	}
+	return ""
+}
+
+// ExtractThinkingLevelFromModel returns an explicit thinking level encoded inside a model name
+// (for example "gemini-4-neon-xhigh", "Gemini 4 Neon Extra High", "grok-4.7-xhigh-fast",
+// "gpt-5.2-codex-xhigh", "claude-opus-5-5-medium", "o3-mini-low"), or "" if none is encoded.
+func ExtractThinkingLevelFromModel(model string) string {
+	tokens := splitThinkingTokens(model)
+	if len(tokens) < 2 {
+		return ""
+	}
+	// Scan right-to-left skipping index 0 so trailing explicit qualifiers win over base tier names
+	// (e.g. "gpt-5.1-codex-max-low" -> "low", "grok-4.7-xhigh-fast" -> "high") and prefixes like
+	// "med-palm" are never mistaken for an effort suffix.
+	for i := len(tokens) - 1; i >= 1; i-- {
+		tok := tokens[i]
+		if (tok == "thinking" || tok == "reasoning") && (tokens[i-1] == "no" || tokens[i-1] == "non") {
+			return "low"
+		}
+		switch tok {
+		case "xhigh", "xxhigh", "extrahigh", "ultrahigh", "veryhigh",
+			"high", "highest", "max", "maximum",
+			"ultrathink", "megathink", "deepthink":
+			return "high"
+		case "medium", "med", "moderate":
+			return "medium"
+		case "xlow", "xxlow", "extralow", "verylow",
+			"low", "lowest", "minimal", "none", "off", "disabled",
+			"nothinking", "nonthinking":
+			return "low"
+		}
+	}
+	return ""
 }
 
 // FormatThinkingLabel returns the human-readable badge text for a normalized thinking level.
@@ -146,22 +241,25 @@ func ResolveThinkingLevel(explicit, model string, thoughtCount, thoughtRunes int
 	if norm := NormalizeThinkingLevel(explicit); norm != "" {
 		return norm, FormatThinkingLabel(norm)
 	}
-	m := strings.ToLower(strings.TrimSpace(model))
+	if fromModel := ExtractThinkingLevelFromModel(model); fromModel != "" {
+		return fromModel, FormatThinkingLabel(fromModel)
+	}
+	tokens := splitThinkingTokens(model)
 	switch {
-	case strings.Contains(m, "(high)") || strings.Contains(m, "-high") || strings.Contains(m, "opus") || strings.Contains(m, "o1") || strings.Contains(m, "o3") || strings.Contains(m, "reasoner") || strings.Contains(m, "deep"):
+	case hasThinkingToken(tokens, "opus", "o1", "o3", "o4", "r1", "qwq", "reasoner", "deep"):
 		return "high", "High"
-	case strings.Contains(m, "(low)") || strings.Contains(m, "-low") || strings.Contains(m, "lite") || strings.Contains(m, "haiku") || strings.Contains(m, "mini"):
+	case hasThinkingToken(tokens, "lite", "haiku", "mini", "nano"):
 		if thoughtCount >= 4 || thoughtRunes > 1800 {
 			return "medium", "Medium"
 		}
 		return "low", "Low"
-	case strings.Contains(m, "pro") && (thoughtCount >= 2 || outTokens > 1500):
+	case hasThinkingToken(tokens, "pro", "neon") && (thoughtCount >= 2 || outTokens > 1500):
 		return "high", "High"
 	}
 	if thoughtCount >= 5 || thoughtRunes > 2400 || outTokens > 4000 {
 		return "high", "High"
 	}
-	if thoughtCount == 0 && outTokens > 0 && outTokens < 350 && (strings.Contains(m, "flash") || m == "") {
+	if thoughtCount == 0 && outTokens > 0 && outTokens < 350 && (hasThinkingToken(tokens, "flash") || len(tokens) == 0) {
 		return "low", "Low"
 	}
 	return "medium", "Medium"

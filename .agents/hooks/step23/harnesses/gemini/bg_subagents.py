@@ -21,6 +21,7 @@ from step23.core.state import (
 )
 from step23.core.transcript import read_transcript_tail, unwrap_tool_result
 from step23.core.utils import (
+    extract_reasoning_effort,
     extract_usage_attrs,
     first_str,
     parse_iso_ns,
@@ -66,6 +67,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
             ts_ns = parse_iso_ns(first_str(st, ("created_at",)))
             if stype == "PLANNER_RESPONSE":
                 step_model = first_str(st, ("model",))
+                step_effort = extract_reasoning_effort(st, model=step_model)
                 usage_attrs = extract_usage_attrs(st)
                 thinking = first_str(st, ("thinking",))
                 content = first_str(st, ("content",))
@@ -84,6 +86,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                             hook_event="afterAgentThought",
                             span_seed=f"step:{s_idx}:thought",
                             start_ns=ts_ns,
+                            thinking_level=step_effort,
                             extra_attrs=t_attrs,
                         )
                     )
@@ -109,6 +112,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                             hook_event="PreToolUse",
                             span_seed=f"step:{s_idx}:tc:{tc_i}",
                             start_ns=ts_ns + 1 + tc_i,
+                            thinking_level=step_effort,
                             extra_attrs=pre_attrs,
                         )
                     )
@@ -128,6 +132,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                             hook_event="afterAgentResponse",
                             span_seed=f"step:{s_idx}:assistant_response",
                             start_ns=ts_ns + 2 + len(tcalls),
+                            thinking_level=step_effort,
                             extra_attrs=r_attrs,
                         )
                     )

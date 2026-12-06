@@ -430,10 +430,16 @@ func needsTraceEnrichment(te StoredEvent, runHasModel bool, model, status string
 // using 4-pass run matching (RunID/CorrelationID -> chronological prompt -> empty-prompt
 // -> create-if-missing) and semantic trace-event deduplication, matching the Cloud API.
 func (s *Store) ApplyReconcile(ctx context.Context, req contract.ReconcileRequest, redactPII bool) (contract.ReconcileResponse, error) {
+	resp, _, err := s.applyReconcileWithLevels(ctx, req, redactPII)
+	return resp, err
+}
+
+func (s *Store) applyReconcileWithLevels(ctx context.Context, req contract.ReconcileRequest, redactPII bool) (contract.ReconcileResponse, map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	resp := contract.ReconcileResponse{OK: true}
+	var levels map[string]string
 	now := time.Now().UTC()
 	defaultHost := contract.CleanHostname(req.Hostname)
 
@@ -446,9 +452,9 @@ func (s *Store) ApplyReconcile(ctx context.Context, req contract.ReconcileReques
 		if ctx.Err() != nil {
 			break
 		}
-		s.reconcileOneSessionLocked(ctx, defaultHost, redactPII, sess, now, &resp)
+		s.reconcileOneSessionLocked(ctx, defaultHost, redactPII, sess, now, &resp, &levels)
 	}
-	return resp, nil
+	return resp, levels, nil
 }
 
 func (s *Store) runsForSessionOrConvLocked(ctx context.Context, sessionID, convID string) ([]RunRecord, error) {
@@ -531,6 +537,7 @@ func (s *Store) reconcileOneSessionLocked(
 	sess contract.ReconcileSession,
 	now time.Time,
 	resp *contract.ReconcileResponse,
+	levels *map[string]string,
 ) {
 	sessionID := sanitizeReconcileSessionID(sess.SessionID)
 	convID := contract.CleanMetaText(sess.ConversationID, 128)
@@ -832,9 +839,15 @@ func (s *Store) reconcileOneSessionLocked(
 			cur.Hostname = host
 			runChanged = true
 		}
-		if m := contract.CleanMetaText(prepped[i].in.Model, 120); m != "" && cur.Model == "" {
+		if m := contract.CleanMetaText(prepped[i].in.Model, 120); m != "" && (cur.Model == "" || (len(m) > len(cur.Model) && strings.HasPrefix(m, cur.Model+"-"))) {
 			cur.Model = m
 			runChanged = true
+		}
+		if lvl := contract.NormalizeThinkingLevel(prepped[i].in.ThinkingLevel); lvl != "" && levels != nil {
+			if *levels == nil {
+				*levels = make(map[string]string)
+			}
+			(*levels)[cur.ID] = lvl
 		}
 		if cur.CorrelationID == "" && strings.TrimSpace(prepped[i].in.CorrelationID) != "" {
 			cur.CorrelationID = strings.TrimSpace(prepped[i].in.CorrelationID)

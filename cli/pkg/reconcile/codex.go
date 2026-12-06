@@ -41,10 +41,11 @@ type codexThreadMeta struct {
 	Cwd           string
 	GitBranch     string
 	GitOriginURL  string
-	AgentNickname string
-	AgentRole     string
-	Model         string
-	ThreadSource  string
+	AgentNickname   string
+	AgentRole       string
+	Model           string
+	ReasoningEffort string
+	ThreadSource    string
 	ParentID      string
 	ActiveInDB    bool
 }
@@ -306,7 +307,7 @@ func readCodexStateSQLite(ctx context.Context, root string, ensureMeta func(stri
 			return "''"
 		}
 		q := fmt.Sprintf(
-			"SELECT id, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s FROM threads",
+			"SELECT id, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s FROM threads",
 			colOrEmpty("rollout_path"),
 			colOrEmpty("cwd"),
 			colOrEmpty("name"),
@@ -316,6 +317,7 @@ func readCodexStateSQLite(ctx context.Context, root string, ensureMeta func(stri
 			colOrEmpty("agent_nickname"),
 			colOrEmpty("agent_role"),
 			colOrEmpty("model"),
+			colOrEmpty("reasoning_effort"),
 			colOrEmpty("thread_source"),
 			colOrEmpty("attached_thread_parent_id"),
 		)
@@ -323,8 +325,8 @@ func readCodexStateSQLite(ctx context.Context, root string, ensureMeta func(stri
 		rows, qerr := db.QueryContext(qctx, q)
 		if qerr == nil {
 			for rows.Next() {
-				var id, rolloutPath, cwd, name, title, gitBranch, gitOrigin, nick, role, model, threadSrc, attachedParent string
-				if rows.Scan(&id, &rolloutPath, &cwd, &name, &title, &gitBranch, &gitOrigin, &nick, &role, &model, &threadSrc, &attachedParent) != nil {
+				var id, rolloutPath, cwd, name, title, gitBranch, gitOrigin, nick, role, model, effort, threadSrc, attachedParent string
+				if rows.Scan(&id, &rolloutPath, &cwd, &name, &title, &gitBranch, &gitOrigin, &nick, &role, &model, &effort, &threadSrc, &attachedParent) != nil {
 					continue
 				}
 				id = strings.TrimSpace(id)
@@ -358,6 +360,9 @@ func readCodexStateSQLite(ctx context.Context, root string, ensureMeta func(stri
 				}
 				if strings.TrimSpace(model) != "" {
 					m.Model = strings.TrimSpace(model)
+				}
+				if norm := contract.NormalizeThinkingLevel(effort); norm != "" {
+					m.ReasoningEffort = norm
 				}
 				if strings.TrimSpace(threadSrc) != "" {
 					m.ThreadSource = strings.TrimSpace(threadSrc)
@@ -707,6 +712,7 @@ func parseCodexSessionFile(path string, metaByID map[string]*codexThreadMeta, gi
 		gitBranch      string
 		gitRepo        string
 		curModel       string
+		curEffort      string
 		lastTs         string
 		curTurnID      string
 		turnOpen       bool
@@ -758,10 +764,11 @@ func parseCodexSessionFile(path string, metaByID map[string]*codexThreadMeta, gi
 		}
 		if cur == nil {
 			cur = &contract.ReconcileRun{
-				Prompt:       promptText,
-				CreatedAt:    ts,
-				Model:        curModel,
-				IsBackground: isSub,
+				Prompt:        promptText,
+				CreatedAt:     ts,
+				Model:         curModel,
+				ThinkingLevel: curEffort,
+				IsBackground:  isSub,
 			}
 			if isSub {
 				cur.BackgroundKind = "subagent"
@@ -773,6 +780,9 @@ func parseCodexSessionFile(path string, metaByID map[string]*codexThreadMeta, gi
 			}
 			if cur.Model == "" && curModel != "" {
 				cur.Model = curModel
+			}
+			if cur.ThinkingLevel == "" && curEffort != "" {
+				cur.ThinkingLevel = curEffort
 			}
 		}
 		if turnID != "" {
@@ -797,9 +807,10 @@ func parseCodexSessionFile(path string, metaByID map[string]*codexThreadMeta, gi
 	ensureCurRun := func(ts string) *contract.ReconcileRun {
 		if cur == nil {
 			cur = &contract.ReconcileRun{
-				CreatedAt:    ts,
-				Model:        curModel,
-				IsBackground: isSub,
+				CreatedAt:     ts,
+				Model:         curModel,
+				ThinkingLevel: curEffort,
+				IsBackground:  isSub,
 			}
 			if isSub {
 				cur.BackgroundKind = "subagent"
@@ -807,6 +818,9 @@ func parseCodexSessionFile(path string, metaByID map[string]*codexThreadMeta, gi
 		}
 		if cur.Model == "" && curModel != "" {
 			cur.Model = curModel
+		}
+		if cur.ThinkingLevel == "" && curEffort != "" {
+			cur.ThinkingLevel = curEffort
 		}
 		return cur
 	}
@@ -926,6 +940,31 @@ func parseCodexSessionFile(path string, metaByID map[string]*codexThreadMeta, gi
 				curModel = m
 				if cur != nil && cur.Model == "" {
 					cur.Model = m
+				}
+			}
+			rawEffort := firstNonEmpty(
+				strField(pl, "effort"),
+				strField(pl, "reasoning_effort"),
+				strField(pl, "reasoningEffort"),
+				strField(pl, "thinking_level"),
+				strField(pl, "thinkingLevel"),
+			)
+			if rawEffort == "" {
+				if cm, ok := pl["collaboration_mode"].(map[string]any); ok {
+					if settings, ok := cm["settings"].(map[string]any); ok {
+						rawEffort = firstNonEmpty(
+							strField(settings, "reasoning_effort"),
+							strField(settings, "reasoningEffort"),
+							strField(settings, "effort"),
+							strField(settings, "thinking_level"),
+						)
+					}
+				}
+			}
+			if norm := contract.NormalizeThinkingLevel(rawEffort); norm != "" {
+				curEffort = norm
+				if cur != nil {
+					cur.ThinkingLevel = norm
 				}
 			}
 
@@ -1209,6 +1248,9 @@ func parseCodexSessionFile(path string, metaByID map[string]*codexThreadMeta, gi
 		if curModel == "" && tm.Model != "" {
 			curModel = tm.Model
 		}
+		if curEffort == "" && tm.ReasoningEffort != "" {
+			curEffort = tm.ReasoningEffort
+		}
 		if agentName == "" && tm.AgentNickname != "" {
 			agentName = tm.AgentNickname
 		}
@@ -1238,6 +1280,9 @@ func parseCodexSessionFile(path string, metaByID map[string]*codexThreadMeta, gi
 	if cur != nil && (cur.Prompt != "" || len(cur.Steps) > 0) {
 		if cur.Model == "" && curModel != "" {
 			cur.Model = curModel
+		}
+		if cur.ThinkingLevel == "" && curEffort != "" {
+			cur.ThinkingLevel = curEffort
 		}
 		if isSub {
 			cur.IsBackground = true

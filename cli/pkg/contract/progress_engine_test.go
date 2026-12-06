@@ -130,3 +130,111 @@ func TestSummarizeProgressTracesHandlesLocalCommandsAndPlans(t *testing.T) {
 		t.Fatalf("expected HasResponse=true")
 	}
 }
+
+func TestNormalizeAndResolveThinkingLevelAcrossHarnesses(t *testing.T) {
+	normCases := []struct {
+		raw  string
+		want string
+	}{
+		{"", ""},
+		{"xhigh", "high"},
+		{"XHIGH", "high"},
+		{"extra-high", "high"},
+		{"Extra High", "high"},
+		{"REASONING_EFFORT_XHIGH", "high"},
+		{"max", "high"},
+		{"ultrathink", "high"},
+		{"high", "high"},
+		{"medium", "medium"},
+		{"med", "medium"},
+		{"auto", "medium"},
+		{"adaptive", "medium"},
+		{"low", "low"},
+		{"minimal", "low"},
+		{"min", "low"},
+		{"none", "low"},
+		{"off", "low"},
+		{"disabled", "low"},
+		{"no-thinking", "low"},
+		{"thinking_off", "low"},
+		{"0", "low"},
+		{"1", "low"},
+		{"2", "medium"},
+		{"3", "high"},
+		{"4", "high"},
+		// Substring trap checks: "gemini" contains "min", "allow" contains "low", "gpt-4" has version digit "4".
+		{"gemini", ""},
+		{"allow", ""},
+		{"gpt-4", ""},
+	}
+	for _, tc := range normCases {
+		if got := NormalizeThinkingLevel(tc.raw); got != tc.want {
+			t.Errorf("NormalizeThinkingLevel(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	resolveCases := []struct {
+		name         string
+		explicit     string
+		model        string
+		thoughtCount int
+		thoughtRunes int
+		outTokens    int64
+		wantLevel    string
+		wantLabel    string
+	}{
+		// Antigravity / Gemini
+		{"agy neon xhigh", "", "gemini-4-neon-xhigh", 0, 0, 0, "high", "High"},
+		{"agy neon display extra high", "", "Gemini 4 Neon Extra High", 0, 0, 0, "high", "High"},
+		{"agy neon display parens xhigh", "", "Gemini 4 Neon (XHigh)", 0, 0, 0, "high", "High"},
+		{"agy hydrogen tiered high", "", "gemini-4-hydrogen-tiered-high", 0, 0, 0, "high", "High"},
+		{"agy carbon medium stays medium under high volume", "", "gemini-4-carbon-medium", 12, 9000, 9000, "medium", "Medium"},
+		{"agy carbon low stays low under high volume", "", "gemini-4-carbon-low", 12, 9000, 9000, "low", "Low"},
+		{"agy carbon minimal", "", "gemini-4-carbon-minimal", 2, 500, 300, "low", "Low"},
+		{"agy carbon none", "", "gemini-4-carbon-none", 0, 0, 0, "low", "Low"},
+		{"agy bare neon low volume", "", "gemini-4-neon", 0, 0, 0, "medium", "Medium"},
+		{"agy bare neon higher volume", "", "gemini-4-neon", 2, 400, 600, "high", "High"},
+		// Claude Code
+		{"claude opus default high", "", "claude-opus-5-5", 0, 0, 0, "high", "High"},
+		{"claude opus explicit medium", "medium", "claude-opus-5-5", 8, 5000, 6000, "medium", "Medium"},
+		{"claude opus explicit low", "low", "claude-opus-5-5", 8, 5000, 6000, "low", "Low"},
+		{"claude opus explicit max", "max", "claude-opus-5-5", 0, 0, 0, "high", "High"},
+		{"claude opus slug medium overrides family", "", "claude-opus-5-5-medium", 0, 0, 0, "medium", "Medium"},
+		{"claude opus slug low overrides family", "", "Claude Opus 4.6 (Low)", 0, 0, 0, "low", "Low"},
+		{"claude sonnet explicit xhigh", "xhigh", "claude-sonnet-4-6", 0, 0, 0, "high", "High"},
+		{"claude sonnet slug max", "", "claude-sonnet-4-6-max", 0, 0, 0, "high", "High"},
+		{"claude haiku explicit high", "high", "claude-haiku-4-5", 0, 0, 0, "high", "High"},
+		{"claude haiku default low", "", "claude-haiku-4-5", 1, 100, 200, "low", "Low"},
+		// Codex / OpenAI
+		{"codex gpt-6-luna explicit xhigh", "xhigh", "gpt-6-luna", 0, 0, 0, "high", "High"},
+		{"codex gpt-6-luna explicit low", "low", "gpt-6-luna", 10, 5000, 5000, "low", "Low"},
+		{"codex gpt-6-luna explicit minimal", "minimal", "gpt-6-luna", 0, 0, 0, "low", "Low"},
+		{"codex gpt-6-luna explicit none", "none", "gpt-6-luna", 0, 0, 0, "low", "Low"},
+		{"codex slug xhigh", "", "gpt-5.2-codex-xhigh", 0, 0, 0, "high", "High"},
+		{"codex slug max", "", "gpt-5.1-codex-max", 0, 0, 0, "high", "High"},
+		{"codex slug max-medium trailing wins", "", "gpt-5.1-codex-max-medium", 0, 0, 0, "medium", "Medium"},
+		{"codex slug max-low trailing wins", "", "gpt-5.1-codex-max-low", 0, 0, 0, "low", "Low"},
+		{"codex mini-high trailing wins", "", "gpt-5.1-codex-mini-high", 0, 0, 0, "high", "High"},
+		{"o3-mini default high", "", "o3-mini", 0, 0, 0, "high", "High"},
+		{"o3-mini-low overrides family", "", "o3-mini-low", 0, 0, 0, "low", "Low"},
+		{"o4-mini-medium overrides family", "", "o4-mini-medium", 0, 0, 0, "medium", "Medium"},
+		// Cursor / Grok / DeepSeek / prefix safety
+		{"grok xhigh fast skips fast", "", "grok-4.7-xhigh-fast", 0, 0, 0, "high", "High"},
+		{"cursor sonnet high thinking", "", "claude-4.5-sonnet-high-thinking", 0, 0, 0, "high", "High"},
+		{"deepseek-chat not matched by deep", "", "deepseek-chat", 0, 0, 0, "medium", "Medium"},
+		{"deepseek-r1 high", "", "deepseek-r1", 0, 0, 0, "high", "High"},
+		{"deepseek-reasoner high", "", "deepseek-reasoner", 0, 0, 0, "high", "High"},
+		{"prefix med-palm not treated as medium suffix", "", "med-palm-2", 6, 3000, 5000, "high", "High"},
+		{"no-thinking suffix low", "", "qwen-3-no-thinking", 0, 0, 0, "low", "Low"},
+	}
+	for _, tc := range resolveCases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotLvl, gotLbl := ResolveThinkingLevel(tc.explicit, tc.model, tc.thoughtCount, tc.thoughtRunes, tc.outTokens)
+			if gotLvl != tc.wantLevel || gotLbl != tc.wantLabel {
+				t.Fatalf("ResolveThinkingLevel(%q, %q, %d, %d, %d) = (%q, %q), want (%q, %q)",
+					tc.explicit, tc.model, tc.thoughtCount, tc.thoughtRunes, tc.outTokens,
+					gotLvl, gotLbl, tc.wantLevel, tc.wantLabel)
+			}
+		})
+	}
+}

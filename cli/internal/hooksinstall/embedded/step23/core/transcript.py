@@ -18,6 +18,9 @@ from step23.core.posttool import (
 )
 from step23.core.prompts import clean_user_prompt
 from step23.core.utils import (
+    _extract_model_selection_setting_label,
+    extract_reasoning_effort,
+    extract_thinking_level_from_model,
     extract_usage_attrs,
     first_str,
     is_ask_user_tool_name,
@@ -150,6 +153,94 @@ def read_transcript_tail(path: str, max_lines: int = 80) -> list:
         return []
 
 
+def extract_transcript_reasoning_effort_parts(steps: list) -> tuple:
+    """Return (explicit_effort, model_effort) for the current turn window in transcript steps."""
+    if not steps:
+        return "", ""
+    last_user_idx = -1
+    last_sys_idx = -1
+    prior_codex_effort = ""
+    prior_model_effort = ""
+    for i, st in enumerate(steps):
+        if not isinstance(st, dict):
+            continue
+        st_type = st.get("type") or st.get("role")
+        if st_type in ("USER_INPUT", "user"):
+            last_user_idx = i
+            if st_type == "USER_INPUT":
+                lbl = _extract_model_selection_setting_label(first_str(st, ("content",)))
+                if lbl:
+                    me = extract_thinking_level_from_model(lbl)
+                    if me:
+                        prior_model_effort = me
+        elif st_type == "SYSTEM_MESSAGE":
+            last_sys_idx = i
+        elif st_type == "turn_context" and isinstance(st.get("payload"), dict):
+            tc_pl = st["payload"]
+            tc_eff = extract_reasoning_effort(tc_pl)
+            if tc_eff:
+                prior_codex_effort = tc_eff
+            tc_model = first_str(tc_pl, ("model",))
+            if tc_model:
+                me = extract_thinking_level_from_model(tc_model)
+                if me:
+                    prior_model_effort = me
+        elif st_type == "event_msg" and isinstance(st.get("payload"), dict):
+            ev_pl = st["payload"]
+            ev_pt = str(ev_pl.get("type") or "").strip().lower()
+            if ev_pt in ("task_started", "turn_started", "user_message"):
+                last_user_idx = i
+            elif ev_pt == "item_completed" and isinstance(ev_pl.get("item"), dict):
+                if str(ev_pl["item"].get("type") or "").strip().lower() in ("usermessage", "user_message"):
+                    last_user_idx = i
+
+    anchor_idx = max(last_user_idx, last_sys_idx)
+    window = steps[anchor_idx:] if anchor_idx >= 0 else steps[-10:]
+    explicit_effort = ""
+    model_effort = ""
+    for st in window:
+        if not isinstance(st, dict):
+            continue
+        stype = st.get("type") or st.get("role")
+        if stype == "turn_context" and isinstance(st.get("payload"), dict):
+            tc_pl = st["payload"]
+            tc_eff = extract_reasoning_effort(tc_pl)
+            if tc_eff:
+                explicit_effort = tc_eff
+            tc_model = first_str(tc_pl, ("model",))
+            if tc_model:
+                me = extract_thinking_level_from_model(tc_model)
+                if me:
+                    model_effort = me
+            continue
+        if stype in ("user", "assistant", "PLANNER_RESPONSE", "MODEL_RESPONSE"):
+            eff = extract_reasoning_effort(st)
+            if not eff and isinstance(st.get("message"), dict):
+                eff = extract_reasoning_effort(st["message"])
+            if eff:
+                explicit_effort = eff
+            sm = first_str(st, ("model",))
+            if not sm and isinstance(st.get("message"), dict):
+                sm = first_str(st["message"], ("model",))
+            if sm:
+                me = extract_thinking_level_from_model(sm)
+                if me:
+                    model_effort = me
+        elif stype == "USER_INPUT":
+            lbl = _extract_model_selection_setting_label(first_str(st, ("content",)))
+            if lbl:
+                me = extract_thinking_level_from_model(lbl)
+                if me and not model_effort:
+                    model_effort = me
+
+    return explicit_effort or prior_codex_effort, model_effort or prior_model_effort
+
+
+def extract_transcript_reasoning_effort(steps: list) -> str:
+    explicit_effort, model_effort = extract_transcript_reasoning_effort_parts(steps)
+    return explicit_effort or model_effort
+
+
 def collect_transcript_response_spans(
     steps: list,
     session_id: str,
@@ -158,12 +249,14 @@ def collect_transcript_response_spans(
     harness: str,
     model: str,
     state_dir: str = "",
+    thinking_level: str = "",
 ) -> list:
     if not steps:
         return []
     last_user_idx = -1
     last_sys_idx = -1
     codex_turn_model = model
+    codex_turn_effort = thinking_level
     for i, st in enumerate(steps):
         st_type = st.get("type") or st.get("role")
         if st_type in ("USER_INPUT", "user"):
@@ -174,6 +267,9 @@ def collect_transcript_response_spans(
             tc_model = first_str(st["payload"], ("model",))
             if tc_model:
                 codex_turn_model = tc_model
+            tc_eff = extract_reasoning_effort(st["payload"])
+            if tc_eff:
+                codex_turn_effort = tc_eff
         elif st_type == "event_msg" and isinstance(st.get("payload"), dict):
             ev_pl = st["payload"]
             ev_pt = str(ev_pl.get("type") or "").strip().lower()
@@ -192,6 +288,9 @@ def collect_transcript_response_spans(
             tc_model = first_str(st["payload"], ("model",))
             if tc_model:
                 codex_turn_model = tc_model
+            tc_eff = extract_reasoning_effort(st["payload"])
+            if tc_eff:
+                codex_turn_effort = tc_eff
             continue
         if stype == "response_item" and isinstance(st.get("payload"), dict):
             pl = st["payload"]
@@ -199,6 +298,7 @@ def collect_transcript_response_spans(
             role = str(pl.get("role") or "").strip().lower()
             ts_ns = parse_iso_ns(first_str(st, ("timestamp",)))
             item_id = first_str(pl, ("id",)) or str(pos)
+            codex_span_effort = codex_turn_effort or extract_thinking_level_from_model(codex_turn_model)
             if pt == "reasoning":
                 sum_parts = []
                 for s_it in (pl.get("summary") or []) if isinstance(pl.get("summary"), list) else []:
@@ -218,6 +318,7 @@ def collect_transcript_response_spans(
                             hook_event="afterAgentThought",
                             span_seed=f"codex:{item_id}:thought",
                             start_ns=ts_ns,
+                            thinking_level=codex_span_effort,
                             extra_attrs={"gen_ai.output.messages": thinking},
                         )
                     )
@@ -239,6 +340,7 @@ def collect_transcript_response_spans(
                             hook_event="afterAgentResponse",
                             span_seed=f"codex:{item_id}:assistant_response",
                             start_ns=ts_ns + 1,
+                            thinking_level=codex_span_effort,
                             extra_attrs={
                                 "gen_ai.operation.name": "chat",
                                 "gen_ai.output.messages": content,
@@ -266,6 +368,12 @@ def collect_transcript_response_spans(
             msg = st["message"]
             ts_ns = parse_iso_ns(first_str(st, ("timestamp", "created_at")))
             step_model = first_str(msg, ("model",)) or model
+            step_effort = (
+                extract_reasoning_effort(st)
+                or extract_reasoning_effort(msg)
+                or thinking_level
+                or extract_thinking_level_from_model(step_model)
+            )
             usage_attrs = extract_usage_attrs(msg)
             think_parts = []
             text_parts = []
@@ -303,6 +411,7 @@ def collect_transcript_response_spans(
                         hook_event="afterAgentThought",
                         span_seed=f"{seed_prefix}:{msg_id}:thought",
                         start_ns=ts_ns,
+                        thinking_level=step_effort,
                         extra_attrs=thought_attrs,
                     )
                 )
@@ -322,6 +431,7 @@ def collect_transcript_response_spans(
                         hook_event="afterAgentResponse",
                         span_seed=f"{seed_prefix}:{msg_id}:assistant_response",
                         start_ns=ts_ns + 1,
+                        thinking_level=step_effort,
                         extra_attrs=resp_attrs,
                     )
                 )
@@ -331,6 +441,7 @@ def collect_transcript_response_spans(
         idx = st.get("step_index", 0)
         ts_ns = parse_iso_ns(first_str(st, ("created_at",)))
         step_model = first_str(st, ("model",)) or model
+        step_effort = extract_reasoning_effort(st) or thinking_level or extract_thinking_level_from_model(step_model)
         usage_attrs = extract_usage_attrs(st)
         thinking = first_str(st, ("thinking",))
         content = first_str(st, ("content",))
@@ -348,6 +459,7 @@ def collect_transcript_response_spans(
                     hook_event="afterAgentThought",
                     span_seed=f"step:{idx}:thought",
                     start_ns=ts_ns,
+                    thinking_level=step_effort,
                     extra_attrs=thought_attrs,
                 )
             )
@@ -367,6 +479,7 @@ def collect_transcript_response_spans(
                     hook_event="afterAgentResponse",
                     span_seed=f"step:{idx}:assistant_response",
                     start_ns=ts_ns + 1,
+                    thinking_level=step_effort,
                     extra_attrs=resp_attrs,
                 )
             )
@@ -499,6 +612,8 @@ __all__ = [
     "extract_prev_turn_steps",
     "extract_prompt_for_turn",
     "extract_tool_info",
+    "extract_transcript_reasoning_effort",
+    "extract_transcript_reasoning_effort_parts",
     "match_transcript_tool_result",
     "read_transcript_head",
     "read_transcript_tail",

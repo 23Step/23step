@@ -51,7 +51,7 @@ def resolve_session_meta(
 
     db_meta = read_harness_conv_summary(raw_session, harness=harness, transcript_path=transcript_path)
     if db_meta:
-        for k in ("conversation_id", "session_title", "agent_name", "agent_role", "git_repo", "git_branch", "workspace", "parent_conversation_id", "parent_tool_id", "status", "db_path", "model"):
+        for k in ("conversation_id", "session_title", "agent_name", "agent_role", "git_repo", "git_branch", "workspace", "parent_conversation_id", "parent_tool_id", "status", "db_path", "model", "reasoning_effort"):
             if db_meta.get(k):
                 meta[k] = db_meta[k]
         if db_meta.get("is_workflow_agent"):

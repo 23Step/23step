@@ -876,5 +876,258 @@ class WaitingForUserDeletionTests(unittest.TestCase):
                         os.environ[k] = old
 
 
+class ThinkingLevelExtractionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = _load_module("step23_thinking_test", AGENTS_SHIM)
+
+    @staticmethod
+    def _span_attrs(span: dict) -> dict:
+        out = {}
+        for kv in span.get("attributes") or []:
+            val = kv.get("value") or {}
+            if "stringValue" in val:
+                out[kv["key"]] = val["stringValue"]
+        return out
+
+    def test_extract_thinking_level_from_model(self):
+        fn = self.mod.extract_thinking_level_from_model
+        cases = [
+            ("gemini-4-neon-xhigh", "high"),
+            ("Gemini 4 Neon Extra High", "high"),
+            ("Gemini 4 Neon (XHigh)", "high"),
+            ("gemini-4-hydrogen-tiered-high", "high"),
+            ("gemini-4-carbon-medium", "medium"),
+            ("gemini-4-carbon-low", "low"),
+            ("gemini-4-carbon-minimal", "low"),
+            ("gemini-4-carbon-none", "low"),
+            ("gemini-4-neon", ""),
+            ("grok-4.7-xhigh-fast", "high"),
+            ("gpt-5.2-codex-xhigh", "high"),
+            ("gpt-5.1-codex-max", "high"),
+            ("gpt-5.1-codex-max-medium", "medium"),
+            ("gpt-5.1-codex-max-low", "low"),
+            ("claude-opus-5-5-medium", "medium"),
+            ("Claude Opus 4.6 (Low)", "low"),
+            ("claude-sonnet-4-6-max", "high"),
+            ("o3-mini-low", "low"),
+            ("med-palm-2", ""),
+            ("qwen-3-no-thinking", "low"),
+        ]
+        for model, want in cases:
+            with self.subTest(model=model):
+                self.assertEqual(fn(model), want)
+
+    def test_extract_reasoning_effort_nested_payloads(self):
+        fn = self.mod.extract_reasoning_effort
+        self.assertEqual(
+            fn({"llm_request": {"generationConfig": {"thinkingConfig": {"thinkingLevel": "HIGH"}}}}),
+            "HIGH",
+        )
+        self.assertEqual(fn({"thinkingMetadata": {"disabled": True}}), "none")
+        self.assertEqual(fn({"thinkingMetadata": {"level": "max"}}), "max")
+        self.assertEqual(fn({"thinkingMetadata": {"maxThinkingTokens": 31999}}), "high")
+        self.assertEqual(fn({"thinking": {"type": "enabled", "budget_tokens": 2048}}), "low")
+        self.assertEqual(fn({"thinking": {"type": "enabled", "budget_tokens": 8192}}), "medium")
+        self.assertEqual(fn({"collaboration_mode": {"settings": {"reasoning_effort": "xhigh"}}}), "xhigh")
+        self.assertEqual(
+            fn({"model_params": [{"id": "reasoning_effort", "value": "xhigh"}]}),
+            "xhigh",
+        )
+        self.assertEqual(fn({}, model="gemini-4-neon-xhigh"), "high")
+        # Plain string thinking text (Antigravity PLANNER_RESPONSE) must not confuse extraction.
+        self.assertEqual(fn({"thinking": "Considering low latency options"}), "")
+
+    def test_build_spans_antigravity_claude_codex_and_cursor(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Antigravity: gemini-4-neon-xhigh emits gen_ai.request.reasoning_effort="high"
+            #    and switching from medium -> xhigh on a new turn overwrites stale turn_meta.
+            agy_state = os.path.join(td, "agy_state")
+            os.makedirs(agy_state, exist_ok=True)
+            sp_med = self.mod.build_spans(
+                {"model": "gemini-4-neon-medium", "prompt": "turn 1"},
+                "PreInvocation",
+                "gemini-agent-c1",
+                "c1",
+                "",
+                default_harness="gemini",
+                state_dir=agy_state,
+            )
+            self.assertEqual(self._span_attrs(sp_med[0]).get("gen_ai.request.reasoning_effort"), "medium")
+            sp_xhigh = self.mod.build_spans(
+                {"model": "gemini-4-neon-xhigh", "prompt": "turn 2"},
+                "PreInvocation",
+                "gemini-agent-c1",
+                "c1",
+                "",
+                default_harness="gemini",
+                state_dir=agy_state,
+            )
+            self.assertEqual(self._span_attrs(sp_xhigh[0]).get("gen_ai.request.reasoning_effort"), "high")
+
+            # 2. Antigravity fallback via <USER_SETTINGS_CHANGE> outside </USER_REQUEST>.
+            agy_tp = os.path.join(td, "agy_transcript.jsonl")
+            with open(agy_tp, "w", encoding="utf-8") as f:
+                f.write(
+                    json.dumps(
+                        {
+                            "step_index": 0,
+                            "type": "USER_INPUT",
+                            "created_at": "2026-12-06T22:00:00Z",
+                            "content": (
+                                "<USER_REQUEST>\nCheck settings\n</USER_REQUEST>\n"
+                                "<USER_SETTINGS_CHANGE>\n"
+                                "The user changed setting `Model Selection` from None to Gemini 4 Neon (XHigh).\n"
+                                "</USER_SETTINGS_CHANGE>\n"
+                            ),
+                        }
+                    )
+                    + "\n"
+                )
+            sp_set = self.mod.build_spans(
+                {"transcriptPath": agy_tp, "lastUserInput": "Check settings"},
+                "PreInvocation",
+                "gemini-agent-c2",
+                "c2",
+                "",
+                default_harness="gemini",
+            )
+            self.assertEqual(self._span_attrs(sp_set[0]).get("gen_ai.request.reasoning_effort"), "high")
+
+            # 3. Claude Code: assistant perTurnEffort="medium" overrides opus family default.
+            cl_tp = os.path.join(td, "claude.jsonl")
+            with open(cl_tp, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "user", "timestamp": "2026-12-06T22:00:00Z", "message": {"role": "user", "content": "hi"}}) + "\n")
+                f.write(
+                    json.dumps(
+                        {
+                            "type": "assistant",
+                            "timestamp": "2026-12-06T22:00:01Z",
+                            "effort": "medium",
+                            "perTurnEffort": "medium",
+                            "message": {
+                                "id": "m1",
+                                "model": "claude-opus-5-5",
+                                "content": [{"type": "thinking", "thinking": "Plan step"}],
+                            },
+                        }
+                    )
+                    + "\n"
+                )
+            cl_state = os.path.join(td, "cl_state")
+            os.makedirs(cl_state, exist_ok=True)
+            sp_cl = self.mod.build_spans(
+                {"transcript_path": cl_tp, "tool_name": "Read", "tool_input": {"file_path": "a.py"}},
+                "PreToolUse",
+                "claude-agent-1",
+                "1",
+                "run-cl",
+                default_harness="claude",
+                state_dir=cl_state,
+            )
+            self.assertTrue(sp_cl)
+            for sp in sp_cl:
+                self.assertEqual(self._span_attrs(sp).get("gen_ai.request.reasoning_effort"), "medium")
+
+            # 4. Codex: turn_context effort + state_*.sqlite threads.reasoning_effort reader.
+            cx_tp = os.path.join(td, "codex.jsonl")
+            with open(cx_tp, "w", encoding="utf-8") as f:
+                f.write(
+                    json.dumps(
+                        {
+                            "type": "turn_context",
+                            "timestamp": "2026-12-06T22:00:00Z",
+                            "payload": {
+                                "model": "gpt-6-luna",
+                                "collaboration_mode": {"mode": "default", "settings": {"reasoning_effort": "xhigh"}},
+                            },
+                        }
+                    )
+                    + "\n"
+                )
+                f.write(
+                    json.dumps(
+                        {
+                            "type": "event_msg",
+                            "timestamp": "2026-12-06T22:00:01Z",
+                            "payload": {"type": "user_message", "message": "audit"},
+                        }
+                    )
+                    + "\n"
+                )
+                f.write(
+                    json.dumps(
+                        {
+                            "type": "response_item",
+                            "timestamp": "2026-12-06T22:00:02Z",
+                            "payload": {"type": "reasoning", "id": "rs1", "summary": [{"text": "Checking files"}]},
+                        }
+                    )
+                    + "\n"
+                )
+            sp_cx = self.mod.build_spans(
+                {"transcript_path": cx_tp, "tool_name": "shell", "tool_input": {"command": "ls"}},
+                "PreToolUse",
+                "codex-agent-1",
+                "1",
+                "run-cx",
+                default_harness="codex",
+            )
+            self.assertTrue(sp_cx)
+            for sp in sp_cx:
+                self.assertEqual(self._span_attrs(sp).get("gen_ai.request.reasoning_effort"), "xhigh")
+
+            # Verify read_codex_conv_summary reads threads.reasoning_effort.
+            import sqlite3
+
+            cx_db = os.path.join(td, "state_5.sqlite")
+            conn = sqlite3.connect(cx_db)
+            conn.execute("CREATE TABLE threads (id TEXT, model TEXT, reasoning_effort TEXT, cwd TEXT)")
+            conn.execute("INSERT INTO threads VALUES ('tid-1', 'gpt-6-luna', 'high', '/repo')")
+            conn.commit()
+            conn.close()
+            from step23.harnesses.codex.summary import read_codex_conv_summary
+
+            old_codex_dir = os.environ.get("STEP23_CODEX_DIR")
+            os.environ["STEP23_CODEX_DIR"] = os.path.join(td, "missing-codex-home")
+            try:
+                cx_meta = read_codex_conv_summary("tid-1", explicit_db=cx_db)
+            finally:
+                if old_codex_dir is None:
+                    os.environ.pop("STEP23_CODEX_DIR", None)
+                else:
+                    os.environ["STEP23_CODEX_DIR"] = old_codex_dir
+            self.assertEqual(cx_meta.get("reasoning_effort"), "high")
+
+            # 5. Cursor: explicit model_params="low" on gpt-5.1-codex-max stays "low" mid-turn.
+            cur_state = os.path.join(td, "cur_state")
+            os.makedirs(cur_state, exist_ok=True)
+            sp_cur0 = self.mod.build_spans(
+                {
+                    "model": "gpt-5.1-codex-max",
+                    "model_params": [{"id": "reasoning_effort", "value": "low"}],
+                    "prompt": "quick check",
+                },
+                "beforeSubmitPrompt",
+                "cursor-agent-1",
+                "1",
+                "",
+                default_harness="cursor",
+                state_dir=cur_state,
+            )
+            self.assertEqual(self._span_attrs(sp_cur0[0]).get("gen_ai.request.reasoning_effort"), "low")
+            sp_cur1 = self.mod.build_spans(
+                {"model": "gpt-5.1-codex-max", "text": "short thought", "duration_ms": 200},
+                "afterAgentThought",
+                "cursor-agent-1",
+                "1",
+                "run-cur",
+                default_harness="cursor",
+                prompt_already_sent=True,
+                state_dir=cur_state,
+            )
+            self.assertEqual(self._span_attrs(sp_cur1[0]).get("gen_ai.request.reasoning_effort"), "low")
+
+
 if __name__ == "__main__":
     unittest.main()

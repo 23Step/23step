@@ -782,6 +782,9 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 		Status          string        `json:"status"`
 		CreatedAt       string        `json:"created_at"`
 		Model           string        `json:"model"`
+		ReasoningEffort string        `json:"reasoning_effort"`
+		ThinkingLevel   string        `json:"thinking_level"`
+		Effort          string        `json:"effort"`
 		InputTokens     int64         `json:"input_tokens"`
 		CacheReadTokens int64         `json:"cache_read_tokens"`
 		OutputTokens    int64         `json:"output_tokens"`
@@ -957,8 +960,11 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 				}
 			}
 			mName := strings.TrimSpace(ln.Model)
-			if mName != "" && cur.Model == "" {
+			if mName != "" && (cur.Model == "" || (len(mName) > len(cur.Model) && strings.HasPrefix(mName, cur.Model+"-"))) {
 				cur.Model = mName
+			}
+			if norm := contract.NormalizeThinkingLevel(firstNonEmpty(ln.ReasoningEffort, ln.ThinkingLevel, ln.Effort)); norm != "" {
+				cur.ThinkingLevel = norm
 			}
 			if isKilledStatusWord(stUpper) {
 				cur.Killed = true

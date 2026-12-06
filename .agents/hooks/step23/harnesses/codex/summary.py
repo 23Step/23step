@@ -45,8 +45,13 @@ def read_codex_conv_summary(conv_id: str, transcript_path: str = "", explicit_db
             cand_root = tp.split(marker, 1)[0]
             if os.path.isdir(cand_root):
                 codex_dir = cand_root
+    explicit_db = os.path.expanduser(explicit_db.strip()) if explicit_db else ""
+    has_explicit_db = bool(explicit_db and os.path.isfile(explicit_db))
     if not os.path.isdir(codex_dir):
-        return {}
+        if has_explicit_db:
+            codex_dir = os.path.dirname(os.path.abspath(explicit_db))
+        else:
+            return {}
 
     out = {}
     idx_path = os.path.join(codex_dir, "session_index.jsonl")
@@ -81,13 +86,13 @@ def read_codex_conv_summary(conv_id: str, transcript_path: str = "", explicit_db
             q = (
                 f"SELECT {_col('cwd')}, {_col('name')}, {_col('title')}, {_col('git_branch')}, "
                 f"{_col('git_origin_url')}, {_col('agent_nickname')}, {_col('agent_role')}, "
-                f"{_col('model')}, {_col('attached_thread_parent_id')} "
+                f"{_col('model')}, {_col('reasoning_effort')}, {_col('attached_thread_parent_id')} "
                 "FROM threads WHERE id = ? LIMIT 1"
             )
             t_row = _query_sqlite_ro_one(state_db, q, (cid,))
             if t_row:
                 out["conversation_id"] = cid
-                cwd_v, name_v, title_v, branch_v, origin_v, nick_v, role_v, model_v, parent_v = [str(x or "").strip() for x in t_row]
+                cwd_v, name_v, title_v, branch_v, origin_v, nick_v, role_v, model_v, effort_v, parent_v = [str(x or "").strip() for x in t_row]
                 if cwd_v:
                     out["workspace"] = cwd_v
                 if not out.get("session_title"):
@@ -107,6 +112,8 @@ def read_codex_conv_summary(conv_id: str, transcript_path: str = "", explicit_db
                     out["agent_role"] = role_v
                 if model_v:
                     out["model"] = model_v
+                if effort_v:
+                    out["reasoning_effort"] = effort_v
                 if parent_v and parent_v != cid:
                     out["parent_conversation_id"] = parent_v
 

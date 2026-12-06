@@ -195,22 +195,33 @@ func parseClaudeSessionFile(path, projDir string, idxMap map[string]claudeIndexM
 			continue
 		}
 		var ev struct {
-			Type        string `json:"type"`
-			Subtype     string `json:"subtype"`
-			SessionID   string `json:"sessionId"`
-			AgentID     string `json:"agentId"`
-			UUID        string `json:"uuid"`
-			Timestamp   string `json:"timestamp"`
-			Cwd         string `json:"cwd"`
-			GitBranch   string `json:"gitBranch"`
-			IsSidechain bool   `json:"isSidechain"`
-			Summary     string `json:"summary"`
-			CustomTitle string `json:"customTitle"`
-			IsMeta      bool   `json:"isMeta"`
-			Message     struct {
+			Type             string `json:"type"`
+			Subtype          string `json:"subtype"`
+			SessionID        string `json:"sessionId"`
+			AgentID          string `json:"agentId"`
+			UUID             string `json:"uuid"`
+			Timestamp        string `json:"timestamp"`
+			Cwd              string `json:"cwd"`
+			GitBranch        string `json:"gitBranch"`
+			IsSidechain      bool   `json:"isSidechain"`
+			Summary          string `json:"summary"`
+			CustomTitle      string `json:"customTitle"`
+			IsMeta           bool   `json:"isMeta"`
+			PerTurnEffort    string `json:"perTurnEffort"`
+			Effort           string `json:"effort"`
+			EffortLevel      string `json:"effortLevel"`
+			ReasoningEffort  string `json:"reasoningEffort"`
+			ThinkingLevel    string `json:"thinkingLevel"`
+			ThinkingMetadata *struct {
+				Level             string `json:"level"`
+				Disabled          bool   `json:"disabled"`
+				MaxThinkingTokens *int   `json:"maxThinkingTokens"`
+			} `json:"thinkingMetadata"`
+			Message struct {
 				ID         string `json:"id"`
 				Role       string `json:"role"`
 				Model      string `json:"model"`
+				Effort     string `json:"effort"`
 				StopReason string `json:"stop_reason"`
 				Content    any    `json:"content"`
 				Usage      struct {
@@ -223,6 +234,24 @@ func parseClaudeSessionFile(path, projDir string, idxMap map[string]claudeIndexM
 		}
 		if json.Unmarshal([]byte(raw), &ev) != nil {
 			continue
+		}
+
+		evEffort := strings.TrimSpace(firstNonEmpty(
+			ev.PerTurnEffort,
+			ev.Effort,
+			ev.EffortLevel,
+			ev.ReasoningEffort,
+			ev.ThinkingLevel,
+			ev.Message.Effort,
+		))
+		if evEffort == "" && ev.ThinkingMetadata != nil {
+			if ev.ThinkingMetadata.Disabled {
+				evEffort = "none"
+			} else if lvl := strings.TrimSpace(ev.ThinkingMetadata.Level); lvl != "" {
+				evEffort = lvl
+			} else if ev.ThinkingMetadata.MaxThinkingTokens != nil {
+				evEffort = contract.NormalizeThinkingBudget(*ev.ThinkingMetadata.MaxThinkingTokens)
+			}
 		}
 
 		if ev.SessionID != "" && fileSessionID == "" {
@@ -323,9 +352,10 @@ func parseClaudeSessionFile(path, projDir string, idxMap map[string]claudeIndexM
 				}
 				if cur == nil {
 					cur = &contract.ReconcileRun{
-						Prompt:       promptText,
-						CreatedAt:    ts,
-						IsBackground: isSub,
+						Prompt:        promptText,
+						CreatedAt:     ts,
+						ThinkingLevel: contract.NormalizeThinkingLevel(evEffort),
+						IsBackground:  isSub,
 					}
 					if isSub {
 						cur.BackgroundKind = "subagent"
@@ -333,6 +363,8 @@ func parseClaudeSessionFile(path, projDir string, idxMap map[string]claudeIndexM
 						cur.IsBackground = true
 						cur.BackgroundKind = claudeWakeupKind
 					}
+				} else if norm := contract.NormalizeThinkingLevel(evEffort); norm != "" {
+					cur.ThinkingLevel = norm
 				}
 				cur.Steps = append(cur.Steps, contract.ReconcileStep{
 					Key:  "cl:prompt:" + rowKey,
@@ -365,6 +397,9 @@ func parseClaudeSessionFile(path, projDir string, idxMap map[string]claudeIndexM
 			}
 			if model != "" && cur.Model == "" {
 				cur.Model = model
+			}
+			if norm := contract.NormalizeThinkingLevel(evEffort); norm != "" {
+				cur.ThinkingLevel = norm
 			}
 			if sr := strings.TrimSpace(ev.Message.StopReason); sr != "" {
 				lastStop = sr

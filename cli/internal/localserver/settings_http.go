@@ -114,15 +114,15 @@ func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
           <input type="hidden" name="action" value="notifications">
           <div class="overlay-setting-row">
             <div class="overlay-setting-info">
-              <span class="overlay-setting-title">Background agent notifications</span>
-              <span class="overlay-setting-desc">Blink, pop up start/done previews, and show rail dots for background agents (subagents, background commands, and schedules). Background screenshots still pop up unless disabled in Popups; background agents always appear in the separate Background tab.</span>
+              <span class="overlay-setting-title">Background agent notifications <span id="live-notif-status" class="muted" style="font-size:0.74rem;font-weight:500;margin-left:4px"></span></span>
+              <span class="overlay-setting-desc">Blink, pop up start/done previews, and show rail dots for subagents, background commands, and schedules. Always listed in the Background tab.</span>
             </div>
             <label class="overlay-switch">
               <input id="pref-notify-background" type="checkbox" name="notify_background" value="1"` + bgChecked + ` aria-label="Background agent notifications">
               <span class="overlay-switch-track"></span>
             </label>
           </div>
-          <p class="row"><button type="submit">Save notification settings</button> <span id="live-notif-status" class="muted"></span></p>
+          <noscript><p class="row"><button type="submit" class="ghost btn-xs">Save notification settings</button></p></noscript>
         </form>`)
 
 	data := localSettingsPageData{

@@ -58,7 +58,6 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 		`id="pref-done-sec"`,
 		`data-overlay-tab="display"`,
 		`data-overlay-tab="notifications"`,
-		`data-overlay-tab="popups"`,
 		`data-overlay-tab="animations"`,
 		`id="pref-notify-private"`,
 		`id="pref-notify-done"`,
@@ -74,6 +73,8 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
+		`data-overlay-tab="popups"`,
+		`data-overlay-panel="popups"`,
 		"pref-notify-squads",
 		"pref-notify-teams",
 		"pref-notify-plugins",
@@ -81,19 +82,21 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 		"/app/marketplace",
 	} {
 		if strings.Contains(html, forbidden) {
-			t.Errorf("GET /app/settings leaked Cloud-only element %q", forbidden)
+			t.Errorf("GET /app/settings leaked Cloud-only or removed element %q", forbidden)
 		}
 	}
 
-	// Default notify_background should be false, and #live-notif-form should live inside the Notifications tab.
+	// Default notify_background should be false, and merged notification + popup controls should live inside #overlay-panel-notifications.
 	if strings.Contains(html, `id="pref-notify-background" type="checkbox" name="notify_background" value="1" checked`) {
 		t.Errorf("expected notify_background unchecked by default")
 	}
 	notifTabIdx := strings.Index(html, `id="overlay-panel-notifications"`)
-	popupsTabIdx := strings.Index(html, `id="overlay-panel-popups"`)
-	formIdx := strings.Index(html, `id="live-notif-form"`)
-	if notifTabIdx < 0 || popupsTabIdx < 0 || formIdx <= notifTabIdx || formIdx >= popupsTabIdx {
-		t.Errorf("expected #live-notif-form inside #overlay-panel-notifications (notif=%d form=%d popups=%d)", notifTabIdx, formIdx, popupsTabIdx)
+	animTabIdx := strings.Index(html, `id="overlay-panel-animations"`)
+	for _, needle := range []string{`id="live-notif-form"`, `id="pref-shot-popup"`, `id="pref-done-sec"`, `id="pref-bg-shot-popup"`, `id="notif-preset-summary"`} {
+		idx := strings.Index(html, needle)
+		if notifTabIdx < 0 || animTabIdx < 0 || idx <= notifTabIdx || idx >= animTabIdx {
+			t.Errorf("expected %s inside #overlay-panel-notifications (notif=%d idx=%d anim=%d)", needle, notifTabIdx, idx, animTabIdx)
+		}
 	}
 
 	// 2. POST /app/live/preferences saves ui_prefs + notify_background + show_progress_bar.
@@ -266,9 +269,15 @@ func TestLocalSettingsNotificationsTabBrowser(t *testing.T) {
 	evalTourJS(t, ws, `document.getElementById("pref-notify-screenshots").click(); document.getElementById("pref-notify-done").click(); "ok"`)
 	waitTourJS(t, ws, `document.getElementById("pref-screenshot-popups").checked === false && document.getElementById("pref-shot-blink").checked === false && document.getElementById("mode-notify-screenshots").textContent === "Off" && document.getElementById("pref-done-popups").checked === true && document.getElementById("pref-done-flash").checked === true && document.getElementById("mode-notify-done").textContent === "Popups & blinks"`)
 
-	// Partial fine-tune in Popups shows "Blinks only" without unchecking #pref-notify-done.
+	// Partial fine-tune using inline Pop-up switch shows "Blinks only" without unchecking #pref-notify-done, and disables #bg-shot-subrow dimming accurately.
 	evalTourJS(t, ws, `document.getElementById("pref-done-popups").click(); "ok"`)
-	waitTourJS(t, ws, `document.getElementById("pref-notify-done").checked === true && document.getElementById("mode-notify-done").textContent === "Blinks only"`)
+	waitTourJS(t, ws, `document.getElementById("pref-notify-done").checked === true && document.getElementById("mode-notify-done").textContent === "Blinks only" && document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted")`)
+
+	// Master pop-up toggle dims popup-dependent controls, and inline Animations jump link switches tabs.
+	evalTourJS(t, ws, `document.getElementById("pref-shot-popup").click(); "ok"`)
+	waitTourJS(t, ws, `document.querySelector("#overlay-panel-notifications [data-popup-dependent]").classList.contains("is-popups-muted")`)
+	evalTourJS(t, ws, `document.querySelector('[data-overlay-jump-tab="animations"]').click(); "ok"`)
+	waitTourJS(t, ws, `document.getElementById("overlay-panel-animations").hidden === false && document.getElementById("overlay-panel-notifications").hidden === true`)
 
 	// Verify notifyPrivate=false persisted on local server snapshot.
 	snapResp, err := http.Get(ts.URL + "/app/live/snapshot")

@@ -247,27 +247,44 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(settingsSrc, /btn-use-cloud-server/);
   assert.match(settingsSrc, /apiUrl:\s*"https:\/\/api\.23step\.com"/);
   assert.match(settingsSrc, /appUrl:\s*"https:\/\/app\.23step\.com"/);
-  for (const tab of ["general", "notifications", "popups", "animations", "connection", "updates"]) {
+  for (const tab of ["general", "notifications", "animations", "connection", "updates"]) {
     assert.ok(settingsHtml.includes(`data-settings-tab="${tab}"`), `settings.html must include menu tab ${tab}`);
     assert.ok(settingsHtml.includes(`data-settings-panel="${tab}"`), `settings.html must include menu tab panel ${tab}`);
   }
+  assert.ok(!settingsHtml.includes('data-settings-tab="popups"'), "Popups tab must be merged into Notifications");
+  assert.ok(!settingsHtml.includes('data-settings-panel="popups"'), "panel-popups must be merged into panel-notifications");
   const notifPanelStart = settingsHtml.indexOf('id="panel-notifications"');
-  const popupsPanelStart = settingsHtml.indexOf('id="panel-popups"');
-  assert.ok(notifPanelStart > 0 && popupsPanelStart > notifPanelStart, "panel-notifications must precede panel-popups");
-  const notifPanelHtml = settingsHtml.slice(notifPanelStart, popupsPanelStart);
+  const animPanelStart = settingsHtml.indexOf('id="panel-animations"');
+  assert.ok(notifPanelStart > 0 && animPanelStart > notifPanelStart, "panel-notifications must precede panel-animations");
+  const notifPanelHtml = settingsHtml.slice(notifPanelStart, animPanelStart);
   for (const id of [
-    "pref-notify-private",
-    "pref-notify-background",
-    "pref-notify-plugins",
-    "pref-notify-squads",
-    "pref-notify-teams",
+    "notif-preset-summary",
+    "notif-events-matrix",
     "pref-notify-start",
     "pref-notify-question",
     "pref-notify-done",
     "pref-notify-screenshots",
+    "pref-start-popups",
+    "pref-question-popups",
+    "pref-done-popups",
+    "pref-screenshot-popups",
+    "pref-notify-private",
+    "pref-notify-background",
+    "pref-bg-shot-popup",
+    "pref-notify-plugins",
+    "pref-notify-squads",
+    "pref-notify-teams",
+    "pref-shot-popup",
+    "pref-done-sec",
+    "pref-shot-sec",
   ]) {
     assert.ok(notifPanelHtml.includes(`id="${id}"`), `panel-notifications must contain #${id}`);
   }
+  assert.ok(
+    notifPanelHtml.indexOf('id="pref-notify-background"') < notifPanelHtml.indexOf('id="pref-bg-shot-popup"') &&
+      notifPanelHtml.indexOf('id="pref-bg-shot-popup"') < notifPanelHtml.indexOf('id="pref-notify-plugins"'),
+    "#pref-bg-shot-popup must be nested right below #pref-notify-background inside Sources"
+  );
   const generalPanelHtml = settingsHtml.slice(settingsHtml.indexOf('id="panel-general"'), notifPanelStart);
   assert.ok(!generalPanelHtml.includes('id="pref-notify-squads"'), "Notification Sources must move out of General into Notifications tab");
   assert.match(rendererSrc, /isPrivatePopupMuted\(/);

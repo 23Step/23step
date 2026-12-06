@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -1007,45 +1006,10 @@ func extractLiveWaitingQuestion(evs []StoredEvent) string {
 }
 
 func liveProgressDotColor(pct int) string {
-	if pct <= 0 {
-		return "#3b82f6"
-	}
 	if pct >= 100 {
 		return "#34d399"
 	}
-	t := float64(pct) / 100.0
-	h := 217.2 + (158.1-217.2)*t
-	s := 0.912 + (0.644-0.912)*t
-	l := 0.598 + (0.516-0.598)*t
-	c := (1 - math.Abs(2*l-1)) * s
-	x := c * (1 - math.Abs(math.Mod(h/60.0, 2)-1))
-	m := l - c/2
-	var r, g, b float64
-	switch {
-	case h < 60:
-		r, g = c, x
-	case h < 120:
-		r, g = x, c
-	case h < 180:
-		g, b = c, x
-	case h < 240:
-		g, b = x, c
-	case h < 300:
-		r, b = x, c
-	default:
-		r, b = c, x
-	}
-	toByte := func(v float64) int {
-		n := int(math.Floor((v+m)*255 + 0.5))
-		if n < 0 {
-			return 0
-		}
-		if n > 255 {
-			return 255
-		}
-		return n
-	}
-	return fmt.Sprintf("#%02x%02x%02x", toByte(r), toByte(g), toByte(b))
+	return "#38bdf8"
 }
 
 func resolveLiveDotColor(stage, stepStatus string, finalized bool, progress int) string {

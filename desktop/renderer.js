@@ -1274,7 +1274,7 @@
       const qSurfaceFlash = isWaitingSurfaceFlashActive(curAgent, curAnim);
       shotDot.classList.toggle("is-flash-red", qFlash);
       shotPop.classList.toggle("is-flash-red", qSurfaceFlash);
-      shotDot.style.setProperty("--dot-color", "#ef4444");
+      setDotStyle(shotDot, "#ef4444", computeLiveProgressPct(curAgent, curAnim, Date.now()));
     }
     if (curKind === "done" && !canShowDonePopup()) {
       hideShotPop();
@@ -1558,34 +1558,18 @@
     );
   }
 
-  function hslToHex(h, s, l) {
-    const c = (1 - Math.abs(2 * l - 1)) * s;
-    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-    const m = l - c / 2;
-    let r = 0, g = 0, b = 0;
-    if (h < 60) { r = c; g = x; }
-    else if (h < 120) { r = x; g = c; }
-    else if (h < 180) { g = c; b = x; }
-    else if (h < 240) { g = x; b = c; }
-    else if (h < 300) { r = x; b = c; }
-    else { r = c; b = x; }
-    const toHex = (v) => {
-      const n = Math.max(0, Math.min(255, Math.round((v + m) * 255)));
-      return (n < 16 ? "0" : "") + n.toString(16);
-    };
-    return "#" + toHex(r) + toHex(g) + toHex(b);
+  function progressDotColor(pct) {
+    const p = Number(pct);
+    if (Number.isFinite(p) && p >= 100) return "#34d399";
+    return "#38bdf8";
   }
 
-  function progressDotColor(pct) {
-    let p = Number(pct);
-    if (!Number.isFinite(p)) p = 0;
-    if (p <= 0) return "#3b82f6";
-    if (p >= 100) return "#34d399";
-    const t = p / 100;
-    const h = 217.2 + (158.1 - 217.2) * t;
-    const s = 0.912 + (0.644 - 0.912) * t;
-    const l = 0.598 + (0.516 - 0.598) * t;
-    return hslToHex(h, s, l);
+  function setDotStyle(el, color, pct) {
+    if (!el) return;
+    const raw = Number(pct);
+    const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 0;
+    el.style.setProperty("--dot-color", color);
+    el.style.setProperty("--dot-progress", clamped.toFixed(1));
   }
 
   function resolveAgentDotColor(agent, anim, now, pctOverride) {
@@ -1598,10 +1582,17 @@
     return progressDotColor(pct);
   }
 
+  function resolvePluginDotProgress(p) {
+    if (!p) return 0;
+    if (p.status === "failed") return 100;
+    if (isPluginRunning(p)) return p.status === "queued" ? 15 : 55;
+    return 100;
+  }
+
   function resolvePluginDotColor(p) {
-    if (!p) return "#3b82f6";
+    if (!p) return "#38bdf8";
     if (p.status === "failed") return "#f87171";
-    if (isPluginRunning(p)) return progressDotColor(p.status === "queued" ? 15 : 55);
+    if (isPluginRunning(p)) return progressDotColor(resolvePluginDotProgress(p));
     return "#34d399";
   }
 
@@ -1675,7 +1666,7 @@
       const waitSurfaceFlash = isWaitingSurfaceFlashActive(ag, anim);
       shotDot.classList.toggle("is-flash-red", waitFlash);
       shotPop.classList.toggle("is-flash-red", waitSurfaceFlash);
-      shotDot.style.setProperty("--dot-color", "#ef4444");
+      setDotStyle(shotDot, "#ef4444", computeLiveProgressPct(ag, anim, now));
     }
   }
 
@@ -2091,7 +2082,8 @@
 
     const popNow = Date.now();
     const popAnim = ensureAnim(agent.run_id);
-    let dotColor = resolveAgentDotColor(agent, popAnim, popNow);
+    const shotPct = kind === "done" ? 100 : computeLiveProgressPct(agent, popAnim, popNow);
+    let dotColor = resolveAgentDotColor(agent, popAnim, popNow, shotPct);
     shotDot.className = "agent-dot";
     shotPop.classList.remove("is-flash-red");
     if (kind === "question" || isAgentWaitingForUser(agent)) {
@@ -2115,7 +2107,7 @@
     } else if (agent.finalized) {
       shotDot.classList.add("is-done");
     }
-    shotDot.style.setProperty("--dot-color", dotColor);
+    setDotStyle(shotDot, dotColor, shotPct);
 
     const effectiveShot = canShowShotPopupForAgent(agent) ? shot : null;
     const shotPrimary = effectiveShot ? effectiveShot.thumb_url || effectiveShot.image_url : "";
@@ -2441,7 +2433,7 @@
           : prefs.startFlashEnabled
             ? " is-flash-yellow"
             : "");
-    shotDot.style.setProperty("--dot-color", resolvePluginDotColor(p));
+    setDotStyle(shotDot, resolvePluginDotColor(p), resolvePluginDotProgress(p));
     shotThumbWrap.hidden = true;
     const vs = formatPluginVerdictSummary(p);
     shotCaption.textContent = isReady
@@ -2476,7 +2468,7 @@
     shotLinkBtn.textContent = "Upgrade \u2192";
     shotLinkBtn.hidden = false;
     shotDot.className = "agent-dot is-error";
-    shotDot.style.setProperty("--dot-color", "#f87171");
+    setDotStyle(shotDot, "#f87171", 100);
     shotThumbWrap.hidden = true;
     shotCaption.textContent =
       String(quota.monthly_runs || 0) +
@@ -2509,8 +2501,9 @@
     }
     const syncNow = Date.now();
     const syncAnim = ensureAnim(agent.run_id);
-    const syncDotColor = resolveAgentDotColor(agent, syncAnim, syncNow);
-    shotDot.style.setProperty("--dot-color", syncDotColor);
+    const syncPct = computeLiveProgressPct(agent, syncAnim, syncNow);
+    const syncDotColor = resolveAgentDotColor(agent, syncAnim, syncNow, syncPct);
+    setDotStyle(shotDot, syncDotColor, syncPct);
     const curFlashKind = shotPop.getAttribute("data-flash-kind");
     if (curFlashKind === "question") {
       if (isAgentWaitingForUser(agent)) {
@@ -2518,7 +2511,7 @@
         const waitSurfaceFlashQ = isWaitingSurfaceFlashActive(agent, syncAnim);
         shotDot.classList.toggle("is-flash-red", waitFlashQ);
         shotPop.classList.toggle("is-flash-red", waitSurfaceFlashQ);
-        shotDot.style.setProperty("--dot-color", "#ef4444");
+        setDotStyle(shotDot, "#ef4444", syncPct);
         const qCap = agent.activity
           ? "Waiting for user · " + agent.activity
           : "Agent asked a question — waiting for your answer";
@@ -2534,7 +2527,7 @@
         shotLinkBtn.textContent = "Open run \u2192";
         shotDot.className =
           "agent-dot" + (isAgentError(agent) ? " is-error" : agent.finalized ? " is-done" : "");
-        shotDot.style.setProperty("--dot-color", syncDotColor);
+        setDotStyle(shotDot, syncDotColor, syncPct);
         shotCaption.textContent = formatStartCaption(agent);
         shotCaption.title = shotCaption.textContent;
         scheduleShotPopHide();
@@ -2550,7 +2543,7 @@
           shotDot.className =
             "agent-dot is-waiting" + (waitFlashUp ? " is-flash-red" : "");
           shotPop.classList.toggle("is-flash-red", waitSurfaceFlashUp);
-          shotDot.style.setProperty("--dot-color", "#ef4444");
+          setDotStyle(shotDot, "#ef4444", syncPct);
           const upCap = agent.activity
             ? "Waiting for user · " + agent.activity
             : "Agent asked a question — waiting for your answer";
@@ -2660,7 +2653,7 @@
     else if (agent.finalized) {
       popDot.classList.add("is-done");
     }
-    popDot.style.setProperty("--dot-color", popDotColor);
+    setDotStyle(popDot, popDotColor, popPct);
     dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
 
     popTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
@@ -3945,7 +3938,8 @@
     if (dotEl.className !== cls) {
       dotEl.className = cls;
     }
-    dotEl.style.setProperty("--dot-color", resolveAgentDotColor(agent, anim, now));
+    const dotPct = computeLiveProgressPct(agent, anim, now);
+    setDotStyle(dotEl, resolveAgentDotColor(agent, anim, now, dotPct), dotPct);
   }
 
   function renderRail(now) {
@@ -5116,7 +5110,7 @@
       dotCls += " is-done";
     }
     dot.className = dotCls;
-    dot.style.setProperty("--dot-color", resolvePluginDotColor(p));
+    setDotStyle(dot, resolvePluginDotColor(p), resolvePluginDotProgress(p));
     top.appendChild(dot);
 
     const rowTip = pluginTooltipForItem(p);
@@ -5249,7 +5243,7 @@
         const repErr = repDone.status === "failed";
         headDot.className =
           "agent-dot " + (repErr ? "is-error" : flashGreen ? "is-flash-green" : "is-done");
-        headDot.style.setProperty("--dot-color", resolvePluginDotColor(repDone));
+        setDotStyle(headDot, resolvePluginDotColor(repDone), resolvePluginDotProgress(repDone));
         toggle.appendChild(headDot);
       }
 
@@ -5755,17 +5749,17 @@
         const tickPct = computeLiveProgressPct(ra, rAnim, now);
         const tickDotColor = resolveAgentDotColor(ra, rAnim, now, tickPct);
         const rDotEl = railDots.querySelector(`[data-run-id="${safeSel}"] .agent-dot`);
-        if (rDotEl) rDotEl.style.setProperty("--dot-color", tickDotColor);
+        if (rDotEl) setDotStyle(rDotEl, tickDotColor, tickPct);
         if (
           !shotPop.hidden &&
           flashRunID === rID &&
           shotPop.getAttribute("data-flash-kind") !== "question"
         ) {
-          shotDot.style.setProperty("--dot-color", tickDotColor);
+          setDotStyle(shotDot, tickDotColor, tickPct);
         }
         if (expanded) {
           const rowDotEl = panel.querySelector(`[data-agent-row="${safeSel}"] .agent-dot`);
-          if (rowDotEl) rowDotEl.style.setProperty("--dot-color", tickDotColor);
+          if (rowDotEl) setDotStyle(rowDotEl, tickDotColor, tickPct);
           if (ra.live_start_ms > 0) {
             const el = panel.querySelector(`[data-agent-dur="${safeSel}"]`);
             if (el) {
@@ -5798,7 +5792,7 @@
         const hAnim = ensureAnim(ha.run_id);
         const hPct = computeLiveProgressPct(ha, hAnim, now);
         const hDotColor = resolveAgentDotColor(ha, hAnim, now, hPct);
-        popDot.style.setProperty("--dot-color", hDotColor);
+        setDotStyle(popDot, hDotColor, hPct);
         if (ha.live_start_ms > 0) {
           popDuration.textContent = formatLiveDuration(
             Math.max(ha.duration_ms || 0, now - ha.live_start_ms),

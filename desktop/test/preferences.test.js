@@ -330,17 +330,23 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(navSrc, /showProgressBarExplicit/);
   assert.match(navSrc, /addEventListener\("storage"/);
 
-  // Live widget dots transition smoothly from blue (#3b82f6) to green (#34d399) by progress percentage,
-  // preserving red for error and waiting_for_user / waiting_for_question states.
+  // Live widget dots render a conic progress ring driven by --dot-progress around a calm sky-blue (#38bdf8)
+  // active dot that snaps to emerald green (#34d399) at 100%, preserving red for error and waiting states.
   for (const [name, src] of [["renderer.js", rendererSrc], ["nav.js", navSrc]]) {
     assert.match(src, /function progressDotColor\(/, `${name} must define progressDotColor`);
+    assert.match(src, /function setDotStyle\(/, `${name} must define setDotStyle`);
     assert.match(src, /function resolveAgentDotColor\(/, `${name} must define resolveAgentDotColor`);
+    assert.match(src, /function resolvePluginDotProgress\(/, `${name} must define resolvePluginDotProgress`);
     assert.match(src, /function isAgentError\(/, `${name} must define isAgentError`);
+    assert.match(src, /--dot-progress/, `${name} must update --dot-progress for conic progress ring`);
     assert.match(src, /waiting_for_question/, `${name} must recognize waiting_for_question`);
   }
-  assert.match(stylesCss, /--dot-color:\s*#3b82f6;/);
+  assert.match(stylesCss, /--dot-color:\s*#38bdf8;/);
+  assert.match(stylesCss, /conic-gradient\(/);
+  assert.match(stylesCss, /--dot-progress/);
   const settingsCss = fs.readFileSync(path.join(DESKTOP_DIR, "settings.css"), "utf8");
-  assert.match(settingsCss, /--dot-color:\s*#3b82f6;/);
+  assert.match(settingsCss, /--dot-color:\s*#38bdf8;/);
+  assert.match(settingsCss, /conic-gradient\(/);
 });
 
 test("serializeConfig preserves explicit showProgressBarExplicit flag only when boolean", () => {

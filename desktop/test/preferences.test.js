@@ -395,8 +395,9 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(navSrc, /showProgressBarExplicit/);
   assert.match(navSrc, /addEventListener\("storage"/);
 
-  // Live widget dots render a conic progress ring driven by --dot-progress around a calm sky-blue (#38bdf8)
-  // active dot that snaps to emerald green (#34d399) at 100%, preserving red for error and waiting states.
+  // Live widget dots render a conic progress ring driven by --dot-progress: yellow (#facc15) while starting,
+  // emerald green (#34d399) while active, and sky blue (#38bdf8, blinking until clicked during the 30s rail linger)
+  // when complete, preserving red for error and waiting states.
   for (const [name, src] of [["renderer.js", rendererSrc], ["nav.js", navSrc]]) {
     assert.match(src, /function progressDotColor\(/, `${name} must define progressDotColor`);
     assert.match(src, /function setDotStyle\(/, `${name} must define setDotStyle`);
@@ -409,7 +410,8 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(stylesCss, /--dot-color:\s*#34d399;/);
   assert.match(stylesCss, /\.agent-dot\.is-done\s*\{[^}]*--dot-color:\s*#38bdf8;/);
   assert.match(stylesCss, /\.agent-dot\.is-flash-yellow\b/);
-  assert.match(stylesCss, /\.agent-dot\.is-flash-blue\b/);
+  assert.match(stylesCss, /\.agent-dot\.is-flash-blue\s*\{[^}]*infinite\s*!important/);
+  assert.match(stylesCss, /\.agent-dot\.is-flash-blue::after\s*\{[^}]*agent-waiting-ring/);
   assert.doesNotMatch(stylesCss, /\.agent-dot\.is-flash-green\b/);
   assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="start"\]\s*\{[^}]*rgb\(250 204 21/);
   assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="done"\]\s*\{[^}]*rgb\(56 189 248/);
@@ -421,17 +423,19 @@ test("desktop overlay JS files parse cleanly and default background notification
   const settingsCss = fs.readFileSync(path.join(DESKTOP_DIR, "settings.css"), "utf8");
   assert.match(settingsCss, /--dot-color:\s*#34d399;/);
   assert.match(settingsCss, /\.p-dot\.is-yellow\b/);
-  assert.match(settingsCss, /\.p-dot\.is-blue\b/);
+  assert.match(settingsCss, /\.p-dot\.is-blue\s*\{[^}]*infinite/);
   assert.doesNotMatch(settingsCss, /\.p-dot\.is-green\b/);
   assert.match(settingsCss, /conic-gradient\(/);
   assert.match(settingsHtml, /Yellow blink when agent starts/);
   assert.match(settingsHtml, /Blue blink when agent finishes/);
   assert.doesNotMatch(settingsHtml, /Green blink/i);
   assert.match(settingsSrc, /× yellow\)/);
-  assert.match(settingsSrc, /× blue\)/);
+  assert.match(settingsSrc, /blue dot for 30s until clicked/);
   assert.doesNotMatch(settingsSrc, /is-green/);
   for (const [name, src] of [["renderer.js", rendererSrc], ["nav.js", navSrc]]) {
     assert.match(src, /DONE_RAIL_LINGER_MS\s*=\s*30000/, `${name} must linger finished rail dots for 30s`);
+    assert.match(src, /function isDoneFlashActive\(/, `${name} must define isDoneFlashActive`);
+    assert.match(src, /function acknowledgeAllDoneFlashes\(/, `${name} must define acknowledgeAllDoneFlashes`);
     assert.match(src, /function railSectionForAgent\(/, `${name} must group rail dots via railSectionForAgent`);
     assert.match(src, /function isAgentStarting\(/, `${name} must define isAgentStarting for yellow starting dots`);
     assert.match(src, /data-rail-section/, `${name} must render data-rail-section wrappers`);

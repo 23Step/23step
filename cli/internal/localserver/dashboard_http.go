@@ -1214,8 +1214,8 @@ func buildLocalDashboardRollup(runs []RunRecord, events []localDashEventRow, fra
 		{Label: "15m+", Count: dur15mPlus, SharePct: localSharePctInt(dur15mPlus, out.TotalRuns)},
 	}
 	out.Outcomes = []localDashBucketRow{
-		{Label: "Completed", Count: out.CompletedRuns, SharePct: localSharePctInt(out.CompletedRuns, out.TotalRuns), Tone: "ok"},
-		{Label: "Running", Count: out.RunningRuns, SharePct: localSharePctInt(out.RunningRuns, out.TotalRuns), Tone: "info"},
+		{Label: "Completed", Count: out.CompletedRuns, SharePct: localSharePctInt(out.CompletedRuns, out.TotalRuns), Tone: "info"},
+		{Label: "Running", Count: out.RunningRuns, SharePct: localSharePctInt(out.RunningRuns, out.TotalRuns), Tone: "run"},
 		{Label: "Waiting", Count: out.WaitingRuns, SharePct: localSharePctInt(out.WaitingRuns, out.TotalRuns), Tone: "warn"},
 		{Label: "Failed", Count: out.FailedRuns, SharePct: localSharePctInt(out.FailedRuns, out.TotalRuns), Tone: "err"},
 		{Label: "Stopped", Count: out.StoppedRuns + out.QuotaRuns, SharePct: localSharePctInt(out.StoppedRuns+out.QuotaRuns, out.TotalRuns), Tone: "warn"},

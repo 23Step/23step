@@ -391,7 +391,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
         <div class="overlay-setting-row">
           <div class="overlay-setting-info">
             <span class="overlay-setting-title">Blue blink when agent finishes</span>
-            <span class="overlay-setting-desc">Flash bright blue when a run completes.</span>
+            <span class="overlay-setting-desc">Continuously blink the status light blue when a run completes while it lingers on the rail (30s) until clicked.</span>
           </div>
           <label class="overlay-switch">
             <input id="pref-done-flash" type="checkbox" checked aria-label="Blue blink when agent finishes">

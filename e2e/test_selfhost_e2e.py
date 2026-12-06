@@ -781,7 +781,7 @@ def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     assert stats["last_auth"] == "Bearer test-byok-key", f"Unexpected BYOK LLM auth header: {stats}"
     log(f"  BYOK LastLook synthesis completed via mock LLM: calls={stats['calls']} model={stats['last_model']}")
 
-    # 6. Fetch `/runs/<run_id>/feedback` -> verifies CR Badges automatically pushed & returned relayed Cloud URLs!
+    # 6. Fetch `/runs/<run_id>/feedback` -> verifies CodeStamp automatically pushed & returned unified relayed Cloud URLs!
     code, _, _, fb_raw = http_req(
         "GET",
         f"{ENTERPRISE_URL}/runs/{run_id}/feedback?peek=1",
@@ -790,13 +790,14 @@ def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     assert code == 200, f"GET /runs/{run_id}/feedback -> {code}: {fb_raw!r}"
     fb = json.loads(fb_raw.decode("utf-8"))
     pr_sync = fb.get("pr_sync") or {}
-    badge_url = pr_sync.get("lastlook_badge_url", "")
-    redirect_url = pr_sync.get("lastlook_url", "")
+    assert "lastlook" in str(pr_sync.get("state", "")), f"Expected active lastlook in CodeStamp state, got pr_sync={pr_sync}"
+    badge_url = pr_sync.get("step_badge_url", "")
+    redirect_url = pr_sync.get("step_url", "")
     assert badge_url.startswith(f"{CLOUD_RELAY_URL}/x/") and badge_url.endswith("/badge.svg"), (
-        f"Expected relayed lastlook_badge_url on {CLOUD_RELAY_URL}/x/..., got pr_sync={pr_sync}"
+        f"Expected relayed step_badge_url on {CLOUD_RELAY_URL}/x/..., got pr_sync={pr_sync}"
     )
-    assert redirect_url.startswith(f"{CLOUD_RELAY_URL}/x/"), f"Unexpected lastlook_url: {redirect_url}"
-    log(f"  Relayed LastLook PR badge: svg={badge_url} redirect={redirect_url}")
+    assert redirect_url.startswith(f"{CLOUD_RELAY_URL}/x/"), f"Unexpected step_url: {redirect_url}"
+    log(f"  Relayed CodeStamp PR badge: svg={badge_url} redirect={redirect_url}")
 
     # 7. Public unauthenticated GitHub Camo SVG fetch -> 200, image/svg+xml, sandbox CSP, ETag + 304, zero PII!
     code, svg_hdrs, _, svg_body = http_req("GET", badge_url)
@@ -805,7 +806,7 @@ def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     assert "sandbox" in svg_hdrs.get("content-security-policy", ""), svg_hdrs
     etag = svg_hdrs.get("etag", "")
     assert etag, f"Missing ETag on relayed badge.svg: {svg_hdrs}"
-    assert b"<svg" in svg_body and b"LastLook" in svg_body, f"Unexpected relayed SVG content: {svg_body[:300]!r}"
+    assert b"<svg" in svg_body and b"23step" in svg_body, f"Unexpected relayed SVG content: {svg_body[:300]!r}"
     assert b"eng@internal.corp" not in svg_body, "PII leaked into relayed SVG!"
 
     code, _, _, _ = http_req("GET", badge_url, headers={"If-None-Match": etag})
@@ -814,8 +815,8 @@ def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     # 8. Public unauthenticated click on `/x/{id}` -> 302 redirect to enterprise site!
     code, red_hdrs, _, _ = http_req("GET", redirect_url)
     loc = red_hdrs.get("location", "")
-    assert code == 302 and loc.startswith("https://23step.internal.corp/c/"), (
-        f"Expected 302 -> https://23step.internal.corp/c/..., got {code} loc={loc!r}"
+    assert code == 302 and loc.startswith("https://23step.internal.corp/s/"), (
+        f"Expected 302 -> https://23step.internal.corp/s/..., got {code} loc={loc!r}"
     )
     assert red_hdrs.get("referrer-policy") == "no-referrer", red_hdrs
     share_suffix = loc[len("https://23step.internal.corp"):]

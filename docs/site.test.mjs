@@ -146,8 +146,8 @@ test("open-site highlights accurate opt-in prompt progress bars and calibration 
 test("open-site documents AGPLv3 Docker self-hosted server, auth modes, BYOK LastLook, and Cloud Badge Relay without RoboCop", () => {
   assert.match(html, /href="#self-host"/);
   assert.match(html, /id="self-host"/);
-  assert.match(html, /https:\/\/github\.com\/23Step\/23step-server/);
-  assert.match(html, /ghcr\.io\/23step\/23step-server:latest/);
+  assert.match(html, /https:\/\/github\.com\/23Step\/23step-backend/);
+  assert.match(html, /ghcr\.io\/23step\/23step-backend:latest/);
   assert.match(html, /AGPLv3/);
   assert.match(html, /docker-compose\.postgres\.yml/);
   assert.match(html, /STEP23_LOCAL_AUTH=1/);

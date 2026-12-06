@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Suite 3: Self-Hosted Docker (`23Step/23step-server` AGPLv3) Full Onboarding E2E.
+"""Suite 3: Self-Hosted Docker (`23Step/23step-backend` AGPLv3) Full Onboarding E2E.
 
 Runs inside `e2e/Dockerfile.sandbox` attached to the isolated E2E Docker bridge
-network alongside real `23step-server`, `postgres:16-alpine`, and `mock-services`
+network alongside real `23step-backend`, `postgres:16-alpine`, and `mock-services`
 containers. Covers ALL self-hosted onboarding paths:
 
   Path 3A — 1-Container Embedded SQLite (zero-config `docker compose up`):

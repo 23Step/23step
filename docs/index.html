@@ -1110,7 +1110,7 @@ await generateText({
         <h2>Need a shared server in your VPC? Deploy 23step Server in one container.</h2>
         <p class="section-lede">
           When your team wants shared links, team auth, and pre-merge PR badges inside your own Docker host or VPN, run
-          <a href="https://github.com/23Step/23step-server" target="_blank" rel="noopener"><code>23Step/23step-server</code> (AGPLv3) ↗</a>.
+          <a href="https://github.com/23Step/23step-backend" target="_blank" rel="noopener"><code>23Step/23step-backend</code> (AGPLv3) ↗</a>.
           Start with a single zero-config SQLite container or scale to Postgres 16 with forced Row-Level Security—using the exact same <code>23step</code> CLI and hooks.
         </p>
 
@@ -1152,15 +1152,15 @@ await generateText({
 docker run -d --name 23step \
   -p 8080:8080 \
   -v step23_data:/data \
-  ghcr.io/23step/23step-server:latest
+  ghcr.io/23step/23step-backend:latest
 
 <span class="cm"># 2. Open http://localhost:8080 to create your first local admin account, then point the CLI at it:</span>
 23step login --api http://localhost:8080
 23step hooks install --global claude cursor codex gemini antigravity</pre>
 
           <pre class="code-pre" role="tabpanel" id="sh-pg" hidden><span class="cm"># Clone the standalone AGPLv3 server repo (zero proprietary code)</span>
-git clone https://github.com/23Step/23step-server.git
-cd 23step-server
+git clone https://github.com/23Step/23step-backend.git
+cd 23step-backend
 cp .env.example .env
 
 <span class="cm"># Run with Postgres 16, least-privilege roles, forced RLS, and automatic /migrate init container</span>
@@ -1225,7 +1225,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
               <h3>23step Self-Hosted</h3>
               <p class="tier-sub">AGPLv3 · Free forever · Docker in your VPC</p>
               <ul class="tier-list">
-                <li>1-container SQLite default (<code>ghcr.io/23step/23step-server</code>) or Postgres 16 with forced RLS</li>
+                <li>1-container SQLite default (<code>ghcr.io/23step/23step-backend</code>) or Postgres 16 with forced RLS</li>
                 <li>Local first-run admin auth, Generic OIDC (PKCE + JWKS), Google / Entra, or Trusted Auth Proxy</li>
                 <li>Team shareable step &amp; session links across laptops, VMs, and CI runners</li>
                 <li>OAuth 2.1 MCP server &amp; scoped API keys with per-org isolation</li>
@@ -1233,7 +1233,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
                 <li>CR Badges / CodeStamp + optional <strong>Free Cloud Badge Relay</strong> for firewalled PRs</li>
               </ul>
             </div>
-            <a class="btn" href="https://github.com/23Step/23step-server" target="_blank" rel="noopener">Inspect 23step-server on GitHub ↗</a>
+            <a class="btn" href="https://github.com/23Step/23step-backend" target="_blank" rel="noopener">Inspect 23step-backend on GitHub ↗</a>
           </div>
 
           <div class="tier-card cloud">
@@ -1261,7 +1261,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
       <span>23step Open · Apache-2.0 client &amp; local server · AGPLv3 self-hosted server.</span>
       <nav class="footer-links" aria-label="Footer">
         <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub (Client)</a>
-        <a href="https://github.com/23Step/23step-server" target="_blank" rel="noopener">GitHub (Server)</a>
+        <a href="https://github.com/23Step/23step-backend" target="_blank" rel="noopener">GitHub (Server)</a>
         <a href="https://23step.com/security" target="_blank" rel="noopener">Security &amp; Signatures</a>
         <a href="https://23step.com/privacy#session-recording" target="_blank" rel="noopener">Privacy</a>
         <a href="https://23step.com/docs" target="_blank" rel="noopener">Docs</a>

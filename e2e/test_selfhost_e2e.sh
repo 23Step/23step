@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Suite 3: Self-Hosted Docker (`23Step/23step-server` AGPLv3) Full Onboarding E2E.
+# Suite 3: Self-Hosted Docker (`23Step/23step-backend` AGPLv3) Full Onboarding E2E.
 #
-# Builds `23step-server:e2e` directly from public `23Step/23step-server` (zero
+# Builds `23step-backend:e2e` directly from public `23Step/23step-backend` (zero
 # private GHCR registry auth needed) and verifies all self-hosted onboarding paths:
 #   3A. 1-Container Embedded SQLite (zero-env-var auto-secrets, restart persistence,
 #       non-interactive admin bootstrap, CLI hooks, CDP screenshot, authenticated MCP)
@@ -18,7 +18,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
 
 SERVER_DIR="${STEP23_SERVER_DIR:-}"
-SERVER_IMG="${STEP23_SERVER_IMAGE:-23step-server:e2e}"
+SERVER_IMG="${STEP23_SERVER_IMAGE:-23step-backend:e2e}"
 SANDBOX_IMG="${STEP23_SANDBOX_IMAGE:-23step-e2e-sandbox:local}"
 SKIP_BUILD="${STEP23_E2E_SKIP_BUILD:-0}"
 
@@ -66,16 +66,16 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ -z "${SERVER_DIR}" ]]; then
-  echo "==> [1/8] Cloning public 23Step/23step-server..."
-  SERVER_DIR="${WORK_DIR}/23step-server"
-  git clone --depth 1 https://github.com/23Step/23step-server.git "${SERVER_DIR}"
+  echo "==> [1/8] Cloning public 23Step/23step-backend..."
+  SERVER_DIR="${WORK_DIR}/23step-backend"
+  git clone --depth 1 https://github.com/23Step/23step-backend.git "${SERVER_DIR}"
 else
-  echo "==> [1/8] Using 23step-server checkout at ${SERVER_DIR}"
+  echo "==> [1/8] Using 23step-backend checkout at ${SERVER_DIR}"
 fi
 
 if [[ "${SKIP_BUILD}" != "1" ]]; then
-  echo "==> [2/8] Building 23step-server:e2e and 23step-e2e-sandbox images..."
-  docker build -t "${SERVER_IMG}" "${SERVER_DIR}"
+  echo "==> [2/8] Building 23step-backend:e2e and 23step-e2e-sandbox images..."
+  if [[ -f "${SERVER_DIR}/Dockerfile.oss" ]]; then docker build -f "${SERVER_DIR}/Dockerfile.oss" -t "${SERVER_IMG}" "${SERVER_DIR}"; else docker build -t "${SERVER_IMG}" "${SERVER_DIR}"; fi
   docker build -f "${REPO_ROOT}/e2e/Dockerfile.sandbox" -t "${SANDBOX_IMG}" "${REPO_ROOT}"
 else
   echo "==> [2/8] Reusing prebuilt images (${SERVER_IMG}, ${SANDBOX_IMG})"
@@ -91,7 +91,7 @@ if docker run --rm \
   -e STEP23_LOCAL_DIR=/data \
   -e STEP23_AUTH_PROXY_HEADER=X-Auth-Request-Email \
   "${SERVER_IMG}" >"${WORK_DIR}/fail-closed.log" 2>&1; then
-  echo "ERROR: 23step-server booted with STEP23_AUTH_PROXY_HEADER and empty TRUSTED_CIDRS!" >&2
+  echo "ERROR: 23step-backend booted with STEP23_AUTH_PROXY_HEADER and empty TRUSTED_CIDRS!" >&2
   cat "${WORK_DIR}/fail-closed.log" >&2
   exit 1
 fi
@@ -199,7 +199,7 @@ docker run -d --name "sh-mock-services-$$" \
   "${SANDBOX_IMG}" \
   python3 /opt/e2e/mock_services.py >/dev/null
 
-# Cloud Badge Relay server (runs 23step-server with STEP23_EDITION=cloud + STEP23_LOCAL_AUTH=1).
+# Cloud Badge Relay server (runs 23step-backend with STEP23_EDITION=cloud + STEP23_LOCAL_AUTH=1).
 docker run -d --name "sh-cloud-relay-$$" \
   --network "${NET_NAME}" \
   --network-alias sh-cloud-relay \

@@ -83,7 +83,7 @@ make test    # runs Go CLI, Desktop Overlay, hook, and open.23step.com tests
 ## Local Binary vs. Self-Hosted Docker vs. 23step Cloud
 
 - **23step Open (Local · Apache-2.0 — this repo):** Everything you need for individual local recording, thinking traces, click/screenshot replay, local MCP context sharing, semantic search, progress bars, steering pins, and export in a single 15 MB binary (`23step serve`).
-- **23step Self-Hosted Server (Docker · AGPLv3 — [`23Step/23step-server`](https://github.com/23Step/23step-server)):** Deploy a shared team server inside your own Docker host or VPC (`ghcr.io/23step/23step-server:latest`) with embedded SQLite or Postgres 16 RLS, Local / Generic OIDC / Trusted Auth Proxy sign-in, OAuth 2.1 MCP, in-process **LastLook (BYOK)** reviews, and optional free **Cloud Badge Relay** for firewalled GitHub/GitLab PRs.
+- **23step Self-Hosted Server (Docker · AGPLv3 — [`23Step/23step-backend`](https://github.com/23Step/23step-backend)):** Deploy a shared team server inside your own Docker host or VPC (`ghcr.io/23step/23step-backend:latest`) with embedded SQLite or Postgres 16 RLS, Local / Generic OIDC / Trusted Auth Proxy sign-in, OAuth 2.1 MCP, in-process **LastLook (BYOK)** reviews, and optional free **Cloud Badge Relay** for firewalled GitHub/GitLab PRs.
 - **23step Cloud (Managed — [23step.com](https://23step.com)):** Hosted multi-tenant workspaces, Shared Team Brain hybrid RAG, all 11 Marketplace AI plugins, FinOps analytics, and Enterprise compliance—connected via the exact same `23step` CLI and hooks.
 
 ## Contributing & Security

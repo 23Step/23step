@@ -678,7 +678,7 @@ def _build_spans_impl(
     steps = read_transcript_tail(transcript_path)
     ev = (event_name or "").strip().lower()
 
-    if ev in ("preinvocation", "beforeagent", "beforemodel", "userpromptsubmit", "beforesubmitprompt", "taskstart"):
+    if ev in ("preinvocation", "beforeagent", "beforemodel", "userpromptsubmit", "userpromptsubmitted", "beforesubmitprompt", "taskstart"):
         return _build_prompt_spans(
             ev, payload, steps, session_id, raw_session, run_id, harness, model, thinking_level, gen_id, now_ns, prompt_already_sent, state_dir
         )
@@ -694,10 +694,39 @@ def _build_spans_impl(
         return _build_thought_spans(
             payload, session_id, raw_session, run_id, harness, model, thinking_level, explicit_ts, now_ns, state_dir
         )
-    if ev in ("postinvocation", "stop", "taskcomplete", "afteragent", "aftermodel", "postmodelcall", "afteragentresponse"):
+    if ev in ("postinvocation", "stop", "agentstop", "taskcomplete", "afteragent", "aftermodel", "postmodelcall", "afteragentresponse"):
         return _build_response_and_stop_spans(
             ev, payload, steps, session_id, raw_session, run_id, harness, model, thinking_level, gen_id, now_ns, state_dir
         )
+    if ev == "erroroccurred":
+        err_raw = payload.get("error")
+        err_msg = ""
+        if isinstance(err_raw, dict):
+            err_name = first_str(err_raw, ("name", "type", "code"))
+            err_detail = first_str(err_raw, ("message", "detail", "error", "reason"))
+            err_msg = f"{err_name}: {err_detail}" if (err_name and err_detail and not err_detail.startswith(err_name)) else (err_detail or err_name)
+        elif isinstance(err_raw, str):
+            err_msg = err_raw.strip()
+        if not err_msg:
+            err_msg = first_str(payload, ("errorMessage", "error_message", "message", "reason")) or "Agent error occurred"
+        return [
+            make_span(
+                session_id=session_id,
+                raw_session=raw_session,
+                run_id=run_id,
+                harness=harness,
+                model=model,
+                hook_event="ErrorOccurred",
+                span_seed=f"error:{hashlib.sha256(err_msg.encode('utf-8')).hexdigest()[:12]}:{now_ns}",
+                start_ns=now_ns,
+                thinking_level=thinking_level,
+                extra_attrs={
+                    "gen_ai.client.status": "error",
+                    "gen_ai.client.error": err_msg,
+                    "gen_ai.client.notification.message": err_msg,
+                },
+            )
+        ]
     if ev in ("notification", "permissionrequest", "permission_request"):
         return _build_notification_spans(
             ev, payload, session_id, raw_session, run_id, harness, model, thinking_level, now_ns

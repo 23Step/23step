@@ -62,6 +62,9 @@
   const resetBlinkBtns = Array.from(document.querySelectorAll("[data-reset-blink], #btn-reset-blink"));
   const tabButtons = Array.from(document.querySelectorAll("[data-settings-tab]"));
   const tabPanels = Array.from(document.querySelectorAll("[data-settings-panel]"));
+  const jumpTabButtons = Array.from(document.querySelectorAll("[data-jump-tab]"));
+  const popupDependentEls = Array.from(document.querySelectorAll("[data-popup-dependent]"));
+  const shotPopupDependentEls = Array.from(document.querySelectorAll("[data-shot-popup-dependent]"));
   const tabUpdatesDot = document.getElementById("tab-updates-dot");
   const updVersionBadge = document.getElementById("upd-version-badge");
   const updStatusText = document.getElementById("upd-status-text");
@@ -305,8 +308,9 @@
   }
 
   function setActiveTab(name, opts) {
-    const valid = tabButtons.some((btn) => btn.getAttribute("data-settings-tab") === name);
-    const target = valid ? name : "general";
+    const normalized = String(name || "").trim().toLowerCase() === "popups" ? "notifications" : name;
+    const valid = tabButtons.some((btn) => btn.getAttribute("data-settings-tab") === normalized);
+    const target = valid ? normalized : "general";
     activeTabName = target;
     if (opts && opts.userInitiated) {
       userSelectedTab = true;
@@ -346,8 +350,16 @@
     });
   });
 
+  jumpTabButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-jump-tab");
+      if (target) setActiveTab(target, { userInitiated: true });
+    });
+  });
+
   if (tabButtons.length > 0) {
-    const hashTab = String(window.location.hash || "").replace(/^#/, "").trim().toLowerCase();
+    const rawHashTab = String(window.location.hash || "").replace(/^#/, "").trim().toLowerCase();
+    const hashTab = rawHashTab === "popups" ? "notifications" : rawHashTab;
     const hasHashTab =
       !!hashTab && tabButtons.some((btn) => btn.getAttribute("data-settings-tab") === hashTab);
     setActiveTab(hasHashTab ? hashTab : activeTabName, hasHashTab ? { userInitiated: true } : undefined);
@@ -527,6 +539,13 @@
     const shf = p.shotBlinkEnabled !== false;
     if (notifyScreenshotsEl) notifyScreenshotsEl.checked = shp || shf;
     updateEventModeBadge(modeNotifyScreenshotsEl, shp, shf);
+
+    popupDependentEls.forEach((el) => {
+      el.classList.toggle("is-popups-muted", !popMaster);
+    });
+    shotPopupDependentEls.forEach((el) => {
+      el.classList.toggle("is-popups-muted", !shp);
+    });
   }
 
   function syncPresetChips(p) {

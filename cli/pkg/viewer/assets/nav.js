@@ -6577,6 +6577,14 @@
     var ovShf = prefs.shotBlinkEnabled !== false;
     if (dom.notifyScreenshotsEl) dom.notifyScreenshotsEl.checked = ovShp || ovShf;
     updateOverlayModeBadge(dom.modeNotifyScreenshotsEl, ovShp, ovShf);
+    var ovPopDep = dom.uiSettingsCard.querySelectorAll("[data-popup-dependent]");
+    for (var pdi = 0; pdi < ovPopDep.length; pdi++) {
+      ovPopDep[pdi].classList.toggle("is-popups-muted", !ovPopMaster);
+    }
+    var ovShotDep = dom.uiSettingsCard.querySelectorAll("[data-shot-popup-dependent]");
+    for (var sdi = 0; sdi < ovShotDep.length; sdi++) {
+      ovShotDep[sdi].classList.toggle("is-popups-muted", !ovShp);
+    }
     var edgeBtns = dom.uiSettingsCard.querySelectorAll("[data-dock-edge-btn]");
     var activeEdge = sanitizeDockEdge(prefs.dockEdge);
     for (var ebi = 0; ebi < edgeBtns.length; ebi++) {
@@ -6742,14 +6750,15 @@
         var overlayTabPanels = Array.prototype.slice.call(dom.uiSettingsCard.querySelectorAll("[data-overlay-panel]"));
         if (overlayTabBtns.length > 0 && overlayTabPanels.length > 0) {
           var setOverlaySettingsTab = function (name) {
+            var normalized = name === "popups" ? "notifications" : name;
             var valid = false;
             for (var vi = 0; vi < overlayTabBtns.length; vi++) {
-              if (overlayTabBtns[vi].getAttribute("data-overlay-tab") === name) {
+              if (overlayTabBtns[vi].getAttribute("data-overlay-tab") === normalized) {
                 valid = true;
                 break;
               }
             }
-            var target = valid ? name : overlayTabBtns[0].getAttribute("data-overlay-tab");
+            var target = valid ? normalized : overlayTabBtns[0].getAttribute("data-overlay-tab");
             for (var bi = 0; bi < overlayTabBtns.length; bi++) {
               var b = overlayTabBtns[bi];
               var isAct = b.getAttribute("data-overlay-tab") === target;
@@ -6785,6 +6794,15 @@
                 }
               });
             })(overlayTabBtns[oti], oti);
+          }
+          var overlayJumpBtns = dom.uiSettingsCard.querySelectorAll("[data-overlay-jump-tab]");
+          for (var oji = 0; oji < overlayJumpBtns.length; oji++) {
+            (function (jBtn) {
+              jBtn.addEventListener("click", function () {
+                var jTarget = jBtn.getAttribute("data-overlay-jump-tab");
+                if (jTarget) setOverlaySettingsTab(jTarget);
+              });
+            })(overlayJumpBtns[oji]);
           }
           setOverlaySettingsTab(overlayTabBtns[0].getAttribute("data-overlay-tab"));
         }

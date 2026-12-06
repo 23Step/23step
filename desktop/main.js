@@ -1632,7 +1632,6 @@ function hardenWebContents(wc) {
 const VALID_SETTINGS_TABS = new Set([
   "general",
   "notifications",
-  "popups",
   "animations",
   "connection",
   "updates",
@@ -1640,6 +1639,7 @@ const VALID_SETTINGS_TABS = new Set([
 
 function sanitizeSettingsTab(raw) {
   const s = String(raw || "").trim().toLowerCase();
+  if (s === "popups") return "notifications";
   return VALID_SETTINGS_TABS.has(s) ? s : "";
 }
 

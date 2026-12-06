@@ -158,12 +158,12 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`data-ui-endpoint="/app/live/preferences"`,
 		`data-overlay-tab="display"`,
 		`data-overlay-tab="notifications"`,
-		`data-overlay-tab="popups"`,
 		`data-overlay-tab="animations"`,
 		`data-overlay-panel="display"`,
 		`data-overlay-panel="notifications"`,
-		`data-overlay-panel="popups"`,
 		`data-overlay-panel="animations"`,
+		`id="notif-events-matrix"`,
+		`data-overlay-jump-tab="animations"`,
 		`id="pref-notify-private"`,
 		`id="pref-notify-start"`,
 		`id="pref-notify-question"`,
@@ -199,7 +199,7 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`data-notif-preset="question"`,
 		`data-test="shot"`,
 		`id="btn-reset-blink"`,
-		`when an agent run starts.`,
+		`When an agent run starts.`,
 	} {
 		if !strings.Contains(ossHTML, want) {
 			t.Errorf("OSS live overlay settings card missing %q", want)
@@ -208,6 +208,9 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 	if strings.Contains(ossHTML, "or plugin run") {
 		t.Errorf("OSS live overlay settings card should not mention Cloud plugin runs")
 	}
+	if strings.Contains(ossHTML, `data-overlay-tab="popups"`) || strings.Contains(ossHTML, `data-overlay-panel="popups"`) {
+		t.Errorf("OSS live overlay settings card should merge Popups into Notifications tab")
+	}
 
 	cloudHTML := string(RenderLiveOverlaySettingsCard(LiveOverlaySettingsOptions{
 		UIPrefsJSON:             `{"showLogo":false}`,
@@ -215,7 +218,7 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		IncludePluginsNote:      true,
 		NotificationSourcesHTML: `<form id="custom-sources"></form>`,
 	}))
-	if !strings.Contains(cloudHTML, `data-ui-csrf="tok_123"`) || !strings.Contains(cloudHTML, "when an agent or plugin run starts.") {
+	if !strings.Contains(cloudHTML, `data-ui-csrf="tok_123"`) || !strings.Contains(cloudHTML, "When an agent or plugin run starts.") {
 		t.Errorf("Cloud live overlay settings card missing CSRF or plugin copy")
 	}
 	if !strings.Contains(cloudHTML, `<form id="custom-sources"></form>`) {

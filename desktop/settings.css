@@ -559,16 +559,16 @@ input[type="range"] {
 .preset-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 button.preset-chip {
   appearance: none;
-  padding: 4px 10px;
+  padding: 4px 8px;
   border-radius: 999px;
   border: 1px solid var(--line-strong);
   background: rgb(255 255 255 / 0.04);
   color: var(--ink-soft);
-  font-size: 0.71rem;
+  font-size: 0.7rem;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -867,4 +867,91 @@ button.btn-primary:hover {
   background: rgb(107 114 128 / 0.12);
   border-color: rgb(107 114 128 / 0.25);
   color: var(--faint);
+}
+
+.switch.switch-sm {
+  width: 32px;
+  height: 18px;
+}
+.switch.switch-sm .switch-track::before {
+  width: 12px;
+  height: 12px;
+  left: 2px;
+  top: 2px;
+}
+.switch.switch-sm input:checked + .switch-track::before {
+  transform: translateX(14px);
+}
+
+.notif-matrix {
+  display: flex;
+  flex-direction: column;
+}
+.notif-matrix-head,
+.notif-matrix-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 46px;
+  align-items: center;
+  gap: 10px;
+}
+.notif-matrix-head {
+  padding: 2px 0 6px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.notif-matrix-col,
+.notif-matrix-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.notif-matrix-row {
+  padding: 8px 0;
+  border-bottom: 1px solid rgb(255 255 255 / 0.045);
+}
+.notif-matrix-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+.notif-matrix-foot {
+  margin: -2px 0 0;
+  font-size: 0.71rem;
+  color: var(--faint);
+}
+button.inline-tab-link {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+button.inline-tab-link:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.setting-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.setting-subrow {
+  margin-left: 10px;
+  padding: 6px 0 2px 12px;
+  border-left: 2px solid var(--line-strong);
+}
+.setting-subrow .setting-title {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+.is-popups-muted {
+  opacity: 0.45;
+  transition: opacity 0.16s ease;
 }

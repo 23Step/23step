@@ -435,6 +435,9 @@ test("desktop overlay JS files parse cleanly and default background notification
     assert.match(src, /function railSectionForAgent\(/, `${name} must group rail dots via railSectionForAgent`);
     assert.match(src, /function isAgentStarting\(/, `${name} must define isAgentStarting for yellow starting dots`);
     assert.match(src, /data-rail-section/, `${name} must render data-rail-section wrappers`);
+    assert.match(src, /key:\s*"private",\s*shortLabel:\s*""/, `${name} must omit visible shortLabel for private rail section`);
+    assert.match(src, /if\s*\(def\.shortLabel\)/, `${name} must skip empty rail section label elements`);
+    assert.doesNotMatch(src, /shortLabel:\s*"Priv"/, `${name} must not display "Priv" rail label`);
     assert.match(src, /is-flash-yellow/, `${name} must use yellow start flash class`);
     assert.match(src, /is-flash-blue/, `${name} must use blue done flash class`);
     assert.doesNotMatch(src, /is-flash-green/, `${name} must not use legacy green done flash class`);

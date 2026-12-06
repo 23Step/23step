@@ -1007,9 +1007,9 @@ func extractLiveWaitingQuestion(evs []StoredEvent) string {
 
 func liveProgressDotColor(pct int) string {
 	if pct >= 100 {
-		return "#34d399"
+		return "#38bdf8"
 	}
-	return "#38bdf8"
+	return "#34d399"
 }
 
 func resolveLiveDotColor(stage, stepStatus string, finalized bool, progress int) string {
@@ -1022,7 +1022,10 @@ func resolveLiveDotColor(stage, stepStatus string, finalized bool, progress int)
 		return "#f87171"
 	}
 	if finalized {
-		return "#34d399"
+		return "#38bdf8"
+	}
+	if sg == "starting" {
+		return "#facc15"
 	}
 	return liveProgressDotColor(progress)
 }
@@ -1030,7 +1033,7 @@ func resolveLiveDotColor(stage, stepStatus string, finalized bool, progress int)
 func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, stepStatus string) (stage, label, color, activity string) {
 	if r.Finalized {
 		if r.Killed {
-			return "stopped", "Stopped", "#34d399", firstNonEmpty(r.OutcomeDetail, "Killed")
+			return "stopped", "Stopped", "#38bdf8", firstNonEmpty(r.OutcomeDetail, "Killed")
 		}
 		switch stepStatus {
 		case contract.StepStatusWaitingForUser:
@@ -1040,14 +1043,14 @@ func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, s
 		case contract.StepStatusError:
 			return "failed", "Failed", "#f87171", r.OutcomeDetail
 		case contract.StepStatusStoppedByUser:
-			return "stopped", "Stopped", "#34d399", r.OutcomeDetail
+			return "stopped", "Stopped", "#38bdf8", r.OutcomeDetail
 		case contract.StepStatusInactive:
-			return "stopped", "Inactive", "#34d399", r.OutcomeDetail
+			return "stopped", "Inactive", "#38bdf8", r.OutcomeDetail
 		}
 		if strings.Contains(strings.ToLower(r.Status), "fail") || strings.Contains(strings.ToLower(r.Outcome), "error") {
 			return "failed", "Failed", "#f87171", r.OutcomeDetail
 		}
-		return "completed", "Done", "#34d399", ""
+		return "completed", "Done", "#38bdf8", ""
 	}
 	if stepStatus == contract.StepStatusWaitingForUser || contract.IsWaitingForUserStatus(r.Status) {
 		return "waiting_for_user", "Waiting for you", "#ef4444", extractLiveWaitingQuestion(evs)

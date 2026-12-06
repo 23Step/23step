@@ -110,8 +110,8 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	for _, needle := range []string{
 		".overlay-tuning-card", ".overlay-settings-tabs", "button.overlay-settings-tab",
 		".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
-		".p-dot.is-blue", ".p-dot.is-red", ".agent-dot.is-flash-blue", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
-		".agent-rail-section", ".agent-rail-section-label", ".agent-rail-section-dots", "@keyframes agent-blink-blue-core", "@keyframes agent-quota-pulse",
+		".p-dot.is-yellow", ".p-dot.is-blue", ".p-dot.is-red", ".agent-dot.is-flash-yellow", ".agent-dot.is-flash-blue", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
+		".agent-rail-section", ".agent-rail-section-label", ".agent-rail-section-dots", "@keyframes agent-blink-yellow-core", "@keyframes agent-blink-blue-core", "@keyframes agent-quota-pulse",
 		".agent-panel-resize", "--dock-panel-width", ".agent-shot-actions",
 		".agent-rail-grip", ".agent-dock-stack", `[data-dock-edge="left"]`, `[data-dock-edge="top"]`, `[data-dock-edge="bottom"]`, `[data-dock-locked="true"]`,
 		".overlay-edge-picker", "button.overlay-edge-btn",
@@ -129,9 +129,9 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`"/app/settings#live-overlay-settings"`, `"/app/settings"`, `"/app/plugins"`,
 		`data-plugins-upsell`, `isLocalPluginsUpsell`, `https://23step.com`, `https://open.23step.com/#self-host`,
 		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`,
-		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-blue`, `is-flash-red`,
+		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-yellow`, `is-flash-blue`, `is-flash-red`,
 		`DONE_RAIL_LINGER_MS = 30000`, `railDoneUntil`, `RAIL_SECTIONS`, `railSectionForAgent`, `data-rail-section`,
-		`progressDotColor`, `setDotStyle`, `resolveAgentDotColor`, `resolvePluginDotProgress`, `isAgentError`, `waiting_for_question`, `--dot-progress`,
+		`progressDotColor`, `setDotStyle`, `isAgentStarting`, `resolveAgentDotColor`, `resolvePluginDotProgress`, `isAgentError`, `waiting_for_question`, `--dot-progress`,
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,
 		`data-session-bg-btn`, `data-action-tip`, `/app/live/sessions/background`, `moveSessionBackground`, `makeSessionDismissIconSVG`, `manualBgOverrides`, `panelPointerDown`,
 		`data-panel-resize`, `panelWidthPx`, `donePopupSec`, `donePopMs`, `expandedPromptTitle`, `data-overlay-tab`,
@@ -142,14 +142,14 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 			t.Errorf("nav.js missing expected live widget/settings token %s", needle)
 		}
 	}
-	for _, forbidden := range []string{`data-session-complete-btn`, `forceCompleteSession`, `is-flash-yellow`, `flashYellowUntil`} {
+	for _, forbidden := range []string{`data-session-complete-btn`, `forceCompleteSession`, `is-flash-green`, `flashGreenUntil`} {
 		if strings.Contains(string(NavJS), forbidden) {
 			t.Errorf("nav.js should no longer contain removed token %s", forbidden)
 		}
 	}
-	for _, forbidden := range []string{`.is-flash-yellow`, `.p-dot.is-yellow`, `agent-blink-yellow-core`} {
+	for _, forbidden := range []string{`.is-flash-green`, `.p-dot.is-green`, `agent-blink-green-core`} {
 		if strings.Contains(string(CoreCSS), forbidden) {
-			t.Errorf("viewer.css should no longer contain yellow start flash token %s", forbidden)
+			t.Errorf("viewer.css should no longer contain green done flash token %s", forbidden)
 		}
 	}
 }
@@ -207,14 +207,15 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`data-test="shot"`,
 		`id="btn-reset-blink"`,
 		`When an agent run starts.`,
-		`Blue blink when agent starts`,
+		`Yellow blink when agent starts`,
+		`Blue blink when agent finishes`,
 	} {
 		if !strings.Contains(ossHTML, want) {
 			t.Errorf("OSS live overlay settings card missing %q", want)
 		}
 	}
-	if strings.Contains(strings.ToLower(ossHTML), "yellow") {
-		t.Errorf("OSS live overlay settings card should describe blue start blink, not yellow")
+	if strings.Contains(strings.ToLower(ossHTML), "green") {
+		t.Errorf("OSS live overlay settings card should describe blue done blink, not green")
 	}
 	if strings.Contains(ossHTML, "or plugin run") {
 		t.Errorf("OSS live overlay settings card should not mention Cloud plugin runs")

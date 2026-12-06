@@ -217,8 +217,8 @@ button.agent-dock-arrow:hover {
   padding: 0 4px;
   border-radius: 999px;
   background: var(--paper-2);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
+  border: 1px solid rgb(56 189 248 / 0.48);
+  color: #38bdf8;
   font-size: 0.625rem;
   font-weight: 700;
   line-height: 13px;
@@ -304,13 +304,18 @@ button.agent-dot-btn:focus-visible {
   background: rgb(255 255 255 / 0.08);
   outline: none;
 }
+@property --dot-color {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #34d399;
+}
 @property --dot-progress {
   syntax: "<number>";
   inherits: true;
   initial-value: 0;
 }
 .agent-dot {
-  --dot-color: #38bdf8;
+  --dot-color: #34d399;
   --dot-progress: 0;
   position: relative;
   display: inline-block;
@@ -320,7 +325,7 @@ button.agent-dot-btn:focus-visible {
   border-radius: 999px;
   background: var(--dot-color);
   box-shadow: 0 0 8px var(--dot-color);
-  transition: --dot-progress 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.45s ease, box-shadow 0.45s ease, transform 0.2s ease;
+  transition: --dot-color 0.45s ease, --dot-progress 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.45s ease, box-shadow 0.45s ease, transform 0.2s ease;
   flex: none;
 }
 .agent-dot::before {
@@ -356,9 +361,9 @@ button.agent-dot-btn:focus-visible {
   pointer-events: none;
 }
 .agent-dot.is-done {
-  --dot-color: #34d399;
+  --dot-color: #38bdf8;
   --dot-progress: 100;
-  box-shadow: 0 0 6px rgb(52 211 153 / 0.45);
+  box-shadow: 0 0 6px rgb(56 189 248 / 0.45);
 }
 .agent-dot.is-done::before {
   animation: none;
@@ -415,27 +420,27 @@ button.agent-dot-btn:focus-visible {
   animation: agent-waiting-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
+.agent-dot.is-flash-yellow {
+  --dot-color: #facc15 !important;
+  background: #fde047 !important;
+  animation: agent-blink-yellow-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+}
+.agent-dot.is-flash-yellow::before {
+  background: #facc15 !important;
+  filter: blur(calc(var(--dot-blur-radius, 6px) + 2px));
+  animation: agent-blink-yellow-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+}
+
 .agent-dot.is-flash-blue {
   --dot-color: #38bdf8 !important;
+  --dot-progress: 100 !important;
   background: #7dd3fc !important;
   animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
 }
 .agent-dot.is-flash-blue::before {
   background: #38bdf8 !important;
-  filter: blur(calc(var(--dot-blur-radius, 6px) + 2px));
-  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
-}
-
-.agent-dot.is-flash-green {
-  --dot-color: #34d399 !important;
-  --dot-progress: 100 !important;
-  background: #6ee7b7 !important;
-  animation: agent-blink-green-core var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
-}
-.agent-dot.is-flash-green::before {
-  background: #22c55e !important;
   filter: blur(calc(var(--dot-blur-radius, 6px) + 3px));
-  animation: agent-blink-green-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
+  animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3) !important;
 }
 
 .agent-dot.is-shot-blink::after {
@@ -452,11 +457,11 @@ button.agent-dot-btn:focus-visible {
   0%, 100% { opacity: 0.24; transform: scale(0.84); }
   50% { opacity: 0.92; transform: scale(var(--dot-blur-scale, 1.48)); }
 }
-@keyframes agent-blink-blue-core {
-  0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(56 189 248 / 0.35); opacity: 0.55; }
-  50% { transform: scale(1.32); box-shadow: 0 0 18px #38bdf8, 0 0 28px rgb(56 189 248 / 0.85); opacity: 1; }
+@keyframes agent-blink-yellow-core {
+  0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(250 204 21 / 0.35); opacity: 0.55; }
+  50% { transform: scale(1.32); box-shadow: 0 0 18px #facc15, 0 0 28px rgb(250 204 21 / 0.85); opacity: 1; }
 }
-@keyframes agent-blink-blue-halo {
+@keyframes agent-blink-yellow-halo {
   0%, 100% { opacity: 0.15; transform: scale(0.75); }
   50% { opacity: 1; transform: scale(1.85); }
 }
@@ -464,11 +469,11 @@ button.agent-dot-btn:focus-visible {
   0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(250 204 21 / 0.35); opacity: 0.65; }
   50% { transform: scale(1.24); box-shadow: 0 0 16px #facc15, 0 0 24px rgb(250 204 21 / 0.78); opacity: 1; }
 }
-@keyframes agent-blink-green-core {
-  0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(52 211 153 / 0.35); opacity: 0.55; }
-  50% { transform: scale(1.34); box-shadow: 0 0 18px #34d399, 0 0 30px rgb(34 197 94 / 0.9); opacity: 1; }
+@keyframes agent-blink-blue-core {
+  0%, 100% { transform: scale(0.92); box-shadow: 0 0 4px rgb(56 189 248 / 0.35); opacity: 0.55; }
+  50% { transform: scale(1.34); box-shadow: 0 0 18px #38bdf8, 0 0 30px rgb(14 165 233 / 0.9); opacity: 1; }
 }
-@keyframes agent-blink-green-halo {
+@keyframes agent-blink-blue-halo {
   0%, 100% { opacity: 0.15; transform: scale(0.75); }
   50% { opacity: 1; transform: scale(1.9); }
 }
@@ -483,11 +488,11 @@ button.agent-dot-btn:focus-visible {
 }
 @keyframes agent-card-done-flash {
   0%, 100% { border-color: var(--line-strong); background: rgb(22 32 50 / 0.65); }
-  50% { border-color: rgb(52 211 153 / 0.85); background: rgb(52 211 153 / 0.18); }
+  50% { border-color: rgb(56 189 248 / 0.85); background: rgb(56 189 248 / 0.18); }
 }
 @keyframes agent-card-start-flash {
   0%, 100% { border-color: var(--line-strong); background: rgb(22 32 50 / 0.65); }
-  50% { border-color: rgb(56 189 248 / 0.85); background: rgb(56 189 248 / 0.16); }
+  50% { border-color: rgb(250 204 21 / 0.85); background: rgb(250 204 21 / 0.16); }
 }
 @keyframes agent-card-red-flash {
   0%, 100% { border-color: rgb(239 68 68 / 0.48); background: rgb(42 15 20 / 0.65); }
@@ -547,8 +552,8 @@ button.agent-dot-btn:focus-visible {
   gap: 7px;
 }
 .agent-shot-pop[data-flash-kind="start"] {
-  border-color: rgb(56 189 248 / 0.58);
-  box-shadow: var(--shadow), 0 0 24px -8px rgb(56 189 248 / 0.38);
+  border-color: rgb(250 204 21 / 0.58);
+  box-shadow: var(--shadow), 0 0 24px -8px rgb(250 204 21 / 0.38);
 }
 .agent-shot-pop[data-flash-kind="question"] {
   border-color: rgb(245 158 11 / 0.65);
@@ -578,8 +583,8 @@ button.agent-dot-btn:focus-visible {
   background: rgb(239 68 68 / 0.32);
 }
 .agent-shot-pop[data-flash-kind="done"] {
-  border-color: rgb(52 211 153 / 0.58);
-  box-shadow: var(--shadow), 0 0 24px -8px rgb(52 211 153 / 0.35);
+  border-color: rgb(56 189 248 / 0.58);
+  box-shadow: var(--shadow), 0 0 24px -8px rgb(56 189 248 / 0.35);
 }
 .agent-shot-head {
   display: flex;
@@ -1169,9 +1174,9 @@ button.agent-notif-preset.is-active {
   border-radius: 999px;
   flex: none;
 }
-.agent-notif-dot.is-start { background: #38bdf8; box-shadow: 0 0 6px rgb(56 189 248 / 0.6); }
+.agent-notif-dot.is-start { background: #facc15; box-shadow: 0 0 6px rgb(250 204 21 / 0.6); }
 .agent-notif-dot.is-question { background: #ef4444; box-shadow: 0 0 6px rgb(239 68 68 / 0.72); }
-.agent-notif-dot.is-done { background: #34d399; box-shadow: 0 0 6px rgb(52 211 153 / 0.6); }
+.agent-notif-dot.is-done { background: #38bdf8; box-shadow: 0 0 6px rgb(56 189 248 / 0.6); }
 .agent-notif-dot.is-shot { background: #60a5fa; box-shadow: 0 0 6px rgb(96 165 250 / 0.6); }
 .agent-notif-foot {
   display: flex;
@@ -1247,10 +1252,10 @@ button.agent-clear-btn:hover {
 .agent-session:hover {
   border-color: var(--line-strong);
 }
-.agent-session.is-flash-green {
+.agent-session.is-flash-blue {
   animation: agent-card-done-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
-.agent-session.is-flash-blue {
+.agent-session.is-flash-yellow {
   animation: agent-card-start-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
 .agent-session.is-waiting {
@@ -1497,10 +1502,10 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
 .agent-item:hover {
   border-color: var(--line-strong);
 }
-.agent-item.is-flash-green {
+.agent-item.is-flash-blue {
   animation: agent-card-done-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
-.agent-item.is-flash-blue {
+.agent-item.is-flash-yellow {
   animation: agent-card-start-flash var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
 .agent-item.is-waiting {
@@ -1611,7 +1616,7 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
   height: 100%;
   width: 0%;
   border-radius: 999px;
-  background: var(--bar-color, #38bdf8);
+  background: var(--bar-color, #34d399);
   transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1), background 0.35s ease;
   overflow: hidden;
 }

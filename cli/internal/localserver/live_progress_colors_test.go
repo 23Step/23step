@@ -6,22 +6,26 @@ import (
 	"github.com/23Step/23step/cli/pkg/contract"
 )
 
-func TestLiveProgressDotColorCalmDotAndSnapGreen(t *testing.T) {
+func TestLiveProgressDotColorGreenRunningAndBlueDone(t *testing.T) {
 	for _, pct := range []int{-10, 0, 10, 50, 90, 99} {
-		if got := liveProgressDotColor(pct); got != "#38bdf8" {
-			t.Fatalf("%d%% color = %q, want #38bdf8", pct, got)
-		}
-	}
-	for _, pct := range []int{100, 150} {
 		if got := liveProgressDotColor(pct); got != "#34d399" {
 			t.Fatalf("%d%% color = %q, want #34d399", pct, got)
 		}
 	}
+	for _, pct := range []int{100, 150} {
+		if got := liveProgressDotColor(pct); got != "#38bdf8" {
+			t.Fatalf("%d%% color = %q, want #38bdf8", pct, got)
+		}
+	}
 }
 
-func TestResolveLiveDotColorIgnoresRunningStagesAndPreservesRedStates(t *testing.T) {
+func TestResolveLiveDotColorStateColorsAndRedStates(t *testing.T) {
+	if got := resolveLiveDotColor("starting", contract.StepStatusRunning, false, 10); got != "#facc15" {
+		t.Fatalf("starting stage color = %q, want #facc15", got)
+	}
+
 	wantMid := liveProgressDotColor(45)
-	for _, stage := range []string{"starting", "reading_prompt", "thinking", "running_tool", "command", "capturing", "synthesizing", "responding"} {
+	for _, stage := range []string{"reading_prompt", "thinking", "running_tool", "command", "capturing", "synthesizing", "responding"} {
 		if got := resolveLiveDotColor(stage, contract.StepStatusRunning, false, 45); got != wantMid {
 			t.Fatalf("running stage %q at 45%% = %q, want %q", stage, got, wantMid)
 		}
@@ -59,11 +63,14 @@ func TestResolveLiveDotColorIgnoresRunningStagesAndPreservesRedStates(t *testing
 		}
 	}
 
-	// Finalized normal / stopped runs end at emerald green (100%).
-	if got := resolveLiveDotColor("completed", contract.StepStatusCompleted, true, 100); got != "#34d399" {
-		t.Fatalf("completed color = %q, want #34d399", got)
+	// Finalized normal / stopped runs transition to sky blue (100%).
+	if got := resolveLiveDotColor("completed", contract.StepStatusCompleted, true, 100); got != "#38bdf8" {
+		t.Fatalf("completed color = %q, want #38bdf8", got)
 	}
-	if got := resolveLiveDotColor("stopped", contract.StepStatusStoppedByUser, true, 100); got != "#34d399" {
-		t.Fatalf("stopped color = %q, want #34d399", got)
+	if got := resolveLiveDotColor("stopped", contract.StepStatusStoppedByUser, true, 100); got != "#38bdf8" {
+		t.Fatalf("stopped color = %q, want #38bdf8", got)
+	}
+	if got := resolveLiveDotColor("starting", contract.StepStatusCompleted, true, 100); got != "#38bdf8" {
+		t.Fatalf("finalized starting color = %q, want #38bdf8", got)
 	}
 }

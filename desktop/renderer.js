@@ -120,12 +120,12 @@
     return prefs.showProgressBar === true;
   }
 
-  function flashBlueMs() {
+  function flashYellowMs() {
     return prefs.startFlashEnabled
       ? prefs.flashCount * prefs.flashSpeedMs + 160
       : 0;
   }
-  function flashGreenMs() {
+  function flashBlueMs() {
     return prefs.doneFlashEnabled
       ? prefs.flashCount * prefs.flashSpeedMs + 200
       : 0;
@@ -1460,7 +1460,7 @@
           delete expandedSessions[sessionStateKey(dp.session_id)];
           const pAn = animByID["plugin:" + dID];
           if (pAn) {
-            pAn.flashGreenUntil = 0;
+            pAn.flashBlueUntil = 0;
             pAn.railDoneUntil = 0;
           }
         } else {
@@ -1493,7 +1493,7 @@
         delete expandedSessions[sessionStateKey(sk)];
         const dAn = animByID[id];
         if (dAn) {
-          dAn.flashGreenUntil = 0;
+          dAn.flashBlueUntil = 0;
           dAn.railDoneUntil = 0;
         }
       } else {
@@ -1560,9 +1560,9 @@
   function ensureAnim(id) {
     if (!animByID[id]) {
       animByID[id] = {
-        flashBlueUntil: 0,
+        flashYellowUntil: 0,
         waitingFlashAcked: false,
-        flashGreenUntil: 0,
+        flashBlueUntil: 0,
         railDoneUntil: 0,
         shotBlinkUntil: 0,
         pendingStartPopUntil: 0,
@@ -1601,10 +1601,16 @@
     );
   }
 
+  function isAgentStarting(agent) {
+    if (!agent || agent.finalized) return false;
+    const stage = String(agent.stage || "").toLowerCase().trim();
+    return stage === "starting";
+  }
+
   function progressDotColor(pct) {
     const p = Number(pct);
-    if (Number.isFinite(p) && p >= 100) return "#34d399";
-    return "#38bdf8";
+    if (Number.isFinite(p) && p >= 100) return "#38bdf8";
+    return "#34d399";
   }
 
   function setDotStyle(el, color, pct) {
@@ -1618,6 +1624,8 @@
   function resolveAgentDotColor(agent, anim, now, pctOverride) {
     if (isAgentWaitingForUser(agent)) return "#ef4444";
     if (isAgentError(agent)) return "#f87171";
+    if (agent && agent.finalized) return "#38bdf8";
+    if (isAgentStarting(agent)) return "#facc15";
     const pct =
       typeof pctOverride === "number" && Number.isFinite(pctOverride)
         ? pctOverride
@@ -1633,10 +1641,13 @@
   }
 
   function resolvePluginDotColor(p) {
-    if (!p) return "#38bdf8";
+    if (!p) return "#34d399";
     if (p.status === "failed") return "#f87171";
-    if (isPluginRunning(p)) return progressDotColor(resolvePluginDotProgress(p));
-    return "#34d399";
+    if (isPluginRunning(p)) {
+      if (p.status === "queued") return "#facc15";
+      return progressDotColor(resolvePluginDotProgress(p));
+    }
+    return "#38bdf8";
   }
 
   function isWaitingFlashActive(agent, anim) {
@@ -2144,10 +2155,13 @@
     } else if (isAgentError(agent)) {
       shotDot.classList.add("is-error");
       dotColor = "#f87171";
-    } else if (kind === "start" && prefs.startFlashEnabled) {
-      shotDot.classList.add("is-flash-blue");
-    } else if (kind === "done" && prefs.doneFlashEnabled) {
-      shotDot.classList.add("is-flash-green");
+    } else if (kind === "start") {
+      dotColor = "#facc15";
+      if (prefs.startFlashEnabled) shotDot.classList.add("is-flash-yellow");
+    } else if (kind === "done") {
+      dotColor = "#38bdf8";
+      if (prefs.doneFlashEnabled) shotDot.classList.add("is-flash-blue");
+      else shotDot.classList.add("is-done");
     } else if (agent.finalized) {
       shotDot.classList.add("is-done");
     }
@@ -2472,12 +2486,12 @@
         ? " is-error"
         : isReady
           ? prefs.doneFlashEnabled
-            ? " is-flash-green"
+            ? " is-flash-blue"
             : " is-done"
           : prefs.startFlashEnabled
-            ? " is-flash-blue"
+            ? " is-flash-yellow"
             : "");
-    setDotStyle(shotDot, resolvePluginDotColor(p), resolvePluginDotProgress(p));
+    setDotStyle(shotDot, isErr ? "#f87171" : isReady ? "#38bdf8" : "#facc15", resolvePluginDotProgress(p));
     shotThumbWrap.hidden = true;
     const vs = formatPluginVerdictSummary(p);
     shotCaption.textContent = isReady
@@ -2551,8 +2565,12 @@
     const syncAnim = ensureAnim(agent.run_id);
     const syncPct = computeLiveProgressPct(agent, syncAnim, syncNow);
     const syncDotColor = resolveAgentDotColor(agent, syncAnim, syncNow, syncPct);
-    setDotStyle(shotDot, syncDotColor, syncPct);
     const curFlashKind = shotPop.getAttribute("data-flash-kind");
+    const openDotColor =
+      curFlashKind === "start" && !isAgentWaitingForUser(agent) && !isAgentError(agent) && !agent.finalized
+        ? "#facc15"
+        : syncDotColor;
+    setDotStyle(shotDot, openDotColor, syncPct);
     if (curFlashKind === "question") {
       if (isAgentWaitingForUser(agent)) {
         const waitFlashQ = isWaitingFlashActive(agent, syncAnim);
@@ -2696,8 +2714,8 @@
     if (waitFlashPop) popDot.classList.add("is-waiting", "is-flash-red");
     else if (waitingPop) popDot.classList.add("is-waiting");
     else if (errPop) popDot.classList.add("is-error");
-    else if (anim.flashBlueUntil > now && prefs.startFlashEnabled) popDot.classList.add("is-flash-blue");
-    else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) popDot.classList.add("is-flash-green");
+    else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) popDot.classList.add("is-flash-yellow");
+    else if (anim.flashBlueUntil > now && prefs.doneFlashEnabled) popDot.classList.add("is-flash-blue");
     else if (agent.finalized) {
       popDot.classList.add("is-done");
     }
@@ -3460,9 +3478,9 @@
     const reason = payload.reason || "";
     const targetRunID = payload.run_id || "";
     const now = Date.now();
-    const bMs = flashBlueMs();
+    const yMs = flashYellowMs();
     if (reason === "quota_exceeded" && currentQuota) {
-      quotaPulseUntil = now + Math.max(1200, bMs);
+      quotaPulseUntil = now + Math.max(1200, yMs);
       showQuotaFlashPop(currentQuota);
     } else if (
       currentQuota &&
@@ -3471,7 +3489,7 @@
     ) {
       hideShotPop();
     }
-    const gMs = flashGreenMs();
+    const bMs = flashBlueMs();
     const sMs = shotBlinkMs();
 
     const prevAgents = agentsByID;
@@ -3538,8 +3556,8 @@
       );
 
       if (quiet) {
+        anim.flashYellowUntil = 0;
         anim.flashBlueUntil = 0;
-        anim.flashGreenUntil = 0;
         anim.railDoneUntil = 0;
         anim.pendingStartPopUntil = 0;
         if (!a.running || a.finalized || !isAgentWaitingForUser(a)) {
@@ -3596,7 +3614,7 @@
           a.created_unix_ms > 0 &&
           now - a.created_unix_ms < 7000
         ) {
-          if (bMs > 0) anim.flashBlueUntil = now + bMs;
+          if (yMs > 0) anim.flashYellowUntil = now + yMs;
         }
         if (a.finalized) {
           addOrUpdateDone(a, true);
@@ -3641,7 +3659,7 @@
 
         if (justAskedQuestion) {
           anim.pendingStartPopUntil = 0;
-          anim.flashBlueUntil = 0;
+          anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
           if (willPopQuestion && !manualMoved) {
             showFlashPop(a, "question", a.latest_shot || null);
@@ -3649,7 +3667,7 @@
         } else if (justStarted) {
           anim.startUpgraded = false;
           if (!manualMoved) {
-            if (bMs > 0) anim.flashBlueUntil = now + bMs;
+            if (yMs > 0) anim.flashYellowUntil = now + yMs;
             if (!willPopShot && canShowStartPopupForAgent(a)) {
               if (hasStartContext(a)) {
                 anim.pendingStartPopUntil = 0;
@@ -3684,9 +3702,9 @@
         }
         if (justFinished) {
           anim.pendingStartPopUntil = 0;
-          anim.flashBlueUntil = 0;
+          anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
-          if (!manualDone && !isAgentError(a) && gMs > 0) anim.flashGreenUntil = now + gMs;
+          if (!manualDone && !isAgentError(a) && bMs > 0) anim.flashBlueUntil = now + bMs;
           anim.railDoneUntil = manualDone ? 0 : now + DONE_RAIL_LINGER_MS;
           addOrUpdateDone(a, false);
           if (manualDone) {
@@ -3696,7 +3714,7 @@
           }
         } else if (a.finalized) {
           anim.pendingStartPopUntil = 0;
-          anim.flashBlueUntil = 0;
+          anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
           addOrUpdateDone(a, true);
         }
@@ -3718,12 +3736,12 @@
           oldAgent.status_label = "Completed";
           oldAgent.stage = "completed";
           oldAgent.stage_label = "Completed";
-          oldAgent.stage_color = "#34d399";
+          oldAgent.stage_color = "#38bdf8";
           const oldAnim = ensureAnim(oldID);
           clearWaitingAck(oldID);
-          oldAnim.flashBlueUntil = 0;
+          oldAnim.flashYellowUntil = 0;
           if (!isAgentQuiet(oldAgent)) {
-            if (gMs > 0) oldAnim.flashGreenUntil = now + gMs;
+            if (bMs > 0) oldAnim.flashBlueUntil = now + bMs;
             oldAnim.railDoneUntil = now + DONE_RAIL_LINGER_MS;
           }
           addOrUpdateDone(oldAgent);
@@ -3781,16 +3799,16 @@
       } else if (pObj.status !== prevSt) {
         seenPluginStatus[pKey] = pObj.status;
         if (pQuiet) {
+          pAnim.flashYellowUntil = 0;
           pAnim.flashBlueUntil = 0;
-          pAnim.flashGreenUntil = 0;
           pAnim.railDoneUntil = 0;
           if (flashRunID === railID) hideShotPop();
         } else if (isPluginRunning(pObj) && prevSt !== "queued" && prevSt !== "processing") {
-          if (bMs > 0) pAnim.flashBlueUntil = now + bMs;
+          if (yMs > 0) pAnim.flashYellowUntil = now + yMs;
           if (canShowStartPopup()) showPluginFlashPop(pObj);
         } else if (pObj.status === "ready" || pObj.status === "failed") {
-          pAnim.flashBlueUntil = 0;
-          if (pObj.status === "ready" && gMs > 0) pAnim.flashGreenUntil = now + gMs;
+          pAnim.flashYellowUntil = 0;
+          if (pObj.status === "ready" && bMs > 0) pAnim.flashBlueUntil = now + bMs;
           pAnim.railDoneUntil = now + DONE_RAIL_LINGER_MS;
           if (canShowDonePopup()) showPluginFlashPop(pObj);
         }
@@ -3813,9 +3831,9 @@
     if (previewExpireTimer) clearTimeout(previewExpireTimer);
 
     const anim = ensureAnim(id);
-    anim.flashBlueUntil = 0;
+    anim.flashYellowUntil = 0;
     anim.waitingFlashAcked = false;
-    anim.flashGreenUntil = 0;
+    anim.flashBlueUntil = 0;
     anim.railDoneUntil = 0;
     anim.shotBlinkUntil = 0;
 
@@ -3833,7 +3851,14 @@
       duration_label: "4s",
       live_start_ms: now - 4000,
       duration_ms: 4000,
-      stage: kind === "question" ? "waiting_for_user" : kind === "done" ? "completed" : "thinking",
+      stage:
+        kind === "question"
+          ? "waiting_for_user"
+          : kind === "done"
+            ? "completed"
+            : kind === "start"
+              ? "starting"
+              : "thinking",
       stage_label:
         kind === "start"
           ? "Starting"
@@ -3847,15 +3872,15 @@
       stage_color:
         kind === "question"
           ? "#ef4444"
-          : progressDotColor(
-              kind === "done"
-                ? 100
-                : kind === "start"
-                  ? 10
+          : kind === "start"
+            ? "#facc15"
+            : progressDotColor(
+                kind === "done"
+                  ? 100
                   : kind === "shot"
                     ? 58
                     : 42
-            ),
+              ),
       thinking_level: "high",
       thinking_label: "High",
       progress:
@@ -3895,8 +3920,8 @@
 
     let holdMs = 3200;
     if (kind === "start") {
-      const dur = Math.max(1200, flashBlueMs());
-      if (prefs.startFlashEnabled) anim.flashBlueUntil = now + dur;
+      const dur = Math.max(1200, flashYellowMs());
+      if (prefs.startFlashEnabled) anim.flashYellowUntil = now + dur;
       holdMs = dur + 600;
       showFlashPop(previewAgent, "start", null);
     } else if (kind === "question") {
@@ -3905,8 +3930,8 @@
       holdMs = dur + 600;
       showFlashPop(previewAgent, "question", null);
     } else if (kind === "done") {
-      const dur = Math.max(1200, flashGreenMs());
-      if (prefs.doneFlashEnabled) anim.flashGreenUntil = now + dur;
+      const dur = Math.max(1200, flashBlueMs());
+      if (prefs.doneFlashEnabled) anim.flashBlueUntil = now + dur;
       holdMs = dur + 600;
       showFlashPop(previewAgent, "done", null);
     } else if (kind === "shot") {
@@ -3970,7 +3995,7 @@
       const dID = doneOrder[j];
       if (isAgentQuiet(doneByID[dID])) continue;
       const anim = animByID[dID];
-      if (!seen[dID] && anim && (anim.flashGreenUntil > now || anim.railDoneUntil > now)) {
+      if (!seen[dID] && anim && (anim.flashBlueUntil > now || anim.railDoneUntil > now)) {
         seen[dID] = true;
         out.push(dID);
       }
@@ -3989,7 +4014,7 @@
       if (!dp || isPluginQuiet(dp)) continue;
       const rKey = "plugin:" + dpKey;
       const pAnim = animByID[rKey];
-      if (!seen[rKey] && pAnim && (pAnim.flashGreenUntil > now || pAnim.railDoneUntil > now)) {
+      if (!seen[rKey] && pAnim && (pAnim.flashBlueUntil > now || pAnim.railDoneUntil > now)) {
         seen[rKey] = true;
         out.push(rKey);
       }
@@ -4006,10 +4031,10 @@
       cls += " is-waiting";
     } else if (isAgentError(agent)) {
       cls += " is-error";
-    } else if (anim && anim.flashBlueUntil > now && prefs.startFlashEnabled) {
+    } else if (anim && anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+      cls += " is-flash-yellow";
+    } else if (anim && anim.flashBlueUntil > now && prefs.doneFlashEnabled) {
       cls += " is-flash-blue";
-    } else if (anim && anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-      cls += " is-flash-green";
     } else if (agent.finalized) {
       cls += " is-done";
     }
@@ -4624,10 +4649,10 @@
     if (!quiet) {
       if (waitSurfaceFlash) {
         rowCls += " is-flash-red";
-      } else if (anim.flashBlueUntil > now && prefs.startFlashEnabled) {
+      } else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        rowCls += " is-flash-yellow";
+      } else if (anim.flashBlueUntil > now && prefs.doneFlashEnabled) {
         rowCls += " is-flash-blue";
-      } else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-        rowCls += " is-flash-green";
       }
     }
     li.className = rowCls;
@@ -4851,17 +4876,17 @@
     const hasDone = group.doneRuns.length > 0;
     const sessExpanded = hasDone && isSessionExpanded(group.key);
 
-    let flashBlue = false;
+    let flashYellow = false;
     let flashRed = false;
-    let flashGreen = false;
+    let flashBlue = false;
     let hasWaitingSess = false;
     for (const rAg of group.runningRuns) {
       const rAnim = ensureAnim(rAg.run_id);
       if (isAgentWaitingForUser(rAg)) hasWaitingSess = true;
       if (!isAgentQuiet(rAg)) {
         if (isWaitingSurfaceFlashActive(rAg, rAnim)) flashRed = true;
-        else if (rAnim.flashBlueUntil > now && prefs.startFlashEnabled) {
-          flashBlue = true;
+        else if (rAnim.flashYellowUntil > now && prefs.startFlashEnabled) {
+          flashYellow = true;
         }
       }
     }
@@ -4871,8 +4896,8 @@
       if (!isRunningSess && di === 0 && isAgentWaitingForUser(dAg)) {
         hasWaitingSess = true;
       }
-      if (!isAgentQuiet(dAg) && dAnim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-        flashGreen = true;
+      if (!isAgentQuiet(dAg) && dAnim.flashBlueUntil > now && prefs.doneFlashEnabled) {
+        flashBlue = true;
       }
     }
 
@@ -4881,8 +4906,8 @@
     if (hasWaitingSess) sessCls += " is-waiting";
     if (sessExpanded) sessCls += " is-expanded";
     if (isRunningSess && flashRed) sessCls += " is-flash-red";
-    else if (!isRunningSess && flashGreen) sessCls += " is-flash-green";
-    else if (isRunningSess && flashBlue) sessCls += " is-flash-blue";
+    else if (!isRunningSess && flashBlue) sessCls += " is-flash-blue";
+    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
     sessLi.className = sessCls;
     sessLi.setAttribute("data-session-card", group.key);
     sessLi.setAttribute("data-session-expanded", sessExpanded ? "true" : "false");
@@ -4915,7 +4940,7 @@
         applyDotClasses(
           headDot,
           repDone,
-          flashGreen ? { flashGreenUntil: now + 1000 } : repAnim,
+          flashBlue ? { flashBlueUntil: now + 1000 } : repAnim,
           now
         );
         toggle.appendChild(headDot);
@@ -5224,10 +5249,10 @@
     const li = document.createElement("li");
     let rowCls = "agent-item";
     if (!quiet) {
-      if (anim.flashBlueUntil > now && prefs.startFlashEnabled) {
+      if (anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        rowCls += " is-flash-yellow";
+      } else if (anim.flashBlueUntil > now && prefs.doneFlashEnabled) {
         rowCls += " is-flash-blue";
-      } else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-        rowCls += " is-flash-green";
       }
     }
     li.className = rowCls;
@@ -5241,10 +5266,10 @@
     let dotCls = "agent-dot";
     if (isErr) {
       dotCls += " is-error";
-    } else if (!quiet && anim.flashBlueUntil > now && prefs.startFlashEnabled) {
+    } else if (!quiet && anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+      dotCls += " is-flash-yellow";
+    } else if (!quiet && anim.flashBlueUntil > now && prefs.doneFlashEnabled) {
       dotCls += " is-flash-blue";
-    } else if (!quiet && anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-      dotCls += " is-flash-green";
     } else if (!isRunning) {
       dotCls += " is-done";
     }
@@ -5333,26 +5358,26 @@
     const hasDone = group.donePlugins.length > 0;
     const sessExpanded = hasDone && isSessionExpanded(group.key);
 
+    let flashYellow = false;
     let flashBlue = false;
-    let flashGreen = false;
     for (const rp of group.runningPlugins) {
       const rAnim = ensureAnim("plugin:" + pluginItemKey(rp));
-      if (!isPluginQuiet(rp) && rAnim.flashBlueUntil > now && prefs.startFlashEnabled) {
-        flashBlue = true;
+      if (!isPluginQuiet(rp) && rAnim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        flashYellow = true;
       }
     }
     for (const dp of group.donePlugins) {
       const dAnim = ensureAnim("plugin:" + pluginItemKey(dp));
-      if (!isPluginQuiet(dp) && dAnim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-        flashGreen = true;
+      if (!isPluginQuiet(dp) && dAnim.flashBlueUntil > now && prefs.doneFlashEnabled) {
+        flashBlue = true;
       }
     }
 
     const sessLi = document.createElement("li");
     let sessCls = "agent-session " + (isRunningSess ? "is-running" : "is-done");
     if (sessExpanded) sessCls += " is-expanded";
-    if (!isRunningSess && flashGreen) sessCls += " is-flash-green";
-    else if (isRunningSess && flashBlue) sessCls += " is-flash-blue";
+    if (!isRunningSess && flashBlue) sessCls += " is-flash-blue";
+    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
     sessLi.className = sessCls;
     sessLi.setAttribute("data-session-card", group.key);
     sessLi.setAttribute("data-plugin-session-card", group.key);
@@ -5381,7 +5406,7 @@
         const headDot = document.createElement("span");
         const repErr = repDone.status === "failed";
         headDot.className =
-          "agent-dot " + (repErr ? "is-error" : flashGreen ? "is-flash-green" : "is-done");
+          "agent-dot " + (repErr ? "is-error" : flashBlue ? "is-flash-blue" : "is-done");
         setDotStyle(headDot, resolvePluginDotColor(repDone), resolvePluginDotProgress(repDone));
         toggle.appendChild(headDot);
       }
@@ -5865,13 +5890,13 @@
         }
       }
       if (
+        (an.flashYellowUntil > 0 && an.flashYellowUntil <= now) ||
         (an.flashBlueUntil > 0 && an.flashBlueUntil <= now) ||
-        (an.flashGreenUntil > 0 && an.flashGreenUntil <= now) ||
         (an.railDoneUntil > 0 && an.railDoneUntil <= now) ||
         (an.shotBlinkUntil > 0 && an.shotBlinkUntil <= now)
       ) {
+        if (an.flashYellowUntil <= now) an.flashYellowUntil = 0;
         if (an.flashBlueUntil <= now) an.flashBlueUntil = 0;
-        if (an.flashGreenUntil <= now) an.flashGreenUntil = 0;
         if (an.railDoneUntil <= now) an.railDoneUntil = 0;
         if (an.shotBlinkUntil <= now) an.shotBlinkUntil = 0;
         needsRefresh = true;
@@ -5891,12 +5916,16 @@
         const tickDotColor = resolveAgentDotColor(ra, rAnim, now, tickPct);
         const rDotEl = railDots.querySelector(`[data-run-id="${safeSel}"] .agent-dot`);
         if (rDotEl) setDotStyle(rDotEl, tickDotColor, tickPct);
-        if (
-          !shotPop.hidden &&
-          flashRunID === rID &&
-          shotPop.getAttribute("data-flash-kind") !== "question"
-        ) {
-          setDotStyle(shotDot, tickDotColor, tickPct);
+        const openPopKind =
+          !shotPop.hidden && flashRunID === rID ? shotPop.getAttribute("data-flash-kind") : "";
+        if (openPopKind && openPopKind !== "question") {
+          setDotStyle(
+            shotDot,
+            openPopKind === "start" && !isAgentWaitingForUser(ra) && !isAgentError(ra) && !ra.finalized
+              ? "#facc15"
+              : tickDotColor,
+            tickPct
+          );
         }
         if (expanded) {
           const rowDotEl = panel.querySelector(`[data-agent-row="${safeSel}"] .agent-dot`);

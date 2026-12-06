@@ -957,11 +957,11 @@
 
     if (kind === "start") {
       previewCaption.textContent = startFlashEl.checked
-        ? `Start blink (${count}× blue)`
+        ? `Start blink (${count}× yellow)`
         : "Start blink disabled";
-      if (startFlashEl.checked) previewDot.classList.add("is-blue");
+      if (startFlashEl.checked) previewDot.classList.add("is-yellow");
       localAnimTimer = setTimeout(() => {
-        previewDot.classList.remove("is-blue");
+        previewDot.classList.remove("is-yellow");
         previewCaption.textContent = "Live dot preview";
       }, count * speed + 200);
     } else if (kind === "question") {
@@ -979,11 +979,11 @@
       }, Math.max(2400, count * speed + 400));
     } else if (kind === "done") {
       previewCaption.textContent = doneFlashEl.checked
-        ? `Done blink (${count}× green)`
+        ? `Done blink (${count}× blue)`
         : "Done blink disabled";
-      if (doneFlashEl.checked) previewDot.classList.add("is-green");
+      if (doneFlashEl.checked) previewDot.classList.add("is-blue");
       localAnimTimer = setTimeout(() => {
-        previewDot.classList.remove("is-green");
+        previewDot.classList.remove("is-blue");
         previewCaption.textContent = "Live dot preview";
       }, count * speed + 200);
     } else if (kind === "shot") {

@@ -172,7 +172,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
               </label>
             </div>
             <div class="overlay-notif-matrix-cell">
-              <label class="overlay-switch" title="Run started notifications (pop-up and blue blink)">
+              <label class="overlay-switch" title="Run started notifications (pop-up and yellow blink)">
                 <input id="pref-notify-start" type="checkbox" data-notif-event="start" checked aria-label="Run started notifications">
                 <span class="overlay-switch-track"></span>
               </label>
@@ -210,7 +210,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
               </label>
             </div>
             <div class="overlay-notif-matrix-cell">
-              <label class="overlay-switch" title="Completed notifications (pop-up and green blink)">
+              <label class="overlay-switch" title="Completed notifications (pop-up and blue blink)">
                 <input id="pref-notify-done" type="checkbox" data-notif-event="done" checked aria-label="Completed notifications">
                 <span class="overlay-switch-track"></span>
               </label>
@@ -385,11 +385,11 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
       <div class="overlay-tuning-col">
         <div class="overlay-setting-row">
           <div class="overlay-setting-info">
-            <span class="overlay-setting-title">Blue blink when agent starts</span>
-            <span class="overlay-setting-desc">Flash bright blue when a new run starts.</span>
+            <span class="overlay-setting-title">Yellow blink when agent starts</span>
+            <span class="overlay-setting-desc">Flash bright yellow when a new run starts.</span>
           </div>
           <label class="overlay-switch">
-            <input id="pref-start-flash" type="checkbox" checked aria-label="Blue blink when agent starts">
+            <input id="pref-start-flash" type="checkbox" checked aria-label="Yellow blink when agent starts">
             <span class="overlay-switch-track"></span>
           </label>
         </div>
@@ -418,11 +418,11 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
         <div class="overlay-setting-row">
           <div class="overlay-setting-info">
-            <span class="overlay-setting-title">Green blink when agent finishes</span>
-            <span class="overlay-setting-desc">Flash emerald green when a run completes.</span>
+            <span class="overlay-setting-title">Blue blink when agent finishes</span>
+            <span class="overlay-setting-desc">Flash bright blue when a run completes.</span>
           </div>
           <label class="overlay-switch">
-            <input id="pref-done-flash" type="checkbox" checked aria-label="Green blink when agent finishes">
+            <input id="pref-done-flash" type="checkbox" checked aria-label="Blue blink when agent finishes">
             <span class="overlay-switch-track"></span>
           </label>
         </div>

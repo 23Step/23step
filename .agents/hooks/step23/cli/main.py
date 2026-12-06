@@ -49,12 +49,42 @@ from step23.harnesses import detect_harness, stdout_for_event
 from step23.harnesses.claude import is_cursor_caller_in_claude_hook
 from step23.harnesses.claude.agents import handle_claude_agent_event
 from step23.harnesses.claude.tasks import claude_turn_open, parse_task_notifications
+from step23.harnesses.copilot import is_copilot_payload, normalize_copilot_event_and_payload
 from step23.harnesses.gemini.mentions import prefers_user_prompt_text, same_user_prompt_text
 from step23.harnesses.gemini.wakeup import (
     detect_preinvocation_turn_start,
     handle_preinvocation_first_turn,
     resolve_active_wakeup_continuation,
 )
+
+
+def _extract_event_flag(argv: list) -> str:
+    for idx, arg in enumerate(argv or ()):
+        if arg == "--event" and idx + 1 < len(argv):
+            val = str(argv[idx + 1] or "").strip()
+            if val and not val.startswith("-"):
+                return val
+        elif isinstance(arg, str) and arg.startswith("--event="):
+            val = arg.split("=", 1)[1].strip()
+            if val:
+                return val
+    return ""
+
+
+def _last_positional_arg(argv: list) -> str:
+    value_flags = {"--api", "--endpoint", "--key", "--key-file", "--event", "--timeout"}
+    positionals = []
+    skip_next = False
+    for arg in argv or ():
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in value_flags:
+            skip_next = True
+            continue
+        if isinstance(arg, str) and not arg.startswith("-"):
+            positionals.append(arg)
+    return positionals[-1] if positionals else ""
 
 
 def _emit_stdout(out_json: str) -> int:
@@ -80,12 +110,13 @@ def main() -> int:
 
     event_name = first_str(payload, ("hookEventName", "hook_event_name", "event"))
     if not event_name:
-        for arg in reversed(argv):
-            if not arg.startswith("-"):
-                event_name = arg
-                break
+        event_name = _extract_event_flag(argv) or _last_positional_arg(argv)
     harness = detect_harness(payload, argv)
-    out_json = stdout_for_event(event_name, payload, argv)
+    if harness == "gemini" and is_copilot_payload(event_name, payload, argv):
+        harness = "copilot"
+    if harness == "copilot":
+        event_name, payload = normalize_copilot_event_and_payload(event_name, payload)
+    out_json = stdout_for_event(event_name, payload, argv, harness=harness)
 
     if is_cursor_caller_in_claude_hook(payload, argv):
         return _emit_stdout(out_json)
@@ -371,7 +402,7 @@ def main() -> int:
 
         combined_inject = _collect_agent_injections(ctx, sent_prompt_in_batch)
         if combined_inject:
-            out_json = stdout_for_event(event_name, ctx["payload"], argv, combined_inject)
+            out_json = stdout_for_event(event_name, ctx["payload"], argv, combined_inject, harness=harness)
 
         _handle_post_tool_and_artifact_actions(ctx)
     except Exception:

@@ -536,7 +536,7 @@ def _persist_active_conv_and_watcher(ctx: dict, prompt_already_sent: bool, sent_
             },
             api_base=ctx["api_base"],
         )
-        if (not ctx["is_bg_step"] or ctx["harness"] in ("cursor", "claude", "codex") or session_meta.get("is_workflow_agent")) and (
+        if (not ctx["is_bg_step"] or ctx["harness"] in ("cursor", "claude", "codex", "copilot") or session_meta.get("is_workflow_agent")) and (
             ctx["is_turn_start_ev"] or not os.path.isfile(watch_spec_path)
         ):
             spawn_turn_watcher(

@@ -79,6 +79,28 @@ func TestResolveLiveHarnessLink(t *testing.T) {
 			},
 		},
 		{
+			name:      "github copilot cli resume command",
+			harness:   "copilot",
+			sessionID: "copilot-agent-abc-123-def",
+			convID:    "abc-123-def",
+			workspace: "/Users/alice/repo",
+			isMine:    true,
+			want: LiveHarnessLink{
+				ID:    "copilot",
+				Label: "GitHub Copilot CLI",
+				CLI:   "cd '/Users/alice/repo' && copilot --resume abc-123-def",
+				Scope: "local",
+			},
+		},
+		{
+			name:      "github copilot cli hidden for teammate",
+			harness:   "copilot",
+			convID:    "abc-123-def",
+			workspace: "/Users/alice/repo",
+			isMine:    false,
+			want:      LiveHarnessLink{},
+		},
+		{
 			name:      "claude code local desktop uri plus resume cli",
 			harness:   "claude-code",
 			sessionID: "claude-agent-550e8400-e29b-41d4-a716-446655440000",

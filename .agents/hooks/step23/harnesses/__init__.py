@@ -5,12 +5,14 @@ from step23.harnesses.base import HarnessAdapter, parse_cli_flags
 from step23.harnesses.claude import ClaudeHarness
 from step23.harnesses.cline import ClineHarness, is_cline_payload
 from step23.harnesses.codex import CodexHarness
+from step23.harnesses.copilot import COPILOT_CLI_FLAGS, CopilotHarness, is_copilot_payload
 from step23.harnesses.cursor import CursorHarness
 from step23.harnesses.gemini import GeminiHarness, is_gemini_cli_payload
 
 _GEMINI = GeminiHarness()
 _CLAUDE = ClaudeHarness()
 _CODEX = CodexHarness()
+_COPILOT = CopilotHarness()
 _CURSOR = CursorHarness()
 _CLINE = ClineHarness()
 
@@ -19,6 +21,9 @@ HARNESSES = {
     "antigravity": _GEMINI,
     "claude": _CLAUDE,
     "codex": _CODEX,
+    "copilot": _COPILOT,
+    "github-copilot": _COPILOT,
+    "copilot-cli": _COPILOT,
     "cursor": _CURSOR,
     "openrouter": _CLINE,
     "cline": _CLINE,
@@ -35,6 +40,8 @@ def detect_harness(payload: dict, argv: list) -> str:
         return "claude"
     if "codex" in flags or "gpt" in flags or "openai" in flags:
         return "codex"
+    if flags & COPILOT_CLI_FLAGS:
+        return "copilot"
     if "openrouter" in flags or "cline" in flags:
         return "openrouter"
     tp = first_str(payload, ("transcriptPath", "transcript_path")).lower()
@@ -42,6 +49,8 @@ def detect_harness(payload: dict, argv: list) -> str:
         return "claude"
     if "/.codex/" in tp or "\\.codex\\" in tp:
         return "codex"
+    if "/.copilot/" in tp or "\\.copilot\\" in tp:
+        return "copilot"
     if "clineVersion" in payload or "cline_version" in payload:
         return "openrouter"
     src = first_str(payload, ("ide_name", "ideName", "client_name", "source")).lower()
@@ -49,8 +58,13 @@ def detect_harness(payload: dict, argv: list) -> str:
         return "claude"
     if "codex" in src or "openai" in src:
         return "codex"
+    if "copilot" in src:
+        return "copilot"
     if "openrouter" in src or "cline" in src:
         return "openrouter"
+    ev = first_str(payload, ("hookEventName", "hook_event_name", "event"))
+    if is_copilot_payload(ev, payload, argv):
+        return "copilot"
     return "gemini"
 
 
@@ -64,6 +78,8 @@ def _resolve_adapter_for_event(
     flags = parse_cli_flags(argv)
     if is_cline_payload(event_name, payload, argv) or harness == "openrouter" or "openrouter" in flags:
         return _CLINE
+    if harness == "copilot" or is_copilot_payload(event_name, payload, argv):
+        return _COPILOT
     if is_gemini_cli_payload(payload, argv) or ev in ("beforeagent", "beforemodel", "beforetool", "afteragent", "aftermodel", "aftertool"):
         return _GEMINI
     if harness in ("claude", "codex"):
@@ -107,8 +123,9 @@ def stdout_for_event(
     payload: dict = None,
     argv: list = None,
     feedback_text: str = "",
+    harness: str = "",
 ) -> str:
-    adapter = _resolve_adapter_for_event(event_name, payload=payload, argv=argv)
+    adapter = _resolve_adapter_for_event(event_name, payload=payload, harness=harness, argv=argv)
     return adapter.stdout_for_event(event_name, payload=payload, argv=argv, feedback_text=feedback_text)
 
 

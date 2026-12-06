@@ -241,7 +241,24 @@ func ResolveLiveHarnessLink(rawHarness, sessionID, conversationID, workspace str
 		return out
 	}
 
-	// 7. Cline / OpenRouter VS Code extension
+	// 7. GitHub Copilot CLI (CLI resume command)
+	if strings.Contains(h, "copilot") || strings.HasPrefix(sidLow, "copilot-agent-") {
+		if !isMine {
+			return LiveHarnessLink{}
+		}
+		cli := "copilot"
+		if isSafeHarnessID(convID) {
+			cli = "copilot --resume " + convID
+		}
+		return LiveHarnessLink{
+			ID:    "copilot",
+			Label: "GitHub Copilot CLI",
+			CLI:   formatWorkspaceCLICommand(ws, cli),
+			Scope: "local",
+		}
+	}
+
+	// 8. Cline / OpenRouter VS Code extension
 	if strings.Contains(h, "cline") || strings.Contains(h, "openrouter") || strings.HasPrefix(sidLow, "openrouter-agent-") {
 		if !isMine {
 			return LiveHarnessLink{}

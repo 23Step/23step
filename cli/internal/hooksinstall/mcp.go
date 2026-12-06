@@ -9,7 +9,7 @@ import (
 )
 
 // AllMCPAgents lists all coding-agent targets supported by InstallMCP.
-var AllMCPAgents = []string{"antigravity", "claude", "codex", "cursor", "gemini"}
+var AllMCPAgents = []string{"antigravity", "claude", "codex", "copilot", "cursor", "gemini"}
 
 // MCPInstallOptions configures InstallMCP / UninstallMCP.
 type MCPInstallOptions struct {
@@ -67,18 +67,20 @@ func NormalizeMCPAgents(raw []string) ([]string, error) {
 			for _, a := range AllMCPAgents {
 				add(a)
 			}
-		case "antigravity", "claude", "codex", "cursor", "gemini":
+		case "antigravity", "claude", "codex", "copilot", "cursor", "gemini":
 			add(strings.ToLower(strings.TrimSpace(item)))
 		case "claude-code":
 			add("claude")
+		case "github-copilot", "copilot-cli":
+			add("copilot")
 		case "gemini-cli":
 			add("gemini")
 		default:
-			return nil, fmt.Errorf("unknown MCP agent %q (expected: antigravity, claude, codex, cursor, gemini, all)", item)
+			return nil, fmt.Errorf("unknown MCP agent %q (expected: antigravity, claude, codex, copilot, cursor, gemini, all)", item)
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("at least one agent is required (e.g. antigravity, claude, codex, cursor, gemini, all)")
+		return nil, errors.New("at least one agent is required (e.g. antigravity, claude, codex, copilot, cursor, gemini, all)")
 	}
 	return out, nil
 }
@@ -95,6 +97,8 @@ func mcpConfigPath(agent, root, home string, global bool, codexHome string) stri
 			return filepath.Join(root, ".claude.json")
 		}
 		return filepath.Join(root, ".mcp.json")
+	case "copilot":
+		return filepath.Join(root, ".copilot", "mcp-config.json")
 	case "cursor":
 		return filepath.Join(root, ".cursor", "mcp.json")
 	case "gemini":
@@ -294,16 +298,26 @@ func StatusMCP(root, home, serverName string, global bool, codexHome string) MCP
 
 func buildJSONMCPEntry(agent, mcpURL string, stdio bool, bin string) map[string]any {
 	if stdio {
-		return map[string]any{
+		entry := map[string]any{
 			"command": bin,
 			"args":    []string{"mcp-proxy", "--url", mcpURL},
 		}
+		if agent == "copilot" {
+			entry["tools"] = []string{"*"}
+		}
+		return entry
 	}
 	switch agent {
 	case "claude":
 		return map[string]any{
 			"type": "http",
 			"url":  mcpURL,
+		}
+	case "copilot":
+		return map[string]any{
+			"type":  "http",
+			"url":   mcpURL,
+			"tools": []string{"*"},
 		}
 	case "gemini":
 		return map[string]any{

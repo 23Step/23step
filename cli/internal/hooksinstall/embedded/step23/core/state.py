@@ -353,7 +353,7 @@ def turn_idle_seconds(harness: str, harness_pid: int) -> float:
             return float(raw)
         except ValueError:
             pass
-    if harness in ("claude", "gemini", "codex", "cursor") and harness_pid > 1 and pid_alive(harness_pid):
+    if harness in ("claude", "gemini", "codex", "cursor", "copilot") and harness_pid > 1 and pid_alive(harness_pid):
         return 1800.0
     return 90.0
 

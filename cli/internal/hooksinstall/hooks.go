@@ -34,7 +34,7 @@ const (
 )
 
 // AllAgents lists all supported coding-agent targets in canonical order.
-var AllAgents = []string{"antigravity", "claude", "codex", "cursor", "gemini", "cline"}
+var AllAgents = []string{"antigravity", "claude", "codex", "copilot", "cursor", "gemini", "cline"}
 
 // NormalizeAgents expands aliases and "all" into a deduplicated canonical list.
 func NormalizeAgents(raw []string) (agents []string, explicitCline bool, err error) {
@@ -52,10 +52,12 @@ func NormalizeAgents(raw []string) (agents []string, explicitCline bool, err err
 			for _, a := range AllAgents {
 				add(a)
 			}
-		case "antigravity", "claude", "codex", "cursor", "gemini":
+		case "antigravity", "claude", "codex", "copilot", "cursor", "gemini":
 			add(tok)
 		case "claude-code":
 			add("claude")
+		case "github-copilot", "copilot-cli":
+			add("copilot")
 		case "gemini-cli":
 			add("gemini")
 		case "cline", "openrouter":
@@ -66,11 +68,11 @@ func NormalizeAgents(raw []string) (agents []string, explicitCline bool, err err
 		case "grokbot":
 			add("grokbot")
 		default:
-			return nil, false, fmt.Errorf("unknown agent %q (expected: antigravity, claude, codex, cursor, gemini, cline, openrouter-sdk, grokbot, all)", item)
+			return nil, false, fmt.Errorf("unknown agent %q (expected: antigravity, claude, codex, copilot, cursor, gemini, cline, openrouter-sdk, grokbot, all)", item)
 		}
 	}
 	if len(agents) == 0 {
-		return nil, false, errors.New("at least one agent is required (e.g. claude, cursor, codex, antigravity, gemini, cline, all)")
+		return nil, false, errors.New("at least one agent is required (e.g. claude, cursor, codex, copilot, antigravity, gemini, cline, all)")
 	}
 	return agents, explicitCline, nil
 }
@@ -231,6 +233,18 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 			}
 			res.UpdatedFiles = append(res.UpdatedFiles, p)
 
+		case "copilot":
+			p := filepath.Join(root, ".github", "hooks", "23step.json")
+			cmd := `python3 "$(git rev-parse --show-toplevel)/.agents/hooks/step23_otel.py" --copilot` + extraArgs
+			if opts.Global {
+				p = filepath.Join(root, ".copilot", "hooks", "23step.json")
+				cmd = "python3 " + globalHook + " --copilot" + extraArgs
+			}
+			if err := mergeCopilot(p, cmd); err != nil {
+				return nil, err
+			}
+			res.UpdatedFiles = append(res.UpdatedFiles, p)
+
 		case "cursor":
 			p := filepath.Join(root, ".cursor", "hooks.json")
 			cmd := "python3 .cursor/hooks/step23_otel.py" + extraArgs
@@ -335,6 +349,16 @@ func Uninstall(opts InstallOptions) (*InstallResult, error) {
 			} else if changed {
 				res.UpdatedFiles = append(res.UpdatedFiles, p)
 			}
+		case "copilot":
+			p := filepath.Join(root, ".github", "hooks", "23step.json")
+			if opts.Global {
+				p = filepath.Join(root, ".copilot", "hooks", "23step.json")
+			}
+			if changed, err := removeJSONHooks(p, "hooks"); err != nil {
+				return nil, err
+			} else if changed {
+				res.UpdatedFiles = append(res.UpdatedFiles, p)
+			}
 		case "cursor":
 			p := filepath.Join(root, ".cursor", "hooks.json")
 			if changed, err := removeJSONHooks(p, "hooks"); err != nil {
@@ -410,6 +434,12 @@ func Status(root, cwd, home string, global bool, codexHome, clineHooksDir string
 			st.ConfigPath = filepath.Join(root, ".codex", "hooks.json")
 			if global && strings.TrimSpace(codexHome) != "" {
 				st.ConfigPath = filepath.Join(expandTilde(codexHome, home), "hooks.json")
+			}
+			st.Configured = checkFileContains(st.ConfigPath)
+		case "copilot":
+			st.ConfigPath = filepath.Join(root, ".github", "hooks", "23step.json")
+			if global {
+				st.ConfigPath = filepath.Join(root, ".copilot", "hooks", "23step.json")
 			}
 			st.Configured = checkFileContains(st.ConfigPath)
 		case "cursor":
@@ -905,6 +935,42 @@ func mergeCursor(path, cmd string) error {
 	evMap := make(map[string]any, len(events))
 	for _, ev := range events {
 		evMap[ev] = map[string]any{"command": cmd}
+	}
+	mergeEventTable(hooks, evMap)
+	doc["hooks"] = hooks
+	return saveJSONMap(path, doc, 0o644)
+}
+
+func mergeCopilot(path, baseCmd string) error {
+	doc, err := loadJSONMap(path)
+	if err != nil {
+		return err
+	}
+	if _, ok := doc["version"]; !ok {
+		doc["version"] = 1
+	}
+	hooks, _ := doc["hooks"].(map[string]any)
+	if hooks == nil {
+		hooks = map[string]any{}
+	}
+	events := []string{
+		"sessionStart",
+		"sessionEnd",
+		"userPromptSubmitted",
+		"preToolUse",
+		"postToolUse",
+		"agentStop",
+		"subagentStart",
+		"subagentStop",
+		"errorOccurred",
+	}
+	evMap := make(map[string]any, len(events))
+	for _, ev := range events {
+		evMap[ev] = map[string]any{
+			"type":       "command",
+			"bash":       baseCmd + " --event " + ev,
+			"timeoutSec": 15,
+		}
 	}
 	mergeEventTable(hooks, evMap)
 	doc["hooks"] = hooks

@@ -76,8 +76,8 @@ url = "https://mcp.23step.com/mcp"
 	if res.Scope != "global" || res.Transport != "http" {
 		t.Fatalf("unexpected res metadata: %+v", res)
 	}
-	if len(res.UpdatedFiles) != 5 {
-		t.Fatalf("UpdatedFiles = %v, want 5", res.UpdatedFiles)
+	if len(res.UpdatedFiles) != len(AllMCPAgents) {
+		t.Fatalf("UpdatedFiles = %v, want %d", res.UpdatedFiles, len(AllMCPAgents))
 	}
 
 	// Verify each harness received the right Streamable HTTP schema while preserving existing entries.
@@ -150,10 +150,10 @@ url = "https://mcp.23step.com/mcp"
 		}
 	}
 
-	// StatusMCP should report all 5 configured with the target URL.
+	// StatusMCP should report all configured with the target URL.
 	rep := StatusMCP(home, home, "", true, "")
-	if len(rep.Agents) != 5 {
-		t.Fatalf("StatusMCP agents = %d, want 5", len(rep.Agents))
+	if len(rep.Agents) != len(AllMCPAgents) {
+		t.Fatalf("StatusMCP agents = %d, want %d", len(rep.Agents), len(AllMCPAgents))
 	}
 	for _, a := range rep.Agents {
 		if !a.Configured || a.Target != "http://127.0.0.1:8787/mcp" {
@@ -172,8 +172,8 @@ url = "https://mcp.23step.com/mcp"
 	if err != nil {
 		t.Fatalf("UninstallMCP: %v", err)
 	}
-	if len(unres.UpdatedFiles) != 5 {
-		t.Fatalf("UninstallMCP UpdatedFiles = %v, want 5", unres.UpdatedFiles)
+	if len(unres.UpdatedFiles) != len(AllMCPAgents) {
+		t.Fatalf("UninstallMCP UpdatedFiles = %v, want %d", unres.UpdatedFiles, len(AllMCPAgents))
 	}
 	repAfter := StatusMCP(home, home, "", true, "")
 	for _, a := range repAfter.Agents {

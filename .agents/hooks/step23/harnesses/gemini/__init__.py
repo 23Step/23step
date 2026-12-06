@@ -32,13 +32,13 @@ _GEMINI_CANONICAL_EVENT = {
 
 def is_gemini_cli_payload(payload: dict, argv: list = None) -> bool:
     flags = parse_cli_flags(argv)
-    if flags & {"claude", "codex", "gpt", "openai", "openrouter", "cline"}:
+    if flags & {"claude", "codex", "gpt", "openai", "copilot", "github-copilot", "copilot-cli", "openrouter", "cline"}:
         return False
     if "gemini-cli" in flags or "geminicli" in flags:
         return True
     if isinstance(payload, dict) and "hook_event_name" in payload and "hookEventName" not in payload:
         tp = str(payload.get("transcriptPath") or payload.get("transcript_path") or "").lower()
-        if "/.claude/" in tp or "\\.claude\\" in tp or "/.codex/" in tp or "\\.codex\\" in tp:
+        if "/.claude/" in tp or "\\.claude\\" in tp or "/.codex/" in tp or "\\.codex\\" in tp or "/.copilot/" in tp or "\\.copilot\\" in tp:
             return False
         ev = str(payload.get("hook_event_name") or "").strip().lower()
         if ev in _GEMINI_CLI_EVENTS:

@@ -38,7 +38,7 @@ Usage:
   23step mcp proxy [--local|--url URL|--dev] [--token-file PATH] [--timeout 60s]
 
 Agents:
-  antigravity, claude (claude-code), codex, cursor, gemini (gemini-cli), all
+  antigravity, claude (claude-code), codex, copilot (github-copilot, copilot-cli), cursor, gemini (gemini-cli), all
 
 Examples:
   23step mcp install --global --local claude cursor codex gemini antigravity

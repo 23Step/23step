@@ -609,8 +609,13 @@ button.preset-chip.is-active {
   font-size: 0.72rem;
   color: var(--ink-soft);
 }
+@property --dot-color {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #34d399;
+}
 .p-dot {
-  --dot-color: #38bdf8;
+  --dot-color: #34d399;
   --dot-progress: 62;
   position: relative;
   display: inline-block;
@@ -620,6 +625,7 @@ button.preset-chip.is-active {
   border-radius: 999px;
   background: var(--dot-color);
   box-shadow: 0 0 8px var(--dot-color);
+  transition: --dot-color 0.45s ease, background-color 0.45s ease, box-shadow 0.45s ease;
 }
 .p-dot::before {
   content: "";
@@ -649,22 +655,22 @@ button.preset-chip.is-active {
   animation: none;
   opacity: 0.35;
 }
-.p-dot.is-blue {
-  --dot-color: #38bdf8;
+.p-dot.is-yellow {
+  --dot-color: #facc15;
   --dot-progress: 15;
-  background: #7dd3fc;
-  animation: p-blink-blue var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
+  background: #fde047;
+  animation: p-blink-yellow var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
 .p-dot.is-red {
   --dot-color: #ef4444;
   background: #ef4444;
   animation: p-blink-red var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
-.p-dot.is-green {
-  --dot-color: #34d399;
+.p-dot.is-blue {
+  --dot-color: #38bdf8;
   --dot-progress: 100;
-  background: #6ee7b7;
-  animation: p-blink-green var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
+  background: #7dd3fc;
+  animation: p-blink-blue var(--flash-step-duration, 0.56s) ease-in-out var(--flash-iterations, 3);
 }
 .p-dot.is-shot::after {
   content: "";
@@ -683,17 +689,17 @@ button.preset-chip.is-active {
   0%, 100% { opacity: 0.24; transform: scale(0.84); }
   50% { opacity: 0.92; transform: scale(var(--dot-blur-scale, 1.48)); }
 }
-@keyframes p-blink-blue {
+@keyframes p-blink-yellow {
   0%, 100% { transform: scale(0.92); opacity: 0.55; }
-  50% { transform: scale(1.34); box-shadow: 0 0 18px #38bdf8; opacity: 1; }
+  50% { transform: scale(1.34); box-shadow: 0 0 18px #facc15; opacity: 1; }
 }
 @keyframes p-blink-red {
   0%, 100% { transform: scale(0.92); background: #dc2626; opacity: 0.6; }
   50% { transform: scale(1.38); background: #fecaca; box-shadow: 0 0 18px #ef4444; opacity: 1; }
 }
-@keyframes p-blink-green {
+@keyframes p-blink-blue {
   0%, 100% { transform: scale(0.92); opacity: 0.55; }
-  50% { transform: scale(1.34); box-shadow: 0 0 18px #34d399; opacity: 1; }
+  50% { transform: scale(1.34); box-shadow: 0 0 18px #38bdf8; opacity: 1; }
 }
 @keyframes p-shot-flash {
   0% { opacity: 1; transform: scale(0.65); }
@@ -835,13 +841,13 @@ button.btn-primary:hover {
   background: var(--accent);
 }
 .notif-event-dot.is-start {
-  background: #38bdf8;
+  background: #facc15;
 }
 .notif-event-dot.is-question {
   background: #ef4444;
 }
 .notif-event-dot.is-done {
-  background: #34d399;
+  background: #38bdf8;
 }
 .notif-event-dot.is-shot {
   background: #60a5fa;

@@ -775,10 +775,10 @@
 
   var prefs = loadStoredUIPrefs();
 
-  function flashBlueMs() {
+  function flashYellowMs() {
     return prefs.startFlashEnabled ? (prefs.flashCount * prefs.flashSpeedMs + 160) : 0;
   }
-  function flashGreenMs() {
+  function flashBlueMs() {
     return prefs.doneFlashEnabled ? (prefs.flashCount * prefs.flashSpeedMs + 200) : 0;
   }
   function shotBlinkMs() {
@@ -2212,7 +2212,7 @@
           delete expandedSessions[sessionStateKey(dpObj.session_id)];
           var pAn = animByID["plugin:" + pKey];
           if (pAn) {
-            pAn.flashGreenUntil = 0;
+            pAn.flashBlueUntil = 0;
             pAn.railDoneUntil = 0;
           }
         } else {
@@ -2247,7 +2247,7 @@
         delete expandedSessions[sessionStateKey(sk)];
         var dAn = animByID[id];
         if (dAn) {
-          dAn.flashGreenUntil = 0;
+          dAn.flashBlueUntil = 0;
           dAn.railDoneUntil = 0;
         }
       } else {
@@ -2296,9 +2296,9 @@
   function ensureAnim(id) {
     if (!animByID[id]) {
       animByID[id] = {
-        flashBlueUntil: 0,
+        flashYellowUntil: 0,
         waitingFlashAcked: !!(id && id !== "__preview__" && ackedWaitingIDs[id]),
-        flashGreenUntil: 0,
+        flashBlueUntil: 0,
         railDoneUntil: 0,
         shotBlinkUntil: 0,
         pendingStartPopUntil: 0,
@@ -2330,10 +2330,16 @@
       stage === "error" || stage === "failed" || stage === "quota";
   }
 
+  function isAgentStarting(agent) {
+    if (!agent || agent.finalized) return false;
+    var stage = String(agent.stage || "").toLowerCase().trim();
+    return stage === "starting";
+  }
+
   function progressDotColor(pct) {
     var p = Number(pct);
-    if (isFinite(p) && p >= 100) return "#34d399";
-    return "#38bdf8";
+    if (isFinite(p) && p >= 100) return "#38bdf8";
+    return "#34d399";
   }
 
   function setDotStyle(el, color, pct) {
@@ -2347,6 +2353,8 @@
   function resolveAgentDotColor(agent, anim, now, pctOverride) {
     if (isAgentWaitingForUser(agent)) return "#ef4444";
     if (isAgentError(agent)) return "#f87171";
+    if (agent && agent.finalized) return "#38bdf8";
+    if (isAgentStarting(agent)) return "#facc15";
     var pct = (typeof pctOverride === "number" && isFinite(pctOverride))
       ? pctOverride
       : computeLiveProgressPct(agent, anim, now || Date.now());
@@ -2361,10 +2369,13 @@
   }
 
   function resolvePluginDotColor(p) {
-    if (!p) return "#38bdf8";
+    if (!p) return "#34d399";
     if (p.status === "failed") return "#f87171";
-    if (isPluginRunning(p)) return progressDotColor(resolvePluginDotProgress(p));
-    return "#34d399";
+    if (isPluginRunning(p)) {
+      if (p.status === "queued") return "#facc15";
+      return progressDotColor(resolvePluginDotProgress(p));
+    }
+    return "#38bdf8";
   }
 
   function isWaitingFlashActive(agent, anim) {
@@ -2810,10 +2821,13 @@
     } else if (isAgentError(agent)) {
       shotDot.classList.add("is-error");
       dotColor = "#f87171";
-    } else if (kind === "start" && prefs.startFlashEnabled) {
-      shotDot.classList.add("is-flash-blue");
-    } else if (kind === "done" && prefs.doneFlashEnabled) {
-      shotDot.classList.add("is-flash-green");
+    } else if (kind === "start") {
+      dotColor = "#facc15";
+      if (prefs.startFlashEnabled) shotDot.classList.add("is-flash-yellow");
+    } else if (kind === "done") {
+      dotColor = "#38bdf8";
+      if (prefs.doneFlashEnabled) shotDot.classList.add("is-flash-blue");
+      else shotDot.classList.add("is-done");
     } else if (agent.finalized) {
       shotDot.classList.add("is-done");
     }
@@ -3091,8 +3105,8 @@
     shotLink.hidden = false;
     applyWebHarnessAnchor(shotHarness, null, true);
     applyWebHarnessCliCopyBtn(shotHarnessCli, null);
-    shotDot.className = "agent-dot" + (isErr ? " is-error" : (isReady ? (prefs.doneFlashEnabled ? " is-flash-green" : " is-done") : (prefs.startFlashEnabled ? " is-flash-blue" : "")));
-    setDotStyle(shotDot, resolvePluginDotColor(p), resolvePluginDotProgress(p));
+    shotDot.className = "agent-dot" + (isErr ? " is-error" : (isReady ? (prefs.doneFlashEnabled ? " is-flash-blue" : " is-done") : (prefs.startFlashEnabled ? " is-flash-yellow" : "")));
+    setDotStyle(shotDot, isErr ? "#f87171" : (isReady ? "#38bdf8" : "#facc15"), resolvePluginDotProgress(p));
     shotThumbLink.hidden = true;
     var vs = formatPluginVerdictSummary(p);
     shotCaption.textContent = isReady
@@ -3153,8 +3167,9 @@
     var syncAnim = ensureAnim(agent.run_id);
     var syncPct = computeLiveProgressPct(agent, syncAnim, syncNow);
     var syncDotColor = resolveAgentDotColor(agent, syncAnim, syncNow, syncPct);
-    setDotStyle(shotDot, syncDotColor, syncPct);
     var curFlashKind = shotPop.getAttribute("data-flash-kind");
+    var openDotColor = (curFlashKind === "start" && !isAgentWaitingForUser(agent) && !isAgentError(agent) && !agent.finalized) ? "#facc15" : syncDotColor;
+    setDotStyle(shotDot, openDotColor, syncPct);
     if (curFlashKind === "question") {
       if (isAgentWaitingForUser(agent)) {
         var waitFlashQ = isWaitingFlashActive(agent, syncAnim);
@@ -3291,8 +3306,8 @@
     if (waitFlashPop) popDot.classList.add("is-waiting", "is-flash-red");
     else if (waitingPop) popDot.classList.add("is-waiting");
     else if (errPop) popDot.classList.add("is-error");
-    else if (anim.flashBlueUntil > now && prefs.startFlashEnabled) popDot.classList.add("is-flash-blue");
-    else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) popDot.classList.add("is-flash-green");
+    else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) popDot.classList.add("is-flash-yellow");
+    else if (anim.flashBlueUntil > now && prefs.doneFlashEnabled) popDot.classList.add("is-flash-blue");
     else if (agent.finalized) popDot.classList.add("is-done");
     setDotStyle(popDot, popDotColor, popPct);
     dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
@@ -4053,8 +4068,8 @@
     var reason = payload.reason || "";
     var targetRunID = payload.run_id || "";
     var now = Date.now();
+    var yMs = flashYellowMs();
     var bMs = flashBlueMs();
-    var gMs = flashGreenMs();
     var sMs = shotBlinkMs();
     var blockedAt = (currentQuota && currentQuota.limit_reached && currentQuota.blocked_at) ? String(currentQuota.blocked_at) : "";
     if (!initialized) {
@@ -4126,8 +4141,8 @@
       var bgShotAllowed = !!(a.is_background && !isScopeMuted(a) && canShowShotPopupForAgent(a));
 
       if (quiet) {
+        anim.flashYellowUntil = 0;
         anim.flashBlueUntil = 0;
-        anim.flashGreenUntil = 0;
         anim.railDoneUntil = 0;
         anim.pendingStartPopUntil = 0;
         if (!a.running || a.finalized || !isAgentWaitingForUser(a)) {
@@ -4167,7 +4182,7 @@
           clearWaitingAck(a.run_id);
         }
         if (a.running && !isAgentWaitingForUser(a) && a.created_unix_ms > 0 && (now - a.created_unix_ms) < 7000) {
-          if (bMs > 0) anim.flashBlueUntil = now + bMs;
+          if (yMs > 0) anim.flashYellowUntil = now + yMs;
         }
         if (a.finalized) {
           addOrUpdateDone(a, true);
@@ -4187,7 +4202,7 @@
 
         if (justAskedQuestion) {
           anim.pendingStartPopUntil = 0;
-          anim.flashBlueUntil = 0;
+          anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
           if (willPopQuestion && !manualMoved) {
             showFlashPop(a, "question", a.latest_shot || null);
@@ -4195,7 +4210,7 @@
         } else if (justStarted) {
           anim.startUpgraded = false;
           if (!manualMoved) {
-            if (bMs > 0) anim.flashBlueUntil = now + bMs;
+            if (yMs > 0) anim.flashYellowUntil = now + yMs;
             if (!willPopShot && canShowStartPopupForAgent(a)) {
               if (hasStartContext(a)) {
                 anim.pendingStartPopUntil = 0;
@@ -4230,9 +4245,9 @@
         }
         if (justFinished) {
           anim.pendingStartPopUntil = 0;
-          anim.flashBlueUntil = 0;
+          anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
-          if (!manualDone && !isAgentError(a) && gMs > 0) anim.flashGreenUntil = now + gMs;
+          if (!manualDone && !isAgentError(a) && bMs > 0) anim.flashBlueUntil = now + bMs;
           anim.railDoneUntil = manualDone ? 0 : (now + DONE_RAIL_LINGER_MS);
           addOrUpdateDone(a, false);
           if (manualDone) {
@@ -4242,7 +4257,7 @@
           }
         } else if (a.finalized) {
           anim.pendingStartPopUntil = 0;
-          anim.flashBlueUntil = 0;
+          anim.flashYellowUntil = 0;
           clearWaitingAck(a.run_id);
           addOrUpdateDone(a, true);
         }
@@ -4266,12 +4281,12 @@
           oldAgent.status_label = "Completed";
           oldAgent.stage = "completed";
           oldAgent.stage_label = "Completed";
-          oldAgent.stage_color = "#34d399";
+          oldAgent.stage_color = "#38bdf8";
           var oldAnim = ensureAnim(oldID);
           clearWaitingAck(oldID);
-          oldAnim.flashBlueUntil = 0;
+          oldAnim.flashYellowUntil = 0;
           if (!isAgentQuiet(oldAgent)) {
-            if (gMs > 0) oldAnim.flashGreenUntil = now + gMs;
+            if (bMs > 0) oldAnim.flashBlueUntil = now + bMs;
             oldAnim.railDoneUntil = now + DONE_RAIL_LINGER_MS;
           }
           addOrUpdateDone(oldAgent);
@@ -4334,16 +4349,16 @@
       } else if (pObj.status !== prevSt) {
         seenPluginStatus[pKey] = pObj.status;
         if (pQuiet) {
+          pAnim.flashYellowUntil = 0;
           pAnim.flashBlueUntil = 0;
-          pAnim.flashGreenUntil = 0;
           pAnim.railDoneUntil = 0;
           if (flashRunID === railID) hideShotPop();
         } else if (isPluginRunning(pObj) && prevSt !== "queued" && prevSt !== "processing") {
-          if (bMs > 0) pAnim.flashBlueUntil = now + bMs;
+          if (yMs > 0) pAnim.flashYellowUntil = now + yMs;
           if (canShowStartPopup()) showPluginFlashPop(pObj);
         } else if (pObj.status === "ready" || pObj.status === "failed") {
-          pAnim.flashBlueUntil = 0;
-          if (pObj.status === "ready" && gMs > 0) pAnim.flashGreenUntil = now + gMs;
+          pAnim.flashYellowUntil = 0;
+          if (pObj.status === "ready" && bMs > 0) pAnim.flashBlueUntil = now + bMs;
           pAnim.railDoneUntil = now + DONE_RAIL_LINGER_MS;
           if (canShowDonePopup()) showPluginFlashPop(pObj);
         }
@@ -4368,9 +4383,9 @@
     if (previewExpireTimer) clearTimeout(previewExpireTimer);
 
     var anim = ensureAnim(id);
-    anim.flashBlueUntil = 0;
+    anim.flashYellowUntil = 0;
     anim.waitingFlashAcked = false;
-    anim.flashGreenUntil = 0;
+    anim.flashBlueUntil = 0;
     anim.railDoneUntil = 0;
     anim.shotBlinkUntil = 0;
 
@@ -4388,9 +4403,9 @@
       duration_label: "4s",
       live_start_ms: now - 4000,
       duration_ms: 4000,
-      stage: kind === "question" ? "waiting_for_user" : (kind === "done" ? "completed" : "thinking"),
+      stage: kind === "question" ? "waiting_for_user" : (kind === "done" ? "completed" : (kind === "start" ? "starting" : "thinking")),
       stage_label: kind === "start" ? "Starting" : (kind === "question" ? "Waiting for user" : (kind === "shot" ? "Capturing screen" : (kind === "done" ? "Completed" : "Thinking"))),
-      stage_color: kind === "question" ? "#ef4444" : progressDotColor(kind === "done" ? 100 : (kind === "start" ? 10 : (kind === "shot" ? 58 : 42))),
+      stage_color: kind === "question" ? "#ef4444" : (kind === "start" ? "#facc15" : progressDotColor(kind === "done" ? 100 : (kind === "shot" ? 58 : 42))),
       thinking_level: "high",
       thinking_label: "High",
       progress: kind === "done" ? 100 : (kind === "start" ? 10 : (kind === "shot" ? 58 : 42)),
@@ -4408,9 +4423,9 @@
 
     var holdMs = 3200;
     if (kind === "start") {
-      var bDur = Math.max(1200, flashBlueMs());
-      if (prefs.startFlashEnabled) anim.flashBlueUntil = now + bDur;
-      holdMs = bDur + 600;
+      var yDur = Math.max(1200, flashYellowMs());
+      if (prefs.startFlashEnabled) anim.flashYellowUntil = now + yDur;
+      holdMs = yDur + 600;
       showFlashPop(previewAgent, "start", null);
     } else if (kind === "question") {
       var qDur = Math.max(2400, (prefs.flashCount || 3) * (prefs.flashSpeedMs || 560) + 400);
@@ -4418,9 +4433,9 @@
       holdMs = qDur + 600;
       showFlashPop(previewAgent, "question", null);
     } else if (kind === "done") {
-      var gDur = Math.max(1200, flashGreenMs());
-      if (prefs.doneFlashEnabled) anim.flashGreenUntil = now + gDur;
-      holdMs = gDur + 600;
+      var bDur = Math.max(1200, flashBlueMs());
+      if (prefs.doneFlashEnabled) anim.flashBlueUntil = now + bDur;
+      holdMs = bDur + 600;
       showFlashPop(previewAgent, "done", null);
     } else if (kind === "shot") {
       if (prefs.shotBlinkEnabled) anim.shotBlinkUntil = now + 980;
@@ -4474,13 +4489,13 @@
         out.push(rID);
       }
     }
-    // Keep newly finished agents on the rail for DONE_RAIL_LINGER_MS (30s) or while their green blink plays.
+    // Keep newly finished agents on the rail for DONE_RAIL_LINGER_MS (30s) or while their blue blink plays.
     for (var j = 0; j < doneOrder.length; j++) {
       var dID = doneOrder[j];
       var dAgent = doneByID[dID];
       if (isAgentQuiet(dAgent)) continue;
       var anim = animByID[dID];
-      if (!seen[dID] && anim && (anim.flashGreenUntil > now || anim.railDoneUntil > now)) {
+      if (!seen[dID] && anim && (anim.flashBlueUntil > now || anim.railDoneUntil > now)) {
         seen[dID] = true;
         out.push(dID);
       }
@@ -4501,7 +4516,7 @@
       if (!dp || isPluginQuiet(dp)) continue;
       var drKey = "plugin:" + dpKey;
       var pAnim = animByID[drKey];
-      if (!seen[drKey] && pAnim && (pAnim.flashGreenUntil > now || pAnim.railDoneUntil > now)) {
+      if (!seen[drKey] && pAnim && (pAnim.flashBlueUntil > now || pAnim.railDoneUntil > now)) {
         seen[drKey] = true;
         out.push(drKey);
       }
@@ -4518,10 +4533,10 @@
       cls += " is-waiting";
     } else if (isAgentError(agent)) {
       cls += " is-error";
-    } else if (anim && anim.flashBlueUntil > now && prefs.startFlashEnabled) {
+    } else if (anim && anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+      cls += " is-flash-yellow";
+    } else if (anim && anim.flashBlueUntil > now && prefs.doneFlashEnabled) {
       cls += " is-flash-blue";
-    } else if (anim && anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-      cls += " is-flash-green";
     } else if (agent.finalized) {
       cls += " is-done";
     }
@@ -5201,8 +5216,8 @@
     if (waitingForUser) rowCls += " is-waiting";
     if (!quiet) {
       if (waitSurfaceFlash) rowCls += " is-flash-red";
-      else if (anim.flashBlueUntil > now && prefs.startFlashEnabled) rowCls += " is-flash-blue";
-      else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) rowCls += " is-flash-green";
+      else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) rowCls += " is-flash-yellow";
+      else if (anim.flashBlueUntil > now && prefs.doneFlashEnabled) rowCls += " is-flash-blue";
     }
     li.className = rowCls;
     li.setAttribute("data-agent-row", agent.run_id);
@@ -5404,9 +5419,9 @@
     var hasDone = group.doneRuns.length > 0;
     var sessExpanded = hasDone && isSessionExpanded(group.key);
 
-    var flashBlue = false;
+    var flashYellow = false;
     var flashRed = false;
-    var flashGreen = false;
+    var flashBlue = false;
     var hasWaitingSess = false;
     for (var fi = 0; fi < group.runningRuns.length; fi++) {
       var rAg = group.runningRuns[fi];
@@ -5414,15 +5429,15 @@
       if (isAgentWaitingForUser(rAg)) hasWaitingSess = true;
       if (!isAgentQuiet(rAg)) {
         if (isWaitingSurfaceFlashActive(rAg, rAnim)) flashRed = true;
-        else if (rAnim.flashBlueUntil > now && prefs.startFlashEnabled) flashBlue = true;
+        else if (rAnim.flashYellowUntil > now && prefs.startFlashEnabled) flashYellow = true;
       }
     }
     for (var di = 0; di < group.doneRuns.length; di++) {
       var dAg = group.doneRuns[di];
       var dAnim = ensureAnim(dAg.run_id);
       if (!isRunningSess && di === 0 && isAgentWaitingForUser(dAg)) hasWaitingSess = true;
-      if (!isAgentQuiet(dAg) && dAnim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-        flashGreen = true;
+      if (!isAgentQuiet(dAg) && dAnim.flashBlueUntil > now && prefs.doneFlashEnabled) {
+        flashBlue = true;
       }
     }
 
@@ -5431,8 +5446,8 @@
     if (hasWaitingSess) sessCls += " is-waiting";
     if (sessExpanded) sessCls += " is-expanded";
     if (isRunningSess && flashRed) sessCls += " is-flash-red";
-    else if (!isRunningSess && flashGreen) sessCls += " is-flash-green";
-    else if (isRunningSess && flashBlue) sessCls += " is-flash-blue";
+    else if (!isRunningSess && flashBlue) sessCls += " is-flash-blue";
+    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
     sessLi.className = sessCls;
     sessLi.setAttribute("data-session-card", group.key);
     sessLi.setAttribute("data-session-expanded", sessExpanded ? "true" : "false");
@@ -5464,7 +5479,7 @@
         var repDone = group.doneRuns[0];
         var repAnim = ensureAnim(repDone.run_id);
         var headDot = document.createElement("span");
-        applyDotClasses(headDot, repDone, flashGreen ? { flashGreenUntil: now + 1000 } : repAnim, now);
+        applyDotClasses(headDot, repDone, flashBlue ? { flashBlueUntil: now + 1000 } : repAnim, now);
         toggle.appendChild(headDot);
       }
 
@@ -5750,10 +5765,10 @@
     var li = document.createElement("li");
     var rowCls = "agent-item";
     if (!quiet) {
-      if (anim.flashBlueUntil > now && prefs.startFlashEnabled) {
+      if (anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        rowCls += " is-flash-yellow";
+      } else if (anim.flashBlueUntil > now && prefs.doneFlashEnabled) {
         rowCls += " is-flash-blue";
-      } else if (anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-        rowCls += " is-flash-green";
       }
     }
     li.className = rowCls;
@@ -5767,10 +5782,10 @@
     var dotCls = "agent-dot";
     if (isErr) {
       dotCls += " is-error";
-    } else if (!quiet && anim.flashBlueUntil > now && prefs.startFlashEnabled) {
+    } else if (!quiet && anim.flashYellowUntil > now && prefs.startFlashEnabled) {
+      dotCls += " is-flash-yellow";
+    } else if (!quiet && anim.flashBlueUntil > now && prefs.doneFlashEnabled) {
       dotCls += " is-flash-blue";
-    } else if (!quiet && anim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-      dotCls += " is-flash-green";
     } else if (!isRunning) {
       dotCls += " is-done";
     }
@@ -5865,28 +5880,28 @@
     var hasDone = group.donePlugins.length > 0;
     var sessExpanded = hasDone && isSessionExpanded(group.key);
 
+    var flashYellow = false;
     var flashBlue = false;
-    var flashGreen = false;
     for (var ri = 0; ri < group.runningPlugins.length; ri++) {
       var rp = group.runningPlugins[ri];
       var rAnim = ensureAnim("plugin:" + pluginItemKey(rp));
-      if (!isPluginQuiet(rp) && rAnim.flashBlueUntil > now && prefs.startFlashEnabled) {
-        flashBlue = true;
+      if (!isPluginQuiet(rp) && rAnim.flashYellowUntil > now && prefs.startFlashEnabled) {
+        flashYellow = true;
       }
     }
     for (var di = 0; di < group.donePlugins.length; di++) {
       var dp = group.donePlugins[di];
       var dAnim = ensureAnim("plugin:" + pluginItemKey(dp));
-      if (!isPluginQuiet(dp) && dAnim.flashGreenUntil > now && prefs.doneFlashEnabled) {
-        flashGreen = true;
+      if (!isPluginQuiet(dp) && dAnim.flashBlueUntil > now && prefs.doneFlashEnabled) {
+        flashBlue = true;
       }
     }
 
     var sessLi = document.createElement("li");
     var sessCls = "agent-session " + (isRunningSess ? "is-running" : "is-done");
     if (sessExpanded) sessCls += " is-expanded";
-    if (!isRunningSess && flashGreen) sessCls += " is-flash-green";
-    else if (isRunningSess && flashBlue) sessCls += " is-flash-blue";
+    if (!isRunningSess && flashBlue) sessCls += " is-flash-blue";
+    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
     sessLi.className = sessCls;
     sessLi.setAttribute("data-session-card", group.key);
     sessLi.setAttribute("data-plugin-session-card", group.key);
@@ -5914,7 +5929,7 @@
         var repDone = group.donePlugins[0];
         var headDot = document.createElement("span");
         var repErr = repDone.status === "failed";
-        headDot.className = "agent-dot " + (repErr ? "is-error" : (flashGreen ? "is-flash-green" : "is-done"));
+        headDot.className = "agent-dot " + (repErr ? "is-error" : (flashBlue ? "is-flash-blue" : "is-done"));
         setDotStyle(headDot, resolvePluginDotColor(repDone), resolvePluginDotProgress(repDone));
         toggle.appendChild(headDot);
       }
@@ -6331,7 +6346,7 @@
     syncOpenPromptTooltip();
   }
 
-  // 1-second ticker for smooth live elapsed time & retiring completed 3-blink green rail dots (active tab only).
+  // 1-second ticker for smooth live elapsed time & retiring completed 3-blink blue rail dots (active tab only).
   setInterval(function () {
     if (!isBrowserTabActive()) return;
     var now = Date.now();
@@ -6358,12 +6373,12 @@
           showFlashPop(pendingAgent, "start", pendingAgent.latest_shot || null);
         }
       }
-      if ((an.flashBlueUntil > 0 && an.flashBlueUntil <= now) ||
-          (an.flashGreenUntil > 0 && an.flashGreenUntil <= now) ||
+      if ((an.flashYellowUntil > 0 && an.flashYellowUntil <= now) ||
+          (an.flashBlueUntil > 0 && an.flashBlueUntil <= now) ||
           (an.railDoneUntil > 0 && an.railDoneUntil <= now) ||
           (an.shotBlinkUntil > 0 && an.shotBlinkUntil <= now)) {
+        if (an.flashYellowUntil <= now) an.flashYellowUntil = 0;
         if (an.flashBlueUntil <= now) an.flashBlueUntil = 0;
-        if (an.flashGreenUntil <= now) an.flashGreenUntil = 0;
         if (an.railDoneUntil <= now) an.railDoneUntil = 0;
         if (an.shotBlinkUntil <= now) an.shotBlinkUntil = 0;
         needsRailRefresh = true;
@@ -6384,8 +6399,9 @@
         var tickDotColor = resolveAgentDotColor(ra, rAnim, now, tickPct);
         var rDotEl = railDots.querySelector('[data-run-id="' + safeSel + '"] .agent-dot');
         if (rDotEl) setDotStyle(rDotEl, tickDotColor, tickPct);
-        if (!shotPop.hidden && flashRunID === rID && shotPop.getAttribute("data-flash-kind") !== "question") {
-          setDotStyle(shotDot, tickDotColor, tickPct);
+        var openPopKind = (!shotPop.hidden && flashRunID === rID) ? shotPop.getAttribute("data-flash-kind") : "";
+        if (openPopKind && openPopKind !== "question") {
+          setDotStyle(shotDot, (openPopKind === "start" && !isAgentWaitingForUser(ra) && !isAgentError(ra) && !ra.finalized) ? "#facc15" : tickDotColor, tickPct);
         }
         if (expanded) {
           var rowDotEl = panel.querySelector('[data-agent-row="' + safeSel + '"] .agent-dot');
@@ -7074,10 +7090,10 @@
           var count = prefs.flashCount || 3;
           var speed = prefs.flashSpeedMs || 560;
           if (kind === "start") {
-            d.previewCaption.textContent = prefs.startFlashEnabled ? ("Start blink (" + count + "\u00d7 blue)") : "Start blink disabled";
-            if (prefs.startFlashEnabled) d.previewDot.classList.add("is-blue");
+            d.previewCaption.textContent = prefs.startFlashEnabled ? ("Start blink (" + count + "\u00d7 yellow)") : "Start blink disabled";
+            if (prefs.startFlashEnabled) d.previewDot.classList.add("is-yellow");
             localPreviewTimer = setTimeout(function () {
-              d.previewDot.classList.remove("is-blue");
+              d.previewDot.classList.remove("is-yellow");
               d.previewCaption.textContent = "Live dot preview";
             }, count * speed + 200);
           } else if (kind === "question") {
@@ -7092,10 +7108,10 @@
               d.previewCaption.textContent = "Live dot preview";
             }, Math.max(2400, count * speed + 400));
           } else if (kind === "done") {
-            d.previewCaption.textContent = prefs.doneFlashEnabled ? ("Done blink (" + count + "\u00d7 green)") : "Done blink disabled";
-            if (prefs.doneFlashEnabled) d.previewDot.classList.add("is-green");
+            d.previewCaption.textContent = prefs.doneFlashEnabled ? ("Done blink (" + count + "\u00d7 blue)") : "Done blink disabled";
+            if (prefs.doneFlashEnabled) d.previewDot.classList.add("is-blue");
             localPreviewTimer = setTimeout(function () {
-              d.previewDot.classList.remove("is-green");
+              d.previewDot.classList.remove("is-blue");
               d.previewCaption.textContent = "Live dot preview";
             }, count * speed + 200);
           } else if (kind === "shot") {

@@ -17,6 +17,7 @@ import (
 	"github.com/23Step/23step/cli/internal/agent"
 	"github.com/23Step/23step/cli/internal/authstore"
 	"github.com/23Step/23step/cli/internal/hooksinstall"
+	"github.com/23Step/23step/cli/pkg/launcher"
 	"github.com/23Step/23step/cli/pkg/reconcile"
 	"github.com/23Step/23step/cli/pkg/selfupdate"
 )
@@ -103,7 +104,7 @@ Usage:
   23step status
   23step note [--state-dir PATH] TEXT
   23step feedback [--state-dir PATH] [--peek] [--json]
-  23step reconcile [--api URL] [--token-file PATH] [--watch] [--interval 15s] [--idle-exit 15m] [--lookback 20m] [--json]
+  23step reconcile [--api URL] [--token-file PATH] [--watch] [--interval 15s] [--idle-exit 15m] [--lookback 20m] [--no-launches] [--allow-full-auto] [--json]
   23step login [--dev] [--api URL] [--scopes "runs:write runs:read"] [--name NAME] [--api-key] [--key-file PATH] [--no-browser] [--status] [--json]
   23step logout [--dev] [--api URL] [--json]
   23step auth <token|status|logout> [--dev] [--api URL]
@@ -403,6 +404,8 @@ func reconcileCmd(args []string) int {
 	interval := fs.Duration("interval", reconcile.DefaultInterval, "polling interval when --watch is set")
 	idleExit := fs.Duration("idle-exit", 0, "optional duration after which --watch exits when idle; 0 stays running")
 	lookback := fs.Duration("lookback", reconcile.DefaultLookback, "initial lookback window when no state file exists")
+	noLaunches := fs.Bool("no-launches", false, "do not poll or spawn queued remote session launch jobs")
+	allowFullAuto := fs.Bool("allow-full-auto", launcher.EnvAllowFullAuto(), "allow daemon-launched sessions to run in full-auto permission mode")
 	asJSON := fs.Bool("json", false, "print RunOnce stats as JSON")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
@@ -417,13 +420,16 @@ func reconcileCmd(args []string) int {
 	defer cancel()
 
 	opt := reconcile.Options{
-		API:         *apiURL,
-		TokenSource: resolvedAuth.Source,
-		Hostname: *hostname,
-		StateDir: *stateDir,
-		Interval: *interval,
-		IdleExit: *idleExit,
-		Lookback: *lookback,
+		API:             *apiURL,
+		TokenSource:     resolvedAuth.Source,
+		Hostname:        *hostname,
+		StateDir:        *stateDir,
+		Interval:        *interval,
+		IdleExit:        *idleExit,
+		Lookback:        *lookback,
+		DisableLaunches: *noLaunches,
+		AllowFullAuto:   *allowFullAuto,
+		CLIVersion:      selfupdate.Current("23step").Version,
 	}
 	if *watch {
 		go startPeriodicAutoUpdateLoop(ctx, 30*time.Minute)
@@ -448,10 +454,11 @@ func reconcileCmd(args []string) int {
 		fmt.Println("skipped: another reconciler is already active")
 		return 0
 	}
-	fmt.Printf("inspected=%d sent=%d sessions_updated=%d runs_created=%d runs_updated=%d runs_finalized=%d steps_inserted=%d steps_enriched=%d\n",
+	fmt.Printf("inspected=%d sent=%d sessions_updated=%d runs_created=%d runs_updated=%d runs_finalized=%d steps_inserted=%d steps_enriched=%d launches_claimed=%d launches_started=%d\n",
 		stats.SessionsInspected, stats.SessionsSent, stats.SessionsUpdated,
 		stats.RunsCreated, stats.RunsUpdated, stats.RunsFinalized,
-		stats.StepsInserted, stats.StepsEnriched)
+		stats.StepsInserted, stats.StepsEnriched,
+		stats.LaunchesClaimed, stats.LaunchesStarted)
 	return 0
 }
 

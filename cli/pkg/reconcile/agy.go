@@ -314,14 +314,52 @@ func collectAntigravitySessionsChecked(ctx context.Context, opt Options, cutoff 
 	return out, anyStorePresent && allStoresHealthy
 }
 
+func inferAgySurfaceFromPath(raw string) string {
+	norm := strings.ToLower(strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"), "/"))
+	if norm == "" {
+		return ""
+	}
+	rawParts := strings.Split(norm, "/")
+	parts := make([]string, 0, len(rawParts))
+	for _, seg := range rawParts {
+		if seg != "" {
+			parts = append(parts, seg)
+		}
+	}
+	for i := len(parts) - 1; i >= 0; i-- {
+		var mapped string
+		switch parts[i] {
+		case "antigravity-cli":
+			mapped = "antigravity-cli"
+		case "antigravity-ide":
+			mapped = "antigravity-ide"
+		case "antigravity-app", "antigravity":
+			mapped = "antigravity-app"
+		default:
+			continue
+		}
+		prev := ""
+		if i > 0 {
+			prev = parts[i-1]
+		}
+		nxt := ""
+		if i+1 < len(parts) {
+			nxt = parts[i+1]
+		}
+		if nxt == "worktrees" {
+			continue
+		}
+		if prev == ".gemini" || nxt == "brain" || nxt == "conversations" || nxt == "conversation_summaries.db" {
+			return mapped
+		}
+	}
+	return ""
+}
+
 func inferAgyStoreHarness(summaryDB, brainDir string) string {
 	for _, raw := range []string{summaryDB, brainDir} {
-		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/"))
-		switch {
-		case strings.Contains(norm, "/.gemini/antigravity-cli/") || strings.HasSuffix(norm, "/.gemini/antigravity-cli"):
-			return "antigravity-cli"
-		case strings.Contains(norm, "/.gemini/antigravity-ide/") || strings.HasSuffix(norm, "/.gemini/antigravity-ide"):
-			return "antigravity-ide"
+		if surf := inferAgySurfaceFromPath(raw); surf != "" {
+			return surf
 		}
 	}
 	return "gemini"
@@ -1360,7 +1398,7 @@ func parseGeminiCLISessionFile(path string, modTime time.Time, forcedIDs map[str
 		}
 	}
 	return contract.ReconcileSession{
-		Harness:           "gemini",
+		Harness:           "gemini-cli",
 		SessionID:         "gemini-agent-" + sanitizeClientID(sid),
 		ConversationID:    sid,
 		Idle:              idle,

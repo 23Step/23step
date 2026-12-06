@@ -14,7 +14,7 @@ from step23.core.markers import (
     read_last_run_id,
     save_last_run_id,
 )
-from step23.core.otlp import export_spans, make_span
+from step23.core.otlp import export_spans, make_span, resolve_otlp_client_from_hint
 from step23.core.prompts import clean_user_prompt
 from step23.core.spans import finalize_run
 from step23.core.state import (
@@ -91,6 +91,7 @@ def _handle_invoke_subagent_launch(
     model: str,
     now_ns: int,
     timeout: float,
+    client_name: str = "",
 ) -> bool:
     sub_conv, sub_uri = _parse_created_subagent_meta(result_str)
     if not (sub_conv and _VALID_SUBAGENT_CONV_RE.match(sub_conv) and sub_conv != raw_session):
@@ -114,6 +115,11 @@ def _handle_invoke_subagent_launch(
     sub_session_id = f"{harness}-agent-{safe_sub}"
     sub_state_dir = daemon_state_dir(sub_session_id)
     existing_info = load_conv_info(sub_conv, api_base=api_base)
+    span_client = resolve_otlp_client_from_hint(
+        harness,
+        saved_client=client_name or first_str(existing_info, ("client_name",)),
+        paths=(sub_log, transcript_path),
+    )
     sub_run_id = ""
     if not existing_info.get("finalized"):
         sub_run_id = first_str(existing_info, ("run_id",)) or read_last_run_id(sub_state_dir, api_base=api_base)
@@ -121,7 +127,7 @@ def _handle_invoke_subagent_launch(
         session_id=sub_session_id,
         raw_session=safe_sub,
         run_id=sub_run_id,
-        harness=harness,
+        harness=span_client,
         model=model,
         hook_event="UserPromptSubmit",
         span_seed="sub_prompt:0",
@@ -138,7 +144,7 @@ def _handle_invoke_subagent_launch(
         sub_run_id,
         [prompt_span],
         timeout,
-        harness,
+        span_client,
         previous_run_id=parent_run_id,
         is_background=True,
         background_kind="subagent",
@@ -153,6 +159,8 @@ def _handle_invoke_subagent_launch(
             {
                 "run_id": sub_run_id,
                 "session_id": sub_session_id,
+                "harness": harness,
+                "client_name": span_client,
                 "previous_run_id": parent_run_id,
                 "is_background": True,
                 "registered_subagent": True,
@@ -176,6 +184,7 @@ def _handle_invoke_subagent_launch(
                 "endpoint": endpoint,
                 "api_base": api_base,
                 "harness": harness,
+                "client_name": span_client,
                 "prompt": sub_prompt,
                 "started_at": time.time(),
                 "started_ns": now_ns,
@@ -199,6 +208,7 @@ def handle_post_tool_background(
     parent_state_dir: str,
     harness: str,
     timeout: float,
+    client_name: str = "",
 ) -> None:
     if not key or not parent_run_id:
         return
@@ -209,10 +219,24 @@ def handle_post_tool_background(
     model = first_str(payload, ("modelName", "model_name", "model", "request_model", "requestModel"))
     now_ns = parse_iso_ns(first_str(payload, ("timestamp", "created_at", "createdAt")))
     transcript_path = first_str(payload, ("transcriptPath", "transcript_path"))
+    parent_cinfo = (
+        load_conv_info(raw_session, api_base=api_base)
+        if (raw_session and raw_session != "unknown" and (not transcript_path or not client_name))
+        else {}
+    )
+    if not transcript_path and parent_cinfo:
+        transcript_path = first_str(parent_cinfo, ("transcript_path",))
+    saved_client = client_name or first_str(parent_cinfo, ("client_name",))
 
     # 1. Antigravity invoke_subagent: pre-create & link subagent background step + tail subagent transcript.
     #    Strictly gated to invoke_subagent (never read_file / grep / run_command reading test fixtures).
     if t_low in ("invoke_subagent", ""):
+        sub_client = resolve_otlp_client_from_hint(
+            harness,
+            saved_client=saved_client,
+            paths=(transcript_path,),
+            payload=payload,
+        )
         handled = _handle_invoke_subagent_launch(
             args_dict,
             result_str,
@@ -227,6 +251,7 @@ def handle_post_tool_background(
             model,
             now_ns,
             timeout,
+            client_name=sub_client,
         )
         if handled or t_low == "invoke_subagent":
             return
@@ -316,12 +341,18 @@ def handle_post_tool_background(
         if started_rid:
             bg_run_id = started_rid
 
+    span_client = resolve_otlp_client_from_hint(
+        harness,
+        saved_client=saved_client,
+        paths=(transcript_path, task_log),
+        payload=payload,
+    )
     spans = [
         make_span(
             session_id=bg_session_id,
             raw_session=sanitize_id(raw_session, 100),
             run_id=bg_run_id,
-            harness=harness,
+            harness=span_client,
             model=model,
             hook_event="UserPromptSubmit",
             span_seed=f"bg_prompt:{safe_tid}",
@@ -335,7 +366,7 @@ def handle_post_tool_background(
             session_id=bg_session_id,
             raw_session=sanitize_id(raw_session, 100),
             run_id=bg_run_id,
-            harness=harness,
+            harness=span_client,
             model=model,
             hook_event="PreToolUse",
             span_seed=f"bg_pretool:{safe_tid}",
@@ -357,7 +388,7 @@ def handle_post_tool_background(
             bg_run_id,
             spans,
             timeout,
-            harness,
+            span_client,
             previous_run_id=parent_run_id,
             is_background=True,
             background_kind=bg_kind,
@@ -390,6 +421,7 @@ def handle_post_tool_background(
             "endpoint": endpoint,
             "api_base": api_base,
             "harness": harness,
+            "client_name": span_client,
             "model": model,
             "started_at": time.time(),
             "started_ns": now_ns,
@@ -418,6 +450,7 @@ def flush_hydrated_posttool_backgrounds(
     parent_state_dir: str,
     harness: str,
     timeout: float,
+    client_name: str = "",
 ) -> None:
     if not state_dir or not key or not parent_run_id:
         return
@@ -455,6 +488,7 @@ def flush_hydrated_posttool_backgrounds(
             parent_state_dir,
             harness,
             timeout,
+            client_name=client_name,
         )
 
 
@@ -469,6 +503,11 @@ def reconcile_bg_task_spec(spec_path: str, key: str, parent_steps: list = None, 
         endpoint = first_str(spec, ("endpoint",)) or "https://api.23step.com"
         api_base = first_str(spec, ("api_base",)) or api_base_url(endpoint)
         harness = first_str(spec, ("harness",)) or "gemini"
+        span_client = resolve_otlp_client_from_hint(
+            harness,
+            saved_client=first_str(spec, ("client_name",)),
+            paths=(first_str(spec, ("parent_transcript_path",)), first_str(spec, ("log_path",))),
+        )
         model = first_str(spec, ("model",))
         task_id = first_str(spec, ("task_id",))
         safe_tid = first_str(spec, ("safe_tid",)) or "task"
@@ -487,7 +526,7 @@ def reconcile_bg_task_spec(spec_path: str, key: str, parent_steps: list = None, 
                         bg_run_id,
                         pending_spans,
                         6.0 if parent_steps is None else 2.0,
-                        harness,
+                        span_client,
                         previous_run_id=parent_run_id,
                         is_background=True,
                         background_kind=bg_kind,
@@ -557,7 +596,7 @@ def reconcile_bg_task_spec(spec_path: str, key: str, parent_steps: list = None, 
             session_id=bg_session_id,
             raw_session=sanitize_id(first_str(spec, ("parent_conv",)), 100),
             run_id=bg_run_id,
-            harness=harness,
+            harness=span_client,
             model=model,
             hook_event="PostToolUse",
             span_seed=f"bg_posttool:{safe_tid}",
@@ -578,7 +617,7 @@ def reconcile_bg_task_spec(spec_path: str, key: str, parent_steps: list = None, 
                 bg_run_id,
                 [post_span],
                 3.0,
-                harness,
+                span_client,
                 previous_run_id=parent_run_id,
                 is_background=True,
                 background_kind=bg_kind,

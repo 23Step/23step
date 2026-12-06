@@ -7,7 +7,7 @@ import urllib.request
 from step23.core.auth import _auth_headers
 from step23.core.daemon import stop_daemon
 from step23.core.markers import clear_active_run_id
-from step23.core.otlp import export_spans, flush_otel_batch, make_span
+from step23.core.otlp import export_spans, flush_otel_batch, make_span, resolve_otlp_client_from_hint
 from step23.core.state import daemon_state_dir, save_conv_info
 from step23.core.transcript import (
     collect_pending_posttool_spans,
@@ -252,11 +252,19 @@ def finalize_unfinalized_turn(
     timeout: float,
     has_transcript: bool = False,
     session_meta: dict = None,
+    client_name: str = "",
 ) -> None:
     from step23.harnesses.gemini.background import flush_hydrated_posttool_backgrounds
 
     if not prev_run_id or not api_base or not key:
         return
+    meta_db = str(session_meta.get("db_path") or "") if isinstance(session_meta, dict) else ""
+    span_client = resolve_otlp_client_from_hint(
+        harness,
+        saved_client=client_name,
+        paths=(meta_db,),
+        payload=payload if isinstance(payload, dict) else None,
+    )
     try:
         stop_daemon(api_base, state_dir, session_id=session_id)
     except Exception:
@@ -277,9 +285,9 @@ def finalize_unfinalized_turn(
             resp_spans = []
             if state_dir:
                 resp_spans.extend(
-                    collect_pending_posttool_spans(prev_turn_steps, state_dir, session_id, safe_sess, prev_run_id, harness, "")
+                    collect_pending_posttool_spans(prev_turn_steps, state_dir, session_id, safe_sess, prev_run_id, span_client, "")
                 )
-            resp_spans.extend(collect_transcript_response_spans(prev_turn_steps, session_id, safe_sess, prev_run_id, harness, ""))
+            resp_spans.extend(collect_transcript_response_spans(prev_turn_steps, session_id, safe_sess, prev_run_id, span_client, ""))
             if resp_spans:
                 export_spans(
                     endpoint,
@@ -288,7 +296,7 @@ def finalize_unfinalized_turn(
                     prev_run_id,
                     resp_spans,
                     timeout,
-                    harness,
+                    span_client,
                     session_meta=session_meta,
                 )
             if state_dir:
@@ -309,6 +317,7 @@ def finalize_unfinalized_turn(
                     base_dir_bg,
                     harness,
                     timeout,
+                    client_name=span_client,
                 )
         except Exception:
             pass
@@ -327,7 +336,7 @@ def finalize_unfinalized_turn(
                 session_id=session_id,
                 raw_session=safe_sess,
                 run_id=prev_run_id,
-                harness=harness,
+                harness=span_client,
                 model="",
                 hook_event="Stop",
                 span_seed=f"auto_stop:{prev_run_id}:{now_ns}",
@@ -341,7 +350,7 @@ def finalize_unfinalized_turn(
                 prev_run_id,
                 [stop_span],
                 timeout,
-                harness,
+                span_client,
                 session_meta=session_meta,
             )
         except Exception:

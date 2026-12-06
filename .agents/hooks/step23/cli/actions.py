@@ -200,6 +200,7 @@ def _handle_post_tool_and_artifact_actions(ctx: dict) -> None:
                 base_state_dir,
                 ctx["harness"],
                 timeout,
+                client_name=ctx.get("otlp_client", ""),
             )
     except Exception:
         pass
@@ -221,6 +222,7 @@ def _handle_post_tool_and_artifact_actions(ctx: dict) -> None:
                     base_state_dir,
                     ctx["harness"],
                     timeout,
+                    client_name=ctx.get("otlp_client", ""),
                 )
     except Exception:
         pass
@@ -262,7 +264,10 @@ def _handle_stop_finalization(ctx: dict) -> None:
         pass
     try:
         clear_active_run_id(state_dir, api_base=api_base)
-        finalize_open_subagent_hooks(base_state_dir, endpoint, api_base, key, harness, timeout, payload=payload)
+        otlp_client = ctx.get("otlp_client", "")
+        finalize_open_subagent_hooks(
+            base_state_dir, endpoint, api_base, key, harness, timeout, payload=payload, client_name=otlp_client
+        )
         if harness == "claude":
             close_claude_agents(base_state_dir, key, include_async=(ev_lower == "sessionend"))
         w_done_info = read_json_file(os.path.join(base_state_dir, "active_wakeup.json"))
@@ -309,6 +314,7 @@ def _handle_stop_finalization(ctx: dict) -> None:
                     timeout,
                     has_transcript=bool(tp_end),
                     session_meta=stop_meta,
+                    client_name=otlp_client,
                 )
         try:
             os.remove(os.path.join(base_state_dir, "active_wakeup.json"))

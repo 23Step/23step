@@ -66,6 +66,7 @@ def build_spans(
     default_harness: str = "gemini",
     prompt_already_sent: bool = False,
     state_dir: str = "",
+    argv: list = None,
 ) -> list:
     spans = _build_spans_impl(
         payload,
@@ -76,6 +77,7 @@ def build_spans(
         default_harness=default_harness,
         prompt_already_sent=prompt_already_sent,
         state_dir=state_dir,
+        argv=argv,
     )
     return _stamp_span_hostname(spans, resolve_hostname(payload))
 
@@ -704,10 +706,11 @@ def _build_spans_impl(
     default_harness: str = "gemini",
     prompt_already_sent: bool = False,
     state_dir: str = "",
+    argv: list = None,
 ) -> list:
     explicit_ts = first_str(payload, ("timestamp", "created_at", "createdAt"))
     now_ns = parse_iso_ns(explicit_ts)
-    harness = resolve_otlp_client_name(default_harness, payload)
+    harness = resolve_otlp_client_name(default_harness, payload, argv)
     model = first_str(payload, ("modelName", "model_name", "model", "request_model", "requestModel"))
     llm_req = payload.get("llm_request")
     if not model and isinstance(llm_req, dict):

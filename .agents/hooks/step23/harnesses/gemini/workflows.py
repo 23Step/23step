@@ -7,7 +7,7 @@ import time
 
 from step23.core.auth import api_base_url
 from step23.core.markers import read_last_run_id
-from step23.core.otlp import export_spans, make_span
+from step23.core.otlp import export_spans, make_span, resolve_otlp_client_from_hint
 from step23.core.session import resolve_session_meta
 from step23.core.state import (
     daemon_state_dir,
@@ -184,11 +184,21 @@ def _sync_workflow_child_agents_from_spec(spec: dict, key: str, extra_text: str 
     harness = first_str(spec, ("harness",)) or "gemini"
     parent_info = load_conv_info(parent_conv, api_base=api_base) if parent_conv else {}
     parent_title = first_str(parent_info, ("session_title",))
+    base_client = resolve_otlp_client_from_hint(
+        harness,
+        saved_client=first_str(spec, ("client_name",)) or first_str(parent_info, ("client_name",)),
+        paths=(first_str(spec, ("parent_transcript_path",)), lpath),
+    )
     for item in agents:
         child_conv = item["conversation_id"]
         if not child_conv or child_conv == parent_conv:
             continue
         existing = load_conv_info(child_conv, api_base=api_base)
+        child_client = resolve_otlp_client_from_hint(
+            harness,
+            saved_client=first_str(existing, ("client_name",)) or base_client,
+            paths=(first_str(existing, ("transcript_path",)), first_str(spec, ("parent_transcript_path",)), lpath),
+        )
         patch = {
             "is_background": True,
             "is_workflow_agent": True,
@@ -197,6 +207,8 @@ def _sync_workflow_child_agents_from_spec(spec: dict, key: str, extra_text: str 
             "agent_name": item["agent_name"] or first_str(existing, ("agent_name",)),
             "agent_role": item["agent_role"] or first_str(existing, ("agent_role",)),
         }
+        if child_client and child_client != "gemini" and not first_str(existing, ("client_name",)):
+            patch["client_name"] = child_client
         if parent_title and not first_str(existing, ("session_title",)):
             patch["session_title"] = parent_title
         if not first_str(existing, ("previous_run_id",)):
@@ -210,7 +222,7 @@ def _sync_workflow_child_agents_from_spec(spec: dict, key: str, extra_text: str 
                 session_id=child_sess,
                 raw_session=sanitize_id(child_conv, 100),
                 run_id=child_rid,
-                harness=harness,
+                harness=child_client,
                 model="",
                 hook_event="SessionStart",
                 span_seed=f"wf_child_link:{child_conv}",
@@ -225,7 +237,7 @@ def _sync_workflow_child_agents_from_spec(spec: dict, key: str, extra_text: str 
                     child_rid,
                     [link_span],
                     2.0,
-                    harness,
+                    child_client,
                     previous_run_id=first_str(existing, ("previous_run_id",)) or link_rid,
                     is_background=True,
                     background_kind="subagent",

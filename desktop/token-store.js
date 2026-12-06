@@ -256,14 +256,21 @@ function resolveDesktopHarnessCli(target, opts = {}) {
   const convId = extractHarnessConversationId(src.conversationId, src.sessionId);
   const safeConv = /^[A-Za-z0-9._-]{3,128}$/.test(convId) ? convId : "";
   const wsNorm = String(src.workspace || "").replace(/\\/g, "/").toLowerCase();
+  const harnessRaw = String(src.harness || "").trim().toLowerCase();
+  const explicitCli = harnessRaw.includes("antigravity-cli") || harnessRaw === "agy-cli" || harnessRaw === "agy";
+  const explicitAppOrIde = harnessRaw.includes("antigravity-app") || harnessRaw.includes("antigravity-ide");
   const inAppWs = wsNorm.includes("/.gemini/antigravity/");
   const inIdeWs = wsNorm.includes("/.gemini/antigravity-ide/");
   const inCliWs = wsNorm.includes("/.gemini/antigravity-cli/");
   const inAppStore = checkLocalStores && hasAntigravityStoreConv(home, "antigravity", safeConv, existsSync);
   const inIdeStore = checkLocalStores && hasAntigravityStoreConv(home, "antigravity-ide", safeConv, existsSync);
   const inCliStore = checkLocalStores && hasAntigravityStoreConv(home, "antigravity-cli", safeConv, existsSync);
-  if (inCliStore || inCliWs) return cli;
-  if (inAppStore || inIdeStore || inAppWs || inIdeWs) return "";
+  if (inCliStore) return cli;
+  if (inAppStore || inIdeStore) return "";
+  if (explicitCli) return cli;
+  if (explicitAppOrIde) return "";
+  if (inCliWs) return cli;
+  if (inAppWs || inIdeWs) return "";
   return cli;
 }
 
@@ -278,6 +285,7 @@ function resolveDesktopAgentHarnessCli(agent, opts = {}) {
   return resolveDesktopHarnessCli(
     {
       id: agent.harness_id,
+      harness: agent.harness,
       cli,
       workspace: agent.workspace,
       conversationId: agent.conversation_id,

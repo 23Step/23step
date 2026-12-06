@@ -45,8 +45,13 @@ def read_codex_conv_summary(conv_id: str, transcript_path: str = "", explicit_db
             cand_root = tp.split(marker, 1)[0]
             if os.path.isdir(cand_root):
                 codex_dir = cand_root
+    explicit_db = os.path.expanduser(explicit_db.strip()) if explicit_db else ""
+    has_explicit_db = bool(explicit_db and os.path.isfile(explicit_db))
     if not os.path.isdir(codex_dir):
-        return {}
+        if has_explicit_db:
+            codex_dir = os.path.dirname(os.path.abspath(explicit_db))
+        else:
+            return {}
 
     out = {}
     idx_path = os.path.join(codex_dir, "session_index.jsonl")

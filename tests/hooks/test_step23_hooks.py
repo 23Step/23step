@@ -1088,7 +1088,15 @@ class ThinkingLevelExtractionTests(unittest.TestCase):
             conn.close()
             from step23.harnesses.codex.summary import read_codex_conv_summary
 
-            cx_meta = read_codex_conv_summary("tid-1", explicit_db=cx_db)
+            old_codex_dir = os.environ.get("STEP23_CODEX_DIR")
+            os.environ["STEP23_CODEX_DIR"] = os.path.join(td, "missing-codex-home")
+            try:
+                cx_meta = read_codex_conv_summary("tid-1", explicit_db=cx_db)
+            finally:
+                if old_codex_dir is None:
+                    os.environ.pop("STEP23_CODEX_DIR", None)
+                else:
+                    os.environ["STEP23_CODEX_DIR"] = old_codex_dir
             self.assertEqual(cx_meta.get("reasoning_effort"), "high")
 
             # 5. Cursor: explicit model_params="low" on gpt-5.1-codex-max stays "low" mid-turn.

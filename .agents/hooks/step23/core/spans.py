@@ -1,6 +1,8 @@
 """Hook event to OTLP span translation, decomposed cleanly by lifecycle event family."""
 
 import hashlib
+import json
+import os
 
 from step23.core.finalize import (
     _merge_session_meta_into_finalize_body,
@@ -28,6 +30,7 @@ from step23.core.transcript import (
     collect_transcript_response_spans,
     event_tool_name,
     extract_tool_info,
+    extract_transcript_reasoning_effort_parts,
     match_transcript_tool_result,
     read_transcript_tail,
     record_pending_posttool,
@@ -36,6 +39,7 @@ from step23.core.transcript import (
 from step23.core.utils import (
     _parse_invocation_num,
     extract_reasoning_effort,
+    extract_thinking_level_from_model,
     extract_usage_attrs,
     first_int,
     first_str,
@@ -199,7 +203,11 @@ def _build_pretool_spans(
     spans = []
     if state_dir and steps:
         spans.extend(collect_pending_posttool_spans(steps, state_dir, session_id, raw_session, run_id, harness, model))
-    spans.extend(collect_transcript_response_spans(steps, session_id, raw_session, run_id, harness, model))
+    spans.extend(
+        collect_transcript_response_spans(
+            steps, session_id, raw_session, run_id, harness, model, thinking_level=thinking_level
+        )
+    )
     tool_name, tool_id, tool_args = extract_tool_info(payload)
     tool_name = event_tool_name(ev, tool_name) or tool_name
     if state_dir and ev in ("beforereadfile", "beforeshellexecution", "beforemcpexecution") and has_turn_pre_tool(state_dir, tool_id):
@@ -424,7 +432,9 @@ def _build_response_and_stop_spans(
     spans = []
     if state_dir and steps:
         spans.extend(collect_pending_posttool_spans(steps, state_dir, session_id, raw_session, run_id, harness, model))
-    transcript_spans = collect_transcript_response_spans(steps, session_id, raw_session, run_id, harness, model, state_dir=state_dir)
+    transcript_spans = collect_transcript_response_spans(
+        steps, session_id, raw_session, run_id, harness, model, state_dir=state_dir, thinking_level=thinking_level
+    )
     spans.extend(transcript_spans)
     if state_dir and any(sp.get("name") == "gen_ai.client.hook.afterAgentResponse" for sp in transcript_spans):
         record_turn_response(state_dir, has_usage=False)
@@ -569,6 +579,28 @@ def _build_notification_spans(
     ]
 
 
+def _read_claude_fallback_effort() -> str:
+    env_lvl = os.environ.get("CLAUDE_CODE_EFFORT_LEVEL", "").strip()
+    if env_lvl and len(env_lvl) <= 32:
+        return env_lvl
+    if "STEP23_STATE_DIR" in os.environ or "STEP23_STATE_ROOT" in os.environ:
+        return ""
+    for rel in ("~/.claude/settings.local.json", "~/.claude/settings.json"):
+        path = os.path.expanduser(rel)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                doc = json.load(f)
+            if isinstance(doc, dict):
+                hit = first_str(doc, ("effortLevel", "effort_level", "effort", "thinkingLevel", "reasoningEffort"))
+                if hit and len(hit) <= 32:
+                    return hit
+        except Exception:
+            continue
+    return ""
+
+
 def _build_subagent_spans(
     ev: str,
     payload: dict,
@@ -578,6 +610,7 @@ def _build_subagent_spans(
     harness: str,
     model: str,
     now_ns: int,
+    thinking_level: str = "",
 ) -> list:
     if ev == "subagentstart":
         sub_prompt = clean_user_prompt(
@@ -600,6 +633,7 @@ def _build_subagent_spans(
                 hook_event="UserPromptSubmit",
                 span_seed=f"subagent_start:{hashlib.sha256(sub_prompt.encode('utf-8')).hexdigest()[:16]}",
                 start_ns=now_ns,
+                thinking_level=thinking_level,
                 extra_attrs={
                     "gen_ai.operation.name": "chat",
                     "gen_ai.input.messages": sub_prompt,
@@ -610,7 +644,11 @@ def _build_subagent_spans(
     spans = []
     sub_tp = first_str(payload, ("agent_transcript_path", "agentTranscriptPath", "subagent_transcript_path", "transcriptPath", "transcript_path"))
     sub_steps = read_transcript_tail(sub_tp) if sub_tp else []
-    t_spans = collect_transcript_response_spans(sub_steps, session_id, raw_session, run_id, harness, model)
+    sub_eff_exp, sub_eff_mod = extract_transcript_reasoning_effort_parts(sub_steps)
+    sub_effort = sub_eff_exp or thinking_level or sub_eff_mod
+    t_spans = collect_transcript_response_spans(
+        sub_steps, session_id, raw_session, run_id, harness, model, thinking_level=sub_effort
+    )
     spans.extend(t_spans)
     resp = first_str(payload, ("response", "result", "output", "last_assistant_message", "lastAssistantMessage", "text"))
     if resp and not t_spans:
@@ -629,6 +667,7 @@ def _build_subagent_spans(
                 hook_event="afterAgentResponse",
                 span_seed=f"subagent_stop_resp:{hashlib.sha256(resp.encode('utf-8')).hexdigest()[:16]}",
                 start_ns=now_ns,
+                thinking_level=sub_effort,
                 extra_attrs=resp_attrs,
             )
         )
@@ -649,6 +688,7 @@ def _build_subagent_spans(
                 hook_event="Stop",
                 span_seed=f"subagent_stop:{now_ns}",
                 start_ns=now_ns + 1,
+                thinking_level=sub_effort,
                 extra_attrs=stop_attrs,
             )
         )
@@ -672,11 +712,38 @@ def _build_spans_impl(
     llm_req = payload.get("llm_request")
     if not model and isinstance(llm_req, dict):
         model = first_str(llm_req, ("model",))
-    thinking_level = extract_reasoning_effort(payload)
     gen_id = first_str(payload, ("generation_id", "generationId"))
     transcript_path = first_str(payload, ("transcriptPath", "transcript_path"))
     steps = read_transcript_tail(transcript_path)
     ev = (event_name or "").strip().lower()
+
+    explicit_effort = extract_reasoning_effort(payload)
+    transcript_effort, transcript_model_effort = extract_transcript_reasoning_effort_parts(steps)
+    model_effort = extract_thinking_level_from_model(model)
+    fallback_effort = first_str(payload, ("_step23_fallback_effort",))
+    if not fallback_effort and default_harness == "claude":
+        fallback_effort = _read_claude_fallback_effort()
+    turn_meta = read_turn_meta(state_dir) if state_dir else {}
+    turn_meta_effort = str(turn_meta.get("thinking_level") or "").strip()
+    turn_meta_model = str(turn_meta.get("model") or "").strip()
+    is_fresh_turn_start = (
+        ev in ("preinvocation", "beforeagent", "userpromptsubmit", "userpromptsubmitted", "beforesubmitprompt", "taskstart")
+        and not prompt_already_sent
+    )
+    model_switched = bool(model and turn_meta_model and model != turn_meta_model and model_effort)
+    cached_effort = "" if (is_fresh_turn_start or model_switched) else turn_meta_effort
+    thinking_level = (
+        explicit_effort
+        or transcript_effort
+        or cached_effort
+        or model_effort
+        or transcript_model_effort
+        or fallback_effort
+    )
+    if state_dir and not is_fresh_turn_start:
+        strongest = explicit_effort or transcript_effort or (model_effort if model_switched else "")
+        if strongest and strongest != turn_meta_effort:
+            save_turn_meta(state_dir, thinking_level=strongest)
 
     if ev in ("preinvocation", "beforeagent", "beforemodel", "userpromptsubmit", "userpromptsubmitted", "beforesubmitprompt", "taskstart"):
         return _build_prompt_spans(
@@ -750,7 +817,7 @@ def _build_spans_impl(
         ]
     if ev in ("subagentstart", "subagentstop"):
         return _build_subagent_spans(
-            ev, payload, session_id, raw_session, run_id, harness, model, now_ns
+            ev, payload, session_id, raw_session, run_id, harness, model, now_ns, thinking_level=thinking_level
         )
     return []
 

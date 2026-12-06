@@ -213,6 +213,63 @@ func TestLocalLiveAdaptiveProgressCalibrationPlanEstimateAndWaiting(t *testing.T
 	if aOTLP.ThinkingLevel != "high" || aOTLP.ProgressSource != "ai_estimate" || aOTLP.Progress < 64 {
 		t.Fatalf("expected OTLP progress & thinking_level hints honored, got thinking=%q source=%q prog=%d (%+v)", aOTLP.ThinkingLevel, aOTLP.ProgressSource, aOTLP.Progress, aOTLP)
 	}
+
+	// 8. Model suffix "-xhigh" (Antigravity Gemini 4 Neon Extra High) resolves to high without explicit attr.
+	var neonRun contract.CreateRunResponse
+	if err := json.Unmarshal(postJSON("/runs", `{"screen_w":1280,"screen_h":720,"scale":1,"run_name":"Neon XHigh","prompt":"Inspect thinking level"}`), &neonRun); err != nil {
+		t.Fatal(err)
+	}
+	sendSpan(neonRun.RunID, 3100, "gen_ai.client.hook.UserPromptSubmit", "UserPromptSubmit",
+		strKV("gen_ai.request.model", "gemini-4-neon-xhigh"),
+		strKV("gen_ai.input.messages", "Inspect thinking level"),
+	)
+	if aNeon := getAgent(neonRun.RunID); aNeon.ThinkingLevel != "high" || aNeon.ThinkingLabel != "High" {
+		t.Fatalf("expected gemini-4-neon-xhigh -> high/High, got %q/%q", aNeon.ThinkingLevel, aNeon.ThinkingLabel)
+	}
+
+	// 9. Reconciled ThinkingLevel flows into local liveHub (Claude Opus medium + Codex xhigh).
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+	const claudeRecID = "11111111-1111-4111-8111-111111111111"
+	const codexRecID = "22222222-2222-4222-8222-222222222222"
+	postJSON("/runs/reconcile", `{
+		"hostname": "devbox",
+		"sessions": [
+			{
+				"harness": "claude",
+				"session_id": "claude-agent-eff-1",
+				"conversation_id": "eff-1",
+				"create_missing_runs": true,
+				"runs": [{
+					"run_id": "`+claudeRecID+`",
+					"prompt": "Claude medium run",
+					"created_at": "`+nowISO+`",
+					"model": "claude-opus-5-5",
+					"thinking_level": "medium",
+					"create_if_missing": true
+				}]
+			},
+			{
+				"harness": "codex",
+				"session_id": "codex-agent-eff-2",
+				"conversation_id": "eff-2",
+				"create_missing_runs": true,
+				"runs": [{
+					"run_id": "`+codexRecID+`",
+					"prompt": "Codex xhigh run",
+					"created_at": "`+nowISO+`",
+					"model": "gpt-6-luna",
+					"thinking_level": "xhigh",
+					"create_if_missing": true
+				}]
+			}
+		]
+	}`)
+	if aClaude := getAgent(claudeRecID); aClaude.ThinkingLevel != "medium" || aClaude.ThinkingLabel != "Medium" {
+		t.Fatalf("expected reconciled claude-opus-5-5 medium -> medium/Medium, got %q/%q", aClaude.ThinkingLevel, aClaude.ThinkingLabel)
+	}
+	if aCodex := getAgent(codexRecID); aCodex.ThinkingLevel != "high" || aCodex.ThinkingLabel != "High" {
+		t.Fatalf("expected reconciled codex gpt-6-luna xhigh -> high/High, got %q/%q", aCodex.ThinkingLevel, aCodex.ThinkingLabel)
+	}
 }
 
 func TestLocalPreferencesSyncWithSharedFileAndSSESettingsChanged(t *testing.T) {

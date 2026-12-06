@@ -348,6 +348,9 @@ def build_payloads(turn, limit, include_prompt=True, include_stop=True, prev_ns=
     base = {"source": CLIENT, "hook_source": "grok-bot-turn-live" if not (include_prompt and include_stop) else "grok-bot-turn-replay"}
     if turn.get("model"):
         base["model"] = str(turn["model"])
+    effort = turn.get("reasoning_effort") or turn.get("thinking_level") or turn.get("effort")
+    if effort:
+        base["reasoning_effort"] = str(effort).strip()
     out = []
     if include_prompt:
         out.append(("beforeSubmitPrompt", dict(base, prompt=prompt), start_ns))
@@ -642,6 +645,8 @@ def main():
                 turn["started_at"] = state["started_at"]
             if not turn.get("model") and state.get("model"):
                 turn["model"] = state["model"]
+            if not (turn.get("reasoning_effort") or turn.get("thinking_level") or turn.get("effort")) and state.get("reasoning_effort"):
+                turn["reasoning_effort"] = state["reasoning_effort"]
             idx0 = int(state.get("idx") or 0)
 
     if not turn.get("started_at"):
@@ -718,6 +723,7 @@ def main():
                 "prompt": clean(turn.get("prompt") or "", limit),
                 "started_at": str(turn.get("started_at") or now_iso),
                 "model": str(turn.get("model") or ""),
+                "reasoning_effort": str(turn.get("reasoning_effort") or turn.get("thinking_level") or turn.get("effort") or ""),
                 "step_url": step_url,
             })
             write_json_atomic(cur_path, {

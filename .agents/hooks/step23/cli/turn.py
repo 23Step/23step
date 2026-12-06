@@ -393,9 +393,14 @@ def _export_event_spans(ctx: dict, is_waiting_transition: bool) -> tuple:
         and not existing_conv_info.get("finalized")
     )
     sent_prompt_in_batch = False
+    span_payload = payload
+    sess_effort = first_str(ctx.get("session_meta") or {}, ("reasoning_effort",))
+    if sess_effort and isinstance(payload, dict) and not payload.get("_step23_fallback_effort"):
+        span_payload = dict(payload)
+        span_payload["_step23_fallback_effort"] = sess_effort
     try:
         spans = build_spans(
-            payload,
+            span_payload,
             ctx["event_name"],
             ctx["session_id"],
             ctx["safe_session"],

@@ -25,6 +25,7 @@ type cursorConvMeta struct {
 	GitRepo              string
 	GitBranch            string
 	Model                string
+	ThinkingLevel        string
 	Status               string
 	IsSubagent           bool
 	SubagentTypeName     string
@@ -626,7 +627,10 @@ func loadCursorComposerFromKV(ctx context.Context, db *sql.DB, cid string, m *cu
 		CreatedAt           int64    `json:"createdAt"`
 		IsSubagent          bool     `json:"isSubagent"`
 		ModelConfig         struct {
-			ModelName string `json:"modelName"`
+			ModelName       string `json:"modelName"`
+			ReasoningEffort string `json:"reasoningEffort"`
+			ThinkingLevel   string `json:"thinkingLevel"`
+			Effort          string `json:"effort"`
 		} `json:"modelConfig"`
 		SubagentInfo struct {
 			SubagentTypeName string `json:"subagentTypeName"`
@@ -659,6 +663,9 @@ func loadCursorComposerFromKV(ctx context.Context, db *sql.DB, cid string, m *cu
 	}
 	if strings.TrimSpace(comp.ModelConfig.ModelName) != "" && m.Model == "" {
 		m.Model = strings.TrimSpace(comp.ModelConfig.ModelName)
+	}
+	if lvl := contract.NormalizeThinkingLevel(firstNonEmpty(comp.ModelConfig.ReasoningEffort, comp.ModelConfig.ThinkingLevel, comp.ModelConfig.Effort)); lvl != "" && m.ThinkingLevel == "" {
+		m.ThinkingLevel = lvl
 	}
 	if comp.IsSubagent {
 		m.IsSubagent = true
@@ -794,10 +801,11 @@ func loadCursorComposerFromKV(ctx context.Context, db *sql.DB, cid string, m *cu
 			}
 			if cur == nil {
 				cur = &contract.ReconcileRun{
-					Prompt:       prompt,
-					CreatedAt:    ts,
-					Model:        m.Model,
-					IsBackground: m.IsSubagent,
+					Prompt:        prompt,
+					CreatedAt:     ts,
+					Model:         m.Model,
+					ThinkingLevel: m.ThinkingLevel,
+					IsBackground:  m.IsSubagent,
 				}
 				if m.IsSubagent {
 					cur.BackgroundKind = "subagent"
@@ -813,9 +821,10 @@ func loadCursorComposerFromKV(ctx context.Context, db *sql.DB, cid string, m *cu
 		case 2: // Assistant thought / tool / response bubble
 			if cur == nil {
 				cur = &contract.ReconcileRun{
-					CreatedAt:    ts,
-					Model:        model,
-					IsBackground: m.IsSubagent,
+					CreatedAt:     ts,
+					Model:         model,
+					ThinkingLevel: m.ThinkingLevel,
+					IsBackground:  m.IsSubagent,
 				}
 				if m.IsSubagent {
 					cur.BackgroundKind = "subagent"
@@ -823,6 +832,9 @@ func loadCursorComposerFromKV(ctx context.Context, db *sql.DB, cid string, m *cu
 			}
 			if cur.Model == "" && model != "" {
 				cur.Model = model
+			}
+			if cur.ThinkingLevel == "" && m.ThinkingLevel != "" {
+				cur.ThinkingLevel = m.ThinkingLevel
 			}
 			thoughtText := extractCursorThinkingText(b.Thinking)
 			if thoughtText != "" {

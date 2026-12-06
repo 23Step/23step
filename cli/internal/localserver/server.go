@@ -872,15 +872,22 @@ func (s *Server) handlePostReconcile(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	resp, err := s.store.ApplyReconcile(r.Context(), req, s.cfg.RedactPII)
+	resp, levels, err := s.store.applyReconcileWithLevels(r.Context(), req, s.cfg.RedactPII)
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	levelChanged := false
+	for runID, lvl := range levels {
+		if norm := contract.NormalizeThinkingLevel(lvl); norm != "" && s.hub.getThinkingLevel(runID) != norm {
+			s.hub.setThinkingLevel(runID, norm)
+			levelChanged = true
+		}
+	}
 	if resp.RunsFinalized > 0 {
 		s.hub.invalidateProgressCal()
 	}
-	if resp.RunsCreated > 0 || resp.RunsUpdated > 0 || resp.StepsInserted > 0 || resp.StepsEnriched > 0 || resp.RunsFinalized > 0 || resp.SessionsUpdated > 0 {
+	if levelChanged || resp.RunsCreated > 0 || resp.RunsUpdated > 0 || resp.StepsInserted > 0 || resp.StepsEnriched > 0 || resp.RunsFinalized > 0 || resp.SessionsUpdated > 0 {
 		s.hub.notify()
 	}
 	writeJSON(w, http.StatusOK, resp)

@@ -709,9 +709,15 @@ func thinkingLevelOf(a map[string]string) string {
 		"gen_ai.thinking.level",
 		"gen_ai.request.reasoning_effort",
 		"gen_ai.reasoning.effort",
+		"gen_ai.request.effort",
 		"reasoning_effort",
+		"reasoningEffort",
 		"thinking_level",
 		"thinkingLevel",
+		"per_turn_effort",
+		"perTurnEffort",
+		"effort_level",
+		"effortLevel",
 		"effort",
 	)))
 	if len(lvl) > 32 {

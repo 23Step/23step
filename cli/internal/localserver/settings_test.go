@@ -60,10 +60,14 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 		`data-overlay-tab="notifications"`,
 		`data-overlay-tab="animations"`,
 		`id="pref-notify-private"`,
-		`id="pref-notify-done"`,
-		`id="pref-notify-screenshots"`,
+		`id="pref-start-popups"`,
+		`id="pref-question-popups"`,
+		`id="pref-done-popups"`,
+		`id="pref-screenshot-popups"`,
 		`id="notif-preset-summary"`,
-		`data-notif-preset="question"`,
+		`data-notif-preset="all"`,
+		`data-notif-preset="question_shot"`,
+		`data-notif-preset="quiet"`,
 		`data-test="shot"`,
 		`id="btn-reset-blink"`,
 		ts.URL + `/mcp`,
@@ -75,6 +79,14 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 	for _, forbidden := range []string{
 		`data-overlay-tab="popups"`,
 		`data-overlay-panel="popups"`,
+		`id="pref-notify-start"`,
+		`id="pref-notify-question"`,
+		`id="pref-notify-done"`,
+		`id="pref-notify-screenshots"`,
+		`data-notif-preset="question"`,
+		`data-notif-preset="done"`,
+		`data-notif-preset="shot"`,
+		`data-notif-preset="question_done"`,
 		"pref-notify-squads",
 		"pref-notify-teams",
 		"pref-notify-plugins",
@@ -228,7 +240,7 @@ func TestLocalSettingsNotificationsTabBrowser(t *testing.T) {
 
 	waitTourJS(t, ws, `!!document.getElementById("overlay-tab-notifications") && !!window.__step23Live`)
 	evalTourJS(t, ws, `localStorage.removeItem("step23_web_ui_prefs_v1"); document.getElementById("overlay-tab-notifications").click(); "ok"`)
-	waitTourJS(t, ws, `document.getElementById("overlay-panel-notifications").hidden === false && document.getElementById("pref-notify-private").checked === true && document.getElementById("pref-notify-done").checked === true && document.getElementById("pref-notify-screenshots").checked === true && document.getElementById("pref-notify-background").checked === false`)
+	waitTourJS(t, ws, `document.getElementById("overlay-panel-notifications").hidden === false && document.getElementById("pref-notify-done") === null && document.getElementById("pref-notify-private").checked === true && document.getElementById("pref-done-popups").checked === true && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("pref-notify-background").checked === false && document.getElementById("notif-preset-summary").textContent === "All"`)
 
 	if shotDir := strings.TrimSpace(os.Getenv("STEP23_TOUR_SHOT_DIR")); shotDir != "" {
 		time.Sleep(200 * time.Millisecond)
@@ -262,16 +274,20 @@ func TestLocalSettingsNotificationsTabBrowser(t *testing.T) {
 		t.Fatalf("expected private run popup to stay hidden when notifyPrivate=false, got hidden=%s", got)
 	}
 
-	// Disable Completed and Screenshots independently and confirm underlying popup+blink prefs stay separate.
-	evalTourJS(t, ws, `document.getElementById("pref-notify-done").click(); "ok"`)
-	waitTourJS(t, ws, `document.getElementById("pref-done-popups").checked === false && document.getElementById("pref-done-flash").checked === false && document.getElementById("mode-notify-done").textContent === "Off" && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("pref-shot-blink").checked === true && document.getElementById("pref-notify-screenshots").checked === true`)
-
-	evalTourJS(t, ws, `document.getElementById("pref-notify-screenshots").click(); document.getElementById("pref-notify-done").click(); "ok"`)
-	waitTourJS(t, ws, `document.getElementById("pref-screenshot-popups").checked === false && document.getElementById("pref-shot-blink").checked === false && document.getElementById("mode-notify-screenshots").textContent === "Off" && document.getElementById("pref-done-popups").checked === true && document.getElementById("pref-done-flash").checked === true && document.getElementById("mode-notify-done").textContent === "Popups & blinks"`)
-
-	// Partial fine-tune using inline Pop-up switch shows "Blinks only" without unchecking #pref-notify-done, and disables #bg-shot-subrow dimming accurately.
+	// Disable Completed and Screenshots pop-ups independently (leaving blinks intact) and verify #bg-shot-subrow dims when screenshot pop-ups are off.
 	evalTourJS(t, ws, `document.getElementById("pref-done-popups").click(); "ok"`)
-	waitTourJS(t, ws, `document.getElementById("pref-notify-done").checked === true && document.getElementById("mode-notify-done").textContent === "Blinks only" && document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted")`)
+	waitTourJS(t, ws, `document.getElementById("pref-done-popups").checked === false && document.getElementById("pref-done-flash").checked === true && document.getElementById("mode-notify-done").textContent === "Blinks only" && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("pref-shot-blink").checked === true && !document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted")`)
+
+	evalTourJS(t, ws, `document.getElementById("pref-screenshot-popups").click(); document.getElementById("pref-done-popups").click(); "ok"`)
+	waitTourJS(t, ws, `document.getElementById("pref-screenshot-popups").checked === false && document.getElementById("pref-shot-blink").checked === true && document.getElementById("mode-notify-screenshots").textContent === "Blinks only" && document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted") && document.getElementById("pref-done-popups").checked === true && document.getElementById("mode-notify-done").textContent === "Popups & blinks"`)
+
+	// Quick presets only contain All, Questions & Screenshots, and Quiet; turning a single pop-up back on after Quiet auto-re-enables master pop-ups.
+	evalTourJS(t, ws, `document.querySelector('#live-overlay-settings [data-notif-preset="question_shot"]').click(); "ok"`)
+	waitTourJS(t, ws, `document.getElementById("notif-preset-summary").textContent === "Questions & Screenshots" && document.getElementById("mode-notify-start").textContent === "Off" && document.getElementById("mode-notify-question").textContent === "Popups & blinks" && document.getElementById("mode-notify-done").textContent === "Off" && document.getElementById("mode-notify-screenshots").textContent === "Popups & blinks"`)
+	evalTourJS(t, ws, `document.querySelector('#live-overlay-settings [data-notif-preset="quiet"]').click(); "ok"`)
+	waitTourJS(t, ws, `document.getElementById("notif-preset-summary").textContent === "Quiet" && document.getElementById("pref-shot-popup").checked === false && document.querySelector("#overlay-panel-notifications [data-popup-dependent]").classList.contains("is-popups-muted")`)
+	evalTourJS(t, ws, `document.getElementById("pref-question-popups").click(); "ok"`)
+	waitTourJS(t, ws, `document.getElementById("pref-shot-popup").checked === true && document.getElementById("pref-question-popups").checked === true && document.getElementById("mode-notify-question").textContent === "Popups only" && !document.querySelector("#overlay-panel-notifications [data-popup-dependent]").classList.contains("is-popups-muted")`)
 
 	// Master pop-up toggle dims popup-dependent controls, and inline Animations jump link switches tabs.
 	evalTourJS(t, ws, `document.getElementById("pref-shot-popup").click(); "ok"`)

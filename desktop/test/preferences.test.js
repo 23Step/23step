@@ -97,9 +97,12 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(indexHtml, /data-prompt-tooltip/);
   assert.match(indexHtml, /data-notif-toggle/);
   assert.match(indexHtml, /data-notif-drawer/);
-  assert.match(indexHtml, /data-notif-preset="question"/);
-  assert.match(indexHtml, /data-notif-preset="done"/);
-  assert.match(indexHtml, /data-notif-preset="shot"/);
+  assert.match(indexHtml, /data-notif-preset="all"/);
+  assert.match(indexHtml, /data-notif-preset="question_shot"/);
+  assert.match(indexHtml, /data-notif-preset="quiet"/);
+  for (const removedPreset of ["question", "done", "shot", "question_done"]) {
+    assert.ok(!indexHtml.includes(`data-notif-preset="${removedPreset}"`), `index.html must omit removed preset ${removedPreset}`);
+  }
   assert.match(indexHtml, /data-notif-stage="question"/);
   assert.match(indexHtml, /data-notif-option="question_surface_flash"/);
   assert.doesNotMatch(indexHtml, /data-pop-track/, "static index.html must omit progress bar markup by default");
@@ -186,10 +189,6 @@ test("desktop overlay JS files parse cleanly and default background notification
 
   for (const id of [
     "pref-notify-private",
-    "pref-notify-start",
-    "pref-notify-question",
-    "pref-notify-done",
-    "pref-notify-screenshots",
     "mode-notify-start",
     "mode-notify-question",
     "mode-notify-done",
@@ -260,10 +259,6 @@ test("desktop overlay JS files parse cleanly and default background notification
   for (const id of [
     "notif-preset-summary",
     "notif-events-matrix",
-    "pref-notify-start",
-    "pref-notify-question",
-    "pref-notify-done",
-    "pref-notify-screenshots",
     "pref-start-popups",
     "pref-question-popups",
     "pref-done-popups",
@@ -280,6 +275,15 @@ test("desktop overlay JS files parse cleanly and default background notification
   ]) {
     assert.ok(notifPanelHtml.includes(`id="${id}"`), `panel-notifications must contain #${id}`);
   }
+  for (const removedId of [
+    "pref-notify-start",
+    "pref-notify-question",
+    "pref-notify-done",
+    "pref-notify-screenshots",
+  ]) {
+    assert.ok(!settingsHtml.includes(`id="${removedId}"`), `settings.html must omit removed All-column switch #${removedId}`);
+  }
+  assert.ok(!notifPanelHtml.includes('<span class="notif-matrix-col">All</span>'), "notif-events-matrix must omit the removed All column header");
   assert.ok(
     notifPanelHtml.indexOf('id="pref-notify-background"') < notifPanelHtml.indexOf('id="pref-bg-shot-popup"') &&
       notifPanelHtml.indexOf('id="pref-bg-shot-popup"') < notifPanelHtml.indexOf('id="pref-notify-plugins"'),
@@ -292,8 +296,11 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(rendererSrc, /canShowQuestionPopupForAgent\(/);
   assert.match(rendererSrc, /canShowDonePopupForAgent\(/);
   assert.match(mainSrc, /select-settings-tab/);
-  for (const preset of ["all", "question", "done", "shot", "question_done", "quiet"]) {
+  for (const preset of ["all", "question_shot", "quiet"]) {
     assert.ok(settingsHtml.includes(`data-notif-preset="${preset}"`), `settings.html must include preset button ${preset}`);
+  }
+  for (const removedPreset of ["question", "done", "shot", "question_done"]) {
+    assert.ok(!settingsHtml.includes(`data-notif-preset="${removedPreset}"`), `settings.html must omit removed preset button ${removedPreset}`);
   }
   assert.ok(settingsHtml.includes(`data-test="question"`), "settings.html must include Test Question preview button");
 

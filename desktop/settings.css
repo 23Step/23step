@@ -896,7 +896,7 @@ button.btn-primary:hover {
 .notif-matrix-head,
 .notif-matrix-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 52px 46px;
+  grid-template-columns: minmax(0, 1fr) 56px;
   align-items: center;
   gap: 10px;
 }

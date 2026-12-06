@@ -24,10 +24,6 @@
   const notifyPluginsEl = document.getElementById("pref-notify-plugins");
   const notifySquadsEl = document.getElementById("pref-notify-squads");
   const notifyTeamsEl = document.getElementById("pref-notify-teams");
-  const notifyStartEl = document.getElementById("pref-notify-start");
-  const notifyQuestionEl = document.getElementById("pref-notify-question");
-  const notifyDoneEl = document.getElementById("pref-notify-done");
-  const notifyScreenshotsEl = document.getElementById("pref-notify-screenshots");
   const modeNotifyStartEl = document.getElementById("mode-notify-start");
   const modeNotifyQuestionEl = document.getElementById("mode-notify-question");
   const modeNotifyDoneEl = document.getElementById("mode-notify-done");
@@ -392,49 +388,16 @@
       doneFlashEnabled: true,
       shotBlinkEnabled: true,
     },
-    question: {
+    question_shot: {
       shotPopupEnabled: true,
       startPopupsEnabled: false,
       questionPopupsEnabled: true,
-      donePopupsEnabled: false,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: true,
-      doneFlashEnabled: false,
-      shotBlinkEnabled: false,
-    },
-    done: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: false,
-      donePopupsEnabled: true,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: false,
-      doneFlashEnabled: true,
-      shotBlinkEnabled: false,
-    },
-    shot: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: false,
       donePopupsEnabled: false,
       screenshotPopupsEnabled: true,
       startFlashEnabled: false,
-      questionFlashEnabled: false,
+      questionFlashEnabled: true,
       doneFlashEnabled: false,
       shotBlinkEnabled: true,
-    },
-    question_done: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: true,
-      donePopupsEnabled: true,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: true,
-      doneFlashEnabled: true,
-      shotBlinkEnabled: false,
     },
     quiet: {
       shotPopupEnabled: false,
@@ -461,20 +424,14 @@
     const shf = p.shotBlinkEnabled !== false;
     if (!sp && !qp && !dp && !shp && !sf && !qf && !df && !shf) return "quiet";
     if (sp && qp && dp && shp && sf && qf && df && shf) return "all";
-    if (!sp && qp && !dp && !shp && !sf && qf && !df && !shf) return "question";
-    if (!sp && !qp && dp && !shp && !sf && !qf && df && !shf) return "done";
-    if (!sp && !qp && !dp && shp && !sf && !qf && !df && shf) return "shot";
-    if (!sp && qp && dp && !shp && !sf && qf && df && !shf) return "question_done";
+    if (!sp && qp && !dp && shp && !sf && qf && !df && shf) return "question_shot";
     return "custom";
   }
 
   function formatNotificationSummary(p) {
     const preset = detectNotificationPreset(p);
-    if (preset === "all") return "All events";
-    if (preset === "question") return "Questions only";
-    if (preset === "done") return "Completed only";
-    if (preset === "shot") return "Screenshots only";
-    if (preset === "question_done") return "Questions & Done";
+    if (preset === "all") return "All";
+    if (preset === "question_shot") return "Questions & Screenshots";
     if (preset === "quiet") return "Quiet";
     const popMaster = p.shotPopupEnabled !== false;
     const anyPop =
@@ -522,22 +479,18 @@
     const popMaster = p.shotPopupEnabled !== false;
     const sp = popMaster && p.startPopupsEnabled !== false;
     const sf = p.startFlashEnabled !== false;
-    if (notifyStartEl) notifyStartEl.checked = sp || sf;
     updateEventModeBadge(modeNotifyStartEl, sp, sf);
 
     const qp = popMaster && p.questionPopupsEnabled !== false;
     const qf = p.questionFlashEnabled !== false;
-    if (notifyQuestionEl) notifyQuestionEl.checked = qp || qf;
     updateEventModeBadge(modeNotifyQuestionEl, qp, qf);
 
     const dp = popMaster && p.donePopupsEnabled !== false;
     const df = p.doneFlashEnabled !== false;
-    if (notifyDoneEl) notifyDoneEl.checked = dp || df;
     updateEventModeBadge(modeNotifyDoneEl, dp, df);
 
     const shp = popMaster && p.screenshotPopupsEnabled !== false;
     const shf = p.shotBlinkEnabled !== false;
-    if (notifyScreenshotsEl) notifyScreenshotsEl.checked = shp || shf;
     updateEventModeBadge(modeNotifyScreenshotsEl, shp, shf);
 
     popupDependentEls.forEach((el) => {
@@ -839,10 +792,6 @@
     doneFlashEl,
     shotBlinkEl,
     shotPopupEl,
-    startPopupsEl,
-    questionPopupsEl,
-    donePopupsEl,
-    screenshotPopupsEl,
     bgShotPopupEl,
     autoUpdateEl,
   ]
@@ -851,24 +800,17 @@
       el.addEventListener("change", () => pushPreferenceUpdate(true));
     });
 
-  [
-    { el: notifyStartEl, pop: startPopupsEl, flash: startFlashEl },
-    { el: notifyQuestionEl, pop: questionPopupsEl, flash: questionFlashEl },
-    { el: notifyDoneEl, pop: donePopupsEl, flash: doneFlashEl },
-    { el: notifyScreenshotsEl, pop: screenshotPopupsEl, flash: shotBlinkEl },
-  ].forEach(({ el, pop, flash }) => {
-    if (!el) return;
+  const eventPopupEls = [startPopupsEl, questionPopupsEl, donePopupsEl, screenshotPopupsEl].filter(Boolean);
+  eventPopupEls.forEach((el) => {
     el.addEventListener("change", () => {
-      const on = !!el.checked;
-      if (on && shotPopupEl && !shotPopupEl.checked) {
-        if (startPopupsEl) startPopupsEl.checked = false;
-        if (questionPopupsEl) questionPopupsEl.checked = false;
-        if (donePopupsEl) donePopupsEl.checked = false;
-        if (screenshotPopupsEl) screenshotPopupsEl.checked = false;
+      if (
+        el.checked &&
+        shotPopupEl &&
+        !shotPopupEl.checked &&
+        eventPopupEls.every((other) => other === el || !other.checked)
+      ) {
         shotPopupEl.checked = true;
       }
-      if (pop) pop.checked = on;
-      if (flash) flash.checked = on;
       pushPreferenceUpdate(true);
     });
   });

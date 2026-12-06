@@ -135,14 +135,14 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,
 		`data-session-bg-btn`, `data-action-tip`, `/app/live/sessions/background`, `moveSessionBackground`, `makeSessionDismissIconSVG`, `manualBgOverrides`, `panelPointerDown`,
 		`data-panel-resize`, `panelWidthPx`, `donePopupSec`, `donePopMs`, `expandedPromptTitle`, `data-overlay-tab`,
-		`notifyPrivate`, `isPrivatePopupMuted`, `canShowDonePopupForAgent`, `pref-notify-private`, `pref-notify-done`, `pref-notify-screenshots`,
+		`notifyPrivate`, `isPrivatePopupMuted`, `canShowDonePopupForAgent`, `pref-notify-private`, `question_shot`, `Questions & Screenshots`,
 		`dockEdge`, `dockOffsetPct`, `dockLocked`, `computeDockDragPlacement`, `data-dock-drag`, `pref-dock-locked`, `btn-reset-dock-pos`, `data-dock-edge-btn`,
 	} {
 		if !strings.Contains(string(NavJS), needle) {
 			t.Errorf("nav.js missing expected live widget/settings token %s", needle)
 		}
 	}
-	for _, forbidden := range []string{`data-session-complete-btn`, `forceCompleteSession`, `is-flash-green`, `flashGreenUntil`} {
+	for _, forbidden := range []string{`data-session-complete-btn`, `forceCompleteSession`, `is-flash-green`, `flashGreenUntil`, `pref-notify-start`, `pref-notify-question`, `pref-notify-done`, `pref-notify-screenshots`, `question_done`} {
 		if strings.Contains(string(NavJS), forbidden) {
 			t.Errorf("nav.js should no longer contain removed token %s", forbidden)
 		}
@@ -172,10 +172,9 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`id="notif-events-matrix"`,
 		`data-overlay-jump-tab="animations"`,
 		`id="pref-notify-private"`,
-		`id="pref-notify-start"`,
-		`id="pref-notify-question"`,
-		`id="pref-notify-done"`,
-		`id="pref-notify-screenshots"`,
+		`id="pref-start-popups"`,
+		`id="pref-question-popups"`,
+		`id="pref-done-popups"`,
 		`id="mode-notify-done"`,
 		`id="mode-notify-screenshots"`,
 		`id="web-overlay-toggle"`,
@@ -203,7 +202,9 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		`id="pref-screenshot-popups"`,
 		`id="pref-bg-shot-popup"`,
 		`id="notif-preset-summary"`,
-		`data-notif-preset="question"`,
+		`data-notif-preset="all"`,
+		`data-notif-preset="question_shot"`,
+		`data-notif-preset="quiet"`,
 		`data-test="shot"`,
 		`id="btn-reset-blink"`,
 		`When an agent run starts.`,
@@ -222,6 +223,21 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 	}
 	if strings.Contains(ossHTML, `data-overlay-tab="popups"`) || strings.Contains(ossHTML, `data-overlay-panel="popups"`) {
 		t.Errorf("OSS live overlay settings card should merge Popups into Notifications tab")
+	}
+	for _, forbidden := range []string{
+		`id="pref-notify-start"`,
+		`id="pref-notify-question"`,
+		`id="pref-notify-done"`,
+		`id="pref-notify-screenshots"`,
+		`<span class="overlay-notif-matrix-col">All</span>`,
+		`data-notif-preset="question"`,
+		`data-notif-preset="done"`,
+		`data-notif-preset="shot"`,
+		`data-notif-preset="question_done"`,
+	} {
+		if strings.Contains(ossHTML, forbidden) {
+			t.Errorf("OSS live overlay settings card should omit removed token %q", forbidden)
+		}
 	}
 
 	cloudHTML := string(RenderLiveOverlaySettingsCard(LiveOverlaySettingsOptions{

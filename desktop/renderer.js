@@ -50,49 +50,16 @@
       doneFlashEnabled: true,
       shotBlinkEnabled: true,
     },
-    question: {
+    question_shot: {
       shotPopupEnabled: true,
       startPopupsEnabled: false,
       questionPopupsEnabled: true,
-      donePopupsEnabled: false,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: true,
-      doneFlashEnabled: false,
-      shotBlinkEnabled: false,
-    },
-    done: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: false,
-      donePopupsEnabled: true,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: false,
-      doneFlashEnabled: true,
-      shotBlinkEnabled: false,
-    },
-    shot: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: false,
       donePopupsEnabled: false,
       screenshotPopupsEnabled: true,
       startFlashEnabled: false,
-      questionFlashEnabled: false,
+      questionFlashEnabled: true,
       doneFlashEnabled: false,
       shotBlinkEnabled: true,
-    },
-    question_done: {
-      shotPopupEnabled: true,
-      startPopupsEnabled: false,
-      questionPopupsEnabled: true,
-      donePopupsEnabled: true,
-      screenshotPopupsEnabled: false,
-      startFlashEnabled: false,
-      questionFlashEnabled: true,
-      doneFlashEnabled: true,
-      shotBlinkEnabled: false,
     },
     quiet: {
       shotPopupEnabled: false,
@@ -240,21 +207,15 @@
     const shf = src.shotBlinkEnabled !== false;
     if (!sp && !qp && !dp && !shp && !sf && !qf && !df && !shf) return "quiet";
     if (sp && qp && dp && shp && sf && qf && df && shf) return "all";
-    if (!sp && qp && !dp && !shp && !sf && qf && !df && !shf) return "question";
-    if (!sp && !qp && dp && !shp && !sf && !qf && df && !shf) return "done";
-    if (!sp && !qp && !dp && shp && !sf && !qf && !df && shf) return "shot";
-    if (!sp && qp && dp && !shp && !sf && qf && df && !shf) return "question_done";
+    if (!sp && qp && !dp && shp && !sf && qf && !df && shf) return "question_shot";
     return "custom";
   }
 
   function formatNotificationSummary(p) {
     const src = p || prefs;
     const preset = detectNotificationPreset(src);
-    if (preset === "all") return "All events";
-    if (preset === "question") return "Questions only";
-    if (preset === "done") return "Completed only";
-    if (preset === "shot") return "Screenshots only";
-    if (preset === "question_done") return "Questions & Done";
+    if (preset === "all") return "All";
+    if (preset === "question_shot") return "Questions & Screenshots";
     if (preset === "quiet") return "Quiet";
     const popMaster = src.shotPopupEnabled !== false;
     const anyPop =

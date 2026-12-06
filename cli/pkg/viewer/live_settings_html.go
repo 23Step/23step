@@ -136,14 +136,11 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
     <div class="overlay-preset-box">
       <div class="overlay-preset-head">
         <span class="overlay-preset-label">Quick notification presets</span>
-        <span class="overlay-preset-summary" id="notif-preset-summary">All events</span>
+        <span class="overlay-preset-summary" id="notif-preset-summary">All</span>
       </div>
       <div class="overlay-preset-chips" role="group" aria-label="Notification event presets">
-        <button type="button" class="overlay-preset-chip" data-notif-preset="all">All events</button>
-        <button type="button" class="overlay-preset-chip" data-notif-preset="question">Questions only</button>
-        <button type="button" class="overlay-preset-chip" data-notif-preset="done">Completed only</button>
-        <button type="button" class="overlay-preset-chip" data-notif-preset="shot">Screenshots only</button>
-        <button type="button" class="overlay-preset-chip" data-notif-preset="question_done">Questions &amp; Done</button>
+        <button type="button" class="overlay-preset-chip" data-notif-preset="all">All</button>
+        <button type="button" class="overlay-preset-chip" data-notif-preset="question_shot">Questions &amp; Screenshots</button>
         <button type="button" class="overlay-preset-chip" data-notif-preset="quiet">Quiet</button>
       </div>
     </div>
@@ -151,13 +148,12 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
     <div class="overlay-tuning-grid">
       <div class="overlay-tuning-col">
         <h3 class="overlay-subhead">Events &amp; pop-ups</h3>
-        <p class="overlay-setting-desc" style="margin-top:-6px">Toggle each event across pop-ups and blinks, or turn off its pop-up card alone.</p>
+        <p class="overlay-setting-desc" style="margin-top:-6px">Toggle preview pop-up cards for each event. Dot blinks stay configurable in Animations.</p>
 
         <div class="overlay-notif-matrix" id="notif-events-matrix">
           <div class="overlay-notif-matrix-head" aria-hidden="true">
             <span>Event</span>
             <span class="overlay-notif-matrix-col">Pop-up</span>
-            <span class="overlay-notif-matrix-col">All</span>
           </div>
 
           <div class="overlay-notif-matrix-row">
@@ -166,14 +162,8 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
               <span class="overlay-setting-desc">When an agent{{if .IncludePluginsNote}} or plugin{{end}} run starts.</span>
             </div>
             <div class="overlay-notif-matrix-cell" data-popup-dependent>
-              <label class="overlay-switch overlay-switch-sm" title="Run started preview pop-up card">
+              <label class="overlay-switch" title="Run started preview pop-up card">
                 <input id="pref-start-popups" type="checkbox" checked aria-label="Run started preview popups">
-                <span class="overlay-switch-track"></span>
-              </label>
-            </div>
-            <div class="overlay-notif-matrix-cell">
-              <label class="overlay-switch" title="Run started notifications (pop-up and yellow blink)">
-                <input id="pref-notify-start" type="checkbox" data-notif-event="start" checked aria-label="Run started notifications">
                 <span class="overlay-switch-track"></span>
               </label>
             </div>
@@ -185,14 +175,8 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
               <span class="overlay-setting-desc">&ldquo;Answer &rarr;&rdquo; alert while an agent waits for your input.</span>
             </div>
             <div class="overlay-notif-matrix-cell" data-popup-dependent>
-              <label class="overlay-switch overlay-switch-sm" title="Ask a question preview pop-up card">
+              <label class="overlay-switch" title="Ask a question preview pop-up card">
                 <input id="pref-question-popups" type="checkbox" checked aria-label="Ask a question preview popups">
-                <span class="overlay-switch-track"></span>
-              </label>
-            </div>
-            <div class="overlay-notif-matrix-cell">
-              <label class="overlay-switch" title="Ask a question notifications (pop-up and red blink)">
-                <input id="pref-notify-question" type="checkbox" data-notif-event="question" checked aria-label="Ask a question notifications">
                 <span class="overlay-switch-track"></span>
               </label>
             </div>
@@ -204,14 +188,8 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
               <span class="overlay-setting-desc">When an agent{{if .IncludePluginsNote}} or plugin{{end}} run finishes.</span>
             </div>
             <div class="overlay-notif-matrix-cell" data-popup-dependent>
-              <label class="overlay-switch overlay-switch-sm" title="Completion preview pop-up card">
-                <input id="pref-done-popups" type="checkbox" checked aria-label="Completion preview popups">
-                <span class="overlay-switch-track"></span>
-              </label>
-            </div>
-            <div class="overlay-notif-matrix-cell">
-              <label class="overlay-switch" title="Completed notifications (pop-up and blue blink)">
-                <input id="pref-notify-done" type="checkbox" data-notif-event="done" checked aria-label="Completed notifications">
+              <label class="overlay-switch" title="Completion preview pop-up card">
+                <input id="pref-done-popups" type="checkbox" checked aria-label="Completion preview pop-up card">
                 <span class="overlay-switch-track"></span>
               </label>
             </div>
@@ -223,14 +201,8 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
               <span class="overlay-setting-desc">Live screenshot thumbnails and shutter blinks on screen capture.</span>
             </div>
             <div class="overlay-notif-matrix-cell" data-popup-dependent>
-              <label class="overlay-switch overlay-switch-sm" title="Screenshot preview pop-ups and thumbnails">
+              <label class="overlay-switch" title="Screenshot preview pop-ups and thumbnails">
                 <input id="pref-screenshot-popups" type="checkbox" checked aria-label="Screenshot preview popups">
-                <span class="overlay-switch-track"></span>
-              </label>
-            </div>
-            <div class="overlay-notif-matrix-cell">
-              <label class="overlay-switch" title="Screenshot notifications (pop-up and shutter blink)">
-                <input id="pref-notify-screenshots" type="checkbox" data-notif-event="shot" checked aria-label="Screenshot notifications">
                 <span class="overlay-switch-track"></span>
               </label>
             </div>

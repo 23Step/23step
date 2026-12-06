@@ -48,10 +48,12 @@ RUN set -eux; \
     node --version; \
     npm install -g --no-audit --no-fund \
       @anthropic-ai/claude-code \
+      @github/copilot \
       @openai/codex \
       @google/gemini-cli; \
     rm -rf /root/.npm /tmp/npm-* 2>/dev/null || true; \
     claude --version; \
+    copilot --version; \
     codex --version; \
     gemini --version
 

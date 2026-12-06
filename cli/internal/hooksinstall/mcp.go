@@ -98,7 +98,10 @@ func mcpConfigPath(agent, root, home string, global bool, codexHome string) stri
 		}
 		return filepath.Join(root, ".mcp.json")
 	case "copilot":
-		return filepath.Join(root, ".copilot", "mcp-config.json")
+		if global {
+			return filepath.Join(root, ".copilot", "mcp-config.json")
+		}
+		return filepath.Join(root, ".github", "mcp.json")
 	case "cursor":
 		return filepath.Join(root, ".cursor", "mcp.json")
 	case "gemini":

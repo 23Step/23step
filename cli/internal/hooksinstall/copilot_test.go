@@ -151,4 +151,20 @@ func TestCopilotMCPInstallAndUninstall(t *testing.T) {
 	if len(tools) != 1 || tools[0] != "*" {
 		t.Fatalf("tools = %#v, want [\"*\"]", entry["tools"])
 	}
+
+	// Repo scope uses .github/mcp.json (verified against `copilot mcp --help`).
+	repo := t.TempDir()
+	if _, err := InstallMCP(MCPInstallOptions{
+		Agents:  []string{"copilot"},
+		Global:  false,
+		RootDir: repo,
+		HomeDir: repo,
+		MCPURL:  "http://127.0.0.1:8787/mcp",
+	}); err != nil {
+		t.Fatalf("InstallMCP repo: %v", err)
+	}
+	repoCfg := filepath.Join(repo, ".github", "mcp.json")
+	if _, err := os.Stat(repoCfg); err != nil {
+		t.Fatalf("expected %s to exist: %v", repoCfg, err)
+	}
 }

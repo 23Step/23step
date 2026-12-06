@@ -144,11 +144,14 @@ def extract_hook_command(config_path: Path, top_key: str, event_name: str) -> st
     entries = doc[top_key][event_name]
     for item in entries:
         if isinstance(item, dict):
-            if "command" in item and "step23" in item["command"]:
-                return item["command"]
+            for key in ("command", "bash"):
+                if key in item and "step23" in item[key]:
+                    return item[key]
             for h in item.get("hooks", []):
-                if isinstance(h, dict) and "step23" in h.get("command", ""):
-                    return h["command"]
+                if isinstance(h, dict):
+                    for key in ("command", "bash"):
+                        if "step23" in h.get(key, ""):
+                            return h[key]
     raise AssertionError(f"No 23step hook command found in {config_path} [{top_key}][{event_name}]")
 
 
@@ -161,7 +164,7 @@ def list_runs(base_url: str = LOCAL_BASE, query: str = "") -> list[dict]:
 
 def test_1_cli_and_serve_security(data_dir: Path) -> subprocess.Popen:
     log("=== [1/7] Checking installed CLIs & 23step serve fail-closed security ===")
-    for cli_name in ("23step", "claude", "codex", "gemini"):
+    for cli_name in ("23step", "claude", "copilot", "codex", "gemini"):
         proc = run_cmd([cli_name, "--version"])
         log(f"  {cli_name}: {proc.stdout.strip().splitlines()[0]}")
 
@@ -267,6 +270,7 @@ def test_2_all_harness_hooks_and_redaction(repo_dir: Path) -> None:
             "--progress-bar",
             "--json",
             "claude",
+            "copilot",
             "cursor",
             "codex",
             "gemini",
@@ -276,7 +280,7 @@ def test_2_all_harness_hooks_and_redaction(repo_dir: Path) -> None:
         cwd=repo_dir,
     )
     inst_data = json.loads(inst.stdout)
-    assert set(["claude", "cursor", "codex", "gemini", "antigravity", "cline"]).issubset(inst_data["agents"]), inst_data
+    assert set(["claude", "copilot", "cursor", "codex", "gemini", "antigravity", "cline"]).issubset(inst_data["agents"]), inst_data
 
     # Confirm third-party Claude hook survived merge.
     assert "keep-third-party-hook" in claude_cfg.read_text(encoding="utf-8")
@@ -287,10 +291,10 @@ def test_2_all_harness_hooks_and_redaction(repo_dir: Path) -> None:
     assert prefs.get("showProgressBar") is True, prefs
     assert prefs.get("apiEndpoint") == LOCAL_BASE, prefs
 
-    # Confirm hooks status reports all 6 configured.
+    # Confirm hooks status reports all 7 configured.
     st = json.loads(run_cmd(["23step", "hooks", "status", "--global", "--json"], cwd=repo_dir).stdout)
     configured = {a["agent"] for a in st["agents"] if a["configured"]}
-    assert {"claude", "cursor", "codex", "gemini", "antigravity", "cline"}.issubset(configured), configured
+    assert {"claude", "copilot", "cursor", "codex", "gemini", "antigravity", "cline"}.issubset(configured), configured
 
     # Execute REAL installed hook commands for all 5 primary harnesses against live 127.0.0.1:8787!
     hook_env = {
@@ -412,10 +416,33 @@ def test_2_all_harness_hooks_and_redaction(repo_dir: Path) -> None:
     ):
         run_cmd(agy_cmd, shell=True, cwd=repo_dir, env=hook_env, stdin_text=json.dumps(payload))
 
-    # Wait briefly for any async hook flush and verify all 5 sessions landed on 127.0.0.1:8787!
+    # 2f. GitHub Copilot CLI turn (verifies --event fallback, JSON-string toolArgs & toolResult).
+    copilot_cfg = HOME / ".copilot" / "hooks" / "23step.json"
+    copilot_sid = "e2e-copilot-session-1"
+    for ev_name, payload in (
+        ("sessionStart", {"sessionId": copilot_sid, "cwd": str(repo_dir), "source": "cli"}),
+        ("userPromptSubmitted", {"sessionId": copilot_sid, "cwd": str(repo_dir), "prompt": "Verify Copilot CLI hook onboarding"}),
+        ("preToolUse", {"sessionId": copilot_sid, "cwd": str(repo_dir), "toolName": "bash", "toolArgs": '{"command": "echo copilot-ok"}'}),
+        (
+            "postToolUse",
+            {
+                "sessionId": copilot_sid,
+                "cwd": str(repo_dir),
+                "toolName": "bash",
+                "toolArgs": '{"command": "echo copilot-ok"}',
+                "toolResult": {"resultType": "success", "textResultForLlm": "copilot-ok"},
+            },
+        ),
+        ("agentStop", {"sessionId": copilot_sid, "cwd": str(repo_dir), "stopReason": "complete"}),
+    ):
+        cp_cmd = extract_hook_command(copilot_cfg, "hooks", ev_name)
+        run_cmd(cp_cmd, shell=True, cwd=repo_dir, env=hook_env, stdin_text=json.dumps(payload))
+
+    # Wait briefly for any async hook flush and verify all 6 sessions landed on 127.0.0.1:8787!
     # Hook scripts namespace session_id with `<harness>-agent-<id>`.
     expected_sessions = {
         f"claude-agent-{claude_sid}",
+        f"copilot-agent-{copilot_sid}",
         f"cursor-agent-{cursor_sid}",
         f"codex-agent-{codex_sid}",
         f"gemini-agent-{gemini_sid}",
@@ -442,11 +469,12 @@ def test_2_all_harness_hooks_and_redaction(repo_dir: Path) -> None:
     assert "victim@example.com" not in detail_str, f"Email PII leaked in local store: {detail_str}"
 
     # Verify non-destructive hooks uninstall preserves third-party hook, then reinstall.
-    run_cmd(["23step", "hooks", "uninstall", "--global", "claude", "cursor", "codex", "gemini", "antigravity", "cline"])
+    run_cmd(["23step", "hooks", "uninstall", "--global", "claude", "copilot", "cursor", "codex", "gemini", "antigravity", "cline"])
     after_uninst = claude_cfg.read_text(encoding="utf-8")
     assert "keep-third-party-hook" in after_uninst, "Third-party hook was clobbered by uninstall!"
     assert "step23_otel.py" not in after_uninst, "23step hook remained after uninstall!"
-    run_cmd(["23step", "hooks", "install", "--global", "--local-server", "claude", "cursor", "codex", "gemini", "antigravity"])
+    assert "step23_otel.py" not in copilot_cfg.read_text(encoding="utf-8"), "23step Copilot hook remained after uninstall!"
+    run_cmd(["23step", "hooks", "install", "--global", "--local-server", "claude", "copilot", "cursor", "codex", "gemini", "antigravity"])
 
     log("PASS [2/7]: All 5+ harnesses installed, merged cleanly, recorded live turns, and redacted secrets/PII.")
 
@@ -603,6 +631,10 @@ def test_4_local_mcp_and_stdio_proxy() -> str:
     claude_doc = json.loads(claude_mcp.read_text(encoding="utf-8"))
     assert "third-party-docs" in claude_doc["mcpServers"], claude_doc
     assert claude_doc["mcpServers"]["23step-local"]["url"] == f"{LOCAL_BASE}/mcp", claude_doc
+
+    # Verify real GitHub Copilot CLI parses the installed ~/.copilot/mcp-config.json entry.
+    cp_mcp = run_cmd(["copilot", "mcp", "get", "23step-local"]).stdout
+    assert f"URL: {LOCAL_BASE}/mcp" in cp_mcp and "Status: Enabled" in cp_mcp, cp_mcp
 
     # Test --stdio install & uninstall without disturbing 23step-local.
     run_cmd(["23step", "mcp", "install", "--global", "--local", "--stdio", "--name", "23step-stdio", "claude"])

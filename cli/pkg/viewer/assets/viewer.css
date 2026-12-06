@@ -9492,6 +9492,57 @@ button.overlay-settings-tab.is-active {
   background: var(--surface);
   border: 1px solid var(--line);
 }
+.overlay-subhead {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.overlay-notif-title-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.overlay-notif-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--accent);
+}
+.overlay-notif-dot.is-start {
+  background: #facc15;
+}
+.overlay-notif-dot.is-question {
+  background: #ef4444;
+}
+.overlay-notif-dot.is-done {
+  background: #34d399;
+}
+.overlay-notif-dot.is-shot {
+  background: #60a5fa;
+}
+.overlay-notif-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.35;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--line);
+  color: var(--mute);
+}
+.overlay-notif-mode-badge.is-partial {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.overlay-notif-mode-badge.is-off {
+  opacity: 0.72;
+}
 .overlay-setting-row {
   display: flex;
   align-items: center;

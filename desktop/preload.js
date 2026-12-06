@@ -33,6 +33,11 @@ contextBridge.exposeInMainWorld("step23Desktop", {
     ipcRenderer.on("toggle-expand", listener);
     return () => ipcRenderer.removeListener("toggle-expand", listener);
   },
+  onSelectTab: (cb) => {
+    const listener = (_ev, tab) => cb(tab);
+    ipcRenderer.on("select-settings-tab", listener);
+    return () => ipcRenderer.removeListener("select-settings-tab", listener);
+  },
   getSettings: () => ipcRenderer.invoke("get-settings"),
   updateSettings: (patch) => ipcRenderer.invoke("update-settings", patch),
   resetBlinkSettings: () => ipcRenderer.invoke("reset-blink-settings"),
@@ -46,7 +51,8 @@ contextBridge.exposeInMainWorld("step23Desktop", {
   skipUpdateVersion: (version) => ipcRenderer.invoke("skip-update-version", version),
   clearSkippedUpdate: () => ipcRenderer.invoke("clear-skipped-update"),
   copyUpgradeCommand: () => ipcRenderer.invoke("copy-upgrade-command"),
-  openSettingsWindow: () => ipcRenderer.invoke("open-settings-window"),
+  openSettingsWindow: (tab) =>
+    ipcRenderer.invoke("open-settings-window", typeof tab === "string" ? tab : ""),
   previewEffect: (kind) => ipcRenderer.invoke("preview-effect", kind),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
   openHarness: (target) => ipcRenderer.invoke("open-harness", target),

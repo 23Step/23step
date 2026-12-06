@@ -70,6 +70,7 @@ const DEFAULT_PREFERENCES = Object.freeze({
   dockOffsetPct: 50,
   dockLocked: false,
   dockDisplayId: "",
+  notifyPrivate: true,
   notifyBackground: false,
   notifyPlugins: false,
   notifySquads: true,
@@ -209,6 +210,10 @@ function sanitizePreferences(raw) {
         ? src.dockLocked
         : DEFAULT_PREFERENCES.dockLocked,
     dockDisplayId: sanitizeDockDisplayId(src.dockDisplayId),
+    notifyPrivate:
+      typeof src.notifyPrivate === "boolean"
+        ? src.notifyPrivate
+        : DEFAULT_PREFERENCES.notifyPrivate,
     notifyBackground:
       typeof src.notifyBackground === "boolean"
         ? src.notifyBackground
@@ -1624,7 +1629,22 @@ function hardenWebContents(wc) {
   });
 }
 
-function openSettingsWindow() {
+const VALID_SETTINGS_TABS = new Set([
+  "general",
+  "notifications",
+  "popups",
+  "animations",
+  "connection",
+  "updates",
+]);
+
+function sanitizeSettingsTab(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return VALID_SETTINGS_TABS.has(s) ? s : "";
+}
+
+function openSettingsWindow(initialTab) {
+  const targetTab = sanitizeSettingsTab(initialTab);
   if (overlayUpdater && typeof overlayUpdater.checkExternalDiskUpdate === "function") {
     try {
       overlayUpdater.checkExternalDiskUpdate();
@@ -1633,11 +1653,14 @@ function openSettingsWindow() {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.show();
     settingsWindow.focus();
+    if (targetTab) {
+      settingsWindow.webContents.send("select-settings-tab", targetTab);
+    }
     return;
   }
 
   const wa = targetWorkArea();
-  const winW = 548;
+  const winW = 588;
   const winH = 700;
   const x = Math.round(wa.x + Math.max(0, (wa.width - winW) / 2));
   const y = Math.round(wa.y + Math.max(0, (wa.height - winH) / 2));
@@ -1647,7 +1670,7 @@ function openSettingsWindow() {
     height: winH,
     x,
     y,
-    minWidth: 460,
+    minWidth: 500,
     minHeight: 520,
     title: "23step Overlay Settings",
     backgroundColor: "#0b0f17",
@@ -1664,7 +1687,10 @@ function openSettingsWindow() {
   });
 
   hardenWebContents(settingsWindow.webContents);
-  settingsWindow.loadFile(path.join(__dirname, "settings.html"));
+  settingsWindow.loadFile(
+    path.join(__dirname, "settings.html"),
+    targetTab ? { hash: targetTab } : undefined
+  );
   settingsWindow.on("focus", () => {
     if (overlayUpdater && typeof overlayUpdater.checkExternalDiskUpdate === "function") {
       try {
@@ -2418,6 +2444,7 @@ app.whenReady().then(async () => {
       dockOffsetPct: currentConfig.preferences.dockOffsetPct,
       dockLocked: currentConfig.preferences.dockLocked,
       dockDisplayId: currentConfig.preferences.dockDisplayId,
+      notifyPrivate: currentConfig.preferences.notifyPrivate,
       notifyBackground: currentConfig.preferences.notifyBackground,
       notifyPlugins: currentConfig.preferences.notifyPlugins,
       notifySquads: currentConfig.preferences.notifySquads,
@@ -2641,8 +2668,8 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle("open-settings-window", () => {
-    openSettingsWindow();
+  ipcMain.handle("open-settings-window", (_ev, tab) => {
+    openSettingsWindow(tab);
     return true;
   });
 

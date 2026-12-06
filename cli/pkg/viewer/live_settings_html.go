@@ -8,11 +8,12 @@ import (
 // LiveOverlaySettingsOptions parameterizes the shared Live Agent Overlay & UI
 // Tuning card rendered on both local `23step serve` and 23step Cloud `/app/settings`.
 type LiveOverlaySettingsOptions struct {
-	UIPrefsJSON        string        // serialized JSON UI preferences hydrated from server storage
-	CSRF               string        // optional CSRF token (Cloud POST /app/settings)
-	Endpoint           string        // optional override endpoint (e.g. "/app/live/preferences" on local)
-	DesktopAppHTML     template.HTML // optional desktop overlay install/download block rendered at top of card
-	IncludePluginsNote bool          // mention plugin runs alongside agent runs in start/completion copy
+	UIPrefsJSON             string        // serialized JSON UI preferences hydrated from server storage
+	CSRF                    string        // optional CSRF token (Cloud POST /app/settings)
+	Endpoint                string        // optional override endpoint (e.g. "/app/live/preferences" on local)
+	DesktopAppHTML          template.HTML // optional desktop overlay install/download block rendered at top of card
+	NotificationSourcesHTML template.HTML // optional server-backed notification sources form rendered inside the Notifications tab
+	IncludePluginsNote      bool          // mention plugin runs alongside agent runs in start/completion copy
 }
 
 var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings").Parse(`<section class="card overlay-tuning-card" id="live-overlay-settings" data-server-ui-prefs="{{.UIPrefsJSON}}"{{if .CSRF}} data-ui-csrf="{{.CSRF}}"{{end}}{{if .Endpoint}} data-ui-endpoint="{{.Endpoint}}"{{end}}>
@@ -30,6 +31,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 {{end}}
   <div class="overlay-settings-tabs" role="tablist" aria-label="Overlay settings sections">
     <button type="button" class="overlay-settings-tab is-active" role="tab" id="overlay-tab-display" aria-selected="true" aria-controls="overlay-panel-display" data-overlay-tab="display">Display</button>
+    <button type="button" class="overlay-settings-tab" role="tab" id="overlay-tab-notifications" aria-selected="false" aria-controls="overlay-panel-notifications" data-overlay-tab="notifications">Notifications</button>
     <button type="button" class="overlay-settings-tab" role="tab" id="overlay-tab-popups" aria-selected="false" aria-controls="overlay-panel-popups" data-overlay-tab="popups">Popups</button>
     <button type="button" class="overlay-settings-tab" role="tab" id="overlay-tab-animations" aria-selected="false" aria-controls="overlay-panel-animations" data-overlay-tab="animations">Animations</button>
   </div>
@@ -130,7 +132,82 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
     </div>
   </div>
 
-  <!-- Tab 2: Popups & Timing -->
+  <!-- Tab 2: Notifications (Sources & Per-Event Toggles) -->
+  <div class="overlay-settings-panel" id="overlay-panel-notifications" role="tabpanel" aria-labelledby="overlay-tab-notifications" data-overlay-panel="notifications" hidden>
+    <div class="overlay-tuning-grid">
+      <div class="overlay-tuning-col">
+        <h3 class="overlay-subhead">Notification sources</h3>
+        <div class="overlay-setting-row">
+          <div class="overlay-setting-info">
+            <span class="overlay-setting-title">Private notifications</span>
+            <span class="overlay-setting-desc">Show live preview pop-ups for private runs. When off, private runs stay visible in the Live tab with rail dots and blinks, without pop-ups.</span>
+          </div>
+          <label class="overlay-switch">
+            <input id="pref-notify-private" type="checkbox" checked aria-label="Private notifications">
+            <span class="overlay-switch-track"></span>
+          </label>
+        </div>
+{{if .NotificationSourcesHTML}}
+        <div class="overlay-divider"></div>
+        {{.NotificationSourcesHTML}}
+{{else if .IncludePluginsNote}}
+        <div class="overlay-divider"></div>
+        <p class="overlay-setting-desc">Manage Background agent, Plugin, Squad, and Team notification sources in <a href="#live-notif-form">Live Notifications</a> above.</p>
+{{end}}
+      </div>
+
+      <div class="overlay-tuning-col">
+        <h3 class="overlay-subhead">Notification events</h3>
+        <p class="overlay-setting-desc" style="margin-top:-6px">Disable specific event types separately across pop-ups and blinks. Fine-tune pop-ups or blinks individually in their own tabs.</p>
+
+        <div class="overlay-setting-row">
+          <div class="overlay-setting-info">
+            <span class="overlay-setting-title overlay-notif-title-row"><span class="overlay-notif-dot is-start" aria-hidden="true"></span>Run started <span class="overlay-notif-mode-badge" id="mode-notify-start">Popups &amp; blinks</span></span>
+            <span class="overlay-setting-desc">Yellow blink and preview pop-up when an agent{{if .IncludePluginsNote}} or plugin{{end}} run starts.</span>
+          </div>
+          <label class="overlay-switch">
+            <input id="pref-notify-start" type="checkbox" data-notif-event="start" checked aria-label="Run started notifications">
+            <span class="overlay-switch-track"></span>
+          </label>
+        </div>
+
+        <div class="overlay-setting-row">
+          <div class="overlay-setting-info">
+            <span class="overlay-setting-title overlay-notif-title-row"><span class="overlay-notif-dot is-question" aria-hidden="true"></span>Ask a question <span class="overlay-notif-mode-badge" id="mode-notify-question">Popups &amp; blinks</span></span>
+            <span class="overlay-setting-desc">Red status light blink and &ldquo;Answer &rarr;&rdquo; pop-up while an agent waits for your input.</span>
+          </div>
+          <label class="overlay-switch">
+            <input id="pref-notify-question" type="checkbox" data-notif-event="question" checked aria-label="Ask a question notifications">
+            <span class="overlay-switch-track"></span>
+          </label>
+        </div>
+
+        <div class="overlay-setting-row">
+          <div class="overlay-setting-info">
+            <span class="overlay-setting-title overlay-notif-title-row"><span class="overlay-notif-dot is-done" aria-hidden="true"></span>Completed <span class="overlay-notif-mode-badge" id="mode-notify-done">Popups &amp; blinks</span></span>
+            <span class="overlay-setting-desc">Green blink and completion preview pop-up when an agent{{if .IncludePluginsNote}} or plugin{{end}} run finishes.</span>
+          </div>
+          <label class="overlay-switch">
+            <input id="pref-notify-done" type="checkbox" data-notif-event="done" checked aria-label="Completed notifications">
+            <span class="overlay-switch-track"></span>
+          </label>
+        </div>
+
+        <div class="overlay-setting-row">
+          <div class="overlay-setting-info">
+            <span class="overlay-setting-title overlay-notif-title-row"><span class="overlay-notif-dot is-shot" aria-hidden="true"></span>Screenshots <span class="overlay-notif-mode-badge" id="mode-notify-screenshots">Popups &amp; blinks</span></span>
+            <span class="overlay-setting-desc">Shutter ring blink and live screenshot preview pop-ups when any agent captures a screen.</span>
+          </div>
+          <label class="overlay-switch">
+            <input id="pref-notify-screenshots" type="checkbox" data-notif-event="shot" checked aria-label="Screenshot notifications">
+            <span class="overlay-switch-track"></span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 3: Popups & Timing -->
   <div class="overlay-settings-panel" id="overlay-panel-popups" role="tabpanel" aria-labelledby="overlay-tab-popups" data-overlay-panel="popups" hidden>
     <div class="overlay-preset-box">
       <div class="overlay-preset-head">

@@ -239,6 +239,7 @@
     dockEdge: "right",
     dockOffsetPct: 50,
     dockLocked: false,
+    notifyPrivate: true,
     stagePulseEnabled: true,
     stagePulseDurationSec: 2.3,
     blurRadiusPx: 6,
@@ -434,6 +435,7 @@
       dockEdge: sanitizeDockEdge(src.dockEdge),
       dockOffsetPct: Math.round(clampNum(src.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10,
       dockLocked: typeof src.dockLocked === "boolean" ? src.dockLocked : DEFAULT_UI_PREFS.dockLocked,
+      notifyPrivate: typeof src.notifyPrivate === "boolean" ? src.notifyPrivate : DEFAULT_UI_PREFS.notifyPrivate,
       stagePulseEnabled: typeof src.stagePulseEnabled === "boolean" ? src.stagePulseEnabled : DEFAULT_UI_PREFS.stagePulseEnabled,
       stagePulseDurationSec: Math.round(clampNum(src.stagePulseDurationSec, 0.6, 6.0, DEFAULT_UI_PREFS.stagePulseDurationSec) * 10) / 10,
       blurRadiusPx: Math.round(clampNum(src.blurRadiusPx, 0, 16, DEFAULT_UI_PREFS.blurRadiusPx)),
@@ -799,6 +801,26 @@
   }
   function canShowDonePopup() {
     return !!prefs.shotPopupEnabled && prefs.donePopupsEnabled !== false;
+  }
+  function isPrivateNotifEnabled() {
+    return prefs.notifyPrivate !== false;
+  }
+  function isPrivateVisibility(item) {
+    if (!item || item.is_preview) return false;
+    var vis = String(item.visibility || "private").toLowerCase();
+    return vis === "private";
+  }
+  function isPrivatePopupMuted(item) {
+    return !isPrivateNotifEnabled() && isPrivateVisibility(item);
+  }
+  function canShowStartPopupForAgent(agent) {
+    return canShowStartPopup() && !isPrivatePopupMuted(agent);
+  }
+  function canShowQuestionPopupForAgent(agent) {
+    return canShowQuestionPopup() && !isPrivatePopupMuted(agent);
+  }
+  function canShowDonePopupForAgent(agent) {
+    return canShowDonePopup() && !isPrivatePopupMuted(agent);
   }
 
   function safeHref(u) {
@@ -1687,6 +1709,10 @@
           return;
         }
         if (on && !prefs.shotPopupEnabled) {
+          patch.startPopupsEnabled = stage === "start";
+          patch.questionPopupsEnabled = stage === "question";
+          patch.donePopupsEnabled = stage === "done";
+          patch.screenshotPopupsEnabled = stage === "shot";
           patch.shotPopupEnabled = true;
         }
         updateUIPrefs(patch, true);
@@ -1904,15 +1930,18 @@
     if (prefs.screenshotPopupsEnabled === false) return false;
     if (agent.is_preview) return true;
     if (isScopeMuted(agent)) return false;
+    if (isPrivatePopupMuted(agent)) return false;
     if (agent.is_background && prefs.backgroundShotPopupEnabled === false) return false;
     return true;
   }
 
   function reconcileOpenShotPopWithPrefs() {
-    if (animByID && !canShowStartPopup()) {
+    if (animByID) {
       for (var aid in animByID) {
-        if (Object.prototype.hasOwnProperty.call(animByID, aid) && animByID[aid]) {
-          animByID[aid].pendingStartPopUntil = 0;
+        if (Object.prototype.hasOwnProperty.call(animByID, aid) && animByID[aid] && animByID[aid].pendingStartPopUntil) {
+          if (!canShowStartPopup() || (agentsByID && agentsByID[aid] && isPrivatePopupMuted(agentsByID[aid]))) {
+            animByID[aid].pendingStartPopUntil = 0;
+          }
         }
       }
     }
@@ -1927,6 +1956,10 @@
     }
     var curKind = shotPop.getAttribute("data-flash-kind");
     var curAgent = flashRunID ? lookupAgent(flashRunID) : null;
+    if (curAgent && isPrivatePopupMuted(curAgent)) {
+      hideShotPop();
+      return;
+    }
     if (curKind === "start" && !canShowStartPopup()) {
       hideShotPop();
       return;
@@ -2735,6 +2768,7 @@
 
   function showFlashPop(agent, kind, shot) {
     if (!agent || !prefs.shotPopupEnabled) return;
+    if (isPrivatePopupMuted(agent)) return;
     if (kind === "shot" && !canShowShotPopupForAgent(agent)) return;
     if (kind === "start" && !canShowStartPopup()) return;
     if (kind === "question" && !canShowQuestionPopup()) return;
@@ -3028,7 +3062,7 @@
   }
 
   function showPluginFlashPop(p) {
-    if (!p || !prefs.shotPopupEnabled || isPluginQuiet(p)) return;
+    if (!p || !prefs.shotPopupEnabled || isPluginQuiet(p) || isPrivatePopupMuted(p)) return;
     var isReady = p.status === "ready";
     var isErr = p.status === "failed";
     if (isReady || isErr) {
@@ -3095,6 +3129,10 @@
 
   function syncOpenFlashPop(agent) {
     if (shotPop.hidden || !agent || flashRunID !== agent.run_id) return;
+    if (isPrivatePopupMuted(agent)) {
+      hideShotPop();
+      return;
+    }
     shotTokens.textContent = agent.token_summary || "0 tokens";
     shotTokens.title = agent.token_detail || "";
     shotTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
@@ -4135,7 +4173,7 @@
         var justFinished = (prev && prev.running && a.finalized) || fastCompleted || (reason === "run_completed" && targetRunID === a.run_id && a.finalized && anim.flashGreenUntil === 0);
         var newShot = shotSeqVal > 0 && (shotSeqVal > anim.lastShotSeq || (reason === "screenshot" && targetRunID === a.run_id && shotSeqVal >= anim.lastShotSeq && anim.shotBlinkUntil < now));
         var willPopShot = newShot && canShowShotPopupForAgent(a);
-        var willPopQuestion = justAskedQuestion && canShowQuestionPopup();
+        var willPopQuestion = justAskedQuestion && canShowQuestionPopupForAgent(a);
 
         var manualMoved = !!(manualMovedIDs[a.run_id] && manualMovedIDs[a.run_id] > now);
         var manualDone = String(a.status_detail || "").trim().toLowerCase() === "completed manually";
@@ -4151,7 +4189,7 @@
           anim.startUpgraded = false;
           if (!manualMoved) {
             if (yMs > 0) anim.flashYellowUntil = now + yMs;
-            if (!willPopShot && canShowStartPopup()) {
+            if (!willPopShot && canShowStartPopupForAgent(a)) {
               if (hasStartContext(a)) {
                 anim.pendingStartPopUntil = 0;
                 showFlashPop(a, "start", a.latest_shot || null);
@@ -4161,7 +4199,7 @@
             }
           }
         } else if (anim.pendingStartPopUntil > 0) {
-          if (!a.running || justFinished || willPopShot || !canShowStartPopup()) {
+          if (!a.running || justFinished || willPopShot || !canShowStartPopupForAgent(a)) {
             anim.pendingStartPopUntil = 0;
           } else if (hasStartContext(a) || now >= anim.pendingStartPopUntil) {
             anim.pendingStartPopUntil = 0;
@@ -4191,7 +4229,7 @@
           addOrUpdateDone(a, false);
           if (manualDone) {
             if (flashRunID === a.run_id) hideShotPop();
-          } else if (!willPopShot && canShowDonePopup()) {
+          } else if (!willPopShot && canShowDonePopupForAgent(a)) {
             showFlashPop(a, "done", a.latest_shot || null);
           }
         } else if (a.finalized) {
@@ -6227,7 +6265,7 @@
       if (an.pendingStartPopUntil > 0 && an.pendingStartPopUntil <= now) {
         an.pendingStartPopUntil = 0;
         var pendingAgent = agentsByID[id];
-        if (pendingAgent && pendingAgent.running && !isAgentQuiet(pendingAgent) && canShowStartPopup()) {
+        if (pendingAgent && pendingAgent.running && !isAgentQuiet(pendingAgent) && canShowStartPopupForAgent(pendingAgent)) {
           showFlashPop(pendingAgent, "start", pendingAgent.latest_shot || null);
         }
       }
@@ -6360,6 +6398,15 @@
       panelWidthEl: document.getElementById("pref-panel-width"),
       valPanelWidth: document.getElementById("val-panel-width"),
       dockLockedEl: document.getElementById("pref-dock-locked"),
+      notifyPrivateEl: document.getElementById("pref-notify-private"),
+      notifyStartEl: document.getElementById("pref-notify-start"),
+      notifyQuestionEl: document.getElementById("pref-notify-question"),
+      notifyDoneEl: document.getElementById("pref-notify-done"),
+      notifyScreenshotsEl: document.getElementById("pref-notify-screenshots"),
+      modeNotifyStartEl: document.getElementById("mode-notify-start"),
+      modeNotifyQuestionEl: document.getElementById("mode-notify-question"),
+      modeNotifyDoneEl: document.getElementById("mode-notify-done"),
+      modeNotifyScreenshotsEl: document.getElementById("mode-notify-screenshots"),
       resetDockPosBtn: document.getElementById("btn-reset-dock-pos"),
       localHostEl: document.getElementById("pref-local-hostname"),
       localHostListEl: document.getElementById("pref-local-hostname-list"),
@@ -6499,6 +6546,43 @@
     if (dom.panelWidthEl) dom.panelWidthEl.value = String(prefs.panelWidthPx);
     if (dom.valPanelWidth) dom.valPanelWidth.textContent = String(Math.round(prefs.panelWidthPx)) + "px";
     if (dom.dockLockedEl) dom.dockLockedEl.checked = prefs.dockLocked === true;
+    if (dom.notifyPrivateEl) dom.notifyPrivateEl.checked = prefs.notifyPrivate !== false;
+    var updateOverlayModeBadge = function (el, popOn, flashOn) {
+      if (!el) return;
+      if (popOn && flashOn) {
+        el.textContent = "Popups & blinks";
+        el.classList.remove("is-partial", "is-off");
+      } else if (popOn) {
+        el.textContent = "Popups only";
+        el.classList.add("is-partial");
+        el.classList.remove("is-off");
+      } else if (flashOn) {
+        el.textContent = "Blinks only";
+        el.classList.add("is-partial");
+        el.classList.remove("is-off");
+      } else {
+        el.textContent = "Off";
+        el.classList.add("is-off");
+        el.classList.remove("is-partial");
+      }
+    };
+    var ovPopMaster = prefs.shotPopupEnabled !== false;
+    var ovSp = ovPopMaster && prefs.startPopupsEnabled !== false;
+    var ovSf = prefs.startFlashEnabled !== false;
+    if (dom.notifyStartEl) dom.notifyStartEl.checked = ovSp || ovSf;
+    updateOverlayModeBadge(dom.modeNotifyStartEl, ovSp, ovSf);
+    var ovQp = ovPopMaster && prefs.questionPopupsEnabled !== false;
+    var ovQf = prefs.questionFlashEnabled !== false;
+    if (dom.notifyQuestionEl) dom.notifyQuestionEl.checked = ovQp || ovQf;
+    updateOverlayModeBadge(dom.modeNotifyQuestionEl, ovQp, ovQf);
+    var ovDp = ovPopMaster && prefs.donePopupsEnabled !== false;
+    var ovDf = prefs.doneFlashEnabled !== false;
+    if (dom.notifyDoneEl) dom.notifyDoneEl.checked = ovDp || ovDf;
+    updateOverlayModeBadge(dom.modeNotifyDoneEl, ovDp, ovDf);
+    var ovShp = ovPopMaster && prefs.screenshotPopupsEnabled !== false;
+    var ovShf = prefs.shotBlinkEnabled !== false;
+    if (dom.notifyScreenshotsEl) dom.notifyScreenshotsEl.checked = ovShp || ovShf;
+    updateOverlayModeBadge(dom.modeNotifyScreenshotsEl, ovShp, ovShf);
     var edgeBtns = dom.uiSettingsCard.querySelectorAll("[data-dock-edge-btn]");
     var activeEdge = sanitizeDockEdge(prefs.dockEdge);
     for (var ebi = 0; ebi < edgeBtns.length; ebi++) {
@@ -6720,6 +6804,7 @@
             dockEdge: sanitizeDockEdge(prefs.dockEdge),
             dockOffsetPct: Math.round(clampNum(prefs.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10,
             dockLocked: d.dockLockedEl ? !!d.dockLockedEl.checked : prefs.dockLocked,
+            notifyPrivate: d.notifyPrivateEl ? !!d.notifyPrivateEl.checked : prefs.notifyPrivate !== false,
             stagePulseEnabled: d.stagePulseEl ? !!d.stagePulseEl.checked : true,
             stagePulseDurationSec: d.pulseDurEl ? Number(d.pulseDurEl.value) : 2.3,
             blurRadiusPx: d.blurRadiusEl ? Number(d.blurRadiusEl.value) : 6,
@@ -6741,13 +6826,49 @@
           };
         };
 
-        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.dockLockedEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl, dom.bgShotPopupEl];
+        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.dockLockedEl, dom.notifyPrivateEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.startPopupsEl, dom.questionPopupsEl, dom.donePopupsEl, dom.screenshotPopupsEl, dom.bgShotPopupEl];
         for (var ti = 0; ti < toggleInputs.length; ti++) {
           if (toggleInputs[ti]) {
             toggleInputs[ti].addEventListener("change", function () {
               updateUIPrefs(collectUIPrefsFromInputs(), true);
             });
           }
+        }
+        var eventNotifBindings = [
+          { el: dom.notifyStartEl, stage: "start" },
+          { el: dom.notifyQuestionEl, stage: "question" },
+          { el: dom.notifyDoneEl, stage: "done" },
+          { el: dom.notifyScreenshotsEl, stage: "shot" }
+        ];
+        for (var eni = 0; eni < eventNotifBindings.length; eni++) {
+          (function (binding) {
+            if (!binding.el) return;
+            binding.el.addEventListener("change", function () {
+              var on = !!binding.el.checked;
+              var patch = {};
+              if (on && !prefs.shotPopupEnabled) {
+                patch.startPopupsEnabled = binding.stage === "start";
+                patch.questionPopupsEnabled = binding.stage === "question";
+                patch.donePopupsEnabled = binding.stage === "done";
+                patch.screenshotPopupsEnabled = binding.stage === "shot";
+                patch.shotPopupEnabled = true;
+              }
+              if (binding.stage === "start") {
+                patch.startPopupsEnabled = on;
+                patch.startFlashEnabled = on;
+              } else if (binding.stage === "question") {
+                patch.questionPopupsEnabled = on;
+                patch.questionFlashEnabled = on;
+              } else if (binding.stage === "done") {
+                patch.donePopupsEnabled = on;
+                patch.doneFlashEnabled = on;
+              } else if (binding.stage === "shot") {
+                patch.screenshotPopupsEnabled = on;
+                patch.shotBlinkEnabled = on;
+              }
+              updateUIPrefs(patch, true);
+            });
+          })(eventNotifBindings[eni]);
         }
         var dockEdgeBtns = dom.uiSettingsCard.querySelectorAll("[data-dock-edge-btn]");
         for (var deb = 0; deb < dockEdgeBtns.length; deb++) {
@@ -6812,6 +6933,7 @@
               dockEdge: prefs.dockEdge,
               dockOffsetPct: prefs.dockOffsetPct,
               dockLocked: prefs.dockLocked,
+              notifyPrivate: prefs.notifyPrivate,
               stagePulseEnabled: DEFAULT_UI_PREFS.stagePulseEnabled,
               stagePulseDurationSec: DEFAULT_UI_PREFS.stagePulseDurationSec,
               blurRadiusPx: DEFAULT_UI_PREFS.blurRadiusPx,

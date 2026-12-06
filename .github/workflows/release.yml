@@ -974,3 +974,29 @@ jobs:
     if: needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.is_prerelease != 'true'
     uses: ./.github/workflows/pages.yml
     secrets: inherit
+
+  publish-marketplace:
+    name: Dispatch 23Step/23step-marketplace sync
+    needs: [prepare, github-release]
+    if: needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.is_prerelease != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger sync-from-client.yml in 23Step/23step-marketplace
+        env:
+          MARKETPLACE_REPO: ${{ vars.MARKETPLACE_REPO || '23Step/23step-marketplace' }}
+          MARKETPLACE_TOKEN: ${{ secrets.MARKETPLACE_SYNC_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${MARKETPLACE_TOKEN}" ]]; then
+            echo "::warning::MARKETPLACE_SYNC_TOKEN is not configured; skipping automatic ${MARKETPLACE_REPO} hook sync for ${TAG}. Trigger sync-from-client.yml manually or add a fine-grained PAT with actions:write on ${MARKETPLACE_REPO}."
+            exit 0
+          fi
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${MARKETPLACE_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${MARKETPLACE_REPO}/actions/workflows/sync-from-client.yml/dispatches" \
+            -d "$(jq -nc --arg ref "${TAG}" --arg version "${VERSION}" '{ref:"main",inputs:{ref:$ref,version:$version}}')"
+          echo "Dispatched sync-from-client.yml in ${MARKETPLACE_REPO} for ${TAG}."

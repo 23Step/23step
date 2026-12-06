@@ -400,11 +400,30 @@ test("desktop overlay JS files parse cleanly and default background notification
     assert.match(src, /waiting_for_question/, `${name} must recognize waiting_for_question`);
   }
   assert.match(stylesCss, /--dot-color:\s*#38bdf8;/);
+  assert.match(stylesCss, /\.agent-dot\.is-flash-blue\b/);
+  assert.doesNotMatch(stylesCss, /\.agent-dot\.is-flash-yellow\b/);
+  assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="start"\]\s*\{[^}]*rgb\(56 189 248/);
+  assert.match(stylesCss, /\.agent-rail-section\b/);
+  assert.match(stylesCss, /\.agent-rail-section-label\b/);
+  assert.match(stylesCss, /\.agent-rail-section-dots\b/);
   assert.match(stylesCss, /conic-gradient\(/);
   assert.match(stylesCss, /--dot-progress/);
   const settingsCss = fs.readFileSync(path.join(DESKTOP_DIR, "settings.css"), "utf8");
   assert.match(settingsCss, /--dot-color:\s*#38bdf8;/);
+  assert.match(settingsCss, /\.p-dot\.is-blue\b/);
+  assert.doesNotMatch(settingsCss, /\.p-dot\.is-yellow\b/);
   assert.match(settingsCss, /conic-gradient\(/);
+  assert.match(settingsHtml, /Blue blink when agent starts/);
+  assert.doesNotMatch(settingsHtml, /Yellow blink/i);
+  assert.match(settingsSrc, /× blue\)/);
+  assert.doesNotMatch(settingsSrc, /is-yellow/);
+  for (const [name, src] of [["renderer.js", rendererSrc], ["nav.js", navSrc]]) {
+    assert.match(src, /DONE_RAIL_LINGER_MS\s*=\s*30000/, `${name} must linger finished rail dots for 30s`);
+    assert.match(src, /function railSectionForAgent\(/, `${name} must group rail dots via railSectionForAgent`);
+    assert.match(src, /data-rail-section/, `${name} must render data-rail-section wrappers`);
+    assert.match(src, /is-flash-blue/, `${name} must use blue start flash class`);
+    assert.doesNotMatch(src, /is-flash-yellow/, `${name} must not use legacy yellow start flash class`);
+  }
 });
 
 test("serializeConfig preserves explicit showProgressBarExplicit flag only when boolean", () => {

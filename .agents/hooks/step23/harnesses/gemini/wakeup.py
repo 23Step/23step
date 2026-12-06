@@ -14,7 +14,7 @@ from step23.core.markers import (
     read_turn_start_exact,
     save_turn_meta,
 )
-from step23.core.otlp import _stamp_span_hostname, make_span
+from step23.core.otlp import _stamp_span_hostname, make_span, resolve_otlp_client_from_hint
 from step23.core.prompts import clean_user_prompt
 from step23.core.state import daemon_state_dir, read_json_file, write_json_file_atomic
 from step23.core.subagents import reconcile_parent_background_tasks
@@ -53,11 +53,12 @@ def _build_deferred_prompt_span(
     prompt_text: str,
 ) -> dict:
     model = first_str(payload, ("modelName", "model_name", "model", "request_model", "requestModel"))
+    span_client = resolve_otlp_client_from_hint(harness, payload=payload)
     span = make_span(
         session_id=session_id,
         raw_session=safe_session,
         run_id=run_id,
-        harness=harness,
+        harness=span_client,
         model=model,
         hook_event="UserPromptSubmit",
         span_seed=seed,
@@ -463,7 +464,7 @@ def resolve_active_wakeup_continuation(ctx: dict) -> None:
                 session_id=fg_base_session_id,
                 safe_session=safe_session,
                 run_id="",
-                harness=harness,
+                harness=ctx.get("otlp_client") or harness,
                 payload=payload,
                 seed=u_seed,
                 start_ns=u_ts_ns,
@@ -497,7 +498,7 @@ def resolve_active_wakeup_continuation(ctx: dict) -> None:
                 session_id=session_id,
                 safe_session=safe_session,
                 run_id=read_last_run_id(state_dir, api_base=api_base),
-                harness=harness,
+                harness=ctx.get("otlp_client") or harness,
                 payload=payload,
                 seed=f"sys_input:{w_step_idx}:{hashlib.sha256(w_summary.encode('utf-8')).hexdigest()[:12]}",
                 start_ns=w_ts_ns,
@@ -524,7 +525,7 @@ def resolve_active_wakeup_continuation(ctx: dict) -> None:
             session_id=session_id,
             safe_session=safe_session,
             run_id=read_last_run_id(state_dir, api_base=api_base),
-            harness=harness,
+            harness=ctx.get("otlp_client") or harness,
             payload=payload,
             seed=f"sys_input:{w_step_idx}:{hashlib.sha256(w_summary.encode('utf-8')).hexdigest()[:12]}",
             start_ns=w_ts_ns,
@@ -555,7 +556,7 @@ def resolve_active_wakeup_continuation(ctx: dict) -> None:
             session_id=fg_base_session_id,
             safe_session=safe_session,
             run_id="",
-            harness=harness,
+            harness=ctx.get("otlp_client") or harness,
             payload=payload,
             seed=f"user_input::{hashlib.sha256(fg_fallback.encode('utf-8')).hexdigest()[:16]}",
             start_ns=now_ev_ns,

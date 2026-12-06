@@ -7,7 +7,7 @@ import time
 from step23.core.artifacts import artifact_dir_for, upload_response_images
 from step23.core.auth import api_base_url
 from step23.core.daemon import stop_daemon
-from step23.core.otlp import export_spans, make_span
+from step23.core.otlp import export_spans, make_span, resolve_otlp_client_from_hint
 from step23.core.session import resolve_session_meta
 from step23.core.spans import finalize_from_hook
 from step23.core.state import (
@@ -46,6 +46,11 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
         endpoint = first_str(spec, ("endpoint",)) or "https://api.23step.com"
         api_base = first_str(spec, ("api_base",)) or api_base_url(endpoint)
         harness = first_str(spec, ("harness",)) or "gemini"
+        span_client = resolve_otlp_client_from_hint(
+            harness,
+            saved_client=first_str(spec, ("client_name",)),
+            paths=(sub_tp, first_str(spec, ("parent_transcript_path",))),
+        )
         parent_run_id = first_str(spec, ("parent_run_id",))
         if not sub_run_id or not key:
             return True
@@ -81,7 +86,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                             session_id=sub_session_id,
                             raw_session=sanitize_id(sub_conv, 100),
                             run_id=sub_run_id,
-                            harness=harness,
+                            harness=span_client,
                             model=step_model,
                             hook_event="afterAgentThought",
                             span_seed=f"step:{s_idx}:thought",
@@ -107,7 +112,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                             session_id=sub_session_id,
                             raw_session=sanitize_id(sub_conv, 100),
                             run_id=sub_run_id,
-                            harness=harness,
+                            harness=span_client,
                             model=step_model,
                             hook_event="PreToolUse",
                             span_seed=f"step:{s_idx}:tc:{tc_i}",
@@ -127,7 +132,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                             session_id=sub_session_id,
                             raw_session=sanitize_id(sub_conv, 100),
                             run_id=sub_run_id,
-                            harness=harness,
+                            harness=span_client,
                             model=step_model,
                             hook_event="afterAgentResponse",
                             span_seed=f"step:{s_idx}:assistant_response",
@@ -163,7 +168,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                                 session_id=sub_session_id,
                                 raw_session=sanitize_id(sub_conv, 100),
                                 run_id=sub_run_id,
-                                harness=harness,
+                                harness=span_client,
                                 model="",
                                 hook_event="PostToolUse",
                                 span_seed=f"step:{s_idx}:generic_result",
@@ -191,7 +196,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                     sub_run_id,
                     spans,
                     3.0,
-                    harness,
+                    span_client,
                     previous_run_id=parent_run_id,
                     is_background=True,
                     background_kind="subagent",
@@ -268,7 +273,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                                 session_id=sub_session_id,
                                 raw_session=sanitize_id(sub_conv, 100),
                                 run_id=sub_run_id,
-                                harness=harness,
+                                harness=span_client,
                                 model="",
                                 hook_event="afterAgentResponse",
                                 span_seed=f"sub_wakeup_resp:{hashlib.sha256(reply_txt.encode('utf-8')).hexdigest()[:12]}",
@@ -280,7 +285,7 @@ def reconcile_subagent_spec(spec_path: str, key: str, parent_steps: list = None,
                             )
                         ],
                         3.0,
-                        harness,
+                        span_client,
                         previous_run_id=parent_run_id,
                         is_background=True,
                         background_kind="subagent",

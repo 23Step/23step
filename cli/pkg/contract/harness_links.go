@@ -213,7 +213,10 @@ func ResolveLiveHarnessLink(rawHarness, sessionID, conversationID, workspace str
 		if !isMine {
 			return LiveHarnessLink{}
 		}
-		isCLI := strings.Contains(h, "antigravity-cli") || h == "agy-cli" || h == "agy" || strings.Contains(wsLow, "/.gemini/antigravity-cli/")
+		explicitCLI := strings.Contains(h, "antigravity-cli") || h == "agy-cli" || h == "agy"
+		explicitIDE := strings.Contains(h, "antigravity-ide")
+		explicitApp := strings.Contains(h, "antigravity-app")
+		isCLI := explicitCLI || (!explicitIDE && !explicitApp && strings.Contains(wsLow, "/.gemini/antigravity-cli/"))
 		if isCLI {
 			cli := "agy"
 			if isSafeHarnessID(convID) {
@@ -226,8 +229,7 @@ func ResolveLiveHarnessLink(rawHarness, sessionID, conversationID, workspace str
 				Scope: "local",
 			}
 		}
-		isApp := strings.Contains(h, "antigravity-app") || strings.Contains(wsLow, "/.gemini/antigravity/")
-		isIDE := !isApp && (strings.Contains(h, "antigravity-ide") || strings.Contains(wsLow, "/.gemini/antigravity-ide/"))
+		isIDE := explicitIDE || (!explicitApp && strings.Contains(wsLow, "/.gemini/antigravity-ide/"))
 		out := LiveHarnessLink{
 			ID:    "antigravity",
 			Label: "Antigravity",

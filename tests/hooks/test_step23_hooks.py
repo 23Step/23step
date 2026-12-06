@@ -540,7 +540,9 @@ class SyncAndBundleToolTests(unittest.TestCase):
             self.assertEqual(cursor_probe.stdout.strip(), "BUNDLE_CURSOR_OK")
 
     def test_resolve_otlp_client_name_distinguishes_antigravity_stores(self):
-        from step23.core.otlp import resolve_otlp_client_name
+        from step23.core.otlp import make_span, resolve_otlp_client_from_hint, resolve_otlp_client_name
+        from step23.core.spans import build_spans
+        from step23.harnesses.gemini.wakeup import _build_deferred_prompt_span
 
         old_app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR")
         try:
@@ -551,7 +553,7 @@ class SyncAndBundleToolTests(unittest.TestCase):
                     "gemini",
                     {"transcriptPath": "/Users/alice/.gemini/antigravity/brain/c1/.system_generated/logs/transcript.jsonl"},
                 ),
-                "gemini",
+                "antigravity-app",
             )
             self.assertEqual(
                 resolve_otlp_client_name(
@@ -567,21 +569,142 @@ class SyncAndBundleToolTests(unittest.TestCase):
                 ),
                 "antigravity-ide",
             )
-            # Non-Antigravity temp transcript path does not leak parent env.
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {"transcriptPath": r"C:\Users\alice\.gemini\antigravity-ide\brain\c3\transcript.jsonl"},
+                ),
+                "antigravity-ide",
+            )
+            # Custom appDataDir layout outside ~/.gemini/ with brain/ child.
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {"transcriptPath": "/var/lib/custom/antigravity-ide/brain/c4/transcript.jsonl"},
+                ),
+                "antigravity-ide",
+            )
+            # artifactDirectoryPath resolves when transcriptPath is absent or non-matching.
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {
+                        "hookEventName": "SessionStart",
+                        "artifactDirectoryPath": "/Users/alice/.gemini/antigravity-ide/brain/c5",
+                    },
+                ),
+                "antigravity-ide",
+            )
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {
+                        "transcriptPath": "/tmp/custom/transcript.jsonl",
+                        "artifactDirectoryPath": "/Users/alice/.gemini/antigravity/brain/c6",
+                    },
+                ),
+                "antigravity-app",
+            )
+            # Worktree paths, backup dirs, and non-Antigravity temp paths do not mislabel or leak parent env.
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {"transcriptPath": "/Users/alice/.gemini/antigravity/worktrees/repo/tmp/transcript.jsonl"},
+                ),
+                "gemini",
+            )
+            self.assertEqual(
+                resolve_otlp_client_name(
+                    "gemini",
+                    {"transcriptPath": "/Users/alice/.gemini/antigravity-backup/brain/c1/transcript.jsonl"},
+                ),
+                "gemini",
+            )
             self.assertEqual(
                 resolve_otlp_client_name("gemini", {"transcriptPath": "/tmp/test/transcript.jsonl"}),
                 "gemini",
             )
-            # Without transcriptPath, ANTIGRAVITY_APP_DATA_DIR identifies antigravity-cli / antigravity-ide.
+            # Without transcriptPath or artifactDirectoryPath, ANTIGRAVITY_APP_DATA_DIR identifies all 3 surfaces.
             self.assertEqual(resolve_otlp_client_name("gemini", {"hookEventName": "SessionStart"}), "antigravity-cli")
             os.environ["ANTIGRAVITY_APP_DATA_DIR"] = "/Users/alice/.gemini/antigravity"
-            self.assertEqual(resolve_otlp_client_name("gemini", {"hookEventName": "SessionStart"}), "gemini")
-            # Gemini CLI payloads stay on "gemini" even if ANTIGRAVITY_APP_DATA_DIR is set.
+            self.assertEqual(resolve_otlp_client_name("gemini", {"hookEventName": "SessionStart"}), "antigravity-app")
+            os.environ["ANTIGRAVITY_APP_DATA_DIR"] = "/Users/alice/.gemini/antigravity-ide"
+            self.assertEqual(resolve_otlp_client_name("gemini", {"hookEventName": "SessionStart"}), "antigravity-ide")
+            os.environ["ANTIGRAVITY_APP_DATA_DIR"] = "/opt/custom/antigravity"
+            self.assertEqual(resolve_otlp_client_name("gemini", {"hookEventName": "SessionStart"}), "antigravity-app")
+            # Gemini CLI payloads resolve to "gemini-cli" even if ANTIGRAVITY_APP_DATA_DIR is set.
             os.environ["ANTIGRAVITY_APP_DATA_DIR"] = "/Users/alice/.gemini/antigravity-cli"
             self.assertEqual(
                 resolve_otlp_client_name("gemini", {"hook_event_name": "BeforeAgent"}, ["--gemini-cli"]),
+                "gemini-cli",
+            )
+            self.assertEqual(
+                resolve_otlp_client_name("gemini", {"hook_event_name": "BeforeAgent"}),
+                "gemini-cli",
+            )
+            self.assertEqual(
+                resolve_otlp_client_name("gemini", {"transcriptPath": "/Users/alice/.gemini/tmp/hash/chats/session.json"}),
+                "gemini-cli",
+            )
+            # build_spans forwards argv (e.g. --gemini-cli) and emits gcp.gemini provider for all surfaces.
+            g_spans = build_spans(
+                {"prompt": "hi", "session_id": "g1"},
+                "BeforeAgent",
+                "gemini-agent-g1",
+                "g1",
+                "",
+                "gemini",
+                argv=["--gemini-cli"],
+            )
+            g_attrs = {kv["key"]: kv["value"]["stringValue"] for kv in g_spans[0]["attributes"]}
+            self.assertEqual(g_attrs["gen_ai.client.name"], "gemini-cli")
+            self.assertEqual(g_attrs["gen_ai.provider.name"], "gcp.gemini")
+            for client in (
+                "gemini",
+                "gemini-cli",
+                "antigravity",
+                "antigravity-app",
+                "antigravity-ide",
+                "antigravity-cli",
+                "antigravity-remote",
+            ):
+                sp = make_span("gemini-agent-x", "x", "r1", client, "", "PreToolUse", "seed", 1, {})
+                attrs = {kv["key"]: kv["value"]["stringValue"] for kv in sp["attributes"]}
+                self.assertEqual(attrs["gen_ai.client.name"], client)
+                self.assertEqual(attrs["gen_ai.provider.name"], "gcp.gemini")
+            # Secondary/background hint helper preserves saved client without leaking ambient env.
+            self.assertEqual(
+                resolve_otlp_client_from_hint(
+                    "gemini",
+                    saved_client="antigravity-ide",
+                    payload={"hookEventName": "PostToolUse"},
+                ),
+                "antigravity-ide",
+            )
+            self.assertEqual(
+                resolve_otlp_client_from_hint("gemini", paths=("/tmp/test/transcript.jsonl",)),
                 "gemini",
             )
+            self.assertEqual(
+                resolve_otlp_client_from_hint(
+                    "claude",
+                    paths=("/Users/alice/.gemini/antigravity-ide/brain/c1/transcript.jsonl",),
+                ),
+                "claude",
+            )
+            # Deferred wakeup prompt spans inherit Antigravity surface from payload transcriptPath.
+            w_span = _build_deferred_prompt_span(
+                session_id="gemini-agent-c1",
+                safe_session="c1",
+                run_id="",
+                harness="gemini",
+                payload={"transcriptPath": "/Users/alice/.gemini/antigravity-ide/brain/c1/transcript.jsonl"},
+                seed="sys_input:1",
+                start_ns=1,
+                prompt_text="Wakeup",
+            )
+            w_attrs = {kv["key"]: kv["value"]["stringValue"] for kv in w_span["attributes"]}
+            self.assertEqual(w_attrs["gen_ai.client.name"], "antigravity-ide")
         finally:
             if old_app_data is None:
                 os.environ.pop("ANTIGRAVITY_APP_DATA_DIR", None)

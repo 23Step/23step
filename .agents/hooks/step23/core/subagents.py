@@ -15,7 +15,7 @@ from step23.core.markers import (
     save_active_run_id,
     save_last_run_id,
 )
-from step23.core.otlp import export_spans, flush_otel_batch, otel_batch_dir
+from step23.core.otlp import export_spans, flush_otel_batch, otel_batch_dir, resolve_otlp_client_from_hint
 from step23.core.prompts import clean_user_prompt
 from step23.core.session import resolve_session_meta
 from step23.core.spans import build_spans, finalize_from_hook
@@ -166,6 +166,7 @@ def finalize_open_subagent_hooks(
     harness: str,
     timeout: float,
     payload: dict = None,
+    client_name: str = "",
 ) -> None:
     """Finalizes any subagentStart hooks under parent_state_dir that never received subagentStop."""
     if not parent_state_dir or not api_base or not key:
@@ -214,6 +215,7 @@ def finalize_open_subagent_hooks(
                 min(timeout, 2.0),
                 has_transcript=False,
                 session_meta=s_meta,
+                client_name=first_str(spec, ("client_name",)) or client_name,
             )
             pending_path = first_str(spec, ("pending_path",))
             if pending_path and os.path.isfile(pending_path):
@@ -239,6 +241,7 @@ def handle_subagent_lifecycle_event(
     parent_state_dir: str,
     harness: str,
     timeout: float,
+    client_name: str = "",
 ) -> bool:
     """Handles subagentStart and subagentStop hooks (Cursor, Claude Code) as linked background steps."""
     if ev_lower not in ("subagentstart", "subagentstop"):
@@ -265,9 +268,18 @@ def handle_subagent_lifecycle_event(
     sub_meta = resolve_session_meta(raw_session, payload=payload, harness=harness)
     if sub_type:
         sub_meta["agent_name"] = sub_type
+    span_client = resolve_otlp_client_from_hint(
+        harness,
+        saved_client=client_name or first_str(spec, ("client_name",)),
+        paths=(
+            first_str(payload, ("agent_transcript_path", "agentTranscriptPath", "subagent_transcript_path")),
+            str(sub_meta.get("db_path") or ""),
+        ),
+        payload=payload,
+    )
 
     if ev_lower == "subagentstart":
-        spans = build_spans(payload, "subagentStart", sub_session_id, sanitize_id(raw_session, 100), sub_run_id, harness)
+        spans = build_spans(payload, "subagentStart", sub_session_id, sanitize_id(raw_session, 100), sub_run_id, span_client)
         exported = export_spans(
             endpoint,
             key,
@@ -275,7 +287,7 @@ def handle_subagent_lifecycle_event(
             sub_run_id,
             spans,
             timeout,
-            harness,
+            span_client,
             previous_run_id=parent_run_id,
             is_background=True,
             background_kind="subagent",
@@ -303,6 +315,7 @@ def handle_subagent_lifecycle_event(
                     "parent_conv": raw_session,
                     "api_base": api_base,
                     "harness": harness,
+                    "client_name": span_client,
                     "agent_name": sub_type,
                     "raw_prompt": raw_p,
                     "prompt_norm": _norm_prompt_for_match(raw_p),
@@ -317,6 +330,7 @@ def handle_subagent_lifecycle_event(
                     "sub_session_id": sub_session_id,
                     "sub_run_id": sub_run_id,
                     "parent_run_id": parent_run_id,
+                    "client_name": span_client,
                     "agent_name": sub_type,
                     "pending_path": pending_path,
                     "started_at": now_ts,
@@ -326,7 +340,7 @@ def handle_subagent_lifecycle_event(
 
     # subagentstop
     if not sub_run_id:
-        start_spans = build_spans(payload, "subagentStart", sub_session_id, sanitize_id(raw_session, 100), "", harness)
+        start_spans = build_spans(payload, "subagentStart", sub_session_id, sanitize_id(raw_session, 100), "", span_client)
         sub_run_id = export_spans(
             endpoint,
             key,
@@ -334,7 +348,7 @@ def handle_subagent_lifecycle_event(
             "",
             start_spans,
             timeout,
-            harness,
+            span_client,
             previous_run_id=parent_run_id,
             is_background=True,
             background_kind="subagent",
@@ -347,7 +361,7 @@ def handle_subagent_lifecycle_event(
             flush_otel_batch(child_state_dir, endpoint, key, min(timeout, 2.0), run_id=sub_run_id)
         except Exception:
             pass
-    stop_spans = build_spans(payload, "subagentStop", sub_session_id, sanitize_id(raw_session, 100), sub_run_id, harness)
+    stop_spans = build_spans(payload, "subagentStop", sub_session_id, sanitize_id(raw_session, 100), sub_run_id, span_client)
     if stop_spans:
         exported = export_spans(
             endpoint,
@@ -356,7 +370,7 @@ def handle_subagent_lifecycle_event(
             sub_run_id,
             stop_spans,
             timeout,
-            harness,
+            span_client,
             previous_run_id=parent_run_id,
             is_background=True,
             background_kind="subagent",

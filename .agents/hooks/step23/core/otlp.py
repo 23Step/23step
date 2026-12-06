@@ -32,14 +32,77 @@ from step23.core.utils import b64_bytes, first_str, resolve_hostname
 
 MAX_OTLP_ATTR_BYTES = 48 * 1024
 
+_GEMINI_CLI_HOOK_EVENTS = frozenset(
+    (
+        "beforeagent",
+        "afteragent",
+        "beforemodel",
+        "aftermodel",
+        "beforetool",
+        "aftertool",
+        "notification",
+        "sessionstart",
+        "sessionend",
+    )
+)
+
+_GEMINI_PROVIDER_CLIENTS = frozenset(
+    (
+        "gemini",
+        "gemini-cli",
+        "antigravity",
+        "antigravity-app",
+        "antigravity-ide",
+        "antigravity-cli",
+        "antigravity-remote",
+    )
+)
+
+_ANTIGRAVITY_STORE_SEGMENTS = {
+    "antigravity-cli": "antigravity-cli",
+    "antigravity-ide": "antigravity-ide",
+    "antigravity-app": "antigravity-app",
+    "antigravity": "antigravity-app",
+}
+
+_ANTIGRAVITY_STORE_CHILDREN = frozenset(("brain", "conversations", "conversation_summaries.db"))
+
+
+def _antigravity_surface_from_path(raw: str, is_app_data_dir: bool = False) -> str:
+    """Return `antigravity-app`, `antigravity-ide`, or `antigravity-cli` for a store path."""
+    norm = str(raw or "").replace("\\", "/").strip().lower().rstrip("/")
+    if not norm:
+        return ""
+    parts = [seg for seg in norm.split("/") if seg]
+    for i in range(len(parts) - 1, -1, -1):
+        mapped = _ANTIGRAVITY_STORE_SEGMENTS.get(parts[i])
+        if not mapped:
+            continue
+        prev = parts[i - 1] if i > 0 else ""
+        nxt = parts[i + 1] if i + 1 < len(parts) else ""
+        # Skip workspace paths inside ~/.gemini/antigravity/worktrees/... so opening
+        # an App worktree in IDE/CLI (or running tests inside one) never mislabels the store.
+        if nxt == "worktrees":
+            continue
+        if prev == ".gemini" or nxt in _ANTIGRAVITY_STORE_CHILDREN:
+            return mapped
+        if is_app_data_dir and i == len(parts) - 1:
+            return mapped
+    return ""
+
+
+def _is_gemini_cli_store_path(raw: str) -> bool:
+    norm = str(raw or "").replace("\\", "/").strip().lower().rstrip("/")
+    return "/.gemini/tmp/" in norm or norm.endswith("/.gemini/tmp")
+
 
 def resolve_otlp_client_name(harness: str, payload: dict = None, argv: list = None) -> str:
     """Resolve the OTLP gen_ai.client.name for a hook event.
 
     Preserves internal harness/session_id routing (e.g. `gemini-agent-<cid>`)
-    while distinguishing isolated Antigravity stores (`antigravity-cli`,
-    `antigravity-ide`) so harness resume links only emit `agy --conversation`
-    for conversations that actually live under `~/.gemini/antigravity-cli/`.
+    while distinguishing Antigravity Desktop UI (`antigravity-app`), Antigravity
+    IDE (`antigravity-ide`), Antigravity CLI (`antigravity-cli`), and Gemini CLI
+    (`gemini-cli`) via payload paths and `ANTIGRAVITY_APP_DATA_DIR`.
     """
     h = (harness or "gemini").strip() or "gemini"
     p = payload if isinstance(payload, dict) else {}
@@ -51,21 +114,78 @@ def resolve_otlp_client_name(harness: str, payload: dict = None, argv: list = No
     for arg in argv or ():
         low_arg = str(arg or "").strip().lower()
         if low_arg in ("--gemini-cli", "--geminicli"):
-            return h
+            return "gemini-cli"
     if "hook_event_name" in p and "hookEventName" not in p:
+        ev = str(p.get("hook_event_name") or "").strip().lower()
+        if ev in _GEMINI_CLI_HOOK_EVENTS:
+            return "gemini-cli"
         return h
-    tp = first_str(p, ("transcriptPath", "transcript_path")).replace("\\", "/").lower()
-    if tp:
-        if "/.gemini/antigravity-cli/" in tp or tp.endswith("/.gemini/antigravity-cli"):
-            return "antigravity-cli"
-        if "/.gemini/antigravity-ide/" in tp or tp.endswith("/.gemini/antigravity-ide"):
-            return "antigravity-ide"
+    tp = first_str(p, ("transcriptPath", "transcript_path"))
+    art = first_str(p, ("artifactDirectoryPath", "artifact_directory_path"))
+    for raw_path in (tp, art):
+        if not raw_path:
+            continue
+        surf = _antigravity_surface_from_path(raw_path)
+        if surf:
+            return surf
+    for raw_path in (tp, art):
+        if raw_path and _is_gemini_cli_store_path(raw_path):
+            return "gemini-cli"
+    if tp or art:
         return h
-    app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").replace("\\", "/").lower().rstrip("/")
-    if app_data.endswith("/.gemini/antigravity-cli") or "/.gemini/antigravity-cli/" in app_data:
-        return "antigravity-cli"
-    if app_data.endswith("/.gemini/antigravity-ide") or "/.gemini/antigravity-ide/" in app_data:
-        return "antigravity-ide"
+    app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "")
+    surf = _antigravity_surface_from_path(app_data, is_app_data_dir=True)
+    if surf:
+        return surf
+    return h
+
+
+def resolve_otlp_client_from_hint(
+    harness: str,
+    saved_client: str = "",
+    paths: tuple = (),
+    payload: dict = None,
+    argv: list = None,
+) -> str:
+    """Resolve gen_ai.client.name for async watchers, subagents, and finalizers.
+
+    Prefers explicit payload metadata, CLI flags, store paths, and persisted
+    `saved_client` before falling back to `ANTIGRAVITY_APP_DATA_DIR`, and stays
+    hermetic when synthetic/temp paths are supplied.
+    """
+    h = (harness or "gemini").strip() or "gemini"
+    p = payload if isinstance(payload, dict) else {}
+    src = first_str(p, ("ide_name", "ideName", "client_name", "source"))
+    if src:
+        return src
+    if h != "gemini":
+        return h
+    for arg in argv or ():
+        low_arg = str(arg or "").strip().lower()
+        if low_arg in ("--gemini-cli", "--geminicli"):
+            return "gemini-cli"
+    if "hook_event_name" in p and "hookEventName" not in p:
+        ev = str(p.get("hook_event_name") or "").strip().lower()
+        if ev in _GEMINI_CLI_HOOK_EVENTS:
+            return "gemini-cli"
+        return h
+    tp = first_str(p, ("transcriptPath", "transcript_path"))
+    art = first_str(p, ("artifactDirectoryPath", "artifact_directory_path"))
+    all_paths = tuple(x for x in (tp, art) + tuple(paths or ()) if str(x or "").strip())
+    for raw_path in all_paths:
+        surf = _antigravity_surface_from_path(raw_path)
+        if surf:
+            return surf
+    for raw_path in all_paths:
+        if _is_gemini_cli_store_path(raw_path):
+            return "gemini-cli"
+    sc = str(saved_client or "").strip()
+    if sc and sc != "gemini":
+        return sc
+    if all_paths:
+        return h
+    if p:
+        return resolve_otlp_client_name(h, p, argv)
     return h
 
 
@@ -99,7 +219,7 @@ def make_span(
 ) -> dict:
     end_ns = start_ns + max(duration_ms, 0) * 1_000_000
     client = (harness or "gemini").strip() or "gemini"
-    provider = "gcp.gemini" if client in ("gemini", "antigravity-cli", "antigravity-ide") else client
+    provider = "gcp.gemini" if client in _GEMINI_PROVIDER_CLIENTS else client
     attrs = {
         "gen_ai.client.hook.event": hook_event,
         "gen_ai.client.name": client,
@@ -387,6 +507,7 @@ __all__ = [
     "otel_batch_dir",
     "otel_batch_max_spans",
     "otel_batch_window_sec",
+    "resolve_otlp_client_from_hint",
     "resolve_otlp_client_name",
     "run_otel_batch_flusher",
 ]

@@ -28,6 +28,7 @@ from step23.core.markers import (
     save_active_run_id,
     save_last_run_id,
 )
+from step23.core.otlp import resolve_otlp_client_from_hint, resolve_otlp_client_name
 from step23.core.paths import entrypoint_script_path
 from step23.core.prefs import is_capture_suppressed
 from step23.core.prompts import clean_user_prompt
@@ -169,6 +170,7 @@ def main() -> int:
         "event_name": event_name,
         "ev_lower": ev_lower,
         "harness": harness,
+        "otlp_client": resolve_otlp_client_name(harness, payload, argv),
         "key": key,
         "endpoint": endpoint,
         "api_base": api_base,
@@ -235,6 +237,7 @@ def main() -> int:
                 base_state_dir,
                 harness,
                 timeout,
+                client_name=ctx["otlp_client"],
             )
             return _emit_stdout(out_json)
 
@@ -248,6 +251,13 @@ def main() -> int:
                 ctx["payload"] = payload
         ctx["existing_conv_info"] = existing_conv_info
         ctx["transcript_path"] = transcript_path
+        ctx["otlp_client"] = resolve_otlp_client_from_hint(
+            harness,
+            saved_client=first_str(existing_conv_info, ("client_name",)),
+            paths=(transcript_path,),
+            payload=payload,
+            argv=argv,
+        )
 
         head_steps = read_transcript_head(transcript_path) if transcript_path else []
         initial_steps = read_transcript_tail(transcript_path) if transcript_path else []

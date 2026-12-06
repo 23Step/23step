@@ -15,7 +15,7 @@ from step23.core.markers import (
     read_turn_start,
     read_turn_start_exact,
 )
-from step23.core.otlp import export_spans
+from step23.core.otlp import export_spans, resolve_otlp_client_from_hint
 from step23.core.paths import entrypoint_script_path
 from step23.core.session import (
     _db_meta_is_running,
@@ -58,6 +58,7 @@ def spawn_turn_watcher(
     harness: str,
     harness_pid: int,
     db_path: str = "",
+    client_name: str = "",
 ) -> None:
     turn_dis = os.environ.get("STEP23_DISABLE_TURN_WATCHER", "").strip().lower()
     if turn_dis in ("1", "true", "yes"):
@@ -73,6 +74,11 @@ def spawn_turn_watcher(
     watch_base = _endpoint_state_dir(state_dir, api_base)
     os.makedirs(watch_base, mode=0o700, exist_ok=True)
     spec_path = os.path.join(watch_base, "turn_watch.json")
+    resolved_client = resolve_otlp_client_from_hint(
+        harness,
+        saved_client=client_name,
+        paths=(transcript_path, db_path),
+    )
     write_json_file_atomic(
         spec_path,
         {
@@ -83,6 +89,7 @@ def spawn_turn_watcher(
             "endpoint": endpoint,
             "api_base": api_base,
             "harness": harness,
+            "client_name": resolved_client,
             "harness_pid": int(harness_pid or 0),
             "db_path": db_path,
             "started_at": time.time(),
@@ -154,10 +161,12 @@ def _hydrate_live_pending_posttools(
     api_base: str,
     key: str,
     harness: str,
+    client_name: str = "",
 ) -> None:
     if not tp or not os.path.isfile(tp) or not base_dir_for_conv:
         return
     try:
+        span_client = resolve_otlp_client_from_hint(harness, saved_client=client_name, paths=(tp,))
         t_markers = _turn_markers_dir(state_dir)
         pdir_live = os.path.join(t_markers, "pending_posttool")
         bgdir_live = os.path.join(t_markers, "hydrated_posttool_bg")
@@ -175,10 +184,10 @@ def _hydrate_live_pending_posttools(
         safe_live_sess = sanitize_id(raw_session, 100) or "unknown"
         if has_ripe_pending and endpoint:
             live_pt_spans = collect_pending_posttool_spans(
-                live_steps, state_dir, session_id, safe_live_sess, active_rid, harness, ""
+                live_steps, state_dir, session_id, safe_live_sess, active_rid, span_client, ""
             )
             if live_pt_spans:
-                export_spans(endpoint, key, session_id, active_rid, live_pt_spans, 2.5, harness)
+                export_spans(endpoint, key, session_id, active_rid, live_pt_spans, 2.5, span_client)
         flush_hydrated_posttool_backgrounds(
             state_dir,
             live_steps,
@@ -191,6 +200,7 @@ def _hydrate_live_pending_posttools(
             base_dir_for_conv,
             harness,
             2.5,
+            client_name=span_client,
         )
     except Exception:
         pass
@@ -350,8 +360,23 @@ def watch_turn_loop(spec_path: str) -> int:
                 time.sleep(poll_sec)
                 continue
 
+            span_client = resolve_otlp_client_from_hint(
+                harness,
+                saved_client=first_str(spec, ("client_name",)) or first_str(cinfo, ("client_name",)),
+                paths=(tp, db_path),
+            )
             _hydrate_live_pending_posttools(
-                tp, state_dir, base_dir_for_conv, raw_session, session_id, active_rid, endpoint, api_base, key, harness
+                tp,
+                state_dir,
+                base_dir_for_conv,
+                raw_session,
+                session_id,
+                active_rid,
+                endpoint,
+                api_base,
+                key,
+                harness,
+                client_name=span_client,
             )
 
             should_finalize = False
@@ -456,6 +481,7 @@ def watch_turn_loop(spec_path: str) -> int:
                     3.0,
                     has_transcript=bool(tp and os.path.isfile(tp)),
                     session_meta=s_meta,
+                    client_name=span_client,
                 )
                 if not is_fg_state and base_dir_for_conv:
                     try:
@@ -498,6 +524,11 @@ def watch_turn_loop(spec_path: str) -> int:
                     end_payload = {"status": "USER_CANCELED", "reason": "Conversation deleted"}
                 elif not turn_steps_completed(prev_turn_steps) and extract_stop_outcome({}, prev_turn_steps)[0] == "completed":
                     end_payload = {"status": "INACTIVE_TIMEOUT", "reason": "Inactive timeout"}
+                end_client = resolve_otlp_client_from_hint(
+                    harness,
+                    saved_client=first_str(spec, ("client_name",)) or first_str(cinfo, ("client_name",)),
+                    paths=(tp, db_path, str(s_meta.get("db_path") or "")),
+                )
                 finalize_unfinalized_turn(
                     endpoint,
                     api_base,
@@ -512,6 +543,7 @@ def watch_turn_loop(spec_path: str) -> int:
                     3.0,
                     has_transcript=bool(tp and os.path.isfile(tp)),
                     session_meta=s_meta,
+                    client_name=end_client,
                 )
         return 0
     finally:
@@ -622,6 +654,11 @@ def sweep_idle_conversations(
             s_meta = None
             steps = None
 
+            conv_client = resolve_otlp_client_from_hint(
+                conv_harness,
+                saved_client=first_str(data, ("client_name",)),
+                paths=(tp, str(db_meta.get("db_path") or "") if isinstance(db_meta, dict) else ""),
+            )
             w_reason = _target_dead_reason(w_dir, float(w_info.get("started_at") or upd)) if (w_rid and w_dir) else ""
             if w_reason:
                 s_meta = resolve_session_meta(conv_id, transcript_path=tp, existing_conv_info=data, harness=conv_harness)
@@ -643,6 +680,7 @@ def sweep_idle_conversations(
                     min(timeout, 1.5),
                     has_transcript=bool(tp and os.path.isfile(tp)),
                     session_meta=s_meta,
+                    client_name=conv_client,
                 )
                 try:
                     os.remove(wakeup_path)
@@ -673,6 +711,7 @@ def sweep_idle_conversations(
                     min(timeout, 1.5),
                     has_transcript=bool(tp and os.path.isfile(tp)),
                     session_meta=s_meta,
+                    client_name=conv_client,
                 )
         except Exception:
             continue

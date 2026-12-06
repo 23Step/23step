@@ -17,7 +17,12 @@ from step23.core.markers import (
     save_last_run_id,
     save_turn_phase,
 )
-from step23.core.otlp import export_spans, flush_otel_batch, otel_batch_dir, resolve_otlp_client_name
+from step23.core.otlp import (
+    export_spans,
+    flush_otel_batch,
+    otel_batch_dir,
+    resolve_otlp_client_from_hint,
+)
 from step23.core.session import resolve_session_meta
 from step23.core.spans import build_spans
 from step23.core.state import (
@@ -181,6 +186,7 @@ def _finalize_interrupted_prior_turn(ctx: dict) -> None:
                 timeout,
                 has_transcript=bool(transcript_path),
                 session_meta=session_meta,
+                client_name=ctx.get("otlp_client", ""),
             )
     if ctx["is_bg_step"]:
         return
@@ -224,6 +230,7 @@ def _finalize_interrupted_prior_turn(ctx: dict) -> None:
         timeout,
         has_transcript=bool(transcript_path),
         session_meta=session_meta,
+        client_name=ctx.get("otlp_client", ""),
     )
     if not ctx["previous_run_id"]:
         ctx["previous_run_id"] = prev_active_rid
@@ -398,6 +405,14 @@ def _export_event_spans(ctx: dict, is_waiting_transition: bool) -> tuple:
     if sess_effort and isinstance(payload, dict) and not payload.get("_step23_fallback_effort"):
         span_payload = dict(payload)
         span_payload["_step23_fallback_effort"] = sess_effort
+    otlp_client = resolve_otlp_client_from_hint(
+        ctx["harness"],
+        saved_client=ctx.get("otlp_client", ""),
+        paths=(ctx.get("transcript_path", ""), str(ctx["session_meta"].get("db_path") or "")),
+        payload=payload,
+        argv=ctx["argv"],
+    )
+    ctx["otlp_client"] = otlp_client
     try:
         spans = build_spans(
             span_payload,
@@ -405,9 +420,10 @@ def _export_event_spans(ctx: dict, is_waiting_transition: bool) -> tuple:
             ctx["session_id"],
             ctx["safe_session"],
             ctx["run_id"],
-            ctx["harness"],
+            otlp_client,
             prompt_already_sent=prompt_already_sent,
             state_dir=state_dir,
+            argv=ctx["argv"],
         )
         deferred_span = ctx.get("deferred_wakeup_prompt_span")
         if deferred_span is not None and not prompt_already_sent:
@@ -430,9 +446,10 @@ def _export_event_spans(ctx: dict, is_waiting_transition: bool) -> tuple:
                     ctx["session_id"],
                     ctx["safe_session"],
                     "",
-                    ctx["harness"],
+                    otlp_client,
                     prompt_already_sent=False,
                     state_dir=state_dir,
+                    argv=ctx["argv"],
                 )
                 rec_prompts = [sp for sp in (rec_spans or []) if sp.get("name") == "gen_ai.client.hook.UserPromptSubmit"]
                 if rec_prompts:
@@ -465,7 +482,6 @@ def _export_event_spans(ctx: dict, is_waiting_transition: bool) -> tuple:
             )
         )
         if spans:
-            otlp_client = resolve_otlp_client_name(ctx["harness"], payload, ctx["argv"])
             exported_rid = export_spans(
                 ctx["endpoint"],
                 ctx["key"],
@@ -511,6 +527,15 @@ def _persist_active_conv_and_watcher(ctx: dict, prompt_already_sent: bool, sent_
     existing_conv_info = ctx["existing_conv_info"]
     watch_spec_path = os.path.join(_endpoint_state_dir(state_dir, ctx["api_base"]), "turn_watch.json")
 
+    otlp_client = resolve_otlp_client_from_hint(
+        ctx["harness"],
+        saved_client=ctx.get("otlp_client", ""),
+        paths=(ctx["transcript_path"], str(session_meta.get("db_path") or "")),
+        payload=ctx["payload"],
+        argv=ctx["argv"],
+    )
+    ctx["otlp_client"] = otlp_client
+
     if state_dir == base_state_dir:
         save_conv_info(
             ctx["raw_session"],
@@ -518,6 +543,7 @@ def _persist_active_conv_and_watcher(ctx: dict, prompt_already_sent: bool, sent_
                 "run_id": run_id,
                 "session_id": ctx["session_id"],
                 "harness": ctx["harness"],
+                "client_name": otlp_client,
                 "harness_pid": ctx["harness_pid"],
                 "transcript_path": ctx["transcript_path"],
                 "session_title": session_meta.get("session_title", ""),
@@ -554,6 +580,7 @@ def _persist_active_conv_and_watcher(ctx: dict, prompt_already_sent: bool, sent_
                 harness=ctx["harness"],
                 harness_pid=ctx["harness_pid"] or int(existing_conv_info.get("harness_pid") or 0),
                 db_path=str(session_meta.get("db_path") or ""),
+                client_name=otlp_client,
             )
         return
 
@@ -574,4 +601,5 @@ def _persist_active_conv_and_watcher(ctx: dict, prompt_already_sent: bool, sent_
             harness=ctx["harness"],
             harness_pid=ctx["harness_pid"] or int(existing_conv_info.get("harness_pid") or 0),
             db_path=str(session_meta.get("db_path") or ""),
+            client_name=otlp_client,
         )

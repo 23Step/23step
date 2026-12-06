@@ -1292,6 +1292,45 @@ test("harness link validator allowlists vetted harness schemes & cloud origins a
     ),
     ""
   );
+  // Explicit harness beats workspace path heuristics when checking remote hosts (no local store check).
+  assert.equal(
+    resolveDesktopAgentHarnessCli(
+      {
+        harness: "antigravity-cli",
+        harness_id: "antigravity",
+        harness_scope: "local",
+        hostname: "remote-linux-box",
+        conversation_id: "conv-remote-cli-wt",
+        workspace: "/Users/alice/.gemini/antigravity/worktrees/23Step.com/feat",
+        harness_cli: "cd '/Users/alice/.gemini/antigravity/worktrees/23Step.com/feat' && agy --conversation conv-remote-cli-wt",
+      },
+      {
+        localHostname: "alice-macbook",
+        homedir: "/Users/alice",
+        existsSync: () => false,
+      }
+    ),
+    "cd '/Users/alice/.gemini/antigravity/worktrees/23Step.com/feat' && agy --conversation conv-remote-cli-wt"
+  );
+  assert.equal(
+    resolveDesktopAgentHarnessCli(
+      {
+        harness: "antigravity-ide",
+        harness_id: "antigravity",
+        harness_scope: "local",
+        hostname: "remote-linux-box",
+        conversation_id: "conv-remote-ide",
+        workspace: "/Users/alice/repo",
+        harness_cli: "cd '/Users/alice/repo' && agy --conversation conv-remote-ide",
+      },
+      {
+        localHostname: "alice-macbook",
+        homedir: "/Users/alice",
+        existsSync: () => false,
+      }
+    ),
+    ""
+  );
   assert.equal(
     resolveDesktopAgentHarnessCli(
       {

@@ -7,7 +7,7 @@ require (
 	github.com/23Step/23step/cli v0.0.0-20261207002538-0547a2d38c52
 	github.com/HugoSmits86/nativewebp v1.3.0
 	github.com/ProtonMail/go-crypto v1.5.2
-	github.com/andybalholm/brotli v1.1.1
+	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.15
 	github.com/google/rpmpack v0.7.1
 	github.com/jackc/pgx/v5 v5.13.0

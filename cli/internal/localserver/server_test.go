@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/viewer"
 )
 
 func makeTestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
@@ -409,7 +410,21 @@ func TestLocalServerSharedViewerSessionsRunsStepAndLiveWidget(t *testing.T) {
 			t.Fatalf("GET %s err=%v status=%v", assetPath, err, resp)
 		}
 		etag := resp.Header.Get("ETag")
+		bodyBytes, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		if readErr != nil {
+			t.Fatalf("read %s: %v", assetPath, readErr)
+		}
+		switch assetPath {
+		case "/app/mark.png":
+			if resp.Header.Get("Content-Type") != "image/png" || !bytes.Equal(bodyBytes, viewer.MarkPNG) {
+				t.Fatalf("GET /app/mark.png did not serve emerald viewer.MarkPNG (%s, %d bytes)", resp.Header.Get("Content-Type"), len(bodyBytes))
+			}
+		case "/favicon.ico":
+			if resp.Header.Get("Content-Type") != "image/png" || !bytes.Equal(bodyBytes, viewer.FaviconPNG) {
+				t.Fatalf("GET /favicon.ico did not serve emerald viewer.FaviconPNG (%s, %d bytes)", resp.Header.Get("Content-Type"), len(bodyBytes))
+			}
+		}
 		if strings.HasPrefix(assetPath, "/app/assets/") && etag != "" {
 			req304, _ := http.NewRequest(http.MethodGet, ts.URL+assetPath, nil)
 			req304.Header.Set("If-None-Match", etag)

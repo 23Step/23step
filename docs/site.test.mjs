@@ -208,6 +208,25 @@ test("open-site ships dedicated open.23step.com emerald brand logo, favicons, ma
     "23step-mark-ui.png should match 23step-open-mark-ui.png",
   );
 
+  // Ensure local web UI & self-hosted shared viewer assets match the emerald open.23step.com brand.
+  const viewerAssets = path.join(root, "..", "cli", "pkg", "viewer", "assets");
+  assert.equal(
+    Buffer.compare(
+      fs.readFileSync(path.join(root, "23step-open-mark-ui.png")),
+      fs.readFileSync(path.join(viewerAssets, "mark.png")),
+    ),
+    0,
+    "cli/pkg/viewer/assets/mark.png should match docs/23step-open-mark-ui.png",
+  );
+  assert.equal(
+    Buffer.compare(
+      fs.readFileSync(path.join(root, "favicon-32.png")),
+      fs.readFileSync(path.join(viewerAssets, "favicon.png")),
+    ),
+    0,
+    "cli/pkg/viewer/assets/favicon.png should match docs/favicon-32.png",
+  );
+
   const favSvg = fs.readFileSync(path.join(root, "favicon.svg"), "utf8");
   assert.match(favSvg, /#056D57/i);
   assert.match(favSvg, /#14B882/i);

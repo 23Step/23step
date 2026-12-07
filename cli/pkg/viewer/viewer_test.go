@@ -1,6 +1,8 @@
 package viewer
 
 import (
+	"bytes"
+	"image/png"
 	"strings"
 	"testing"
 )
@@ -18,6 +20,39 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	for name, raw := range assets {
 		if len(raw) == 0 {
 			t.Fatalf("embedded asset %s is empty", name)
+		}
+	}
+	for _, icon := range []struct {
+		name string
+		raw  []byte
+		size int
+	}{
+		{"mark.png", MarkPNG, 64},
+		{"favicon.png", FaviconPNG, 32},
+	} {
+		img, err := png.Decode(bytes.NewReader(icon.raw))
+		if err != nil {
+			t.Fatalf("decode %s: %v", icon.name, err)
+		}
+		b := img.Bounds()
+		if b.Dx() != icon.size || b.Dy() != icon.size {
+			t.Fatalf("%s size = %dx%d, want %dx%d", icon.name, b.Dx(), b.Dy(), icon.size, icon.size)
+		}
+		var sumR, sumG, sumB, n uint64
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				r, g, bl, a := img.At(x, y).RGBA()
+				r8, g8, b8, a8 := r>>8, g>>8, bl>>8, a>>8
+				if a8 > 200 && !(r8 > 230 && g8 > 230 && b8 > 230) {
+					sumR += uint64(r8)
+					sumG += uint64(g8)
+					sumB += uint64(b8)
+					n++
+				}
+			}
+		}
+		if n == 0 || sumG <= sumB || sumG <= sumR {
+			t.Fatalf("%s expected emerald green palette (G > B && G > R), got sums R=%d G=%d B=%d (n=%d)", icon.name, sumR, sumG, sumB, n)
 		}
 	}
 	if !strings.Contains(StepPageTemplate, `id="sessiongraph"`) || !strings.Contains(StepPageTemplate, `id="toolgraphsec"`) || !strings.Contains(StepPageTemplate, `id="stage"`) {

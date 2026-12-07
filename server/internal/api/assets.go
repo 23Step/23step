@@ -31,6 +31,16 @@ var assetFS embed.FS
 //go:embed assets/pr_lastlook_preview.webp
 var prLastLookPreviewWebP []byte
 
+// Blue 23step.com brand mark and favicon served for STEP23_EDITION=cloud.
+// Self-hosted editions (oss, enterprise) serve the emerald open.23step.com
+// assets from github.com/23Step/23step/cli/pkg/viewer.
+//
+//go:embed assets/mark_cloud.png
+var cloudMarkPNG []byte
+
+//go:embed assets/favicon_cloud.png
+var cloudFaviconPNG []byte
+
 const (
 	assetPathPrefix = "/app/assets/"
 	assetHashLen    = 16

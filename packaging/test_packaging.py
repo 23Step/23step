@@ -91,6 +91,24 @@ class TestPyPIWheels(unittest.TestCase):
                     script_info = zf.getinfo(expected_script)
                     self.assertEqual((script_info.external_attr >> 16) & 0o777, 0o755)
 
+                    # Verify METADATA includes the valid PyPI Trove license classifier (no "(AGPLv3)" suffix)
+                    pkg_meta = zf.read("23step-0.3.0.dist-info/METADATA").decode("utf-8")
+                    meta_lines = pkg_meta.split("\n\n", 1)[0].splitlines()
+                    self.assertIn(
+                        "Classifier: License :: OSI Approved :: GNU Affero General Public License v3",
+                        meta_lines,
+                    )
+                    self.assertNotIn("(AGPLv3)", pkg_meta.split("\n\n", 1)[0])
+                    try:
+                        from trove_classifiers import classifiers as valid_trove  # type: ignore
+                    except ImportError:
+                        valid_trove = None
+                    if valid_trove is not None:
+                        for line in meta_lines:
+                            if line.startswith("Classifier: "):
+                                clf = line.split("Classifier: ", 1)[1]
+                                self.assertIn(clf, valid_trove, f"invalid PyPI Trove classifier: {clf!r}")
+
                     # Verify every WHEEL Tag line matches the wheel filename platform tag set
                     wheel_meta = zf.read("23step-0.3.0.dist-info/WHEEL").decode("utf-8")
                     self.assertIn("Root-Is-Purelib: false", wheel_meta)

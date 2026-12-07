@@ -6870,6 +6870,16 @@ button.agent-dot-btn:focus-visible {
   gap: 7px;
   min-width: 0;
 }
+.agent-shot-head.is-text-expanded {
+  align-items: flex-start;
+}
+.agent-shot-head.is-text-expanded > .agent-dot {
+  margin-top: 4px;
+}
+.agent-shot-head.is-text-expanded > button.agent-text-expand-btn,
+.agent-shot-head.is-text-expanded > button.agent-shot-close {
+  margin-top: 1px;
+}
 .agent-shot-title {
   flex: 1;
   min-width: 0;
@@ -6879,6 +6889,15 @@ button.agent-dot-btn:focus-visible {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-shot-title.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 160px;
+  line-height: 1.38;
+  user-select: text;
 }
 .agent-shot-actions {
   margin-top: 1px;
@@ -6934,8 +6953,14 @@ button.agent-shot-close:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
+}
+.agent-shot-foot.is-text-expanded {
+  align-items: flex-start;
+}
+.agent-shot-foot.is-text-expanded > button.agent-text-expand-btn {
+  margin-top: 1px;
 }
 .agent-shot-caption {
   flex: 1;
@@ -6945,6 +6970,23 @@ button.agent-shot-close:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-shot-caption.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 140px;
+  line-height: 1.4;
+  user-select: text;
+}
+.agent-shot-caption.is-command.is-expanded {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.04);
+  border: 1px solid var(--line-soft);
 }
 .agent-shot-tokens {
   flex: none;
@@ -6992,6 +7034,15 @@ button.agent-shot-close:hover {
   gap: 8px;
   min-width: 0;
 }
+.agent-pop-top.is-text-expanded {
+  align-items: flex-start;
+}
+.agent-pop-top.is-text-expanded > .agent-dot {
+  margin-top: 4px;
+}
+.agent-pop-top.is-text-expanded > button.agent-text-expand-btn {
+  margin-top: 1px;
+}
 .agent-pop-title {
   flex: 1;
   min-width: 0;
@@ -7001,6 +7052,15 @@ button.agent-shot-close:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-pop-title.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 180px;
+  line-height: 1.38;
+  user-select: text;
 }
 .agent-pop-stage-row {
   display: flex;
@@ -7038,13 +7098,94 @@ button.agent-shot-close:hover {
   border-color: rgb(56 189 248 / 0.35);
   color: #7dd3fc;
 }
+.agent-activity-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.agent-activity-row[hidden] {
+  display: none !important;
+}
+.agent-activity-row.is-text-expanded {
+  align-items: flex-start;
+}
+.agent-activity-row.is-text-expanded > button.agent-text-expand-btn {
+  margin-top: 2px;
+}
 .agent-pop-activity {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 0.72rem;
   color: var(--mute);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-pop-activity.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 180px;
+  line-height: 1.42;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.04);
+  border: 1px solid var(--line-soft);
+  color: var(--ink-soft);
+  user-select: text;
+}
+.agent-pop-activity.is-command.is-expanded {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+}
+button.agent-text-expand-btn {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  min-width: 20px;
+  min-height: 18px;
+  margin: 0;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--line-soft);
+  background: rgb(255 255 255 / 0.04);
+  color: var(--mute);
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+button.agent-text-expand-btn[hidden] {
+  display: none !important;
+}
+button.agent-text-expand-btn:hover {
+  background: rgb(255 255 255 / 0.11);
+  border-color: var(--line-strong);
+  color: #f9fafb;
+}
+button.agent-text-expand-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button.agent-text-expand-btn.is-expanded {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+button.agent-text-expand-btn .agent-text-expand-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+button.agent-text-expand-btn.is-expanded .agent-text-expand-icon {
+  transform: rotate(180deg);
 }
 .agent-pop-meta {
   display: flex;
@@ -7584,6 +7725,31 @@ button.agent-clear-btn:hover {
   padding: 7px 9px;
   min-width: 0;
 }
+.agent-session-head.is-text-expanded {
+  align-items: flex-start;
+}
+.agent-session-head.is-text-expanded > button.agent-session-toggle,
+.agent-session-head.is-text-expanded > a.agent-session-label-link,
+.agent-session-head.is-text-expanded > span.agent-session-label-link {
+  align-items: flex-start;
+}
+.agent-session-head.is-text-expanded .agent-session-chevron,
+.agent-session-head.is-text-expanded .agent-session-icon {
+  margin-top: 3px;
+}
+.agent-session-head.is-text-expanded .agent-dot {
+  margin-top: 4px;
+}
+.agent-session-head.is-text-expanded .agent-session-count {
+  margin-top: 1px;
+}
+.agent-session-head > button.agent-text-expand-btn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: 6px;
+}
 .agent-session.is-running > .agent-session-head {
   background: rgb(255 255 255 / 0.025);
   border-bottom: 1px solid var(--line-soft);
@@ -7639,6 +7805,15 @@ button.agent-session-toggle:hover .agent-session-chevron {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-session-title.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 160px;
+  line-height: 1.38;
+  user-select: text;
 }
 .agent-session-count {
   flex: none;
@@ -7857,6 +8032,15 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
   gap: 8px;
   min-width: 0;
 }
+.agent-item-top.is-text-expanded {
+  align-items: flex-start;
+}
+.agent-item-top.is-text-expanded > .agent-dot {
+  margin-top: 4px;
+}
+.agent-item-top.is-text-expanded > button.agent-text-expand-btn {
+  margin-top: 1px;
+}
 .agent-item-title {
   flex: 1;
   min-width: 0;
@@ -7867,6 +8051,19 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-item-title.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 180px;
+  line-height: 1.38;
+  user-select: text;
+}
+.agent-item-title.is-command.is-expanded {
+  font-family: var(--mono);
+  font-size: 0.74rem;
 }
 .agent-item-title:hover {
   color: var(--accent-hover);
@@ -8006,12 +8203,42 @@ button.agent-session-bg-btn.is-to-live:hover:not(:disabled) {
   text-align: right;
 }
 .agent-item-activity {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 0.71rem;
   color: var(--mute);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.agent-item-activity.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 180px;
+  line-height: 1.42;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.04);
+  border: 1px solid var(--line-soft);
+  color: var(--ink-soft);
+  user-select: text;
+}
+.agent-item-activity.is-command.is-expanded {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+}
+.agent-item.is-waiting .agent-item-activity.is-expanded {
+  color: #fef3c7;
+  border-color: rgb(245 158 11 / 0.32);
+  background: rgb(245 158 11 / 0.08);
+}
+.agent-item.is-flash-red .agent-item-activity.is-expanded {
+  color: #fee2e2;
+  border-color: rgb(248 113 113 / 0.36);
+  background: rgb(239 68 68 / 0.09);
 }
 .agent-item-foot {
   display: flex;

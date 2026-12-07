@@ -6612,10 +6612,30 @@ button.agent-dot-btn:focus-visible {
   height: 8px;
   margin: 5px;
   border-radius: 999px;
+  isolation: isolate;
   background: var(--dot-color);
   box-shadow: 0 0 8px var(--dot-color);
   transition: --dot-color 0.45s ease, --dot-progress 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.45s ease, box-shadow 0.45s ease, transform 0.2s ease;
   flex: none;
+}
+.agent-dot > .dot-status-icon {
+  position: absolute;
+  inset: -3px;
+  width: 14px;
+  height: 14px;
+  z-index: 1;
+  display: block;
+  color: #041524;
+  pointer-events: none;
+}
+.agent-dot.is-error > .dot-status-icon,
+.agent-dot.is-quota > .dot-status-icon,
+.agent-dot.is-waiting > .dot-status-icon,
+.agent-dot.is-flash-red > .dot-status-icon {
+  color: #1a0508;
+}
+.agent-dot.is-shot-blink > .dot-status-icon {
+  opacity: 0;
 }
 .agent-dot::before {
   content: "";
@@ -6669,17 +6689,39 @@ button.agent-dot-btn:focus-visible {
 }
 .agent-dot.is-error {
   --dot-color: #f87171;
+  box-shadow: 0 0 6px rgb(248 113 113 / 0.45);
 }
 .agent-dot.is-error::before {
+  inset: -4px;
   animation: none;
-  opacity: 0.35;
+  opacity: 0.28;
+}
+.agent-dot.is-error::after {
+  inset: -3px;
+  background: var(--dot-color);
+  -webkit-mask: none;
+  mask: none;
+  border: 0;
+  box-shadow: 0 0 6px rgb(248 113 113 / 0.45);
+  opacity: 1;
 }
 .agent-dot.is-quota {
   --dot-color: #f87171;
+  box-shadow: 0 0 6px rgb(248 113 113 / 0.45);
 }
 .agent-dot.is-quota::before {
+  inset: -4px;
   animation: none;
-  opacity: 0.32;
+  opacity: 0.28;
+}
+.agent-dot.is-quota::after {
+  inset: -3px;
+  background: var(--dot-color);
+  -webkit-mask: none;
+  mask: none;
+  border: 0;
+  box-shadow: 0 0 6px rgb(248 113 113 / 0.45);
+  opacity: 1;
 }
 .agent-dot.is-waiting {
   --dot-color: #ef4444 !important;
@@ -6687,12 +6729,19 @@ button.agent-dot-btn:focus-visible {
   box-shadow: 0 0 10px rgb(239 68 68 / 0.85);
 }
 .agent-dot.is-waiting::before {
+  inset: -4px;
   background: #ef4444;
   animation: none;
-  opacity: 0.5;
+  opacity: 0.42;
   transform: scale(1);
 }
 .agent-dot.is-waiting::after {
+  inset: -3px;
+  background: #ef4444;
+  -webkit-mask: none;
+  mask: none;
+  border: 0;
+  box-shadow: 0 0 8px rgb(239 68 68 / 0.65);
   animation: none;
   opacity: 1;
 }
@@ -6702,17 +6751,21 @@ button.agent-dot-btn:focus-visible {
   animation: agent-blink-red-core var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
 }
 .agent-dot.is-flash-red::before {
+  inset: -4px;
   background: #ef4444 !important;
   filter: blur(calc(var(--dot-blur-radius, 6px) + 3px));
   animation: agent-blink-red-halo var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
 }
 .agent-dot.is-flash-red::after {
-  inset: -4px;
-  background: transparent;
+  inset: -3px;
+  background-color: inherit;
+  background-image: none;
   -webkit-mask: none;
   mask: none;
-  border: 1.5px solid rgb(248 113 113 / 0.9);
-  animation: agent-waiting-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+  border: 0;
+  box-shadow: none;
+  animation: none;
+  opacity: 1;
 }
 
 /* Starting an agent: Flash yellow */
@@ -6894,10 +6947,6 @@ button.agent-dot-btn:focus-visible {
 @keyframes agent-blink-red-halo {
   0%, 100% { opacity: 0.18; transform: scale(0.78); }
   50% { opacity: 1; transform: scale(1.95); }
-}
-@keyframes agent-waiting-ring {
-  0% { transform: scale(0.72); opacity: 0.9; }
-  80%, 100% { transform: scale(2.05); opacity: 0; }
 }
 
 /* Expanding Screenshot / Event Flash Box Above the Dock */
@@ -10306,10 +10355,27 @@ button.overlay-preset-chip.is-active {
   height: 8px;
   margin: 5px;
   border-radius: 999px;
+  isolation: isolate;
   background: var(--dot-color);
   box-shadow: 0 0 8px var(--dot-color);
   transition: --dot-color 0.45s ease, --dot-progress 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.45s ease, box-shadow 0.45s ease;
   flex: none;
+}
+.p-dot > .dot-status-icon {
+  position: absolute;
+  inset: -3px;
+  width: 14px;
+  height: 14px;
+  z-index: 1;
+  display: block;
+  color: #041524;
+  pointer-events: none;
+}
+.p-dot.is-red > .dot-status-icon {
+  color: #1a0508;
+}
+.p-dot.is-shot > .dot-status-icon {
+  opacity: 0;
 }
 .p-dot::before {
   content: "";
@@ -10356,8 +10422,18 @@ button.overlay-preset-chip.is-active {
   animation: agent-blink-red-core var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
 .p-dot.is-red::before {
+  inset: -4px;
   background: #ef4444;
   animation: agent-blink-red-halo var(--flash-step-duration, 0.56s) ease-in-out infinite;
+}
+.p-dot.is-red::after {
+  inset: -3px;
+  background-color: inherit;
+  background-image: none;
+  -webkit-mask: none;
+  mask: none;
+  border: 0;
+  opacity: 1;
 }
 .p-dot.is-blue {
   --dot-color: #38bdf8;

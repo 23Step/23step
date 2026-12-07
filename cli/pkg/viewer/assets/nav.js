@@ -2370,12 +2370,72 @@
     return "#34d399";
   }
 
+  function resolveDotIconKind(el) {
+    if (!el || !el.classList) return "";
+    if (el.classList.contains("is-waiting") || el.classList.contains("is-flash-red") || el.classList.contains("is-red")) return "waiting";
+    if (el.classList.contains("is-error") || el.classList.contains("is-quota")) return "error";
+    if (el.classList.contains("is-done") || el.classList.contains("is-flash-blue") || el.classList.contains("is-blue")) return "done";
+    return "";
+  }
+
+  function makeDotStatusIconSVG(kind) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "dot-status-icon");
+    svg.setAttribute("viewBox", "0 0 14 14");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    var path = document.createElementNS(ns, "path");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-linecap", "round");
+    if (kind === "done") {
+      path.setAttribute("d", "M3.8 7.3L5.95 9.45L10.35 4.75");
+      path.setAttribute("stroke-width", "1.9");
+      path.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(path);
+    } else if (kind === "waiting") {
+      path.setAttribute("d", "M5.35 4.95a1.65 1.65 0 1 1 2.55 1.38c-.58.39-.9.72-.9 1.22");
+      path.setAttribute("stroke-width", "1.6");
+      svg.appendChild(path);
+      var dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", "7");
+      dot.setAttribute("cy", "10.45");
+      dot.setAttribute("r", "0.95");
+      dot.setAttribute("fill", "currentColor");
+      svg.appendChild(dot);
+    } else if (kind === "error") {
+      path.setAttribute("d", "M4.45 4.45L9.55 9.55M9.55 4.45L4.45 9.55");
+      path.setAttribute("stroke-width", "1.9");
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+
+  function syncDotIcon(el) {
+    if (!el || !el.classList || typeof document === "undefined") return;
+    var kind = resolveDotIconKind(el);
+    var prev = el.getAttribute("data-dot-icon") || "";
+    if (!kind) {
+      if (prev) el.removeAttribute("data-dot-icon");
+      while (el.firstChild) el.removeChild(el.firstChild);
+      return;
+    }
+    if (prev === kind && el.firstChild) return;
+    el.setAttribute("data-dot-icon", kind);
+    while (el.firstChild) el.removeChild(el.firstChild);
+    el.appendChild(makeDotStatusIconSVG(kind));
+  }
+
   function setDotStyle(el, color, pct) {
     if (!el) return;
     var raw = Number(pct);
     var clamped = isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 0;
     el.style.setProperty("--dot-color", color);
     el.style.setProperty("--dot-progress", clamped.toFixed(1));
+    syncDotIcon(el);
   }
 
   function resolveAgentDotColor(agent, anim, now, pctOverride) {
@@ -2461,6 +2521,7 @@
         if (pDot && pObj && pObj.status !== "failed" && !isPluginRunning(pObj)) {
           pDot.classList.toggle("is-flash-blue", pFlash);
           pDot.classList.toggle("is-done", !pFlash);
+          syncDotIcon(pDot);
         }
       }
       if (pObj && pObj.session_id) {
@@ -2471,6 +2532,7 @@
           if (pHeadDot && pHeadDot.classList.contains("is-flash-blue")) {
             pHeadDot.classList.remove("is-flash-blue");
             pHeadDot.classList.add("is-done");
+            syncDotIcon(pHeadDot);
           }
         }
       }
@@ -2510,6 +2572,7 @@
           if (hd && hd.classList.contains("is-flash-blue")) {
             hd.classList.remove("is-flash-blue");
             hd.classList.add("is-done");
+            syncDotIcon(hd);
           }
         }
       }
@@ -7577,6 +7640,7 @@
           if (!d.previewDot || !d.previewCaption) return;
           if (localPreviewTimer) clearTimeout(localPreviewTimer);
           d.previewDot.className = "p-dot" + (prefs.stagePulseEnabled ? "" : " no-pulse");
+          syncDotIcon(d.previewDot);
           void d.previewDot.offsetWidth;
           var count = prefs.flashCount || 3;
           var speed = prefs.flashSpeedMs || 560;
@@ -7594,15 +7658,19 @@
               ? (qSurfOn ? "Waiting flash (whole widget red until clicked/resumed)" : "Waiting light blink (red dot until clicked/resumed)")
               : "Waiting blink disabled";
             if (qFlashOn) d.previewDot.classList.add("is-red");
+            syncDotIcon(d.previewDot);
             localPreviewTimer = setTimeout(function () {
               d.previewDot.classList.remove("is-red");
+              syncDotIcon(d.previewDot);
               d.previewCaption.textContent = "Live dot preview";
             }, Math.max(2400, count * speed + 400));
           } else if (kind === "done") {
             d.previewCaption.textContent = prefs.doneFlashEnabled ? "Done blink (blue dot for 30s until clicked)" : "Done blink disabled";
             if (prefs.doneFlashEnabled) d.previewDot.classList.add("is-blue");
+            syncDotIcon(d.previewDot);
             localPreviewTimer = setTimeout(function () {
               d.previewDot.classList.remove("is-blue");
+              syncDotIcon(d.previewDot);
               d.previewCaption.textContent = "Live dot preview";
             }, Math.max(2400, count * speed + 400));
           } else if (kind === "shot") {

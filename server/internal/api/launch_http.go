@@ -697,7 +697,7 @@ __APP_HEAD__
 .launch-dot.offline{background:#f59e0b}
 .launch-daemon-tip{margin-top:8px;padding:10px 12px;border-radius:8px;border:1px solid rgba(245,158,11,.35);background:rgba(245,158,11,.08);font-size:.78rem;color:var(--ink,#f3f4f6);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .launch-daemon-tip code{font-family:var(--mono,monospace);font-size:.74rem;word-break:break-all}
-.launch-harnesses{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:8px;min-width:0}
+.launch-harnesses{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,196px),1fr));gap:8px;min-width:0}
 .launch-hbtn{text-align:left;padding:10px 11px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.13));background:var(--surface-2,rgba(255,255,255,.03));color:var(--ink,#f3f4f6);cursor:pointer;display:flex;flex-direction:column;align-items:stretch;gap:4px;min-width:0;transition:border-color .12s,background .12s}
 .launch-hbtn:hover{border-color:var(--accent-border,rgba(16,185,129,.45))}
 .launch-hbtn.active{border-color:var(--accent,#10b981);background:var(--accent-soft,rgba(16,185,129,.12))}
@@ -722,7 +722,7 @@ __APP_HEAD__
 .launch-ws-chip{font-family:var(--mono,monospace);font-size:.7rem;padding:3px 8px;border-radius:999px;border:1px solid var(--line,rgba(255,255,255,.14));background:transparent;color:var(--mute,#9ca3af);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .launch-ws-chip:hover{color:var(--ink,#fff);border-color:var(--accent-border,rgba(16,185,129,.45))}
 .launch-sel-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:999px;font-size:.73rem;background:var(--surface-2,rgba(255,255,255,.06));border:1px solid var(--line,rgba(255,255,255,.16));max-width:100%;min-width:0}
-.launch-sel-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:210px}
+.launch-sel-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(210px,65vw)}
 .launch-sel-chip button{border:none;background:none;color:var(--mute,#9ca3af);cursor:pointer;padding:0 2px;font-size:.86rem;line-height:1}
 .launch-sel-chip button:hover{color:#fff}
 .launch-mode-box{padding:11px 13px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.14));background:var(--surface-2,rgba(255,255,255,.03));margin-bottom:12px;font-size:.8rem;display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -734,9 +734,10 @@ __APP_HEAD__
 .launch-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
 .launch-err{color:#fca5a5;font-size:.8rem;overflow-wrap:anywhere}
 .launch-ok{color:#6ee7b7;font-size:.8rem;overflow-wrap:anywhere}
-.launch-tabs{display:inline-flex;gap:4px;padding:3px;border-radius:8px;background:var(--surface-2,rgba(255,255,255,.04));border:1px solid var(--line-soft,rgba(255,255,255,.1))}
+.launch-tabs{display:inline-flex;flex-wrap:wrap;max-width:100%;gap:4px;padding:3px;border-radius:8px;background:var(--surface-2,rgba(255,255,255,.04));border:1px solid var(--line-soft,rgba(255,255,255,.1))}
 .launch-tab{border:none;background:transparent;color:var(--mute,#9ca3af);padding:5px 10px;border-radius:6px;font-size:.77rem;font-weight:600;cursor:pointer}
 .launch-tab.active{background:var(--surface,#1f2937);color:var(--ink,#fff)}
+@media (max-width:640px){.launch-input,.launch-select,.launch-textarea{font-size:16px;min-height:42px}.launch-tab,.launch-ws-chip{min-height:36px;display:inline-flex;align-items:center}.launch-sel-chip button{min-width:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center}}
 .launch-picker-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .launch-picker-list{display:flex;flex-direction:column;gap:6px;max-height:460px;overflow-y:auto;padding-right:2px;min-width:0}
 .launch-ctx-item{display:flex;align-items:flex-start;gap:9px;padding:9px 10px;border-radius:9px;border:1px solid var(--line-soft,rgba(255,255,255,.09));background:var(--surface-2,rgba(255,255,255,.02));cursor:pointer;min-width:0}

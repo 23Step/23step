@@ -311,18 +311,28 @@
 
 @media (max-width: 760px) {
   .local-topbar-actions {
+    order: 3;
+    margin-left: auto;
     gap: 6px;
   }
   .local-tour-btn {
-    min-height: 28px;
-    padding: 3px 8px;
-    font-size: 0.73rem;
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 0.76rem;
   }
 }
 
 @media (max-width: 639px) {
+  .wizard-tooltip {
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
   .wizard-scroll {
     padding: 13px 13px 12px;
+  }
+  .wizard-close {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
   }
   .wizard-title {
     font-size: 0.94rem;
@@ -332,6 +342,13 @@
   }
   .wizard-howto-list {
     font-size: 0.76rem;
+  }
+  .wizard-skip,
+  .wizard-prev,
+  .wizard-next {
+    min-height: 38px;
+    padding: 7px 12px;
+    font-size: 0.82rem;
   }
 }
 

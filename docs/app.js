@@ -307,6 +307,58 @@
     syncUI();
   }
 
+  function initMobileNav() {
+    const toggle = document.querySelector('[data-nav-toggle]');
+    const drawer = document.querySelector('[data-mobile-nav]');
+    const primary = document.querySelector('.site-header .nav');
+    if (!toggle || !drawer || !primary) return;
+
+    const list = document.createElement('div');
+    list.className = 'wrap mobile-nav-list';
+    primary.querySelectorAll('a').forEach((link) => {
+      const clone = link.cloneNode(true);
+      clone.removeAttribute('class');
+      if (link.classList.contains('cloud-subtle')) {
+        clone.className = 'mobile-nav-cloud';
+      }
+      clone.addEventListener('click', () => setOpen(false));
+      list.appendChild(clone);
+    });
+    drawer.textContent = '';
+    drawer.appendChild(list);
+
+    function setOpen(next) {
+      toggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+      toggle.setAttribute('aria-label', next ? 'Close navigation menu' : 'Open navigation menu');
+      drawer.hidden = !next;
+    }
+
+    toggle.addEventListener('click', () => {
+      const expanded = toggle.getAttribute('aria-expanded') === 'true';
+      setOpen(!expanded);
+    });
+
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && !drawer.hidden) {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+
+    document.addEventListener('click', (ev) => {
+      if (drawer.hidden) return;
+      const target = ev.target;
+      if (target instanceof Node && !drawer.contains(target) && !toggle.contains(target)) {
+        setOpen(false);
+      }
+    });
+
+    const mq = window.matchMedia('(min-width: 921px)');
+    const onMq = (e) => { if (e.matches) setOpen(false); };
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMq);
+  }
+
+  initMobileNav();
   document.querySelectorAll('[data-tab-group]').forEach(initTabGroup);
   document.querySelectorAll('[data-hero-prompt]').forEach(initHeroPrompt);
   document.querySelectorAll('[data-search-demo]').forEach(initSearchDemo);

@@ -317,13 +317,18 @@ __SMARTLOOK__
 <title>{{if .SetupMode}}Create Admin Account{{else}}Sign in{{end}} · 23step</title>
 __APP_HEAD__
 <style>
-.local-form { display: flex; flex-direction: column; gap: 12px; text-align: left; margin-top: 16px; }
-.local-form label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 4px; color: var(--fg); }
+.local-form { display: flex; flex-direction: column; gap: 12px; text-align: left; margin-top: 16px; width: 100%; }
+.local-form label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 4px; color: var(--ink); }
 .local-form input[type="email"],
 .local-form input[type="password"],
-.local-form input[type="text"] { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-size: 14px; }
-.local-form button[type="submit"] { width: 100%; padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; }
-.local-divider { margin: 18px 0 12px; font-size: 12px; color: var(--muted); text-align: center; }
+.local-form input[type="text"] { width: 100%; min-height: 44px; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font-size: 14px; }
+.local-form button[type="submit"] { width: 100%; min-height: 44px; padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+.local-divider { margin: 18px 0 12px; font-size: 12px; color: var(--mute); text-align: center; }
+@media (max-width: 640px) {
+  .local-form input[type="email"],
+  .local-form input[type="password"],
+  .local-form input[type="text"] { font-size: 16px; }
+}
 </style>
 </head>
 <body class="gate-page">

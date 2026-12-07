@@ -1141,9 +1141,11 @@ func RenderEmbedHTML(sg StructuredGuide, snap marketplace.SessionSnapshotV1, bas
 .gc-expect{margin:10px 0 0;padding:9px 12px;border-radius:8px;background:rgba(16,185,129,.1);border:1px solid rgba(52,211,153,.28);color:#d1fae5;font-size:13px;overflow-wrap:anywhere}
 .gc-foot{margin-top:16px;padding-top:12px;border-top:1px solid #1e293b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:#64748b}
 @media (max-width:640px){
-.gc-embed{margin:10px;padding:14px;border-radius:12px}
+.gc-embed{margin:10px max(10px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(10px,env(safe-area-inset-left,0px));padding:14px;border-radius:12px}
 .gc-head{padding-bottom:12px;margin-bottom:14px}
 .gc-head h1{font-size:18px}
+.gc-tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.gc-tab{flex:none;min-height:36px;padding:7px 12px}
 .gc-step{padding:12px;margin-bottom:10px}
 .gc-pin{transform:translate(-11px,-50%)}
 .gc-pin.is-flip-x{transform:translate(calc(-100% + 11px),-50%)}

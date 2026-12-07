@@ -672,6 +672,17 @@ button.preset-chip.is-active {
   background: #38bdf8;
   animation: p-blink-blue var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
+.p-dot.is-blue::before {
+  inset: -4px;
+}
+.p-dot.is-blue::after {
+  inset: -3px;
+  background-color: inherit;
+  background-image: none;
+  -webkit-mask: none;
+  mask: none;
+  opacity: 1;
+}
 .p-dot.is-shot::after {
   content: "";
   position: absolute;

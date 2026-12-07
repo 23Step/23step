@@ -2323,8 +2323,9 @@
   function resolveAgentDotColor(agent, anim, now, pctOverride) {
     if (isAgentWaitingForUser(agent)) return "#ef4444";
     if (isAgentError(agent)) return "#f87171";
-    if (agent && agent.finalized) return "#38bdf8";
+    if (agent && (agent.finalized || agent.running === false)) return "#38bdf8";
     if (isAgentStarting(agent)) return "#facc15";
+    if (agent && agent.running) return "#34d399";
     var pct = (typeof pctOverride === "number" && isFinite(pctOverride))
       ? pctOverride
       : computeLiveProgressPct(agent, anim, now || Date.now());
@@ -2637,9 +2638,10 @@
     if (!agent.running || agent.finalized) return 100;
     var base = (anim && anim.anchorProgress > 0) ? anim.anchorProgress : (Number(agent.progress) || 8);
     if (isAgentWaitingForUser(agent)) {
-      var paused = anim ? Math.max(base, anim.maxProgress || 0) : base;
+      var cappedPrev = anim ? Math.min(96, Number(anim.maxProgress) || 0) : 0;
+      var paused = Math.min(96, Math.max(base, cappedPrev));
       if (anim) anim.maxProgress = paused;
-      return Math.min(96, paused);
+      return paused;
     }
     var ceil = (anim && anim.anchorCeiling > 0) ? anim.anchorCeiling : (Number(agent.progress_ceiling) || Math.min(95, base + 6));
     if (ceil < base) ceil = base;
@@ -2649,10 +2651,12 @@
     var glide = (ceil - base) * (1 - Math.exp(-extraMs / tau)) * 0.88;
     var val = Math.min(96, base + glide);
     if (anim) {
-      if (val < anim.maxProgress) val = anim.maxProgress;
+      var cappedMax = Math.min(96, Number(anim.maxProgress) || 0);
+      if (anim.maxProgress > 96) anim.maxProgress = cappedMax;
+      if (val < cappedMax) val = cappedMax;
       else anim.maxProgress = val;
     }
-    return val;
+    return Math.min(96, val);
   }
 
   function progressSourceBadgeText(src) {
@@ -3268,6 +3272,10 @@
     var syncPct = computeLiveProgressPct(agent, syncAnim, syncNow);
     var syncDotColor = resolveAgentDotColor(agent, syncAnim, syncNow, syncPct);
     var curFlashKind = shotPop.getAttribute("data-flash-kind");
+    if (curFlashKind === "done" && agent.running && !agent.finalized) {
+      hideShotPop();
+      return;
+    }
     var openDotColor = (curFlashKind === "start" && !isAgentWaitingForUser(agent) && !isAgentError(agent) && !agent.finalized) ? "#facc15" : syncDotColor;
     setDotStyle(shotDot, openDotColor, syncPct);
     if (curFlashKind === "question") {
@@ -4210,17 +4218,32 @@
       var anim = ensureAnim(a.run_id);
       var quiet = isAgentQuiet(a);
 
-      if (a.running) {
-        var prog = Number(a.progress) || 8;
+      if (a.running && !a.finalized) {
+        var reopened =
+          !!(prev && (!prev.running || prev.finalized)) ||
+          !!doneByID[a.run_id] ||
+          anim.maxProgress >= 100 ||
+          anim.railDoneUntil > 0 ||
+          anim.flashBlueUntil > 0;
+        var prog = Math.min(96, Math.max(0, Number(a.progress) || 8));
         var ceil = Math.max(prog, Math.min(96, Number(a.progress_ceiling) || (prog + 6)));
         var prevSnapshotProg = anim.anchorProgress || 0;
         anim.anchorProgress = prog;
         anim.anchorCeiling = ceil;
-        if (!anim.anchorAtMs || prog !== prevSnapshotProg) {
+        if (reopened || !anim.anchorAtMs || prog !== prevSnapshotProg) {
           anim.anchorAtMs = now;
         }
-        if (prog < anim.maxProgress) prog = Math.round(anim.maxProgress);
-        else anim.maxProgress = prog;
+        if (reopened) {
+          anim.maxProgress = prog;
+          anim.flashBlueUntil = 0;
+          if (!shotPop.hidden && flashRunID === a.run_id && shotPop.getAttribute("data-flash-kind") === "done") {
+            hideShotPop();
+          }
+        } else if (prog < anim.maxProgress) {
+          prog = Math.min(96, Math.round(anim.maxProgress));
+        } else {
+          anim.maxProgress = prog;
+        }
         a.progress = prog;
         delete clearedDoneIDs[a.run_id];
         anim.flashBlueUntil = 0;
@@ -4431,6 +4454,9 @@
         pAnim.flashBlueUntil = 0;
         pAnim.doneFlashAcked = false;
         pAnim.railDoneUntil = 0;
+        if (!shotPop.hidden && flashRunID === railID && shotPop.getAttribute("data-flash-kind") === "done") {
+          hideShotPop();
+        }
         if (pluginsDoneByID[pKey]) {
           delete pluginsDoneByID[pKey];
           var pdIdx = pluginsDoneOrder.indexOf(pKey);

@@ -476,3 +476,94 @@ test("serializeConfig preserves explicit showProgressBarExplicit flag only when 
   });
   assert.equal(withTrue.showProgressBarExplicit, true);
 });
+
+test("reopened running runs clamp progress <= 96, clear blue done flash, and stay green in renderer.js and nav.js", () => {
+  const extractFn = (src, name) => {
+    const start = src.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `missing function ${name}`);
+    const braceStart = src.indexOf("{", start);
+    let depth = 0;
+    for (let i = braceStart; i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}") {
+        depth--;
+        if (depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error(`unterminated function ${name}`);
+  };
+
+  const targets = [
+    ["renderer.js", fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8")],
+    ["nav.js", fs.readFileSync(path.resolve(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "nav.js"), "utf8")],
+  ];
+
+  for (const [name, src] of targets) {
+    assert.doesNotThrow(() => new vm.Script(src, { filename: name }), `${name} must parse cleanly`);
+
+    const fns = [
+      "isAgentStarting",
+      "progressDotColor",
+      "resolveAgentDotColor",
+      "computeLiveProgressPct",
+    ]
+      .map((fn) => extractFn(src, fn))
+      .join("\n");
+
+    const ctx = vm.createContext({
+      isAgentWaitingForUser: (a) => !!(a && a.stage === "waiting_for_user"),
+      isAgentError: (a) => !!(a && a.stage === "error"),
+      Number,
+      Math,
+      Date,
+      String,
+      isFinite,
+    });
+    vm.runInContext(
+      `${fns}\nthis.api = { resolveAgentDotColor, computeLiveProgressPct, progressDotColor };`,
+      ctx
+    );
+    const { resolveAgentDotColor, computeLiveProgressPct, progressDotColor } = ctx.api;
+
+    // A previously finalized run with latched maxProgress=100 reopened to running must clamp <= 96 and stay green.
+    const now = 1_700_000_000_000;
+    const staleAnim = { maxProgress: 100, anchorProgress: 72, anchorCeiling: 84, anchorAtMs: now };
+    const reopenedRun = { running: true, finalized: false, stage: "running_tool", progress: 72, expected_ms: 60000 };
+    const pct = computeLiveProgressPct(reopenedRun, staleAnim, now);
+    assert.ok(pct <= 96, `${name}: expected running progress <= 96 after stale maxProgress=100, got ${pct}`);
+    assert.ok(staleAnim.maxProgress <= 96, `${name}: expected anim.maxProgress clamped <= 96, got ${staleAnim.maxProgress}`);
+    assert.equal(
+      resolveAgentDotColor(reopenedRun, staleAnim, now, 100),
+      "#34d399",
+      `${name}: running unfinalized run must never turn blue even with pctOverride=100`
+    );
+
+    // Waiting-for-user reopened after maxProgress=100 also clamps anim.maxProgress <= 96 and stays red.
+    const waitAnim = { maxProgress: 100, anchorProgress: 55, anchorCeiling: 55, anchorAtMs: now };
+    const waitRun = { running: true, finalized: false, stage: "waiting_for_user", progress: 55 };
+    assert.ok(computeLiveProgressPct(waitRun, waitAnim, now) <= 96);
+    assert.ok(waitAnim.maxProgress <= 96);
+    assert.equal(resolveAgentDotColor(waitRun, waitAnim, now, 100), "#ef4444");
+
+    // Starting stays yellow; finalized/stopped stays blue; raw progressDotColor(100) remains blue.
+    assert.equal(
+      resolveAgentDotColor({ running: true, finalized: false, stage: "starting", progress: 10 }, null, now, 100),
+      "#facc15"
+    );
+    assert.equal(
+      resolveAgentDotColor({ running: false, finalized: true, stage: "completed", progress: 100 }, null, now, 100),
+      "#38bdf8"
+    );
+    assert.equal(
+      resolveAgentDotColor({ running: false, finalized: false, stage: "completed", progress: 80 }, null, now, 80),
+      "#38bdf8"
+    );
+    assert.equal(progressDotColor(100), "#38bdf8");
+
+    // Apply() reopen cleanup and running guards must exist in both widgets.
+    assert.match(src, /if\s*\(a\.running && !a\.finalized\)/, `${name} must guard running branch with !a.finalized`);
+    assert.match(src, /anim\.maxProgress = prog;\s*anim\.flashBlueUntil = 0;/, `${name} must reset maxProgress and flashBlueUntil on reopen`);
+    assert.match(src, /curFlashKind === "done" && agent\.running && !agent\.finalized/, `${name} must dismiss done flash popup when reopened`);
+    assert.match(src, /pAnim\.flashBlueUntil = 0;\s*pAnim\.doneFlashAcked = false;\s*pAnim\.railDoneUntil = 0;/, `${name} must clear plugin flashBlueUntil when running again`);
+  }
+});

@@ -703,6 +703,18 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 	if err != nil {
 		return LiveSnapshot{}, err
 	}
+	if openRuns, oerr := s.store.ListRuns(ctx, ListFilter{Status: "running", Limit: 500}); oerr == nil && len(openRuns) > 0 {
+		seen := make(map[string]struct{}, len(runs))
+		for _, r := range runs {
+			seen[r.ID] = struct{}{}
+		}
+		for _, r := range openRuns {
+			if _, ok := seen[r.ID]; !ok {
+				runs = append(runs, r)
+				seen[r.ID] = struct{}{}
+			}
+		}
+	}
 	now := time.Now().UTC()
 	var calSamples []contract.ProgressSample
 	calLoaded := false
@@ -1026,6 +1038,10 @@ func resolveLiveDotColor(stage, stepStatus string, finalized bool, progress int)
 	}
 	if sg == "starting" {
 		return "#facc15"
+	}
+	// Never return blue (#38bdf8) for an unfinalized run even if progress >= 100.
+	if progress >= 100 {
+		return "#34d399"
 	}
 	return liveProgressDotColor(progress)
 }

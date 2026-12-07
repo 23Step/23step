@@ -435,7 +435,7 @@ func TestLastLookDeterministicLinkSVGVerdictBadgeAndLazyQueue(t *testing.T) {
 }
 
 func TestHookFormatsPluginInstructionAndSkipsOnStop(t *testing.T) {
-	hookPath := filepath.Join("..", "..", ".agents", "hooks", "step23_otel.py")
+	hookPath := filepath.Join("..", "..", "..", ".agents", "hooks", "step23_otel.py")
 	if _, err := os.Stat(hookPath); err != nil {
 		t.Skipf("hook script not found at %s", hookPath)
 	}
@@ -476,7 +476,7 @@ print("OK")
 }
 
 func TestHookPRSyncSessionCacheIntentRefreshWebToggleAndAutoAttach(t *testing.T) {
-	hookPath := filepath.Join("..", "..", ".agents", "hooks", "step23_otel.py")
+	hookPath := filepath.Join("..", "..", "..", ".agents", "hooks", "step23_otel.py")
 	if _, err := os.Stat(hookPath); err != nil {
 		t.Skipf("hook script not found at %s", hookPath)
 	}

@@ -634,7 +634,7 @@ func TestLiveWidgetHarnessLinksEndToEnd(t *testing.T) {
 	})()`)
 
 	// 3. Verify Desktop Overlay Live Widget (same-host vs remote-host + IPC openHarness + copied feedback).
-	desktopDir := filepath.Clean(filepath.Join("..", "..", "client", "desktop"))
+	desktopDir := filepath.Clean(filepath.Join("..", "..", "..", "desktop"))
 	desktopMockBridge := `
 		window.__desktopOpenUrls = [];
 		window.__desktopHarnessCalls = [];

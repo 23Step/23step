@@ -207,7 +207,7 @@ func TestDevSignedCLIHooksDoctorPauseAndRedact(t *testing.T) {
 	// even before the target dev bucket is promoted.
 	bin := filepath.Join(t.TempDir(), "23step")
 	buildCmd := exec.Command("go", "build", "-o", bin, "./cmd/23step")
-	buildCmd.Dir = filepath.Join(cfg.RepoRoot, "client", "cli")
+	buildCmd.Dir = filepath.Join(cfg.RepoRoot, "..", "cli")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/23step: %v\n%s", err, out)
 	}

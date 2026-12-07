@@ -218,7 +218,7 @@ func TestOTLPHookGzipMicroBatchingAndFeedbackGating(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	agentsHook, err := filepath.Abs(filepath.Join("..", "..", ".agents", "hooks", "step23_otel.py"))
+	agentsHook, err := filepath.Abs(filepath.Join("..", "..", "..", ".agents", "hooks", "step23_otel.py"))
 	if err != nil {
 		t.Fatal(err)
 	}

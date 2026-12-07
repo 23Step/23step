@@ -602,7 +602,7 @@ func TestLiveWidgetSessionActionsChrome(t *testing.T) {
 	// 3. Also verify Desktop Overlay HTML/CSS/JS if available via STEP23_DESKTOP_DIR or client/desktop.
 	desktopDir := os.Getenv("STEP23_DESKTOP_DIR")
 	if desktopDir == "" {
-		cand := filepath.Join("..", "..", "client", "desktop")
+		cand := filepath.Join("..", "..", "..", "desktop")
 		if st, serr := os.Stat(filepath.Join(cand, "renderer.js")); serr == nil && !st.IsDir() {
 			desktopDir = cand
 		}

@@ -481,11 +481,11 @@ func TestInstallShGrokbot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := filepath.Join(repoRoot, "client", "integrations", "grokbot")
+	src := filepath.Join(repoRoot, "integrations", "grokbot")
 	helper := filepath.Join(repoRoot, ".agents", "hooks", "step23_otel.py")
 	key := "st_installtestkeyvalue0001"
 	home := t.TempDir()
@@ -536,8 +536,18 @@ func TestInstallShGrokbot(t *testing.T) {
 		t.Fatalf("installed adapter differs from source (%d vs %d bytes)", len(installed), len(wantAdapter))
 	}
 	hook, err := os.ReadFile(filepath.Join(home, ".local", "share", "23step", "hooks", "step23_otel.py"))
-	if err != nil || !bytes.Contains(hook, []byte("def build_spans")) {
+	if err != nil {
 		t.Fatalf("helper missing: %v", err)
+	}
+	hasBuildSpans := bytes.Contains(hook, []byte("def build_spans"))
+	if !hasBuildSpans {
+		spansMod, serr := os.ReadFile(filepath.Join(home, ".local", "share", "23step", "hooks", "step23", "core", "spans.py"))
+		if serr == nil && bytes.Contains(spansMod, []byte("def build_spans")) {
+			hasBuildSpans = true
+		}
+	}
+	if !hasBuildSpans {
+		t.Fatalf("helper missing def build_spans (neither single-file bundle nor hooks/step23/core/spans.py)")
 	}
 	keyPath := filepath.Join(home, ".config", "23step", "otel-key")
 	got, err := os.ReadFile(keyPath)

@@ -234,6 +234,11 @@ install_grokbot() {
   chmod 755 "${share_dir}/23step-grokbot-turn"
   cp "${helper_src}" "${hook_dir}/step23_otel.py"
   chmod 644 "${hook_dir}/step23_otel.py"
+  helper_dir=$(CDPATH= cd -- "$(dirname -- "${helper_src}")" && pwd)
+  if [ -d "${helper_dir}/step23" ]; then
+    rm -rf "${hook_dir}/step23"
+    cp -R "${helper_dir}/step23" "${hook_dir}/step23"
+  fi
   cat > "${bin_dir}/23step-grokbot-turn" << EOF
 #!/bin/sh
 # Sets the trace endpoint and key file for the verbatim turn adapter.

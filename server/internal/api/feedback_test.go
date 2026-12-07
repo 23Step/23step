@@ -257,7 +257,7 @@ func devToolsLoopbackArgs() []string {
 }
 
 func TestLiveStepFeedbackUIAndDaemonHooksInChrome(t *testing.T) {
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestLiveStepFeedbackUIAndDaemonHooksInChrome(t *testing.T) {
 		}
 	}
 	buildCmd := exec.Command(goBin, "build", "-o", binPath, "./cmd/23step")
-	buildCmd.Dir = filepath.Join(repoRoot, "client", "cli")
+	buildCmd.Dir = filepath.Join(repoRoot, "cli")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("build 23step: %v\n%s", err, out)
 	}
@@ -882,7 +882,7 @@ func TestHookDirectFeedbackSlowServerAndLateStopReaction(t *testing.T) {
 	}
 
 	convID := fmt.Sprintf("conv-slow-fb-%d", time.Now().UnixNano())
-	agentsHook, err := filepath.Abs(filepath.Join("..", "..", ".agents", "hooks", "step23_otel.py"))
+	agentsHook, err := filepath.Abs(filepath.Join("..", "..", "..", ".agents", "hooks", "step23_otel.py"))
 	if err != nil {
 		t.Fatal(err)
 	}

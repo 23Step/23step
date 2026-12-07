@@ -2176,7 +2176,7 @@ main.is-page-entering {
 }
 .mp-credits-card {
   flex: 0 1 360px;
-  min-width: 280px;
+  min-width: min(100%, 280px);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -9634,21 +9634,31 @@ button.share-pop-close:hover {
 
 @media (max-width: 639px) {
   .support-chat-root {
-    left: 10px;
-    bottom: 10px;
-    max-width: calc(100vw - 20px);
+    left: max(10px, env(safe-area-inset-left, 0px));
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   }
   .support-chat-root[data-open="true"] {
-    right: 10px;
+    right: max(10px, env(safe-area-inset-right, 0px));
   }
   .support-chat-panel {
     width: 100%;
-    height: min(520px, calc(100dvh - 76px));
+    height: min(520px, calc(100dvh - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   }
   .support-chat-launcher {
-    height: 38px;
-    padding: 0 12px 0 10px;
-    font-size: 0.8rem;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 13px 0 11px;
+    font-size: 0.82rem;
+  }
+  .support-chat-input {
+    font-size: 16px;
+    min-height: 42px;
+  }
+  .support-chat-send {
+    width: 42px;
+    height: 42px;
+    min-height: 42px;
   }
 }
 
@@ -10281,9 +10291,11 @@ button.share-pop-close:hover {
 .public-demo-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 8px;
   margin-left: auto;
-  flex: none;
+  flex: 0 1 auto;
 }
 .public-demo-actions a {
   text-decoration: none;
@@ -10304,6 +10316,23 @@ button.share-pop-close:hover {
   font-size: 1rem;
   line-height: 1;
   cursor: pointer;
+}
+@media (max-width: 640px) {
+  .public-demo-banner-inner {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .public-demo-actions {
+    margin-left: 0;
+    width: 100%;
+    gap: 6px;
+  }
+  .public-demo-dismiss {
+    margin-left: auto;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
 }
 .public-demo-dismiss:hover {
   color: #fff;
@@ -10779,15 +10808,85 @@ button.share-pop-close:hover {
 .invite-card > .settings-alert {
   width: 100%;
 }
+@supports (height: 100dvh) {
+  #viewer-share-pop,
+  #step23-share-pop {
+    max-height: calc(100dvh - 24px);
+  }
+  .org-switch-menu {
+    max-height: min(440px, calc(100dvh - 84px));
+  }
+}
 @media (max-width: 640px) {
   .org-switch-btn,
   .org-switch-pill {
-    max-width: 142px;
-    padding: 3px 8px 3px 5px;
-    font-size: 0.78rem;
+    max-width: min(190px, calc(100vw - 120px));
+    min-height: 36px;
+    padding: 4px 10px 4px 6px;
+    font-size: 0.8rem;
   }
   .org-switch-menu {
-    left: -40px;
-    width: min(280px, calc(100vw - 20px));
+    position: fixed;
+    left: max(10px, env(safe-area-inset-left, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+    top: calc(52px + env(safe-area-inset-top, 0px));
+    width: auto;
+    max-width: calc(100vw - 20px);
+  }
+  .mp-tier-switch {
+    display: grid;
+    width: 100%;
+    max-width: 100%;
+  }
+  .mp-tier-btn {
+    min-width: 0;
+    min-height: 44px;
+    padding: 7px 6px;
+  }
+  #mp-dir-search,
+  .mp-dir-search input,
+  .ent-form input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  .ent-form select,
+  .ent-form textarea,
+  .account-key-form input,
+  .account-key-form select,
+  .admin-subcard input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  .admin-subcard select,
+  .admin-subcard textarea,
+  .admin-table-wrap select,
+  .admin-table-wrap input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  .admin-table select,
+  .admin-table input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  .brain-search input,
+  .wizard-panel input,
+  .wizard-panel select,
+  .wizard-panel textarea,
+  .plugin-collab-form input,
+  .plugin-collab-form textarea,
+  .plugin-collab-form select {
+    font-size: 16px;
+  }
+  .lastlook-table-wrap,
+  .admin-table-wrap,
+  .org-invite-url {
+    -webkit-overflow-scrolling: touch;
+  }
+  .wizard-close {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+  .wizard-skip,
+  .wizard-prev,
+  .wizard-next {
+    min-height: 38px;
+  }
+  .public-cta-group {
+    gap: 6px;
+  }
+  .public-cta-group a {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 0.8rem;
   }
 }

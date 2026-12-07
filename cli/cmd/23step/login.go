@@ -347,7 +347,7 @@ func runLoopbackAuthorize(ctx context.Context, opt browserLoginOptions, successM
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:system-ui;max-width:480px;margin:48px auto"><h2>23step login cancelled</h2><p>%s</p><p>You can close this tab.</p></body></html>`, html.EscapeString(msg))
+			_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>23step login cancelled</title></head><body style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:clamp(24px,8vw,48px) auto;padding:0 16px;box-sizing:border-box;line-height:1.5;overflow-wrap:anywhere"><h2>23step login cancelled</h2><p>%s</p><p>You can close this tab.</p></body></html>`, html.EscapeString(msg))
 			select {
 			case cbCh <- cbResult{err: errors.New(msg)}:
 			default:
@@ -359,7 +359,7 @@ func runLoopbackAuthorize(ctx context.Context, opt browserLoginOptions, successM
 		if gotState != state || gotCode == "" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `<!DOCTYPE html><html><body style="font-family:system-ui;max-width:480px;margin:48px auto"><h2>Invalid login callback</h2><p>State mismatch or missing authorization code. Please retry <code>23step login</code>.</p></body></html>`)
+			_, _ = io.WriteString(w, `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Invalid login callback</title></head><body style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:clamp(24px,8vw,48px) auto;padding:0 16px;box-sizing:border-box;line-height:1.5;overflow-wrap:anywhere"><h2>Invalid login callback</h2><p>State mismatch or missing authorization code. Please retry <code>23step login</code>.</p></body></html>`)
 			select {
 			case cbCh <- cbResult{err: errors.New("OAuth callback state mismatch or missing code")}:
 			default:
@@ -367,7 +367,7 @@ func runLoopbackAuthorize(ctx context.Context, opt browserLoginOptions, successM
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html><body style="font-family:system-ui;max-width:480px;margin:48px auto"><h2>Signed in to 23step</h2><p>%s You can close this tab and return to your terminal.</p></body></html>`, html.EscapeString(successMsg))
+		_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed in to 23step</title></head><body style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:clamp(24px,8vw,48px) auto;padding:0 16px;box-sizing:border-box;line-height:1.5;overflow-wrap:anywhere"><h2>Signed in to 23step</h2><p>%s You can close this tab and return to your terminal.</p></body></html>`, html.EscapeString(successMsg))
 		select {
 		case cbCh <- cbResult{code: gotCode}:
 		default:

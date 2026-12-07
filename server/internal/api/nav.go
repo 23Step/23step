@@ -21,14 +21,29 @@ import (
 	"github.com/23Step/23step/server/internal/tenant"
 )
 
-// Inter variable, latin subset, brand mark, and favicon are shared directly
-// from github.com/23Step/23step/cli/pkg/viewer so open-source and Cloud stay
-// in lockstep.
+// Inter variable, latin subset, and the emerald open.23step.com brand mark and
+// favicon are shared directly from github.com/23Step/23step/cli/pkg/viewer for
+// self-hosted editions (oss, enterprise). 23step Cloud (STEP23_EDITION=cloud)
+// serves the blue 23step.com brand assets (cloudMarkPNG, cloudFaviconPNG).
 var (
 	interLatin = viewer.InterWoff2
 	markPNG    = viewer.MarkPNG
 	faviconPNG = viewer.FaviconPNG
 )
+
+func (s *Server) brandMarkPNG() []byte {
+	if s != nil && strings.EqualFold(strings.TrimSpace(s.edition), "cloud") {
+		return cloudMarkPNG
+	}
+	return markPNG
+}
+
+func (s *Server) brandFaviconPNG() []byte {
+	if s != nil && strings.EqualFold(strings.TrimSpace(s.edition), "cloud") {
+		return cloudFaviconPNG
+	}
+	return faviconPNG
+}
 
 const brandHTML = `<a class="brand" href="/app/dashboard" aria-label="23step"><img class="mark" src="/app/mark.png" width="32" height="32" alt="23step"></a>`
 
@@ -393,7 +408,7 @@ func (s *Server) appMark(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'")
-	_, _ = w.Write(markPNG)
+	_, _ = w.Write(s.brandMarkPNG())
 }
 
 func (s *Server) appPRLastLookPreview(w http.ResponseWriter, r *http.Request) {
@@ -407,7 +422,7 @@ func (s *Server) appFavicon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'")
-	_, _ = w.Write(faviconPNG)
+	_, _ = w.Write(s.brandFaviconPNG())
 }
 
 func (s *Server) appAvatar(w http.ResponseWriter, r *http.Request) {

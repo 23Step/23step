@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -77,16 +78,127 @@ func TestNavOnEveryPage(t *testing.T) {
 		t.Fatalf("font %d %s (%d bytes)", font.StatusCode, font.Header.Get("Content-Type"), len(fontBody))
 	}
 
+	wantMark, wantFav := markPNG, faviconPNG
+	if BuildEdition == "cloud" {
+		wantMark, wantFav = cloudMarkPNG, cloudFaviconPNG
+	}
+
 	mark := sessionReq(t, http.MethodGet, ts.URL+"/app/mark.png", "", "")
 	markBody := readBody(t, mark)
-	if mark.StatusCode != http.StatusOK || mark.Header.Get("Content-Type") != "image/png" || markBody != string(markPNG) {
+	if mark.StatusCode != http.StatusOK || mark.Header.Get("Content-Type") != "image/png" || markBody != string(wantMark) {
 		t.Fatalf("mark %d %s (%d bytes)", mark.StatusCode, mark.Header.Get("Content-Type"), len(markBody))
 	}
 
 	fav := sessionReq(t, http.MethodGet, ts.URL+"/favicon.ico", "", "")
 	favBody := readBody(t, fav)
-	if fav.StatusCode != http.StatusOK || fav.Header.Get("Content-Type") != "image/png" || favBody != string(faviconPNG) {
+	if fav.StatusCode != http.StatusOK || fav.Header.Get("Content-Type") != "image/png" || favBody != string(wantFav) {
 		t.Fatalf("favicon %d %s (%d bytes)", fav.StatusCode, fav.Header.Get("Content-Type"), len(favBody))
+	}
+}
+
+func TestSelfHostAndCloudBrandLogos(t *testing.T) {
+	if bytes.Equal(markPNG, cloudMarkPNG) {
+		t.Fatal("self-host green markPNG and cloud blue cloudMarkPNG must differ")
+	}
+	if bytes.Equal(faviconPNG, cloudFaviconPNG) {
+		t.Fatal("self-host green faviconPNG and cloud blue cloudFaviconPNG must differ")
+	}
+
+	assertPalette := func(t *testing.T, label string, raw []byte, wantSize int, wantBlue bool) {
+		t.Helper()
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("%s png.Decode: %v", label, err)
+		}
+		b := img.Bounds()
+		if b.Dx() != wantSize || b.Dy() != wantSize {
+			t.Fatalf("%s size = %dx%d, want %dx%d", label, b.Dx(), b.Dy(), wantSize, wantSize)
+		}
+		var sumR, sumG, sumB, n uint64
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				r, g, bl, a := img.At(x, y).RGBA()
+				r8, g8, b8, a8 := r>>8, g>>8, bl>>8, a>>8
+				if a8 > 200 && !(r8 > 230 && g8 > 230 && b8 > 230) {
+					sumR += uint64(r8)
+					sumG += uint64(g8)
+					sumB += uint64(b8)
+					n++
+				}
+			}
+		}
+		if n == 0 {
+			t.Fatalf("%s had no opaque non-white pixels", label)
+		}
+		if wantBlue {
+			if sumB <= sumG || sumB <= sumR {
+				t.Fatalf("%s expected blue palette (B > G && B > R), got sums R=%d G=%d B=%d", label, sumR, sumG, sumB)
+			}
+		} else {
+			if sumG <= sumB || sumG <= sumR {
+				t.Fatalf("%s expected emerald green palette (G > B && G > R), got sums R=%d G=%d B=%d", label, sumR, sumG, sumB)
+			}
+		}
+	}
+
+	cases := []struct {
+		name     string
+		edition  string
+		wantMark []byte
+		wantFav  []byte
+		wantBlue bool
+	}{
+		{name: "cloud", edition: "cloud", wantMark: cloudMarkPNG, wantFav: cloudFaviconPNG, wantBlue: true},
+		{name: "oss_selfhost", edition: "oss", wantMark: markPNG, wantFav: faviconPNG, wantBlue: false},
+		{name: "enterprise_selfhost", edition: "enterprise", wantMark: markPNG, wantFav: faviconPNG, wantBlue: false},
+		{
+			name:     "default_build_edition",
+			edition:  "",
+			wantMark: map[bool][]byte{true: cloudMarkPNG, false: markPNG}[BuildEdition == "cloud"],
+			wantFav:  map[bool][]byte{true: cloudFaviconPNG, false: faviconPNG}[BuildEdition == "cloud"],
+			wantBlue: BuildEdition == "cloud",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, err := New(Config{
+				Token: testToken, MediaKey: testMediaKey, Storage: "local", LocalDir: t.TempDir(),
+				OwnerEmail: testOwner, Edition: tc.edition,
+			})
+			if err != nil {
+				t.Fatalf("New(edition=%q): %v", tc.edition, err)
+			}
+			t.Cleanup(func() { _ = srv.Close() })
+			ts := httptest.NewServer(srv.Handler())
+			t.Cleanup(ts.Close)
+
+			markRes, err := http.Get(ts.URL + "/app/mark.png")
+			if err != nil {
+				t.Fatalf("GET /app/mark.png: %v", err)
+			}
+			markBody := []byte(readBody(t, markRes))
+			if markRes.StatusCode != http.StatusOK || markRes.Header.Get("Content-Type") != "image/png" {
+				t.Fatalf("GET /app/mark.png -> %d %q", markRes.StatusCode, markRes.Header.Get("Content-Type"))
+			}
+			if !bytes.Equal(markBody, tc.wantMark) {
+				t.Fatalf("edition=%q GET /app/mark.png returned %d bytes, want %d bytes", tc.edition, len(markBody), len(tc.wantMark))
+			}
+			assertPalette(t, tc.name+"/mark.png", markBody, 64, tc.wantBlue)
+
+			favRes, err := http.Get(ts.URL + "/favicon.ico")
+			if err != nil {
+				t.Fatalf("GET /favicon.ico: %v", err)
+			}
+			favBody := []byte(readBody(t, favRes))
+			if favRes.StatusCode != http.StatusOK || favRes.Header.Get("Content-Type") != "image/png" {
+				t.Fatalf("GET /favicon.ico -> %d %q", favRes.StatusCode, favRes.Header.Get("Content-Type"))
+			}
+			if !bytes.Equal(favBody, tc.wantFav) {
+				t.Fatalf("edition=%q GET /favicon.ico returned %d bytes, want %d bytes", tc.edition, len(favBody), len(tc.wantFav))
+			}
+			assertPalette(t, tc.name+"/favicon.ico", favBody, 32, tc.wantBlue)
+		})
 	}
 }
 

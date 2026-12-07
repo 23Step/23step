@@ -18,13 +18,13 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
   - **Smooth radial-blur pulse** and conic progress ring while running (`Starting`, `Reading prompt`, `Thinking`, `Running <tool>`, `Running command`, `Capturing screen`, `Analyzing output`, `Subagent active`, `Synthesizing`)
   - **Screenshot shutter flash + expanding preview card** above the dock showing the live screenshot thumbnail, caption, step link, and **tokens used**
   - **Continuous blue blink** when an agent finishes while it lingers on the rail for 30s (turns steady blue once clicked); completed runs stay in the expanded view with a direct `Open step →` link
-- **Dot highlight status overlay:** Hovering any dot opens a status card with thinking stage, thinking level, elapsed duration, tokens used, and `Open step →` (plus an opt-in mini progress bar when enabled).
-- **Expanded drawer:** Shows active thinking stages, token usage, and completed runs (with opt-in estimated progress bars when enabled in Settings or during setup).
+- **Dot highlight status overlay:** Hovering any dot opens a status card with thinking stage, thinking level, live progress bar (rough estimate by default, or accurate agent estimates when enabled), elapsed duration, tokens used, and `Open step →`.
+- **Expanded drawer:** Shows active thinking stages, live progress bars, token usage, and completed runs (using rough telemetry/history estimates by default, or opt-in accurate agent estimates when enabled in Settings or during setup).
 - **Settings window (`Cmd+,` / Menu Bar → `Settings…` / `⚙` in panel):**
   - **Hide overlay:** Toggle the floating dock off/on while keeping Settings accessible from the menu bar
   - **Monitor / Display:** Choose which connected monitor hosts the floating overlay (with a visual screen arrangement picker, quick "Next monitor" toggle in Settings/panel header, and a Menu Bar / Tray **Monitor** submenu; automatically falls back to Primary when unplugged and returns when reconnected)
   - **Show logo on overlay:** Toggle the stepping-stairs brand mark on the rail and `Live Agents` header
-  - **Show live progress bar (opt-in):** Off by default (left out of the live widget UIs so coding agents do not spend extra tokens or latency calibrating progress); toggle on anytime in Settings or pass `--progress-bar` to `install.sh`
+  - **Use accurate progress bar:** Off by default (uses a rough estimate based on steps, time, and run history with zero extra tokens); toggle on anytime in Settings or pass `--progress-bar` to `install.sh` to use agent-provided progress estimates (plan checklists and scope tags)
   - **Notifications, Blinking & Animations:** Quickly filter live notifications directly from the overlay's bell button or Settings with one-click presets (`All`, `Questions & Screenshots`, `Quiet`) or granular per-stage toggles for popups and blinks (start, ask a question, completion, screenshots), plus thinking-stage radial-blur pulse & speed, glow radius, blink count (`1×–8×`), blink speed (`200ms–1200ms`), and popup duration with live preview buttons (`Test Start`, `Test Question`, `Test Blur`, `Test Shot`, `Test Done`)
   - **23step API Connection:** Configure `API URL`, `Web App URL`, and `runs:read` API key (encrypted with macOS Keychain / Linux Secret Service via Electron `safeStorage`)
 

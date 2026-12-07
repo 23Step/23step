@@ -21,6 +21,8 @@ const {
   compareSemver,
   normalizeReleaseKey,
   buildReleaseNotesUrl,
+  buildRelaunchArgs,
+  shouldOpenSettingsOnLaunch,
   shouldPromptForUpdate,
   updateInstalledCliBinary,
   cleanHostname,
@@ -1538,4 +1540,61 @@ test("checkExternalDiskUpdate auto-restarts silently when idle and autoUpdate is
   assert.ok(relaunchPlan);
   assert.equal(relaunchPlan.kind, "external_restart");
   assert.equal(updaterEnabled.getSnapshot().state, "up_to_date");
+});
+
+test("auto-update relaunch never forwards --open-settings or opens settings window", () => {
+  assert.deepEqual(
+    buildRelaunchArgs([
+      "/Applications/23step Overlay.app/Contents/MacOS/23step Overlay",
+      "--open-settings",
+      "--api=https://api.23step.com",
+      "-psn_0_12345",
+      "--relaunching",
+    ]),
+    ["--api=https://api.23step.com", "--relaunching"]
+  );
+  assert.deepEqual(buildRelaunchArgs(["electron"]), ["--relaunching"]);
+
+  // Auto-update relaunch suppresses Settings in all cases, including unauthenticated
+  // sessions, local loopback mode, and upgrades from older builds passing --open-settings.
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "", allowLocalNoAuth: false, openSettings: false, relaunching: true }),
+    false
+  );
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "", allowLocalNoAuth: true, openSettings: false, relaunching: true }),
+    false
+  );
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "st_abc", allowLocalNoAuth: false, openSettings: true, relaunching: true }),
+    false
+  );
+
+  // Normal launches keep first-run onboarding and explicit --open-settings intact,
+  // while skipping Settings when connected to a loopback local server without a token.
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "", allowLocalNoAuth: false, openSettings: false, relaunching: false }),
+    true
+  );
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "", allowLocalNoAuth: true, openSettings: false, relaunching: false }),
+    false
+  );
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "st_abc", allowLocalNoAuth: false, openSettings: false, relaunching: false }),
+    false
+  );
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "st_abc", allowLocalNoAuth: false, openSettings: true, relaunching: false }),
+    true
+  );
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "", allowLocalNoAuth: true, openSettings: true, relaunching: false }),
+    true
+  );
+
+  const mainSrc = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+  assert.match(mainSrc, /buildRelaunchArgs\(process\.argv\)/);
+  assert.match(mainSrc, /shouldOpenSettingsOnLaunch\(/);
+  assert.doesNotMatch(mainSrc, /hadSettingsOpen/);
 });

@@ -1991,12 +1991,41 @@ function updateInstalledCliBinary({
   });
 }
 
+function buildRelaunchArgs(argv) {
+  const list = Array.isArray(argv) ? argv.slice(1) : [];
+  const out = list.filter((arg) => {
+    const s = String(arg || "");
+    return (
+      s !== "--relaunching" &&
+      s !== "--open-settings" &&
+      !s.startsWith("-psn_")
+    );
+  });
+  out.push("--relaunching");
+  return out;
+}
+
+function shouldOpenSettingsOnLaunch({
+  token = "",
+  allowLocalNoAuth = false,
+  openSettings = false,
+  relaunching = false,
+} = {}) {
+  if (relaunching) return false;
+  if (openSettings) return true;
+  if (String(token || "").trim()) return false;
+  if (allowLocalNoAuth) return false;
+  return true;
+}
+
 module.exports = {
   APP_PAYLOAD_ASSET,
   DEFAULT_UPDATE_URL,
   compareSemver,
   normalizeReleaseKey,
   buildReleaseNotesUrl,
+  buildRelaunchArgs,
+  shouldOpenSettingsOnLaunch,
   shouldPromptForUpdate,
   updateInstalledCliBinary,
   fullBundleAssetName,

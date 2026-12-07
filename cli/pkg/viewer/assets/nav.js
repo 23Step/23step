@@ -1458,7 +1458,7 @@
   var popActivity = dock.querySelector("[data-pop-activity]");
   var popActivityExpand = dock.querySelector("[data-pop-activity-expand]");
 
-  function isProgressBarEnabled() {
+  function isAccurateProgressEnabled() {
     return prefs.showProgressBar === true;
   }
   var popDuration = dock.querySelector("[data-pop-duration]");
@@ -2689,7 +2689,7 @@
     if (src === "ai_plan") return "AI plan";
     if (src === "ai_estimate") return "AI est";
     if (src === "dashboard") return "Dashboard";
-    return "Live est";
+    return "Rough est";
   }
 
   function formatLiveETACompact(secs) {
@@ -3621,38 +3621,32 @@
     popThinking.textContent = "Thinking: " + (agent.thinking_label || "Medium");
     popThinking.setAttribute("data-level", agent.thinking_level || "medium");
 
-    if (isProgressBarEnabled()) {
-      var livePct = popPct;
-      var roundedPct = Math.round(livePct);
-      popStage.textContent = (agent.stage_label || "Running") + " \u00b7 " + String(roundedPct) + "%";
-      if (!popTrack.parentNode && popStageRow && popStageRow.parentNode) {
-        popStageRow.parentNode.insertBefore(popTrack, popStageRow.nextSibling);
-      }
-      popBar.style.width = livePct.toFixed(1) + "%";
-      popBar.style.setProperty("--bar-color", popDotColor);
-      popBar.classList.toggle("is-running", !!agent.running && !agent.finalized && !waitingPop);
-      popBar.classList.toggle("is-waiting", waitingPop);
-      syncProgressTicks(popTrack, agent.plan_total);
-      popTrack.title = agent.progress_detail || "";
+    var livePct = popPct;
+    var roundedPct = Math.round(livePct);
+    popStage.textContent = (agent.stage_label || "Running") + " \u00b7 " + String(roundedPct) + "%";
+    if (!popTrack.parentNode && popStageRow && popStageRow.parentNode) {
+      popStageRow.parentNode.insertBefore(popTrack, popStageRow.nextSibling);
+    }
+    popBar.style.width = livePct.toFixed(1) + "%";
+    popBar.style.setProperty("--bar-color", popDotColor);
+    popBar.classList.toggle("is-running", !!agent.running && !agent.finalized && !waitingPop);
+    popBar.classList.toggle("is-waiting", waitingPop);
+    syncProgressTicks(popTrack, agent.plan_total);
+    popTrack.title = agent.progress_detail || "";
 
-      var popLbl = formatLiveProgressLabel(agent, now);
-      if (agent.running && !agent.finalized && (popLbl || agent.progress_source)) {
-        var srcKey = agent.progress_source || "telemetry";
-        popProgSource.textContent = progressSourceBadgeText(srcKey);
-        popProgSource.setAttribute("data-source", srcKey);
-        popProgLabel.textContent = popLbl;
-        popProgMeta.title = agent.progress_detail || "";
-        popProgMeta.hidden = false;
-        if (!popProgMeta.parentNode && popTrack.parentNode) {
-          popTrack.parentNode.insertBefore(popProgMeta, popTrack.nextSibling);
-        }
-      } else if (popProgMeta.parentNode) {
-        popProgMeta.parentNode.removeChild(popProgMeta);
+    var popLbl = formatLiveProgressLabel(agent, now);
+    if (agent.running && !agent.finalized && (popLbl || agent.progress_source)) {
+      var srcKey = agent.progress_source || "telemetry";
+      popProgSource.textContent = progressSourceBadgeText(srcKey);
+      popProgSource.setAttribute("data-source", srcKey);
+      popProgLabel.textContent = popLbl;
+      popProgMeta.title = agent.progress_detail || "";
+      popProgMeta.hidden = false;
+      if (!popProgMeta.parentNode && popTrack.parentNode) {
+        popTrack.parentNode.insertBefore(popProgMeta, popTrack.nextSibling);
       }
-    } else {
-      popStage.textContent = agent.stage_label || "Running";
-      if (popTrack.parentNode) popTrack.parentNode.removeChild(popTrack);
-      if (popProgMeta.parentNode) popProgMeta.parentNode.removeChild(popProgMeta);
+    } else if (popProgMeta.parentNode) {
+      popProgMeta.parentNode.removeChild(popProgMeta);
     }
 
     if (agent.activity) {
@@ -4534,10 +4528,19 @@
           anim.flashBlueUntil > 0;
         var prog = Math.min(96, Math.max(0, Number(a.progress) || 8));
         var ceil = Math.max(prog, Math.min(96, Number(a.progress_ceiling) || (prog + 6)));
+        var curAccurateMode = isAccurateProgressEnabled();
+        var modeChanged = typeof anim.accurateMode === "boolean" && anim.accurateMode !== curAccurateMode;
+        anim.accurateMode = curAccurateMode;
+        var curSrc = a.progress_source || "telemetry";
+        var prevSrc = anim.lastProgressSource || "";
+        var wasAgentSrc = prevSrc === "ai_plan" || prevSrc === "ai_estimate";
+        var isAgentSrc = curSrc === "ai_plan" || curSrc === "ai_estimate";
+        var reanchor = modeChanged || (wasAgentSrc && !isAgentSrc) || (reason === "settings_changed" && prevSrc !== "" && wasAgentSrc !== isAgentSrc);
+        anim.lastProgressSource = curSrc;
         var prevSnapshotProg = anim.anchorProgress || 0;
         anim.anchorProgress = prog;
         anim.anchorCeiling = ceil;
-        if (reopened || !anim.anchorAtMs || prog !== prevSnapshotProg) {
+        if (reopened || reanchor || !anim.anchorAtMs || prog !== prevSnapshotProg) {
           anim.anchorAtMs = now;
         }
         if (reopened) {
@@ -4546,6 +4549,8 @@
           if (!shotPop.hidden && flashRunID === a.run_id && shotPop.getAttribute("data-flash-kind") === "done") {
             hideShotPop();
           }
+        } else if (reanchor) {
+          anim.maxProgress = prog;
         } else if (prog < anim.maxProgress) {
           prog = Math.min(96, Math.round(anim.maxProgress));
         } else {
@@ -4853,11 +4858,11 @@
       thinking_label: "High",
       progress: kind === "done" ? 100 : (kind === "start" ? 10 : (kind === "shot" ? 58 : 42)),
       progress_ceiling: kind === "done" ? 100 : (kind === "start" ? 20 : (kind === "shot" ? 68 : 54)),
-      progress_source: "ai_plan",
-      progress_label: kind === "question" ? "Waiting for your answer" : (kind === "done" ? "Completed" : "Step 3/5 \u00b7 ~20s left"),
-      progress_detail: "AI checklist: 2 of 5 steps completed (preview)",
-      plan_done: kind === "done" ? 5 : 2,
-      plan_total: 5,
+      progress_source: isAccurateProgressEnabled() ? "ai_plan" : "telemetry",
+      progress_label: kind === "question" ? "Waiting for your answer" : (kind === "done" ? "Completed" : (isAccurateProgressEnabled() ? "Step 3/5 \u00b7 ~20s left" : "4 / ~10 steps \u00b7 ~20s left")),
+      progress_detail: isAccurateProgressEnabled() ? "AI checklist: 2 of 5 steps completed (preview)" : "Rough estimate from high thinking profile (preview)",
+      plan_done: isAccurateProgressEnabled() ? (kind === "done" ? 5 : 2) : 0,
+      plan_total: isAccurateProgressEnabled() ? 5 : 0,
       expected_ms: 24000,
       activity: kind === "question" ? "Which deployment environment should we target?" : "Previewing blink settings live",
       token_summary: "12.4k tokens",
@@ -5731,58 +5736,56 @@
       stageRow.appendChild(thinkPill);
       li.appendChild(stageRow);
 
-      if (isProgressBarEnabled()) {
-        var livePct = computeLiveProgressPct(agent, anim, now);
-        var roundedPct = Math.round(livePct);
+      var livePct = computeLiveProgressPct(agent, anim, now);
+      var roundedPct = Math.round(livePct);
 
-        var progRow = document.createElement("div");
-        progRow.className = "agent-progress-row";
-        if (agent.progress_detail) progRow.title = agent.progress_detail;
+      var progRow = document.createElement("div");
+      progRow.className = "agent-progress-row";
+      if (agent.progress_detail) progRow.title = agent.progress_detail;
 
-        var track = document.createElement("div");
-        track.className = "agent-progress-track";
-        track.setAttribute("role", "progressbar");
-        track.setAttribute("aria-valuemin", "0");
-        track.setAttribute("aria-valuemax", "100");
-        track.setAttribute("aria-valuenow", String(roundedPct));
-        track.setAttribute("data-agent-bar-track", agent.run_id);
+      var track = document.createElement("div");
+      track.className = "agent-progress-track";
+      track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", String(roundedPct));
+      track.setAttribute("data-agent-bar-track", agent.run_id);
 
-        var fill = document.createElement("div");
-        fill.className = "agent-progress-fill " + (waitingForUser ? "is-waiting" : "is-running");
-        fill.setAttribute("data-agent-bar-fill", agent.run_id);
-        fill.style.width = livePct.toFixed(1) + "%";
-        fill.style.setProperty("--bar-color", resolveAgentDotColor(agent, anim, now, livePct));
-        track.appendChild(fill);
-        syncProgressTicks(track, agent.plan_total);
-        progRow.appendChild(track);
+      var fill = document.createElement("div");
+      fill.className = "agent-progress-fill " + (waitingForUser ? "is-waiting" : "is-running");
+      fill.setAttribute("data-agent-bar-fill", agent.run_id);
+      fill.style.width = livePct.toFixed(1) + "%";
+      fill.style.setProperty("--bar-color", resolveAgentDotColor(agent, anim, now, livePct));
+      track.appendChild(fill);
+      syncProgressTicks(track, agent.plan_total);
+      progRow.appendChild(track);
 
-        var pct = document.createElement("span");
-        pct.className = "agent-pct";
-        pct.setAttribute("data-agent-pct", agent.run_id);
-        pct.textContent = String(roundedPct) + "%";
-        progRow.appendChild(pct);
-        li.appendChild(progRow);
+      var pct = document.createElement("span");
+      pct.className = "agent-pct";
+      pct.setAttribute("data-agent-pct", agent.run_id);
+      pct.textContent = String(roundedPct) + "%";
+      progRow.appendChild(pct);
+      li.appendChild(progRow);
 
-        var progLblText = formatLiveProgressLabel(agent, now);
-        if (progLblText || agent.progress_source) {
-          var progMeta = document.createElement("div");
-          progMeta.className = "agent-progress-meta";
-          if (agent.progress_detail) progMeta.title = agent.progress_detail;
+      var progLblText = formatLiveProgressLabel(agent, now);
+      if (progLblText || agent.progress_source) {
+        var progMeta = document.createElement("div");
+        progMeta.className = "agent-progress-meta";
+        if (agent.progress_detail) progMeta.title = agent.progress_detail;
 
-          var srcPill = document.createElement("span");
-          var srcVal = agent.progress_source || "telemetry";
-          srcPill.className = "agent-progress-source";
-          srcPill.setAttribute("data-source", srcVal);
-          srcPill.textContent = progressSourceBadgeText(srcVal);
-          progMeta.appendChild(srcPill);
+        var srcPill = document.createElement("span");
+        var srcVal = agent.progress_source || "telemetry";
+        srcPill.className = "agent-progress-source";
+        srcPill.setAttribute("data-source", srcVal);
+        srcPill.textContent = progressSourceBadgeText(srcVal);
+        progMeta.appendChild(srcPill);
 
-          var progLblEl = document.createElement("span");
-          progLblEl.className = "agent-progress-label";
-          progLblEl.setAttribute("data-agent-prog-label", agent.run_id);
-          progLblEl.textContent = progLblText;
-          progMeta.appendChild(progLblEl);
-          li.appendChild(progMeta);
-        }
+        var progLblEl = document.createElement("span");
+        progLblEl.className = "agent-progress-label";
+        progLblEl.setAttribute("data-agent-prog-label", agent.run_id);
+        progLblEl.textContent = progLblText;
+        progMeta.appendChild(progLblEl);
+        li.appendChild(progMeta);
       }
 
       if (agent.activity) {
@@ -6895,20 +6898,18 @@
             var el = panel.querySelector('[data-agent-dur="' + safeSel + '"]');
             if (el) el.textContent = formatLiveDuration(Math.max(ra.duration_ms || 0, now - ra.live_start_ms), true);
           }
-          if (isProgressBarEnabled()) {
-            var tickRound = Math.round(tickPct);
-            var fillEl = panel.querySelector('[data-agent-bar-fill="' + safeSel + '"]');
-            if (fillEl) {
-              fillEl.style.width = tickPct.toFixed(1) + "%";
-              fillEl.style.setProperty("--bar-color", tickDotColor);
-            }
-            var trackEl = panel.querySelector('[data-agent-bar-track="' + safeSel + '"]');
-            if (trackEl) trackEl.setAttribute("aria-valuenow", String(tickRound));
-            var pctEl = panel.querySelector('[data-agent-pct="' + safeSel + '"]');
-            if (pctEl) pctEl.textContent = String(tickRound) + "%";
-            var lblEl = panel.querySelector('[data-agent-prog-label="' + safeSel + '"]');
-            if (lblEl) lblEl.textContent = formatLiveProgressLabel(ra, now);
+          var tickRound = Math.round(tickPct);
+          var fillEl = panel.querySelector('[data-agent-bar-fill="' + safeSel + '"]');
+          if (fillEl) {
+            fillEl.style.width = tickPct.toFixed(1) + "%";
+            fillEl.style.setProperty("--bar-color", tickDotColor);
           }
+          var trackEl = panel.querySelector('[data-agent-bar-track="' + safeSel + '"]');
+          if (trackEl) trackEl.setAttribute("aria-valuenow", String(tickRound));
+          var pctEl = panel.querySelector('[data-agent-pct="' + safeSel + '"]');
+          if (pctEl) pctEl.textContent = String(tickRound) + "%";
+          var lblEl = panel.querySelector('[data-agent-prog-label="' + safeSel + '"]');
+          if (lblEl) lblEl.textContent = formatLiveProgressLabel(ra, now);
         }
       }
     }
@@ -6922,15 +6923,11 @@
         if (ha.live_start_ms > 0) {
           popDuration.textContent = formatLiveDuration(Math.max(ha.duration_ms || 0, now - ha.live_start_ms), true);
         }
-        if (isProgressBarEnabled()) {
-          popStage.textContent = (ha.stage_label || "Running") + " \u00b7 " + String(Math.round(hPct)) + "%";
-          popBar.style.width = hPct.toFixed(1) + "%";
-          popBar.style.setProperty("--bar-color", hDotColor);
-          if (popProgLabel && popProgMeta.parentNode) {
-            popProgLabel.textContent = formatLiveProgressLabel(ha, now);
-          }
-        } else {
-          popStage.textContent = ha.stage_label || "Running";
+        popStage.textContent = (ha.stage_label || "Running") + " \u00b7 " + String(Math.round(hPct)) + "%";
+        popBar.style.width = hPct.toFixed(1) + "%";
+        popBar.style.setProperty("--bar-color", hDotColor);
+        if (popProgLabel && popProgMeta.parentNode) {
+          popProgLabel.textContent = formatLiveProgressLabel(ha, now);
         }
       }
     }

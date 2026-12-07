@@ -154,7 +154,9 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /\/app\/live\/sessions\/background/);
   assert.match(mainSrc, /Not supported by server \(404/);
   assert.match(rendererSrc, /isSessionExpanded\(/);
-  assert.match(rendererSrc, /isProgressBarEnabled\(/);
+  assert.match(rendererSrc, /isAccurateProgressEnabled\(/);
+  assert.doesNotMatch(rendererSrc, /if\s*\(\s*isProgressBarEnabled\(/);
+  assert.match(rendererSrc, /return "Rough est";/);
   assert.match(rendererSrc, /isLocalServerMode\(/);
   assert.match(rendererSrc, /https:\/\/23step\.com/);
   assert.match(rendererSrc, /https:\/\/open\.23step\.com\/#self-host/);
@@ -181,6 +183,8 @@ test("desktop overlay JS files parse cleanly and default background notification
   const progMatch = settingsHtml.match(/<input[^>]*id="pref-show-progress"[^>]*>/);
   assert.ok(progMatch, "settings.html must include #pref-show-progress");
   assert.ok(!/\bchecked\b/i.test(progMatch[0]), "#pref-show-progress must be unchecked (opt-in) by default");
+  assert.match(settingsHtml, /Use accurate progress bar/);
+  assert.doesNotMatch(settingsHtml, /Show live progress bar/);
 
   const surfaceFlashMatch = settingsHtml.match(/<input[^>]*id="pref-question-surface-flash"[^>]*>/);
   assert.ok(surfaceFlashMatch, "settings.html must include #pref-question-surface-flash");

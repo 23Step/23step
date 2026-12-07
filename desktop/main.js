@@ -22,6 +22,8 @@ const zlib = require("zlib");
 const { spawn } = require("child_process");
 const {
   DEFAULT_UPDATE_URL,
+  buildRelaunchArgs,
+  shouldOpenSettingsOnLaunch,
   createOverlayUpdater,
   detectPackagedBundle,
   normalizeReleaseKey,
@@ -2223,7 +2225,14 @@ function createOverlayWindow() {
       mainWindow.webContents.send("live-payload", lastTransformedPayload);
     }
     startLiveStream();
-    if (!currentConfig.token || cliArgs.openSettings) {
+    if (
+      shouldOpenSettingsOnLaunch({
+        token: currentConfig.token,
+        allowLocalNoAuth: isLoopbackApiUrl(currentConfig.apiUrl),
+        openSettings: cliArgs.openSettings,
+        relaunching: cliArgs.relaunching,
+      })
+    ) {
       openSettingsWindow();
     }
   });
@@ -2305,22 +2314,10 @@ app.whenReady().then(async () => {
     canAutoRestartNow: canAutoRestartOverlayNow,
     onAutoApply: () => applyUpdateWithCli({ requireIdle: true }),
     onRelaunch: (plan) => {
-      const hadSettingsOpen = !!(settingsWindow && !settingsWindow.isDestroyed());
       stopBackgroundReconciler();
       stopLiveStream();
       delete process.env.ELECTRON_RUN_AS_NODE;
-      const forwardArgs = process.argv
-        .slice(1)
-        .filter(
-          (a) =>
-            a !== "--relaunching" &&
-            a !== "--open-settings" &&
-            !a.startsWith("-psn_")
-        );
-      if (hadSettingsOpen) {
-        forwardArgs.push("--open-settings");
-      }
-      forwardArgs.push("--relaunching");
+      const forwardArgs = buildRelaunchArgs(process.argv);
       const relaunchOpts = { args: forwardArgs };
       if (
         IS_MAC &&
@@ -2414,7 +2411,9 @@ app.whenReady().then(async () => {
       localShowProgressMutatedUntil = Date.now() + 3000;
       lastServerShowProgressBar = mergedPrefs.showProgressBar;
       writeSharedShowProgressBarSafe(mergedPrefs.showProgressBar);
-      syncShowProgressBarToServer(mergedPrefs.showProgressBar).catch(() => {});
+      syncShowProgressBarToServer(mergedPrefs.showProgressBar)
+        .then(() => pollSnapshotOnce())
+        .catch(() => {});
     }
     if (autoUpdateChanged) {
       writeSharedUpdatePrefsSafe({ autoUpdate: mergedPrefs.autoUpdate });

@@ -147,13 +147,20 @@ func TestLocalLiveAdaptiveProgressCalibrationPlanEstimateAndWaiting(t *testing.T
 		t.Fatalf("expected rich progress metadata populated, got %+v", a0)
 	}
 
-	// 3. Thought tag [est: ~10 steps, ~50s] -> switches to ai_estimate!
+	// 3. Thought tag [est: ~10 steps, ~50s] stays on rough dashboard estimate by default (accurate progress off).
 	sendSpan(active.RunID, 2000, "gen_ai.client.hook.afterAgentThought", "afterAgentThought",
 		strKV("gen_ai.output.messages", "Planning local progress [est: ~10 steps, ~50s]"),
 	)
+	aRough := getAgent(active.RunID)
+	if aRough.ProgressSource != "dashboard" || strings.Contains(aRough.ProgressLabel, "AI est") {
+		t.Fatalf("expected rough dashboard estimate when accurate progress is off, got source=%q label=%q", aRough.ProgressSource, aRough.ProgressLabel)
+	}
+
+	// Opt in to accurate progress bar (agent estimates) -> switches to ai_estimate!
+	postJSON("/app/live/preferences", `{"show_progress_bar":true}`)
 	a1 := getAgent(active.RunID)
 	if a1.ProgressSource != "ai_estimate" || !strings.Contains(a1.ProgressLabel, "AI est") {
-		t.Fatalf("expected ai_estimate from thought tag, got source=%q label=%q", a1.ProgressSource, a1.ProgressLabel)
+		t.Fatalf("expected ai_estimate from thought tag after enabling accurate progress, got source=%q label=%q", a1.ProgressSource, a1.ProgressLabel)
 	}
 
 	// 4. AI checklist tool call (update_steps: 2 done, 1 in_progress, 1 pending) -> switches to ai_plan!
@@ -212,6 +219,17 @@ func TestLocalLiveAdaptiveProgressCalibrationPlanEstimateAndWaiting(t *testing.T
 	aOTLP := getAgent(otlpRun.RunID)
 	if aOTLP.ThinkingLevel != "high" || aOTLP.ProgressSource != "ai_estimate" || aOTLP.Progress < 64 {
 		t.Fatalf("expected OTLP progress & thinking_level hints honored, got thinking=%q source=%q prog=%d (%+v)", aOTLP.ThinkingLevel, aOTLP.ProgressSource, aOTLP.Progress, aOTLP)
+	}
+
+	// Turning accurate progress back off returns active runs to rough dashboard estimates without plan ticks.
+	postJSON("/app/live/preferences", `{"show_progress_bar":false}`)
+	aBackToRough := getAgent(active.RunID)
+	if aBackToRough.ProgressSource != "dashboard" || aBackToRough.PlanTotal != 0 || aBackToRough.PlanDone != 0 {
+		t.Fatalf("expected active run to revert to rough dashboard estimate when toggled off, got %+v", aBackToRough)
+	}
+	aOTLPRough := getAgent(otlpRun.RunID)
+	if aOTLPRough.ProgressSource != "dashboard" || aOTLPRough.Progress >= 64 {
+		t.Fatalf("expected OTLP run to ignore explicit progress when accurate progress is off, got source=%q prog=%d", aOTLPRough.ProgressSource, aOTLPRough.Progress)
 	}
 
 	// 8. Model suffix "-xhigh" (Antigravity Gemini 4 Neon Extra High) resolves to high without explicit attr.

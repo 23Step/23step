@@ -717,6 +717,16 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		}
 	}
 	now := time.Now().UTC()
+	prefs := s.loadLocalLivePrefs(ctx)
+	var spbPtr *bool
+	useAccurateProgress := false
+	if prefs != nil {
+		if v, ok := prefs["showProgressBar"].(bool); ok {
+			spb := v
+			spbPtr = &spb
+			useAccurateProgress = v
+		}
+	}
 	var calSamples []contract.ProgressSample
 	calLoaded := false
 
@@ -825,9 +835,10 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			AIEstimatedSteps: progSum.AIEstimate.EstimatedSteps,
 			AIEstimatedSecs:  progSum.AIEstimate.EstimatedSeconds,
 			ActionsSinceEst:  progSum.ActionsSinceEst,
-			HubEstimate:      hubEst,
-			HasHubEstimate:   hasHubEst,
-			Calibration:      calSamples,
+			HubEstimate:        hubEst,
+			HasHubEstimate:     hasHubEst,
+			DisableAIEstimates: !useAccurateProgress,
+			Calibration:        calSamples,
 		})
 
 		label := r.RunName
@@ -960,14 +971,6 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		})
 	}
 
-	prefs := s.loadLocalLivePrefs(ctx)
-	var spbPtr *bool
-	if prefs != nil {
-		if v, ok := prefs["showProgressBar"].(bool); ok {
-			spb := v
-			spbPtr = &spb
-		}
-	}
 	notifyBg := s.loadLocalNotifyBackground(ctx)
 	tsNow := now.Format(time.RFC3339Nano)
 	return LiveSnapshot{

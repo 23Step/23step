@@ -633,8 +633,27 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          python3 -m pip install --upgrade twine
+          python3 -m pip install --upgrade twine trove-classifiers
           twine check --strict dist-wheels/*.whl
+          python3 - <<'PYEOF'
+          import glob, sys, zipfile
+          from trove_classifiers import classifiers as valid
+          bad = []
+          for whl in sorted(glob.glob("dist-wheels/*.whl")):
+              with zipfile.ZipFile(whl) as zf:
+                  meta_name = next(n for n in zf.namelist() if n.endswith(".dist-info/METADATA"))
+                  headers = zf.read(meta_name).decode("utf-8").split("\n\n", 1)[0].splitlines()
+                  for line in headers:
+                      if line.startswith("Classifier: "):
+                          clf = line.split("Classifier: ", 1)[1]
+                          if clf not in valid:
+                              bad.append((whl, clf))
+          if bad:
+              for whl, clf in bad:
+                  print(f"ERROR: invalid PyPI Trove classifier in {whl}: {clf!r}", file=sys.stderr)
+              sys.exit(1)
+          print("All wheel Trove classifiers verified against trove-classifiers.")
+          PYEOF
 
           python3 -m venv "${RUNNER_TEMP}/whl-venv"
           "${RUNNER_TEMP}/whl-venv/bin/pip" install --no-deps --no-index dist-wheels/*manylinux*x86_64*.whl

@@ -164,7 +164,7 @@ def _render_metadata(version: str, readme_text: str) -> bytes:
         "Classifier: Development Status :: 4 - Beta",
         "Classifier: Environment :: Console",
         "Classifier: Intended Audience :: Developers",
-        "Classifier: License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)",
+        "Classifier: License :: OSI Approved :: GNU Affero General Public License v3",
         "Classifier: Operating System :: MacOS",
         "Classifier: Operating System :: Microsoft :: Windows",
         "Classifier: Operating System :: POSIX :: Linux",

@@ -22,6 +22,7 @@ const (
 	defaultRevisionFenceInterval = 15 * time.Second
 	defaultRevisionStaleAfter    = 90 * time.Second
 	defaultPerOrgScanTimeout     = 15 * time.Second
+	defaultScanErrorBackoff      = 15 * time.Minute
 	maxDispatchesPerOrgPerScan   = 5
 	freeAutoLastLookTrialLimit      = 5
 )
@@ -57,6 +58,11 @@ type scanSkipWatermark struct {
 	latestActUnix int64
 }
 
+type scanErrorEntry struct {
+	mark       scanSkipWatermark
+	retryAfter time.Time
+}
+
 // Engine orchestrates all Session Marketplace plugins over Temporal workflows and activities.
 // When TemporalConfig.Address is set, Engine dispatches durable workflows to Temporal Cloud /
 // Temporal Server and optionally runs an embedded Temporal worker; when unset (local dev or
@@ -83,8 +89,9 @@ type Engine struct {
 	scanClosed    bool
 	lastOrgScan   map[string]time.Time
 	inFlightOrg   map[string]bool
-	scanSkipMu    sync.Mutex
-	scanSkipCache map[string]scanSkipWatermark
+	scanSkipMu     sync.Mutex
+	scanSkipCache  map[string]scanSkipWatermark
+	scanErrorCache map[string]scanErrorEntry
 	stopCh        chan struct{}
 	closeOnce     sync.Once
 	wg            sync.WaitGroup
@@ -130,7 +137,8 @@ func NewEngine(db *tenant.DB, objs ObjectReader, cfg EngineConfig) *Engine {
 		localTimers:   make(map[string]*time.Timer),
 		lastOrgScan:   make(map[string]time.Time),
 		inFlightOrg:   make(map[string]bool),
-		scanSkipCache: make(map[string]scanSkipWatermark),
+		scanSkipCache:  make(map[string]scanSkipWatermark),
+		scanErrorCache: make(map[string]scanErrorEntry),
 		stopCh:        make(chan struct{}),
 	}
 
@@ -1038,23 +1046,45 @@ func (e *Engine) scanOrgCompletedSessions(ctx context.Context, orgID string, now
 		}
 		e.scanSkipMu.Lock()
 		prevSkip, hasSkip := e.scanSkipCache[skipKey]
+		prevErr, hasErr := e.scanErrorCache[skipKey]
 		e.scanSkipMu.Unlock()
 		if hasSkip && prevSkip == mark {
 			continue
 		}
+		if hasErr && prevErr.mark == mark && now.Before(prevErr.retryAfter) {
+			continue
+		}
 
 		_, dispatched, derr := e.DispatchSessionNow(ctx, orgID, g.SessionID, TriggerAutoCompleted, "", false)
-		if derr == nil && !dispatched {
+		if derr != nil && !errors.Is(derr, context.Canceled) {
+			// Back off failing/timed-out sessions (e.g. large multi-run snapshots hitting
+			// defaultPerOrgScanTimeout) so subsequent scan ticks do not re-list GCS every
+			// minute or starve newer completed sessions behind them. Retries immediately
+			// if a new run updates the session watermark.
+			e.scanSkipMu.Lock()
+			if len(e.scanErrorCache) >= 4096 {
+				e.scanErrorCache = make(map[string]scanErrorEntry)
+			}
+			e.scanErrorCache[skipKey] = scanErrorEntry{
+				mark:       mark,
+				retryAfter: now.Add(defaultScanErrorBackoff),
+			}
+			e.scanSkipMu.Unlock()
+		} else if derr == nil && !dispatched {
 			// RecordSessionPublication confirmed no newer runs exist (e.g. PromptChain-linked
 			// wakeup session whose published LatestRunID belongs to a sibling run). Cache this
 			// watermark so subsequent scan ticks do not re-assemble the full snapshot repeatedly.
 			e.scanSkipMu.Lock()
+			delete(e.scanErrorCache, skipKey)
 			if len(e.scanSkipCache) >= 4096 {
 				e.scanSkipCache = make(map[string]scanSkipWatermark)
 			}
 			e.scanSkipCache[skipKey] = mark
 			e.scanSkipMu.Unlock()
 		} else if dispatched {
+			e.scanSkipMu.Lock()
+			delete(e.scanErrorCache, skipKey)
+			e.scanSkipMu.Unlock()
 			dispatchedThisScan++
 			if dispatchedThisScan >= maxDispatchesPerOrgPerScan {
 				break

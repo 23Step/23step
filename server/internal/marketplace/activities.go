@@ -216,11 +216,17 @@ func (a *Activities) AssembleSessionSnapshot(ctx context.Context, in AssembleSes
 	}
 
 	now := a.now()
-	if in.RequireQuietMS > 0 {
-		runs, err := a.db.AllSessionRunsForOrg(ctx, orgID, sessionID)
-		if err != nil || len(runs) == 0 {
-			return SessionEnvelope{OrgID: orgID, SessionID: sessionID}, err
+	runs, err := a.db.AllSessionRunsForOrg(ctx, orgID, sessionID)
+	if err != nil {
+		return SessionEnvelope{OrgID: orgID, SessionID: sessionID}, err
+	}
+	if len(runs) == 0 {
+		if in.RequireQuietMS > 0 {
+			return SessionEnvelope{OrgID: orgID, SessionID: sessionID}, nil
 		}
+		return SessionEnvelope{OrgID: orgID, SessionID: sessionID}, tenant.ErrNotFound
+	}
+	if in.RequireQuietMS > 0 {
 		var latestAct time.Time
 		for _, r := range runs {
 			if !r.Finalized {
@@ -251,7 +257,30 @@ func (a *Activities) AssembleSessionSnapshot(ctx context.Context, in AssembleSes
 	target := strings.ToLower(strings.TrimSpace(in.TargetPlugin))
 	depth := strings.ToLower(strings.TrimSpace(in.AnalysisDepth))
 
-	snap, pub, err := AssembleSessionSnapshot(ctx, a.db, a.objs, orgID, sessionID, trigger, target)
+	// Short-circuit before reading manifests or listing GCS annotations when this
+	// exact (run_count, latest_run_id) watermark is already published in Postgres.
+	if !in.ForceNewRevision {
+		latestRunID := runs[len(runs)-1].ID
+		if prev, found, perr := a.db.GetSessionPublication(ctx, orgID, sessionID); perr == nil && found && prev.RunCount >= len(runs) && prev.LatestRunID == latestRunID {
+			return SessionEnvelope{
+				OrgID:           orgID,
+				SessionID:       sessionID,
+				SessionRevision: prev.SessionRevision,
+				TriggerSource:   trigger,
+				TargetPlugin:    target,
+				AnalysisDepth:   depth,
+				Published:       false,
+			}, nil
+		}
+	}
+
+	snap, pub, err := AssembleSessionSnapshotFromRuns(
+		ctx, a.db, a.objs,
+		orgID, orgID, sessionID,
+		runs,
+		trigger, target,
+		"", "", "",
+	)
 	if err != nil {
 		return SessionEnvelope{OrgID: orgID, SessionID: sessionID}, err
 	}

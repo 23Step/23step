@@ -179,6 +179,9 @@ func AssembleSessionSnapshotFromRuns(
 
 	snapRuns := make([]SnapshotRun, 0, len(runs))
 	for _, rm := range runs {
+		if err := ctx.Err(); err != nil {
+			return SessionSnapshotV1{}, tenant.SessionPublication{}, err
+		}
 		latestRunID = rm.ID
 		if t, ok := contract.ParseStepTime(rm.CreatedAt); ok {
 			if minStart.IsZero() || t.Before(minStart) {
@@ -434,6 +437,9 @@ func AssembleSessionSnapshotFromRuns(
 		})
 		keyframes := make([]SnapshotKeyframe, 0, len(kfCands))
 		for _, c := range kfCands {
+			if err := ctx.Err(); err != nil {
+				return SessionSnapshotV1{}, tenant.SessionPublication{}, err
+			}
 			kf := c.kf
 			if objs != nil {
 				if raw, terr := objs.ReadThumbJPEG(ctx, kf.RunID, kf.BranchID, kf.Seq); terr == nil && len(raw) > 0 && len(raw) <= maxKeyframeRawBytes {

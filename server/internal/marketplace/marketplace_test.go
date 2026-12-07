@@ -446,8 +446,8 @@ func TestRevisionFenceScanLeaseAndWatermarkSkip(t *testing.T) {
 	}, true); err != nil {
 		t.Fatal(err)
 	}
-	// First scan checks sess_chain-wakeup-next-1 once (RecordSessionPublication returns published=false
-	// because curRuns=3, curLatest=run_z_sibling), caches the skip watermark, and second scan does 0 reads.
+	// First scan checks sess_chain-wakeup-next-1 once, caches/records the watermark, and
+	// second scan performs 0 additional GCS manifest reads.
 	if err := scanEng.ScanCompletedSessions(ctx); err != nil {
 		t.Fatalf("ScanCompletedSessions pass 2: %v", err)
 	}
@@ -461,6 +461,134 @@ func TestRevisionFenceScanLeaseAndWatermarkSkip(t *testing.T) {
 	if manifestReads.Load() != readsAfterFirst {
 		t.Fatalf("expected scanSkipCache to prevent repeat AssembleSessionSnapshot calls, reads jumped %d -> %d", readsAfterFirst, manifestReads.Load())
 	}
+}
+
+func TestScanCompletedSessionsBacksOffOnTimeoutAndAbortsCanceledCtx(t *testing.T) {
+	ctx := context.Background()
+	db, err := tenant.Open("sqlite", filepath.Join(t.TempDir(), "mp-backoff.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	now := time.Now().UTC().Add(30 * time.Minute)
+	p, err := db.EnsureUserOrg(ctx, "backoff@acme.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tOld := now.Add(-15 * time.Minute).Format(time.RFC3339)
+	for _, id := range []string{"run_bo_1", "run_bo_2"} {
+		if err := db.InsertRun(ctx, p, tenant.RunMeta{
+			ID: id, OwnerEmail: p.Email, Name: id, Prompt: "task",
+			SessionID: "sess_bo", ConversationID: "conv_bo",
+			Visibility: contract.VisPrivate, CreatedAt: tOld, FinalizedAt: tOld, Outcome: "completed",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.MarkFinal(ctx, p, id)
+	}
+
+	var annCalls atomic.Int64
+	var slowAnn atomic.Bool
+	objs := &errObjStore{
+		onListAnn: func() {
+			annCalls.Add(1)
+			if slowAnn.Load() {
+				time.Sleep(40 * time.Millisecond)
+			}
+		},
+	}
+
+	// Verify canceled context aborts AssembleSessionSnapshotFromRuns before listing annotations.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, cerr := AssembleSessionSnapshot(cctx, db, objs, p.OrgID, "sess_bo", TriggerAutoCompleted, ""); !errors.Is(cerr, context.Canceled) {
+		t.Fatalf("expected context.Canceled from canceled assembly, got %v", cerr)
+	}
+	if got := annCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 ListAnnotations on canceled context, got %d", got)
+	}
+
+	curTime := now
+	eng := NewEngine(db, objs, EngineConfig{
+		QuietWindow:  5 * time.Minute,
+		ScanInterval: time.Minute,
+		Now:          func() time.Time { return curTime },
+		Temporal:     TemporalConfig{DisableEmbeddedWorker: true},
+	})
+	defer eng.Close()
+	sinceNano := now.Add(-Retention7Days).UnixNano()
+
+	// First scan hits context.DeadlineExceeded mid-assembly (between run 1 and run 2) before
+	// RecordSessionPublication runs, so it records a backoff entry for sess_bo.
+	slowAnn.Store(true)
+	scan1Ctx, scan1Cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer scan1Cancel()
+	_ = eng.scanOrgCompletedSessions(scan1Ctx, p.OrgID, curTime, sinceNano)
+	slowAnn.Store(false)
+	callsAfter1 := annCalls.Load()
+	if callsAfter1 != 1 {
+		t.Fatalf("expected scan 1 to abort after run 1 on deadline, got %d ListAnnotations calls", callsAfter1)
+	}
+
+	// 1 minute later (inside 15m backoff window): skipped with 0 extra GCS annotation calls.
+	curTime = now.Add(time.Minute)
+	if err := eng.ScanCompletedSessions(ctx); err != nil {
+		t.Fatalf("scan 2: %v", err)
+	}
+	if annCalls.Load() != callsAfter1 {
+		t.Fatalf("expected backoff to suppress repeat scan, calls jumped %d -> %d", callsAfter1, annCalls.Load())
+	}
+
+	// After backoff expires (16m later): retries cleanly and processes both runs.
+	curTime = now.Add(defaultScanErrorBackoff + time.Minute)
+	if err := eng.ScanCompletedSessions(ctx); err != nil {
+		t.Fatalf("scan 3: %v", err)
+	}
+	if got := annCalls.Load(); got != callsAfter1+2 {
+		t.Fatalf("expected scan 3 after backoff expiry to assemble both runs (%d calls), got %d", callsAfter1+2, got)
+	}
+
+	// On a cold Activities instance with ForceNewRevision=false, DB watermark pre-check
+	// skips all GCS annotation reads when (run_count, latest_run_id) is already published.
+	callsBeforeCold := annCalls.Load()
+	coldActs := NewActivities(db, objs, NewEntitlementCache(), nil, func() time.Time { return curTime })
+	env, aerr := coldActs.AssembleSessionSnapshot(ctx, AssembleSessionInput{
+		OrgID:         p.OrgID,
+		SessionID:     "sess_bo",
+		TriggerSource: TriggerAutoCompleted,
+	})
+	if aerr != nil {
+		t.Fatalf("cold AssembleSessionSnapshot: %v", aerr)
+	}
+	if env.Published {
+		t.Fatalf("expected already-published session to return Published=false")
+	}
+	if annCalls.Load() != callsBeforeCold {
+		t.Fatalf("expected 0 GCS ListAnnotations on already-published session, got +%d", annCalls.Load()-callsBeforeCold)
+	}
+}
+
+type errObjStore struct {
+	fakeObjStore
+	onListAnn func()
+	putErr    func() error
+}
+
+func (e *errObjStore) ListAnnotations(ctx context.Context, runID string) (map[string][]byte, error) {
+	if e.onListAnn != nil {
+		e.onListAnn()
+	}
+	return e.fakeObjStore.ListAnnotations(ctx, runID)
+}
+
+func (e *errObjStore) PutOverflow(ctx context.Context, key string, data []byte) error {
+	if e.putErr != nil {
+		if err := e.putErr(); err != nil {
+			return err
+		}
+	}
+	return e.fakeObjStore.PutOverflow(ctx, key, data)
 }
 
 type countingObjStore struct {

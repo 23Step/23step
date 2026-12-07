@@ -57,7 +57,7 @@ jobs:
       STEP23_E2E_AUTO_PROVISION: "0"
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: Build base E2E image (cached)
         uses: docker/build-push-action@v6

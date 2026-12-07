@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Build packager image with GHA cache
         uses: docker/build-push-action@v6
         with:
@@ -58,7 +58,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Build sandbox image with GHA cache
         uses: docker/build-push-action@v6
         with:
@@ -78,7 +78,7 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Build OSS server image (AGPL-3.0) with GHA cache
         uses: docker/build-push-action@v6
         with:

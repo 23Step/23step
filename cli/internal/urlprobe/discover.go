@@ -119,10 +119,14 @@ func (p *Probe) endpoint(pid int) (string, bool) {
 // lookups miss. Chrome 156 did not write DevToolsActivePort in the live run.
 func (p *Probe) probeWellKnown() (string, bool) {
 	raw := "http://127.0.0.1:9222/json/version"
+	timeout := 150 * time.Millisecond
 	if p != nil && p.versionURL != "" {
 		raw = p.versionURL
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	if p != nil && p.versionTimeout > 0 {
+		timeout = p.versionTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {

@@ -18,10 +18,11 @@ type Probe struct {
 	// Only 127.0.0.1 and localhost are contacted.
 	Override string
 
-	procRoot   string
-	home       string
-	versionURL string
-	client     *http.Client
+	procRoot       string
+	home           string
+	versionURL     string
+	versionTimeout time.Duration
+	client         *http.Client
 
 	mu    sync.Mutex
 	cache map[string]string

@@ -17,7 +17,6 @@ on:
 
 permissions:
   contents: write
-  packages: write
   id-token: write
   attestations: write
 
@@ -730,6 +729,10 @@ jobs:
     name: Publish GitHub Release
     needs: [prepare, build-binaries, build-server-binaries, build-overlay, package-linux, package-overlay-linux, package-pypi]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6

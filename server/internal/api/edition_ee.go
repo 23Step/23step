@@ -114,7 +114,7 @@ func (s *Server) eeLicenseRequired(w http.ResponseWriter, r *http.Request, featu
 	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>23step Enterprise License Required</title>` +
 		appHeadLinks + `</head><body>` + string(s.pageHeader(r, "marketplace")) +
 		`<main class="wrap stack"><section class="card"><span class="kicker">23step Enterprise</span><h1>` + safe + ` requires an Enterprise license</h1>` +
-		`<p class="muted">Core replay, unlimited local users, OAuth 2.1 MCP, CodeStamp, Cloud Badge Relay, and BYOK <strong>LastLook</strong> are active under AGPL-3.0. Configure a signed <code>STEP23_LICENSE_KEY</code> to enable Enterprise SSO, Shared Team Brain, and the full AI Marketplace suite — see <a href="https://23step.com/pricing">23step.com/pricing</a>.</p>` +
+		`<p class="muted">Core replay, unlimited local users, OAuth 2.1 MCP, direct CodeStamp badges, and BYOK <strong>LastLook</strong> are active under AGPL-3.0. Configure a signed <code>STEP23_LICENSE_KEY</code> to enable Enterprise SSO, Cloud Badge Relay, Shared Team Brain, and the full AI Marketplace suite — see <a href="https://23step.com/pricing">23step.com/pricing</a>.</p>` +
 		`<p><a class="btn" href="/app/marketplace/lastlook">Open LastLook (BYOK)</a> <a class="btn ghost" href="/app/sessions">Back to Sessions</a></p></section></main></body></html>`))
 }
 

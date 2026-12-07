@@ -1131,9 +1131,9 @@ await generateText({
             <p>Run the LastLook pre-merge review plugin directly inside your server using your own Gemini AI Studio, OpenAI, Anthropic, or local Ollama/vLLM key—no Temporal cluster and no Cloud AI credit limits.</p>
           </article>
           <article class="card card-selfhost">
-            <span class="card-tag tag-selfhost">Free Cloud Badge Relay</span>
+            <span class="card-tag tag-selfhost">Enterprise · Cloud Badge Relay</span>
             <h3>Live GitHub &amp; GitLab PR Badges Behind Firewalls</h3>
-            <p>Mint a free <code>sr_</code> relay key at <a href="https://app.23step.com/app/account#badge-relay" target="_blank" rel="noopener"><code>app.23step.com/app/account</code></a> pinned to your internal URL. Only zero-PII verdict metadata (<code>Safe to merge · 94</code>) leaves your VPC; 23step Cloud serves the canonical SVG and <code>302</code> redirects clicks straight to your internal server.</p>
+            <p>Direct CodeStamp PR badges work natively in AGPL-3.0 OSS. For air-gapped or firewalled VPCs, Enterprise includes zero-PII Cloud Badge Relay: mint an <code>sr_</code> key at <a href="https://app.23step.com/app/account#badge-relay" target="_blank" rel="noopener"><code>app.23step.com/app/account</code></a> pinned to your internal URL and only verdict metadata (<code>Safe to merge · 94</code>) leaves your VPC while 23step Cloud serves the SVG and <code>302</code> redirects clicks to your server.</p>
           </article>
         </div>
 
@@ -1186,8 +1186,8 @@ GEMINI_API_KEY=AIza...
 <span class="cm"># STEP23_LLM_PROVIDER=anthropic         ANTHROPIC_API_KEY=sk-ant-...</span>
 <span class="cm"># STEP23_LLM_PROVIDER=openai_compatible STEP23_LLM_BASE_URL=http://host.docker.internal:11434/v1</span>
 
-<span class="cm"># Optional: Firewall-friendly GitHub/GitLab PR badges via Free Cloud Badge Relay</span>
-<span class="cm"># Mint an sr_ key for free at https://app.23step.com/app/account#badge-relay</span>
+<span class="cm"># Enterprise Edition (23step-ee): Firewall-friendly GitHub/GitLab PR badges via Cloud Badge Relay</span>
+<span class="cm"># Mint an Enterprise sr_ key at https://app.23step.com/app/account#badge-relay</span>
 STEP23_BADGE_RELAY_URL=https://api.23step.com
 STEP23_BADGE_RELAY_KEY=sr_...</pre>
         </div>
@@ -1226,11 +1226,11 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
               <p class="tier-sub">AGPLv3 · Free forever · Docker in your VPC</p>
               <ul class="tier-list">
                 <li>1-container SQLite default (<code>ghcr.io/23step/23step</code>) or Postgres 16 with forced RLS · unlimited local users</li>
-                <li>Local first-run admin auth, Generic OIDC (PKCE + JWKS), Google / Entra, or Trusted Auth Proxy</li>
+                <li>Local email/password admin auth included in OSS; Generic OIDC, Entra ID &amp; Trusted Auth Proxy via Enterprise Edition</li>
                 <li>Team shareable step &amp; session links across laptops, VMs, and CI runners</li>
                 <li>OAuth 2.1 MCP server &amp; scoped API keys with per-org isolation</li>
                 <li>In-process <strong>LastLook (BYOK)</strong> reviews with Gemini, OpenAI, Anthropic, or Ollama</li>
-                <li>CR Badges / CodeStamp + optional <strong>Free Cloud Badge Relay</strong> for firewalled PRs</li>
+                <li>Direct CR Badges / CodeStamp included; <strong>Cloud Badge Relay</strong> for firewalled PRs in Enterprise</li>
               </ul>
             </div>
             <a class="btn" href="https://github.com/23Step/23step/tree/main/server" target="_blank" rel="noopener">Inspect server on GitHub ↗</a>
@@ -1244,7 +1244,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
                 <li>Managed multi-tenant org/team/squad workspaces, SSO, RBAC &amp; encrypted media</li>
                 <li>Shared Team Brain — hybrid semantic + keyword engineering RAG over MCP</li>
                 <li>All 11 Marketplace AI plugins (LastLook, DebtRadar, SchemaWatch, Stride, TestForge, Aegis, ShipLog, GuideCraft, Lore, TechRadar)</li>
-                <li>Free CodeStamp PR badges &amp; free Cloud Badge Relay key minting on every plan</li>
+                <li>Free CodeStamp PR badges on every plan; Cloud Badge Relay key minting on Enterprise</li>
                 <li>Hosted OAuth 2.1 MCP (<code>mcp.23step.com</code>) with org read audit logs</li>
                 <li>Team AI spend &amp; prompt-cache FinOps analytics + Enterprise Attest custody packages</li>
               </ul>

@@ -85,7 +85,7 @@ FROM gcr.io/distroless/static-debian12:nonroot AS oss
 LABEL org.opencontainers.image.source="https://github.com/23Step/23step" \
       org.opencontainers.image.url="https://open.23step.com/#self-host" \
       org.opencontainers.image.title="23step Self-Hosted Server (AGPL-3.0)" \
-      org.opencontainers.image.description="Pure GNU AGPL-3.0 self-hosted 23step team server with unlimited local users, visual AI agent replay, OAuth 2.1 MCP, CodeStamp PR badges, BYOK LastLook, and Cloud Badge Relay." \
+      org.opencontainers.image.description="Pure GNU AGPL-3.0 self-hosted 23step team server with unlimited local users, visual AI agent replay, OAuth 2.1 MCP, direct CodeStamp PR badges, and BYOK LastLook." \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=build-oss /out/api /api
 COPY --from=build-oss /out/migrate /migrate

@@ -73,8 +73,8 @@ __LOCAL_HEAD__
         <ul class="local-plugins-list">
           <li><strong>1-container SQLite or Postgres 16 RLS</strong> &mdash; boots immediately with zero required env vars; scale to Postgres 16 with forced Row-Level Security anytime.</li>
           <li><strong>In-process LastLook (BYOK) plugin</strong> &mdash; run automated pre-merge reviews with your own Gemini, OpenAI, Anthropic, or local Ollama/vLLM key.</li>
-          <li><strong>Built-in enterprise auth</strong> &mdash; local admin setup, Generic OIDC (Okta, Keycloak, Authentik, Dex), Google / Entra, or fail-closed Trusted Auth Proxy.</li>
-          <li><strong>Free Cloud Badge Relay</strong> &mdash; render live GitHub &amp; GitLab PR badges behind firewalls without exposing source code or opening inbound ports.</li>
+          <li><strong>Unlimited local users &amp; Enterprise SSO</strong> &mdash; local email/password auth included in AGPL-3.0 OSS; Generic OIDC, Microsoft Entra ID, and fail-closed Trusted Auth Proxy in Enterprise.</li>
+          <li><strong>CodeStamp PR badges &amp; Enterprise Badge Relay</strong> &mdash; direct SVG PR badges included free; zero-PII Cloud Badge Relay for firewalled VPCs on Enterprise.</li>
         </ul>
         <div class="local-plugins-snippet">
           <div class="local-plugins-snippet-head">

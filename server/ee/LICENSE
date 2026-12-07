@@ -25,10 +25,11 @@ licensed separately under the GNU Affero General Public License v3.0
 2. Production & Commercial Use Requires a Valid License Key
    You may NOT use, deploy, host, operate, or distribute the Enterprise
    Software (including Enterprise SSO — Generic OIDC, Trusted Auth Proxy,
-   and Microsoft Entra ID — Shared Team Brain, Enterprise Attest governance,
-   or the commercial AI Marketplace plugin suite) in production or for any
-   internal business or commercial purpose without a valid, active commercial
-   subscription and signed `STEP23_LICENSE_KEY` issued by 23step.
+   and Microsoft Entra ID — Cloud Badge Relay, Shared Team Brain, Enterprise
+   Attest governance, or the commercial AI Marketplace plugin suite) in
+   production or for any internal business or commercial purpose without a
+   valid, active commercial subscription and signed `STEP23_LICENSE_KEY`
+   issued by 23step.
 
    See `COMMERCIAL_LICENSE.md` or https://23step.com/pricing to obtain a
    commercial license.

@@ -27,10 +27,10 @@ containers. Covers ALL self-hosted onboarding paths:
       trusted CIDR auto-provisioning accepted (`sh-proxy-trusted`)
       (fail-closed boot without `STEP23_AUTH_PROXY_TRUSTED_CIDRS` verified in `test_selfhost_e2e.sh`)
 
-  Path 3D — LastLook BYOK (In-Process LLM) + Free Cloud Badge Relay:
-    - Free account on `sh-cloud-relay` (`STEP23_EDITION=cloud`) renders Badge Relay card on `/app/account`
-    - Enterprise `sh-enterprise` (`STEP23_EDITION=oss`) configured with mock OpenAI-compatible BYOK LLM
-      and the free `sr_` relay key pinned to `https://23step.internal.corp`
+  Path 3D — LastLook BYOK (In-Process LLM) + Enterprise Cloud Badge Relay:
+    - Enterprise account on `sh-cloud-relay` (`STEP23_EDITION=cloud`, `23step-ee`) renders Badge Relay card & mint form on `/app/account`
+    - Enterprise `sh-enterprise` (`STEP23_EDITION=enterprise`, `23step-ee`) configured with mock OpenAI-compatible BYOK LLM
+      and the Enterprise `sr_` relay key pinned to `https://23step.internal.corp`
     - 1-click activation of LastLook + CR Badges (`pr_sync`), recording a coding-agent session,
       triggering LastLook BYOK synthesis -> verifies mock LLM received Bearer BYOK key & LastLook doc reaches `ready`
     - Calls `GET /runs/<id>/feedback` -> confirms relayed `lastlook_badge_url` and `lastlook_url`
@@ -707,12 +707,14 @@ def test_path_3c_oidc_and_auth_proxy() -> None:
 
 
 def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
-    log("=== [Path 3D] LastLook BYOK (In-Process LLM) + Free Cloud Badge Relay & 302 Enterprise Redirect ===")
-    # 1. Verify Free Cloud Relay account page renders Badge Relay card
+    log("=== [Path 3D] LastLook BYOK (In-Process LLM) + Enterprise Cloud Badge Relay & 302 Enterprise Redirect ===")
+    # 1. Verify Enterprise Cloud Relay account page renders Badge Relay card & creation form
     code, _, _, acc_html = http_req("GET", f"{CLOUD_RELAY_URL}/app/account", cookie=RELAY_COOKIE, headers={"Accept": "text/html"})
-    assert code == 200 and b"Self-hosted badge relay" in acc_html, f"Cloud /app/account missing badge relay card (code={code})"
+    assert code == 200 and b"Self-hosted badge relay" in acc_html and b'action="/app/relay-keys"' in acc_html, (
+        f"Cloud /app/account missing badge relay card/form for Enterprise org (code={code})"
+    )
 
-    # 2. Setup Enterprise OSS admin & mint API key
+    # 2. Setup Enterprise self-hosted admin & mint API key
     ent_cookie, ent_key = setup_local_admin_and_mint_key(
         ENTERPRISE_URL, "eng@internal.corp", "enterprise-secret-pass", "Enterprise Eng"
     )
@@ -863,7 +865,7 @@ def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     code, _, _, _ = http_req("GET", badge_url)
     assert code == 404, f"Expected 404 on badge.svg after revoking relay key, got {code}"
 
-    log("PASS [Path 3D]: LastLook BYOK + Free Cloud Badge Relay (SVG/ETag/302/base-url/open-redirect/revoke) verified.")
+    log("PASS [Path 3D]: LastLook BYOK + Enterprise Cloud Badge Relay (SVG/ETag/302/base-url/open-redirect/revoke) verified.")
 
 
 def main() -> int:

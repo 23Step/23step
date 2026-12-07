@@ -164,7 +164,7 @@ func (s *Server) initMarketplace(cfg Config) {
 	s.lastlookGen = lastlook.NewGenerator(lastlookCfg)
 	s.lastlookWorker = lastlook.NewWorker(s.accounts, objs, s.lastlookGen, lastlook.WorkerConfig{
 		OnNotify:     onNotify,
-		SelfHostBYOK: s.edition == "oss",
+		SelfHostBYOK: s.edition != "cloud",
 	})
 	s.initCommercialMarketplace(cfg, objs, vCfg, onNotify)
 

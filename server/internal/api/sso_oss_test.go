@@ -56,8 +56,8 @@ func TestSelfHostOSSBlocksEnterpriseSSOAndKeepsLocalAuth(t *testing.T) {
 		t.Fatalf("OSS build must ignore Trusted Auth Proxy headers, got body=%s", rec.Body.String())
 	}
 
-	// OIDC and Microsoft endpoints return 501 for JSON callers.
-	for _, p := range []string{"/auth/oidc/start", "/auth/microsoft/start", "/app/marketplace/lore", "/app/brain"} {
+	// OIDC, Microsoft, AI plugins, Team Brain, and Cloud Badge Relay return 501 for JSON callers.
+	for _, p := range []string{"/auth/oidc/start", "/auth/microsoft/start", "/app/marketplace/lore", "/app/brain", "/app/relay-keys"} {
 		req = httptest.NewRequest(http.MethodGet, "http://app.local"+p, nil)
 		req.Header.Set("Accept", "application/json")
 		rec = httptest.NewRecorder()
@@ -65,5 +65,12 @@ func TestSelfHostOSSBlocksEnterpriseSSOAndKeepsLocalAuth(t *testing.T) {
 		if rec.Code != http.StatusNotImplemented {
 			t.Fatalf("GET %s = %d, want 501 (body=%s)", p, rec.Code, rec.Body.String())
 		}
+	}
+	putRelay := httptest.NewRequest(http.MethodPut, "http://app.local/v1/relay/badges", strings.NewReader(`{}`))
+	putRelay.Header.Set("Accept", "application/json")
+	putRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(putRec, putRelay)
+	if putRec.Code != http.StatusNotImplemented {
+		t.Fatalf("PUT /v1/relay/badges = %d, want 501 (body=%s)", putRec.Code, putRec.Body.String())
 	}
 }

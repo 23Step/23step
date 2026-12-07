@@ -76,8 +76,8 @@ make test    # runs Go CLI, Desktop Overlay, hook, and open.23step.com tests
 | `cli/pkg/` | Public Go packages (`contract`, `otel`, `client`, `reconcile`, `selfupdate`, `upload`, `viewer`) importable via `github.com/23Step/23step/cli/pkg/...` |
 | `cli/internal/` | Local server & capture internals (`localserver`, `agent`, `authstore`, `capture`, `cdpinput`, `hooksinstall`, `tokenfile`, `urlprobe`, `x11`) |
 | `desktop/` | Hardened Electron `23step Overlay` floating HUD (`AGPL-3.0`) |
-| `server/cmd/`, `server/internal/` | Self-hosted AGPL-3.0 team server (`23step-api`, `23step-migrate`, embedded SQLite or Postgres 16 RLS, unlimited local users, OAuth 2.1 MCP, CodeStamp, Cloud Badge Relay, BYOK LastLook) |
-| `server/ee/`, `**/*_ee.go` | Commercial Enterprise modules ([`server/ee/LICENSE`](server/ee/LICENSE)) — compiled only with `-tags ee` and unlocked via offline Ed25519 `STEP23_LICENSE_KEY` (OIDC, Auth Proxy, Microsoft Entra ID SSO, Shared Team Brain, Attest governance, AI Marketplace plugins) |
+| `server/cmd/`, `server/internal/` | Self-hosted AGPL-3.0 team server (`23step-api`, `23step-migrate`, embedded SQLite or Postgres 16 RLS, unlimited local users, OAuth 2.1 MCP, direct CodeStamp PR badges, BYOK LastLook) |
+| `server/ee/`, `**/*_ee.go` | Commercial Enterprise modules ([`server/ee/LICENSE`](server/ee/LICENSE)) — compiled only with `-tags ee` and unlocked via offline Ed25519 `STEP23_LICENSE_KEY` (OIDC, Auth Proxy, Microsoft Entra ID SSO, Cloud Badge Relay, Shared Team Brain, Attest governance, AI Marketplace plugins) |
 | `e2e/`, `server/test/` | Containerized installer, local, self-hosted OSS + EE Docker, and agent harness E2E test suites |
 | `.agents/hooks/`, `.cursor/hooks/`, `integrations/grokbot/` | Coding-agent hook scripts (run `make sync-hooks` after editing to update embedded copies) |
 | `docs/` | Static site & hosted APT/RPM repos published at [open.23step.com](https://open.23step.com) |
@@ -102,8 +102,8 @@ docker compose -f docker-compose.yml -f docker-compose.ee.yml up -d
 
 ## Editions & Licensing
 
-- **23step Open & Self-Hosted Core (`AGPL-3.0` — [`LICENSE`](LICENSE)):** Single-binary local server (`23step serve`), CLI, Desktop Overlay, hooks, and self-hosted Docker team server (`ghcr.io/23step/23step`) with **unlimited local email/password users**, SQLite or Postgres 16 forced RLS, OAuth 2.1 MCP, CodeStamp PR badges, Cloud Badge Relay, and in-process **LastLook (BYOK)** reviews.
-- **23step Enterprise Self-Hosted (`LicenseRef-23step-Enterprise` — [`server/ee/LICENSE`](server/ee/LICENSE)):** `ghcr.io/23step/23step-ee` (`-tags ee`) unlocked offline with a signed `STEP23_LICENSE_KEY` (zero phone-home). Adds Enterprise SSO (Generic OIDC, Trusted Auth Proxy, Microsoft Entra ID), Shared Team Brain hybrid RAG, Attest governance (SOC 2 / GDPR / ISO 27001), and the full AI Marketplace plugin suite. Commercial AGPL-3.0 waivers are also available — see [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md).
+- **23step Open & Self-Hosted Core (`AGPL-3.0` — [`LICENSE`](LICENSE)):** Single-binary local server (`23step serve`), CLI, Desktop Overlay, hooks, and self-hosted Docker team server (`ghcr.io/23step/23step`) with **unlimited local email/password users**, SQLite or Postgres 16 forced RLS, OAuth 2.1 MCP, direct CodeStamp PR badges, and in-process **LastLook (BYOK)** reviews.
+- **23step Enterprise Self-Hosted (`LicenseRef-23step-Enterprise` — [`server/ee/LICENSE`](server/ee/LICENSE)):** `ghcr.io/23step/23step-ee` (`-tags ee`) unlocked offline with a signed `STEP23_LICENSE_KEY` (zero phone-home). Adds Enterprise SSO (Generic OIDC, Trusted Auth Proxy, Microsoft Entra ID), Cloud Badge Relay for firewalled PRs, Shared Team Brain hybrid RAG, Attest governance (SOC 2 / GDPR / ISO 27001), and the full AI Marketplace plugin suite. Commercial AGPL-3.0 waivers are also available — see [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md).
 - **23step Cloud (Managed — [23step.com](https://23step.com)):** Hosted multi-tenant workspaces powered by the exact same codebase, CLI, and hooks.
 - **Trademarks:** See [TRADEMARK.md](TRADEMARK.md).
 

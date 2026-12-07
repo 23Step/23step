@@ -1381,7 +1381,7 @@
                   '<strong>Self-Host</strong>' +
                   '<span class="agent-upsell-tag">AGPLv3 \u00b7 Docker</span>' +
                 '</div>' +
-                '<p>1-container Docker server in your VPC with LastLook (BYOK), OIDC/SSO &amp; free Badge Relay.</p>' +
+                '<p>1-container Docker server in your VPC with unlimited local users, LastLook (BYOK) &amp; optional Enterprise SSO + Badge Relay.</p>' +
                 '<a class="agent-upsell-btn is-selfhost" data-upsell-selfhost href="https://open.23step.com/#self-host" target="_blank" rel="noopener">Self-Host Guide \u2192</a>' +
               '</div>' +
             '</div>' +

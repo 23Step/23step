@@ -42,6 +42,7 @@ func TestEnterpriseLicenseGatingRuntime(t *testing.T) {
 			AuthProxyTrustedCIDRs: "127.0.0.1/32",
 			MicrosoftClient:       "ms-cid",
 			MicrosoftSecret:       "ms-sec",
+			BadgeRelayKey:         "sr_test_relay_key_0123456789abcdef",
 		}
 	}
 
@@ -52,8 +53,8 @@ func TestEnterpriseLicenseGatingRuntime(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = srv.Close() })
 
-		if srv.hasOIDCAuth() || srv.hasAuthProxy() || srv.hasMicrosoftAuth() {
-			t.Fatalf("expected SSO disabled without license key")
+		if srv.hasOIDCAuth() || srv.hasAuthProxy() || srv.hasMicrosoftAuth() || srv.hasBadgeRelay() {
+			t.Fatalf("expected SSO and Cloud Badge Relay disabled without license key")
 		}
 		if !srv.hasLocalAuth() {
 			t.Fatalf("expected local auth auto-enabled in unlicensed enterprise fallback")
@@ -61,7 +62,7 @@ func TestEnterpriseLicenseGatingRuntime(t *testing.T) {
 		if srv.mcpMemoryProvider() != nil {
 			t.Fatalf("expected MCP memory disabled without license key")
 		}
-		for _, p := range []string{"/auth/oidc/start", "/auth/microsoft/start", "/app/marketplace/lore", "/app/marketplace/attest", "/app/brain"} {
+		for _, p := range []string{"/auth/oidc/start", "/auth/microsoft/start", "/app/marketplace/lore", "/app/marketplace/attest", "/app/brain", "/app/relay-keys"} {
 			req := httptest.NewRequest(http.MethodGet, "http://app.local"+p, nil)
 			req.Header.Set("Accept", "application/json")
 			rec := httptest.NewRecorder()
@@ -105,6 +106,9 @@ func TestEnterpriseLicenseGatingRuntime(t *testing.T) {
 		if !srv.hasOIDCAuth() || !srv.hasAuthProxy() || !srv.hasMicrosoftAuth() {
 			t.Fatalf("expected SSO enabled with sso license")
 		}
+		if srv.hasBadgeRelay() {
+			t.Fatalf("expected badge relay disabled when only sso is granted")
+		}
 		if srv.mcpMemoryProvider() != nil {
 			t.Fatalf("expected memory still gated when only sso is granted")
 		}
@@ -138,8 +142,8 @@ func TestEnterpriseLicenseGatingRuntime(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = srv.Close() })
 
-		if !srv.hasOIDCAuth() || !srv.hasAuthProxy() || !srv.hasMicrosoftAuth() {
-			t.Fatalf("expected SSO enabled with wildcard license")
+		if !srv.hasOIDCAuth() || !srv.hasAuthProxy() || !srv.hasMicrosoftAuth() || !srv.hasBadgeRelay() {
+			t.Fatalf("expected SSO and badge relay enabled with wildcard license")
 		}
 		if srv.mcpMemoryProvider() == nil {
 			t.Fatalf("expected memory enabled with wildcard license")

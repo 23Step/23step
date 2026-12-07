@@ -21,41 +21,41 @@ import (
 	"sync"
 	"time"
 
+	"github.com/23Step/23step/cli/pkg/contract"
 	"github.com/23Step/23step/server/internal/billing"
 	"github.com/23Step/23step/server/internal/lastlook"
-	"github.com/23Step/23step/cli/pkg/contract"
 	"github.com/23Step/23step/server/internal/marketplace"
 	"github.com/23Step/23step/server/internal/tenant"
 )
 
 // Config selects storage and the required bearer token.
 type Config struct {
-	Token           string
-	Storage         string
-	LocalDir        string
-	DistDir         string
-	Bucket          string
-	DistBucket      string
-	SAEmail         string
-	PublicBase      string
-	OwnerEmail      string
-	GoogleClient    string
-	MicrosoftClient string
-	MicrosoftSecret string
-	MicrosoftTenant string
-	GitHubClient    string
-	GitHubSecret    string
-	Team            string
-	SessionSecret   string
-	MediaKey        string
-	MigrateURL      string
-	RuntimeRole     string
-	DatabaseURL     string
-	AppURL          string
-	AllowedHosts    string
-	StatusAPIURL    string
-	StatusMCPURL    string
-	StatusSiteURL   string
+	Token                  string
+	Storage                string
+	LocalDir               string
+	DistDir                string
+	Bucket                 string
+	DistBucket             string
+	SAEmail                string
+	PublicBase             string
+	OwnerEmail             string
+	GoogleClient           string
+	MicrosoftClient        string
+	MicrosoftSecret        string
+	MicrosoftTenant        string
+	GitHubClient           string
+	GitHubSecret           string
+	Team                   string
+	SessionSecret          string
+	MediaKey               string
+	MigrateURL             string
+	RuntimeRole            string
+	DatabaseURL            string
+	AppURL                 string
+	AllowedHosts           string
+	StatusAPIURL           string
+	StatusMCPURL           string
+	StatusSiteURL          string
 	StripeSecret           string
 	StripeWebhook          string
 	StripePrice            string
@@ -182,16 +182,16 @@ type Server struct {
 	otelLimit *annLimiter
 	// beforeAnnotation runs inside the version lock, before the write.
 	// Tests use it to hold a stale PUT open.
-	beforeAnnotation func()
-	ownerEmail            string
-	googleClientID        string
-	githubClientID        string
-	githubClientSecret    string
-	sessionSecret         string
-	team                  teamList
-	teamMu                sync.Mutex
-	teamAt                time.Time
-	teamFile              teamList
+	beforeAnnotation   func()
+	ownerEmail         string
+	googleClientID     string
+	githubClientID     string
+	githubClientSecret string
+	sessionSecret      string
+	team               teamList
+	teamMu             sync.Mutex
+	teamAt             time.Time
+	teamFile           teamList
 	// googleVerify replaces Google's token check in tests.
 	googleVerify         func(ctx context.Context, raw string) (string, error)
 	googleIdentityVerify func(ctx context.Context, raw string) (verifiedIdentity, error)
@@ -203,10 +203,7 @@ type Server struct {
 	oauthDeviceLimit *annLimiter
 	oauthClock       func() time.Time
 	ssoFields
-	badgeRelayURL   string
-	badgeRelayKey       string
-	badgeRelayHTTP      *http.Client
-	badgeRelayCache     sync.Map // map[string]string ("kind:share_id" -> cloud relay badge id)
+	badgeRelayFields
 	githubAuthBaseURL    string
 	githubTokenURL       string
 	githubAPIBaseURL     string
@@ -225,8 +222,8 @@ type Server struct {
 	oauthCIMDClient      *http.Client
 	mpEngine             *marketplace.Engine
 	vertexDeepModel      string
-	lastlookGen             *lastlook.Generator
-	lastlookWorker          *lastlook.Worker
+	lastlookGen          *lastlook.Generator
+	lastlookWorker       *lastlook.Worker
 	commercialFields
 	adminAllow           teamList
 	preprodAllow         teamList
@@ -251,7 +248,7 @@ type Server struct {
 	pgListenCancel       context.CancelFunc
 	pgListenWG           sync.WaitGroup
 	staleRunTimeout      time.Duration
-	lastlookStaleTimeout    time.Duration
+	lastlookStaleTimeout time.Duration
 	reaperStop           chan struct{}
 	reaperCloseOnce      sync.Once
 	startedAt            time.Time
@@ -331,26 +328,24 @@ func New(cfg Config) (*Server, error) {
 		}
 	}
 	srv := &Server{
-		token:            token,
-		store:            st,
-		publicBase:       strings.TrimRight(cfg.PublicBase, "/"),
-		distDir:          cfg.DistDir,
-		directPUT:        mode == "local",
-		annLimit:         newAnnLimiter(annotationBurst, annotationRefill),
-		otelLimit:        newAnnLimiter(30, time.Second),
-		ownerEmail:       owner,
-		googleClientID:   strings.TrimSpace(cfg.GoogleClient),
-		edition:          edition,
-		localAuth:        localAuth,
-		localAuthLimit:   newAnnLimiter(10, 6*time.Second),
-		oauthDeviceLimit: newAnnLimiter(15, 4*time.Second),
-		badgeRelayURL:    strings.TrimRight(strings.TrimSpace(cfg.BadgeRelayURL), "/"),
-		badgeRelayKey:         strings.TrimSpace(cfg.BadgeRelayKey),
-		githubClientID:        strings.TrimSpace(cfg.GitHubClient),
-		githubClientSecret:    strings.TrimSpace(cfg.GitHubSecret),
-		sessionSecret:         cfg.SessionSecret,
-		team:           parseTeam(cfg.Team),
-		accounts:       db,
+		token:              token,
+		store:              st,
+		publicBase:         strings.TrimRight(cfg.PublicBase, "/"),
+		distDir:            cfg.DistDir,
+		directPUT:          mode == "local",
+		annLimit:           newAnnLimiter(annotationBurst, annotationRefill),
+		otelLimit:          newAnnLimiter(30, time.Second),
+		ownerEmail:         owner,
+		googleClientID:     strings.TrimSpace(cfg.GoogleClient),
+		edition:            edition,
+		localAuth:          localAuth,
+		localAuthLimit:     newAnnLimiter(10, 6*time.Second),
+		oauthDeviceLimit:   newAnnLimiter(15, 4*time.Second),
+		githubClientID:     strings.TrimSpace(cfg.GitHubClient),
+		githubClientSecret: strings.TrimSpace(cfg.GitHubSecret),
+		sessionSecret:      cfg.SessionSecret,
+		team:               parseTeam(cfg.Team),
+		accounts:           db,
 		plans: billing.NewCatalog(billing.CatalogPrices{
 			Pro:        cfg.StripePrice,
 			Team:       cfg.StripePriceTeam,
@@ -393,6 +388,7 @@ func New(cfg Config) (*Server, error) {
 		statusCache:     &statusCache{},
 	}
 	srv.initLicense(cfg)
+	srv.initBadgeRelay(cfg)
 	if err := srv.initSSO(cfg); err != nil {
 		return nil, err
 	}

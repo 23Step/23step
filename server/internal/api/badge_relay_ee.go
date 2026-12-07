@@ -1,3 +1,7 @@
+//go:build ee
+
+// SPDX-License-Identifier: LicenseRef-23step-Enterprise
+
 package api
 
 import (
@@ -11,13 +15,56 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/23Step/23step/server/ee/licensing"
 	"github.com/23Step/23step/server/internal/lastlook"
 	"github.com/23Step/23step/server/internal/tenant"
 )
 
 const defaultBadgeRelayURL = "https://api.23step.com"
+
+type badgeRelayFields struct {
+	badgeRelayURL   string
+	badgeRelayKey   string
+	badgeRelayHTTP  *http.Client
+	badgeRelayCache sync.Map // map[string]string ("kind:share_id" -> cloud relay badge id)
+}
+
+func (s *Server) initBadgeRelay(cfg Config) {
+	s.badgeRelayURL = strings.TrimRight(strings.TrimSpace(cfg.BadgeRelayURL), "/")
+	s.badgeRelayKey = strings.TrimSpace(cfg.BadgeRelayKey)
+}
+
+func (s *Server) showBadgeRelayCard() bool {
+	return s != nil && s.edition == "cloud"
+}
+
+func (s *Server) canMintBadgeRelay(ctx context.Context, p tenant.Principal) bool {
+	return s != nil && s.edition == "cloud" && s.eeHas(licensing.FeatureBadgeRelay) &&
+		s.accounts != nil && s.accounts.IsEnterpriseOrg(ctx, p.OrgID)
+}
+
+func (s *Server) requireEnterpriseRelayOrg(w http.ResponseWriter, r *http.Request, orgID string) bool {
+	if !s.eeHas(licensing.FeatureBadgeRelay) {
+		s.eeLicenseRequired(w, r, "Cloud Badge Relay")
+		return false
+	}
+	if s.edition != "cloud" {
+		writeErr(w, http.StatusForbidden, "relay keys can only be minted on 23step Cloud (Enterprise plan)")
+		return false
+	}
+	if s.accounts == nil || !s.accounts.IsEnterpriseOrg(r.Context(), orgID) {
+		if wantsJSON(r) || strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "json") || r.Header.Get("Authorization") != "" {
+			writeErr(w, http.StatusPaymentRequired, "Cloud Badge Relay requires an active 23step Enterprise plan (see https://23step.com/pricing)")
+			return false
+		}
+		s.eeLicenseRequired(w, r, "Cloud Badge Relay")
+		return false
+	}
+	return true
+}
 
 type relayBadgePushRequest struct {
 	Kind            string `json:"kind"`
@@ -39,9 +86,13 @@ type relayBadgePushResponse struct {
 	TargetURL   string `json:"target_url"`
 }
 
-// ---------- Cloud-side Account UI & API for minting free sr_ relay keys ----------
+// ---------- Cloud-side Account UI & API for minting Enterprise sr_ relay keys ----------
 
 func (s *Server) listRelayKeys(w http.ResponseWriter, r *http.Request) {
+	if !s.eeHas(licensing.FeatureBadgeRelay) {
+		s.eeLicenseRequired(w, r, "Cloud Badge Relay")
+		return
+	}
 	p, ok := s.optionalPrincipal(r)
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
@@ -70,6 +121,9 @@ func (s *Server) postRelayKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if !sameSiteLogout(r) && !wantsJSON(r) {
 		writeErr(w, http.StatusForbidden, "cross-site request blocked")
+		return
+	}
+	if !s.requireEnterpriseRelayOrg(w, r, p.OrgID) {
 		return
 	}
 
@@ -145,6 +199,9 @@ func (s *Server) updateRelayKeyBaseURL(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "cross-site request blocked")
 		return
 	}
+	if !s.requireEnterpriseRelayOrg(w, r, p.OrgID) {
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	var baseURL string
 	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
@@ -183,6 +240,10 @@ func (s *Server) updateRelayKeyBaseURL(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) revokeRelayKey(w http.ResponseWriter, r *http.Request) {
+	if !s.eeHas(licensing.FeatureBadgeRelay) {
+		s.eeLicenseRequired(w, r, "Cloud Badge Relay")
+		return
+	}
 	p, ok := s.optionalPrincipal(r)
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
@@ -215,6 +276,10 @@ func (s *Server) revokeRelayKey(w http.ResponseWriter, r *http.Request) {
 // ---------- Cloud-side Relay Ingest + Public SVG + Enterprise Redirect ----------
 
 func (s *Server) upsertRelayBadge(w http.ResponseWriter, r *http.Request) {
+	if !s.eeHas(licensing.FeatureBadgeRelay) {
+		s.eeLicenseRequired(w, r, "Cloud Badge Relay")
+		return
+	}
 	auth := r.Header.Get("Authorization")
 	if len(auth) <= 7 || !strings.EqualFold(auth[:7], "bearer ") {
 		writeErr(w, http.StatusUnauthorized, "bearer relay key required")
@@ -227,6 +292,10 @@ func (s *Server) upsertRelayBadge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.fail(w, err)
+		return
+	}
+	if s.accounts == nil || !s.accounts.IsEnterpriseOrg(r.Context(), inst.OrgID) {
+		writeErr(w, http.StatusPaymentRequired, "Cloud Badge Relay requires an active 23step Enterprise plan (see https://23step.com/pricing)")
 		return
 	}
 	if s.otelLimit != nil && !s.otelLimit.allow("relay:"+inst.ID, time.Now()) {
@@ -361,7 +430,7 @@ func (s *Server) redirectRelayedBadge(w http.ResponseWriter, r *http.Request) {
 // ---------- Self-Hosted Relay Client (outbound push to api.23step.com) ----------
 
 func (s *Server) hasBadgeRelay() bool {
-	return s != nil && strings.TrimSpace(s.badgeRelayKey) != ""
+	return s != nil && s.eeHas(licensing.FeatureBadgeRelay) && strings.TrimSpace(s.badgeRelayKey) != ""
 }
 
 func (s *Server) effectiveBadgeRelayURL() string {

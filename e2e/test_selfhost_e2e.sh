@@ -9,9 +9,9 @@
 #       unprivileged `step23_runtime`, pg_class `relforcerowsecurity` verification)
 #   3C. Generic OIDC (RS256 + PKCE S256 + allowed domains) & Trusted Auth Proxy
 #       (fail-closed boot without CIDRs, untrusted spoof blocked, trusted CIDR allowed)
-#   3D. LastLook BYOK (in-process OpenAI-compatible mock LLM) + Free Cloud Badge Relay
-#       (mint sr_ key, sandboxed SVG + ETag/304, 302 enterprise redirect, base_url update,
-#       open-redirect defense, key revocation)
+#   3D. LastLook BYOK (in-process OpenAI-compatible mock LLM) + Enterprise Cloud Badge Relay
+#       (verify Free gets 402, upgrade org to Enterprise, mint sr_ key, sandboxed SVG + ETag/304,
+#       302 enterprise redirect, base_url update, open-redirect defense, key revocation)
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -27,6 +27,7 @@ WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/23step-e2e-sh.XXXXXX")
 NET_NAME="step23-e2e-sh-$$"
 VOL_SQLITE="step23-e2e-sh-sqlite-$$"
 VOL_PG="step23-e2e-sh-pg-$$"
+VOL_CLOUD_RELAY="step23-e2e-sh-relay-$$"
 
 CONTAINERS=(
   "sh-sqlite-$$"
@@ -55,7 +56,7 @@ cleanup() {
   for c in "${CONTAINERS[@]}"; do
     docker rm -f "${c}" >/dev/null 2>&1 || true
   done
-  docker volume rm -f "${VOL_SQLITE}" "${VOL_PG}" >/dev/null 2>&1 || true
+  docker volume rm -f "${VOL_SQLITE}" "${VOL_PG}" "${VOL_CLOUD_RELAY}" >/dev/null 2>&1 || true
   docker network rm "${NET_NAME}" >/dev/null 2>&1 || true
   if [[ -d "${WORK_DIR}" ]]; then
     if ! rm -rf "${WORK_DIR}" 2>/dev/null; then
@@ -80,7 +81,7 @@ fi
 echo "==> [3/8] Creating isolated Docker network & verifying fail-closed Auth Proxy boot..."
 docker network create "${NET_NAME}" >/dev/null
 
-# Mint an ephemeral Ed25519 test license keypair + SSO token for Path 3C Enterprise containers.
+# Mint an ephemeral Ed25519 test license keypair + SSO & Badge Relay token for Path 3C/3D Enterprise containers.
 EE_LIC_JSON=$(docker run --rm -i "${SANDBOX_IMG}" python3 - <<'PY'
 import base64, datetime, json, subprocess, tempfile, os
 with tempfile.TemporaryDirectory() as td:
@@ -97,7 +98,7 @@ with tempfile.TemporaryDirectory() as td:
         "id": "lic_e2e_selfhost",
         "customer": "23step E2E",
         "tier": "enterprise",
-        "features": ["sso"],
+        "features": ["sso", "badge_relay"],
         "issued_at": (now - datetime.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "expires_at": (now + datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "grace_days": 1,
@@ -235,11 +236,15 @@ docker run -d --name "sh-mock-services-$$" \
   "${SANDBOX_IMG}" \
   python3 /opt/e2e/mock_services.py >/dev/null
 
-# Cloud Badge Relay server (runs 23step-backend with STEP23_EDITION=cloud + STEP23_LOCAL_AUTH=1).
+# Cloud Badge Relay server (runs 23step-ee with STEP23_EDITION=cloud + STEP23_LOCAL_AUTH=1).
+docker volume create "${VOL_CLOUD_RELAY}" >/dev/null
 docker run -d --name "sh-cloud-relay-$$" \
   --network "${NET_NAME}" \
   --network-alias sh-cloud-relay \
+  -v "${VOL_CLOUD_RELAY}:/data" \
   -e STEP23_EDITION=cloud \
+  -e STEP23_LICENSE_PUBKEY="${EE_TEST_PUB}" \
+  -e STEP23_LICENSE_KEY="${EE_TEST_KEY}" \
   -e STEP23_LOCAL_AUTH=1 \
   -e STEP23_STORAGE=local \
   -e STEP23_LOCAL_DIR=/data \
@@ -248,10 +253,10 @@ docker run -d --name "sh-cloud-relay-$$" \
   -e STEP23_AUTO_SECRETS=1 \
   -e STEP23_PUBLIC_URL=http://sh-cloud-relay:8080 \
   -e STEP23_APP_URL=http://sh-cloud-relay:8080 \
-  "${SERVER_IMG}" >/dev/null
+  "${SERVER_EE_IMG}" >/dev/null
 
 # Wait for mock-services & core servers to report healthy before starting OIDC & Enterprise containers.
-echo "==> [5/8] Waiting for services and minting Free Cloud Badge Relay key..."
+echo "==> [5/8] Waiting for services and verifying Enterprise Cloud Badge Relay gating..."
 docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
 import time, urllib.request
 targets = [
@@ -278,10 +283,10 @@ for url in targets:
 print("  All base containers healthy.")
 PY
 
-# Verify pure AGPL-3.0 OSS image refuses Enterprise OIDC & Microsoft Entra ID routes (HTTP 501).
+# Verify pure AGPL-3.0 OSS image refuses Enterprise SSO, plugin, Team Brain, and Badge Relay routes (HTTP 501).
 docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
 import urllib.error, urllib.request
-for path in ("/auth/oidc/start", "/auth/microsoft/start", "/app/marketplace/lore", "/app/brain"):
+for path in ("/auth/oidc/start", "/auth/microsoft/start", "/app/marketplace/lore", "/app/brain", "/app/relay-keys"):
     req = urllib.request.Request(f"http://sh-sqlite:8080{path}", headers={"Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
@@ -289,7 +294,7 @@ for path in ("/auth/oidc/start", "/auth/microsoft/start", "/app/marketplace/lore
     except urllib.error.HTTPError as e:
         if e.code != 501:
             raise SystemExit(f"Expected 501 for OSS {path}, got {e.code}")
-print("  Verified OSS image gates Enterprise SSO, plugins, and Team Brain (501).")
+print("  Verified OSS image gates Enterprise SSO, plugins, Team Brain, and Badge Relay (501).")
 PY
 
 # Start OIDC server (Enterprise edition + ephemeral signed test license) now that mock-services:18090 is ready.
@@ -308,14 +313,15 @@ docker run -d --name "sh-oidc-$$" \
   -e STEP23_OIDC_ALLOWED_DOMAINS=@corp.example \
   "${SERVER_EE_IMG}" >/dev/null
 
-# Bootstrap a Free account on sh-cloud-relay and mint an sr_ relay key pinned to https://23step.internal.corp.
-RELAY_ENV_JSON=$(docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
-import json, urllib.request
+# Bootstrap an account on sh-cloud-relay, confirm Free plan is blocked (402), upgrade org to Enterprise,
+# and mint an sr_ relay key pinned to https://23step.internal.corp.
+RELAY_COOKIE=$(docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
+import json, urllib.error, urllib.request
 
 base = "http://sh-cloud-relay:8080"
 req = urllib.request.Request(
     f"{base}/auth/local/setup",
-    data=json.dumps({"email": "freeuser@acme.example", "password": "free-relay-password", "display_name": "Free User"}).encode(),
+    data=json.dumps({"email": "relayadmin@acme.example", "password": "enterprise-relay-password", "display_name": "Relay Admin"}).encode(),
     headers={"Content-Type": "application/json", "Accept": "application/json"},
     method="POST",
 )
@@ -323,6 +329,45 @@ with urllib.request.urlopen(req, timeout=10) as r:
     assert r.status == 201, r.status
     cookies = "; ".join(c.split(";", 1)[0] for c in (r.headers.get_all("Set-Cookie") or []))
 
+# Fresh Free-tier org MUST receive 402 Payment Required on POST /app/relay-keys.
+req_free = urllib.request.Request(
+    f"{base}/app/relay-keys",
+    data=json.dumps({"name": "Acme Internal VPC", "base_url": "https://23step.internal.corp"}).encode(),
+    headers={"Content-Type": "application/json", "Accept": "application/json", "Cookie": cookies, "Sec-Fetch-Site": "same-origin"},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req_free, timeout=10) as r:
+        raise SystemExit(f"Expected 402 for Free plan POST /app/relay-keys, got {r.status}")
+except urllib.error.HTTPError as e:
+    if e.code != 402:
+        raise SystemExit(f"Expected 402 for Free plan POST /app/relay-keys, got {e.code}: {e.read()!r}")
+
+print(cookies)
+PY
+)
+echo "  Verified Free Cloud plan receives 402 Payment Required on POST /app/relay-keys."
+
+docker run --rm -i --user 0:0 -v "${VOL_CLOUD_RELAY}:/data" "${SANDBOX_IMG}" python3 - <<'PY'
+import glob, os, sqlite3
+
+db_path = "/data/meta.db"
+st = os.stat(db_path)
+conn = sqlite3.connect(db_path, timeout=15)
+conn.execute("PRAGMA busy_timeout=5000")
+cur = conn.execute("UPDATE orgs SET plan = 'enterprise', plan_status = 'active'")
+assert cur.rowcount >= 1, f"Expected >=1 org row updated, got {cur.rowcount}"
+conn.commit()
+conn.close()
+for p in glob.glob("/data/meta.db*"):
+    os.chown(p, st.st_uid, st.st_gid)
+PY
+
+RELAY_ENV_JSON=$(docker run --rm -i --network "${NET_NAME}" -e RELAY_COOKIE="${RELAY_COOKIE}" "${SANDBOX_IMG}" python3 - <<'PY'
+import json, os, urllib.request
+
+base = "http://sh-cloud-relay:8080"
+cookies = os.environ["RELAY_COOKIE"]
 req2 = urllib.request.Request(
     f"{base}/app/relay-keys",
     data=json.dumps({"name": "Acme Internal VPC", "base_url": "https://23step.internal.corp"}).encode(),
@@ -333,19 +378,20 @@ with urllib.request.urlopen(req2, timeout=10) as r:
     assert r.status == 201, r.status
     minted = json.loads(r.read().decode())
 
-print(json.dumps({"cookie": cookies, "id": minted["id"], "key": minted["key"]}))
+print(json.dumps({"id": minted["id"], "key": minted["key"]}))
 PY
 )
 
-RELAY_COOKIE=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["cookie"])' "${RELAY_ENV_JSON}")
 RELAY_KEY_ID=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "${RELAY_ENV_JSON}")
 RELAY_KEY=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["key"])' "${RELAY_ENV_JSON}")
 
-# Start Path 3D Enterprise self-hosted server wired to mock BYOK LLM + Free Cloud Badge Relay.
+# Start Path 3D Enterprise self-hosted server wired to mock BYOK LLM + Enterprise Cloud Badge Relay.
 docker run -d --name "sh-enterprise-$$" \
   --network "${NET_NAME}" \
   --network-alias sh-enterprise \
-  -e STEP23_EDITION=oss \
+  -e STEP23_EDITION=enterprise \
+  -e STEP23_LICENSE_PUBKEY="${EE_TEST_PUB}" \
+  -e STEP23_LICENSE_KEY="${EE_TEST_KEY}" \
   -e STEP23_STORAGE=local \
   -e STEP23_LOCAL_DIR=/data \
   -e STEP23_SERVE_APP=1 \
@@ -358,7 +404,7 @@ docker run -d --name "sh-enterprise-$$" \
   -e STEP23_LLM_MODEL=e2e-mock-model \
   -e STEP23_BADGE_RELAY_URL=http://sh-cloud-relay:8080 \
   -e STEP23_BADGE_RELAY_KEY="${RELAY_KEY}" \
-  "${SERVER_IMG}" >/dev/null
+  "${SERVER_EE_IMG}" >/dev/null
 
 docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
 import time, urllib.request

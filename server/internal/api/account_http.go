@@ -395,20 +395,20 @@ func buildAccountKeyViews(keys []tenant.KeyInfo) (views []accountKeyView, active
 }
 
 type accountOAuthSessionView struct {
-	FamilyID     string
-	ClientName   string
-	Label        string
-	UserEmail    string
-	Resource     string
-	ScopeChips   []accountKeyScopeChip
-	CreatedAt    string
-	CreatedLabel string
-	HasCreatedAt bool
-	LastUsedAt   string
+	FamilyID      string
+	ClientName    string
+	Label         string
+	UserEmail     string
+	Resource      string
+	ScopeChips    []accountKeyScopeChip
+	CreatedAt     string
+	CreatedLabel  string
+	HasCreatedAt  bool
+	LastUsedAt    string
 	LastUsedLabel string
-	HasLastUsed  bool
-	Revoked      bool
-	Expired      bool
+	HasLastUsed   bool
+	Revoked       bool
+	Expired       bool
 }
 
 func oauthClientDisplayName(clientID string) string {
@@ -514,7 +514,8 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, p tenant.
 		"RevokedKeyCount":    revokedKeys,
 		"RelayKeys":          relayKeys,
 		"TotalRelayCount":    len(relayKeys),
-		"ShowBadgeRelayCard": s.edition != "oss",
+		"ShowBadgeRelayCard": s.showBadgeRelayCard(),
+		"CanMintBadgeRelay":  s.canMintBadgeRelay(r.Context(), p),
 		"Session":            p.CanMintTokens(),
 		"KeyName":            keyName,
 		"ScopeOptions":       scopeOpts,
@@ -812,10 +813,10 @@ __APP_HEAD__</head><body>
           <h2>Self-hosted badge relay</h2>
           <span class="count-pill">{{.TotalRelayCount}}</span>
         </div>
-        <p class="muted account-section-sub">Free on every plan. Mint an <code>sr_</code> relay key so your self-hosted Docker or VPC 23step server can render live LastLook SVG badges on GitHub/GitLab PRs without opening firewall holes—clicking the badge redirects straight to your enterprise URL.</p>
+        <p class="muted account-section-sub"><strong>Enterprise plan.</strong> Mint an <code>sr_</code> relay key so your firewalled self-hosted Enterprise VPC server can render live CodeStamp &amp; LastLook SVG badges on GitHub/GitLab PRs without opening firewall holes—clicking the badge redirects straight to your internal URL.</p>
       </div>
     </div>
-    {{if .Session}}
+    {{if and .Session .CanMintBadgeRelay}}
     <div class="account-create-panel">
       <form class="account-key-form" method="POST" action="/app/relay-keys">
         <div class="account-field account-field-name">
@@ -831,6 +832,10 @@ __APP_HEAD__</head><body>
         </div>
       </form>
     </div>
+    {{else if .Session}}
+    <div class="account-create-panel">
+      <p class="muted">Cloud Badge Relay key minting is included with <strong>23step Enterprise</strong>. Public self-hosted servers continue to serve direct CodeStamp badges without a relay. <a href="/app/billing/enterprise">Upgrade to Enterprise →</a></p>
+    </div>
     {{end}}
     <div class="account-keys-list">
       <ul class="account-keys-ul">{{range .RelayKeys}}<li class="account-key-row{{if .Revoked}} is-revoked{{end}}">
@@ -844,7 +849,7 @@ __APP_HEAD__</head><body>
         <div class="key-action-cell">
           {{if and $.Session (not .Revoked)}}<span class="key-status is-active">Active</span><form method="POST" action="/app/relay-keys/{{.ID}}/revoke"><button class="ghost btn-xs danger-ghost" type="submit">Revoke</button></form>{{else if not .Revoked}}<span class="key-status is-active">Active</span>{{else}}<span class="key-status is-revoked">Revoked</span>{{end}}
         </div>
-      </li>{{else}}<li class="account-keys-empty"><p class="muted">No self-hosted badge relay keys yet. Mint a free key above to connect a self-hosted 23step server.</p></li>{{end}}</ul>
+      </li>{{else}}<li class="account-keys-empty"><p class="muted">{{if .CanMintBadgeRelay}}No self-hosted badge relay keys yet. Create an Enterprise relay key above to connect your VPC server.{{else}}No self-hosted badge relay keys.{{end}}</p></li>{{end}}</ul>
     </div>
   </section>
   {{end}}

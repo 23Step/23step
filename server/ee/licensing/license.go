@@ -32,13 +32,14 @@ const (
 
 // Feature identifiers granted inside a signed license token.
 const (
-	FeatureAll      = "*"
-	FeatureSSO      = "sso"       // Generic OIDC, Trusted Auth Proxy, Microsoft Entra ID
-	FeaturePlugins  = "plugins"   // Commercial AI Marketplace plugins
-	FeatureMemory   = "memory"    // Shared Team Brain (/app/brain, /api/memory, MCP recall)
-	FeatureAttest   = "attest"    // SOC 2 / GDPR / ISO 27001 governance suite
-	FeatureAudit    = "audit"     // Enterprise audit exports and retention governance
-	FeatureMultiOrg = "multi_org" // Multi-org / unlimited teams & squads
+	FeatureAll        = "*"
+	FeatureSSO        = "sso"         // Generic OIDC, Trusted Auth Proxy, Microsoft Entra ID
+	FeaturePlugins    = "plugins"     // Commercial AI Marketplace plugins
+	FeatureMemory     = "memory"      // Shared Team Brain (/app/brain, /api/memory, MCP recall)
+	FeatureAttest     = "attest"      // SOC 2 / GDPR / ISO 27001 governance suite
+	FeatureAudit      = "audit"       // Enterprise audit exports and retention governance
+	FeatureMultiOrg   = "multi_org"   // Multi-org / unlimited teams & squads
+	FeatureBadgeRelay = "badge_relay" // Enterprise Cloud Badge Relay (client push & hosted relay endpoints)
 )
 
 // DefaultPublicKey is injected at release build time via:

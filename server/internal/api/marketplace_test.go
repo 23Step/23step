@@ -1957,19 +1957,9 @@ func TestStaleQueuedLastLookDocumentFailsOnReadFeedAndBadge(t *testing.T) {
 		}
 	}
 
-	// Wait past the short test stale timeout, then insert a fresh queued doc that must NOT fail.
+	staleSeededAt := time.Now()
+	// Wait past the short test stale timeout for direct read and badge checks.
 	time.Sleep(80 * time.Millisecond)
-	if err := srv.accounts.UpsertLastLookDocument(ctx, tenant.LastLookDocument{
-		OrgID:      pOwner.OrgID,
-		SessionID:  "sess_fresh_queued",
-		Status:     tenant.LastLookStatusQueued,
-		Title:      "Fresh Queued",
-		OwnerEmail: testOwner,
-		Visibility: contract.VisPrivate,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// Lower timeout just below the stale docs' age (>80ms) but well above fresh doc (<5ms).
 	srv.lastlookStaleTimeout = 50 * time.Millisecond
 
 	// 1. Direct LastLook document read transitions stale queued doc to failed.
@@ -2007,7 +1997,34 @@ func TestStaleQueuedLastLookDocumentFailsOnReadFeedAndBadge(t *testing.T) {
 	}
 
 	// 3. Feed read transitions stale feed doc while leaving fresh queued and ready docs untouched.
-	srv.lastlookStaleTimeout = 70 * time.Millisecond
+	// Insert sess_fresh_queued immediately before the feed read with >=1.5s separation from
+	// sess_stale_feed so slow Postgres CI runners never age out the fresh doc during steps 1-2.
+	if rem := 1500*time.Millisecond - time.Since(staleSeededAt); rem > 0 {
+		time.Sleep(rem)
+	}
+	if err := srv.accounts.UpsertLastLookDocument(ctx, tenant.LastLookDocument{
+		OrgID:      pOwner.OrgID,
+		SessionID:  "sess_fresh_queued",
+		Status:     tenant.LastLookStatusQueued,
+		Title:      "Fresh Queued",
+		OwnerEmail: testOwner,
+		Visibility: contract.VisPrivate,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	docStaleBefore, err := srv.accounts.GetLastLookDocument(ctx, pOwner, "sess_stale_feed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	docFreshBefore, err := srv.accounts.GetLastLookDocument(ctx, pOwner, "sess_fresh_queued")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gap := time.Duration(docFreshBefore.UpdatedUnix-docStaleBefore.UpdatedUnix) * time.Nanosecond
+	if gap <= 100*time.Millisecond {
+		t.Fatalf("expected >=100ms separation between stale and fresh docs, got %s", gap)
+	}
+	srv.lastlookStaleTimeout = gap - 50*time.Millisecond
 	reqFeed, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/marketplace/lastlook?view=mine", nil)
 	reqFeed.Header.Set("Authorization", "Bearer "+testToken)
 	reqFeed.Header.Set("Accept", "application/json")

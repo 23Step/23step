@@ -59,11 +59,11 @@ fi
 if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
   echo "Building ${IMAGE}..."
   if [[ "${IS_LIVE_WIDGET_TARGET}" == "1" ]]; then
-    "${REPO_ROOT}/web-app/deploy/mac-runner/manage.sh" build-e2e-live-widget
+    "${HERE}/docker/build-images.sh" live-widget
   elif [[ "${IS_GUI_TARGET}" == "1" ]]; then
-    "${REPO_ROOT}/web-app/deploy/mac-runner/manage.sh" build-e2e-gui
+    "${HERE}/docker/build-images.sh" gui
   else
-    "${REPO_ROOT}/web-app/deploy/mac-runner/manage.sh" build-e2e
+    "${HERE}/docker/build-images.sh" e2e
   fi
 fi
 
@@ -394,6 +394,12 @@ COPYFILE_DISABLE=1 tar --no-xattrs -C "${REPO_ROOT}" \
   --exclude='desktop/dist' \
   --exclude='docs/*.mp4' \
   -cf - . | docker cp - "${CID}:/workspace"
+
+# When invoked as the 23step/ submodule inside 23Step.com, stage sibling ../web/dist
+# into /workspace/web/dist so /install/hooks.sh and /getting-started/*.md are available inside the container.
+if [[ "${IS_LIVE_WIDGET_TARGET}" != "1" && ! -d "${REPO_ROOT}/web/dist" && -d "${REPO_ROOT}/../web/dist" ]]; then
+  COPYFILE_DISABLE=1 tar --no-xattrs -C "${REPO_ROOT}/.." -cf - web/dist | docker cp - "${CID}:/workspace"
+fi
 
 echo "=== Starting isolated ephemeral container ${CONTAINER_NAME} (agent=${AGENT}, suite=${SUITE}, image=${IMAGE}) ==="
 VNC_CONNECT_URL="vnc://127.0.0.1:${VNC_PORT}"

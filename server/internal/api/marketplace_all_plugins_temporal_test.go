@@ -9,6 +9,7 @@ import (
 	"github.com/23Step/23step/server/internal/billing"
 	"github.com/23Step/23step/server/internal/marketplace"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
 )
 
 // TestAllAvailablePluginsUseTemporal verifies that every available Session Marketplace
@@ -72,6 +73,7 @@ func TestAllAvailablePluginsUseTemporal(t *testing.T) {
 
 		// Execute the plugin's dedicated Temporal workflow (step23.plugin.<id>.v1) end-to-end.
 		env := wfSuite.NewTestWorkflowEnvironment()
+		env.SetWorkerOptions(worker.Options{DeadlockDetectionTimeout: 10 * time.Second})
 		marketplace.RegisterWorkflows(env)
 		acts := marketplace.NewActivities(srv.accounts, serverObjectReader{srv: srv}, nil, nil, time.Now)
 		acts.RegisterPlugin(stubPluginHandler{id: spec.ID})

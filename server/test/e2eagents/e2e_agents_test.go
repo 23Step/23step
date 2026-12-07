@@ -133,8 +133,14 @@ func loadE2EConfig(t *testing.T) e2eConfig {
 		SessionCookie: strings.TrimSpace(os.Getenv("STEP23_DEV_E2E_SESSION_COOKIE")),
 		RepoRoot:      repoRoot,
 		WebDistDir: func() string {
-			if _, err := os.Stat(filepath.Join(repoRoot, "web", "dist")); err == nil {
-				return filepath.Join(repoRoot, "web", "dist")
+			for _, cand := range []string{
+				filepath.Join(repoRoot, "web", "dist"),
+				filepath.Join(repoRoot, "..", "web", "dist"),
+				filepath.Join(repoRoot, "..", "..", "web", "dist"),
+			} {
+				if _, err := os.Stat(cand); err == nil {
+					return cand
+				}
 			}
 			return filepath.Join(repoRoot, "..", "web", "dist")
 		}(),
@@ -2052,6 +2058,16 @@ func ensureWebDistBuilt(t *testing.T, cfg e2eConfig) {
 		return
 	}
 	webDir := filepath.Join(cfg.RepoRoot, "web")
+	for _, cand := range []string{
+		filepath.Join(cfg.RepoRoot, "web"),
+		filepath.Join(cfg.RepoRoot, "..", "web"),
+		filepath.Join(cfg.RepoRoot, "..", "..", "web"),
+	} {
+		if _, err := os.Stat(filepath.Join(cand, "package.json")); err == nil {
+			webDir = cand
+			break
+		}
+	}
 	cmd := exec.Command("npm", "run", "build")
 	cmd.Dir = webDir
 	if out, err := cmd.CombinedOutput(); err != nil {

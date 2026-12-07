@@ -63,7 +63,12 @@ func TestVersionFallback(t *testing.T) {
 		_, _ = w.Write([]byte(`{"Browser":"Chrome/156.0.8078.47"}`))
 	}))
 	defer srv.Close()
-	p := &Probe{versionURL: srv.URL + "/json/version", home: t.TempDir(), procRoot: t.TempDir()}
+	p := &Probe{
+		versionURL:     srv.URL + "/json/version",
+		versionTimeout: 2 * time.Second,
+		home:           t.TempDir(),
+		procRoot:       t.TempDir(),
+	}
 	base, ok := p.endpoint(0)
 	if !ok || base != srv.URL {
 		t.Fatalf("base %q ok=%v", base, ok)

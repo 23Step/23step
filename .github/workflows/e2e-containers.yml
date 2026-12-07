@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
       - name: Build packager image with GHA cache
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: e2e/Dockerfile.packager
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
       - name: Build sandbox image with GHA cache
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: e2e/Dockerfile.sandbox
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
       - name: Build OSS server image (AGPL-3.0) with GHA cache
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
@@ -90,7 +90,7 @@ jobs:
           cache-from: type=gha,scope=e2e-server-oss
           cache-to: type=gha,mode=max,scope=e2e-server-oss
       - name: Build EE server image (Enterprise SSO test target) with GHA cache
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
@@ -100,7 +100,7 @@ jobs:
           cache-from: type=gha,scope=e2e-server-ee
           cache-to: type=gha,mode=max,scope=e2e-server-ee
       - name: Build sandbox image with GHA cache
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: e2e/Dockerfile.sandbox

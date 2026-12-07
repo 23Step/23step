@@ -44,7 +44,7 @@ jobs:
             type=raw,value=edge,enable={{is_default_branch}}
             type=raw,value=latest,enable={{is_default_branch}}
       - name: Build and push multi-arch OSS image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
@@ -83,7 +83,7 @@ jobs:
             type=raw,value=edge,enable={{is_default_branch}}
             type=raw,value=latest,enable={{is_default_branch}}
       - name: Build and push multi-arch EE image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile

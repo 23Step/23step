@@ -2801,7 +2801,7 @@ func TestHookReadonlyGrepWithAlternationDoesNotTriggerCDP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoRoot, err := filepath.Abs("../..")
+	repoRoot, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2813,10 +2813,10 @@ import step23_otel as h
 
 repo = sys.argv[2]
 cases = [
-    ("grep_alternation_desktop_main", r'grep -n "desktopCapturer\|systemPreferences\|spawn" client/desktop/main.js client/desktop/preload.js 2>/dev/null', True, False),
-    ("grep_single_quoted_pipe", r"grep -E 'remote-debugging-port|playwright' client/desktop/main.js | head -n 20", True, False),
-    ("find_chained_with_grep_js", r'find client/desktop -maxdepth 1 -name "*.json"; grep -n "remote-debugging\|spawn" client/desktop/main.js', False, False),
-    ("node_exec_desktop_main", r'node client/desktop/main.js', False, True),
+    ("grep_alternation_desktop_main", r'grep -n "desktopCapturer\|systemPreferences\|spawn" desktop/main.js desktop/preload.js 2>/dev/null', True, False),
+    ("grep_single_quoted_pipe", r"grep -E 'remote-debugging-port|playwright' desktop/main.js | head -n 20", True, False),
+    ("find_chained_with_grep_js", r'find desktop -maxdepth 1 -name "*.json"; grep -n "remote-debugging\|spawn" desktop/main.js', False, False),
+    ("node_exec_desktop_main", r'node desktop/main.js', False, True),
     ("chrome_headless_direct", r'google-chrome --headless=new --remote-debugging-port=9229 http://127.0.0.1:8080', False, True),
 ]
 failures = []

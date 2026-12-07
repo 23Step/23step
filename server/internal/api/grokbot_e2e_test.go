@@ -19,11 +19,11 @@ func TestGrokbotTurnAndJoinSessionShareOneRun(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 required")
 	}
-	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter := filepath.Join(repoRoot, "client", "integrations", "grokbot", "23step-grokbot-turn")
+	adapter := filepath.Join(repoRoot, "integrations", "grokbot", "23step-grokbot-turn")
 	helper := filepath.Join(repoRoot, ".agents", "hooks", "step23_otel.py")
 
 	goBin, err := exec.LookPath("go")
@@ -41,7 +41,7 @@ func TestGrokbotTurnAndJoinSessionShareOneRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	buildCmd := exec.Command(goBin, "build", "-o", binPath, "./cmd/23step")
-	buildCmd.Dir = filepath.Join(repoRoot, "client", "cli")
+	buildCmd.Dir = filepath.Join(repoRoot, "cli")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("build 23step: %v\n%s", err, out)
 	}

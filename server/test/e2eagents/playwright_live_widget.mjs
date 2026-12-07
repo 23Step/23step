@@ -1577,10 +1577,10 @@ async function main() {
     // Verifies that Claude Code, OpenAI Codex, Cursor (live async FIFO queue), Gemini CLI,
     // Antigravity (Turn 1 & Turn 2), and Cline each surface a live foreground run with the real
     // prompt title & start popup quickly after submitting a prompt (before any Stop hook fires).
-    const repoRoot = path.resolve(opts.desktopDir, "../..");
+    const repoRoot = path.resolve(opts.desktopDir, "..");
     const agentsHook = path.join(repoRoot, ".agents", "hooks", "step23_otel.py");
     const cursorHook = path.join(repoRoot, ".cursor", "hooks", "step23_otel.py");
-    const grokbotHook = path.join(repoRoot, "client", "integrations", "grokbot", "23step-grokbot-turn");
+    const grokbotHook = path.join(repoRoot, "integrations", "grokbot", "23step-grokbot-turn");
     assert(fs.existsSync(agentsHook), `missing repo hook script at ${agentsHook}`);
     assert(fs.existsSync(cursorHook), `missing cursor hook script at ${cursorHook}`);
     assert(fs.existsSync(grokbotHook), `missing grokbot adapter at ${grokbotHook}`);

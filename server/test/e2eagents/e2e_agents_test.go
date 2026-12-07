@@ -798,7 +798,7 @@ func runSignedCLIHooksOnboardingTest(t *testing.T, cfg e2eConfig, h harnessSpec,
 	bin23 := filepath.Join(home, ".local", "bin", "23step")
 	_ = os.MkdirAll(filepath.Dir(bin23), 0o755)
 	buildCmd := exec.Command("go", "build", "-o", bin23, "./cmd/23step")
-	buildCmd.Dir = filepath.Join(cfg.RepoRoot, "client", "cli")
+	buildCmd.Dir = filepath.Join(cfg.RepoRoot, "..", "cli")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/23step: %v\n%s", err, out)
 	}
@@ -966,7 +966,7 @@ func runChromeAndFeedbackUsageTest(t *testing.T, cfg e2eConfig, h harnessSpec, a
 	writeKeyFile(t, home, cfg.WriteKey)
 
 	// Copy AGENTS.md into repoDir so the agent follows the loopback CDP convention.
-	if agentsMD, err := os.ReadFile(filepath.Join(cfg.RepoRoot, "AGENTS.md")); err == nil {
+	if agentsMD, err := os.ReadFile(filepath.Join(cfg.RepoRoot, "..", "AGENTS.md")); err == nil {
 		_ = os.WriteFile(filepath.Join(repoDir, "AGENTS.md"), agentsMD, 0o644)
 	}
 

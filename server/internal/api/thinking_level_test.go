@@ -241,7 +241,7 @@ func TestLiveSnapshotThinkingLevelOTLPReconcileAndBundledHook(t *testing.T) {
 	}
 
 	// 3. Bundled .agents/hooks/step23_otel.py emits effort for Antigravity, Claude, and Codex.
-	hookScript, err := filepath.Abs(filepath.Join("..", "..", ".agents", "hooks", "step23_otel.py"))
+	hookScript, err := filepath.Abs(filepath.Join("..", "..", "..", ".agents", "hooks", "step23_otel.py"))
 	if err != nil {
 		t.Fatal(err)
 	}

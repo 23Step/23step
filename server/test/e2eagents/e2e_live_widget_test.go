@@ -122,7 +122,7 @@ func TestLiveWidgetElectronTeamAndSquadNotifications(t *testing.T) {
 			t.Fatal(err)
 		}
 		driverScript := filepath.Join(wd, "playwright_live_widget.mjs")
-		desktopDir := filepath.Join(cfg.RepoRoot, "client", "desktop")
+		desktopDir := filepath.Join(cfg.RepoRoot, "..", "desktop")
 
 		var (
 			ctx    context.Context

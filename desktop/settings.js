@@ -887,10 +887,84 @@
     });
   });
 
+  function resolveDotIconKind(el) {
+    if (!el || !el.classList) return "";
+    if (
+      el.classList.contains("is-waiting") ||
+      el.classList.contains("is-flash-red") ||
+      el.classList.contains("is-red")
+    ) {
+      return "waiting";
+    }
+    if (el.classList.contains("is-error") || el.classList.contains("is-quota")) {
+      return "error";
+    }
+    if (
+      el.classList.contains("is-done") ||
+      el.classList.contains("is-flash-blue") ||
+      el.classList.contains("is-blue")
+    ) {
+      return "done";
+    }
+    return "";
+  }
+
+  function makeDotStatusIconSVG(kind) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "dot-status-icon");
+    svg.setAttribute("viewBox", "0 0 14 14");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-linecap", "round");
+    if (kind === "done") {
+      path.setAttribute("d", "M3.8 7.3L5.95 9.45L10.35 4.75");
+      path.setAttribute("stroke-width", "1.9");
+      path.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(path);
+    } else if (kind === "waiting") {
+      path.setAttribute("d", "M5.35 4.95a1.65 1.65 0 1 1 2.55 1.38c-.58.39-.9.72-.9 1.22");
+      path.setAttribute("stroke-width", "1.6");
+      svg.appendChild(path);
+      const dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", "7");
+      dot.setAttribute("cy", "10.45");
+      dot.setAttribute("r", "0.95");
+      dot.setAttribute("fill", "currentColor");
+      svg.appendChild(dot);
+    } else if (kind === "error") {
+      path.setAttribute("d", "M4.45 4.45L9.55 9.55M9.55 4.45L4.45 9.55");
+      path.setAttribute("stroke-width", "1.9");
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+
+  function syncDotIcon(el) {
+    if (!el || !el.classList || typeof document === "undefined") return;
+    const kind = resolveDotIconKind(el);
+    const prev = el.getAttribute("data-dot-icon") || "";
+    if (!kind) {
+      if (prev) el.removeAttribute("data-dot-icon");
+      while (el.firstChild) el.removeChild(el.firstChild);
+      return;
+    }
+    if (prev === kind && el.firstChild) return;
+    el.setAttribute("data-dot-icon", kind);
+    while (el.firstChild) el.removeChild(el.firstChild);
+    el.appendChild(makeDotStatusIconSVG(kind));
+  }
+
   let localAnimTimer = null;
   function playLocalDotPreview(kind) {
     if (localAnimTimer) clearTimeout(localAnimTimer);
     previewDot.className = "p-dot" + (stagePulseEl.checked ? "" : " no-pulse");
+    syncDotIcon(previewDot);
     // Force reflow so repeated clicks re-trigger keyframe animation
     void previewDot.offsetWidth;
 
@@ -915,8 +989,10 @@
           : "Waiting light blink (red dot until clicked/resumed)"
         : "Waiting blink disabled";
       if (qFlashOn) previewDot.classList.add("is-red");
+      syncDotIcon(previewDot);
       localAnimTimer = setTimeout(() => {
         previewDot.classList.remove("is-red");
+        syncDotIcon(previewDot);
         previewCaption.textContent = "Live dot preview";
       }, Math.max(2400, count * speed + 400));
     } else if (kind === "done") {
@@ -924,8 +1000,10 @@
         ? "Done blink (blue dot for 30s until clicked)"
         : "Done blink disabled";
       if (doneFlashEl.checked) previewDot.classList.add("is-blue");
+      syncDotIcon(previewDot);
       localAnimTimer = setTimeout(() => {
         previewDot.classList.remove("is-blue");
+        syncDotIcon(previewDot);
         previewCaption.textContent = "Live dot preview";
       }, Math.max(2400, count * speed + 400));
     } else if (kind === "shot") {

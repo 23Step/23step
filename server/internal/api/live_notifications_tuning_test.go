@@ -337,23 +337,31 @@ func TestDesktopLiveWidgetNotificationTuningBrowser(t *testing.T) {
 		var cs = getComputedStyle(rDot);
 		var csBefore = getComputedStyle(rDot, "::before");
 		var csAfter = getComputedStyle(rDot, "::after");
+		var aMask = csAfter.maskImage || csAfter.webkitMaskImage || "none";
 		return JSON.stringify({
 			railBg: cs.backgroundColor,
 			railAnim: cs.animationName,
 			railBeforeAnim: csBefore.animationName,
 			railAfterAnim: csAfter.animationName,
+			railAfterBg: csAfter.backgroundColor,
+			railAfterImg: csAfter.backgroundImage,
+			railAfterMask: aMask,
+			railAfterBorder: csAfter.borderTopWidth,
+			railIcon: rDot.getAttribute("data-dot-icon") || "",
+			railSvg: !!rDot.querySelector("svg.dot-status-icon circle"),
+			shotIcon: sDot.getAttribute("data-dot-icon") || "",
 			shotBg: getComputedStyle(sDot).backgroundColor
 		});
 	})()`)
-	wantSteadyRed := `{"railBg":"rgb(239, 68, 68)","railAnim":"none","railBeforeAnim":"none","railAfterAnim":"none","shotBg":"rgb(239, 68, 68)"}`
+	wantSteadyRed := `{"railBg":"rgb(239, 68, 68)","railAnim":"none","railBeforeAnim":"none","railAfterAnim":"none","railAfterBg":"rgb(239, 68, 68)","railAfterImg":"none","railAfterMask":"none","railAfterBorder":"0px","railIcon":"waiting","railSvg":true,"shotIcon":"waiting","shotBg":"rgb(239, 68, 68)"}`
 	if desktopSteadyRed != wantSteadyRed {
-		t.Fatalf("desktop waiting light after overlay click must stay steady red without blinking:\ngot:  %s\nwant: %s", desktopSteadyRed, wantSteadyRed)
+		t.Fatalf("desktop waiting light after overlay click must stay steady red filled disc with ? icon:\ngot:  %s\nwant: %s", desktopSteadyRed, wantSteadyRed)
 	}
 	saveShot(t, ws, "desktop-waiting-steady-red-after-click.png")
 
-	// (c) User answers question -> popup MUST hide immediately (must NOT morph into "start" popup) and waiting clears.
+	// (c) User answers question -> popup MUST hide immediately (must NOT morph into "start" popup) and waiting icon clears.
 	emit(`{ reason: "run_updated", run_id: "r1", agents: [{ run_id: "r1", label: "Deploy API", prompt: "Deploy API to staging", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "thinking", stage_label: "Thinking", stage_color: "#a78bfa", activity: "Applying config", token_summary: "2.1k tokens", duration_label: "9s" }] }`)
-	waitJS(t, ws, `document.querySelector("[data-shot-pop]").hidden === true && !document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-waiting")`)
+	waitJS(t, ws, `document.querySelector("[data-shot-pop]").hidden === true && !document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-waiting") && !document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').hasAttribute("data-dot-icon") && !document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot svg.dot-status-icon')`)
 
 	// Turning whole-widget flash back OFF returns to light-only blink on the next waiting episode, and resuming clears it immediately.
 	evalJS(t, ws, `var sf = document.querySelector('[data-notif-option="question_surface_flash"]'); sf.checked = false; sf.dispatchEvent(new Event("change"));`)
@@ -1772,6 +1780,8 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		var rAfterBg = parseRGB(rAfter.backgroundColor);
 		var rAfterMask = rAfter.maskImage || rAfter.webkitMaskImage || "none";
 		return sDot.classList.contains("is-flash-blue") && rDot.classList.contains("is-flash-blue") &&
+			sDot.getAttribute("data-dot-icon") === "done" && !!sDot.querySelector("svg.dot-status-icon path") &&
+			rDot.getAttribute("data-dot-icon") === "done" && !!rDot.querySelector("svg.dot-status-icon path") &&
 			rCS.animationIterationCount === "infinite" &&
 			rBg.b > rBg.g && rBg.b > rBg.r &&
 			rAfter.backgroundImage === "none" && rAfterMask === "none" && rAfter.borderTopWidth === "0px" &&
@@ -1811,24 +1821,32 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		var pAfterBg = parseRGB(pAfter.backgroundColor);
 		var pAfterMask = pAfter.maskImage || pAfter.webkitMaskImage || "none";
 		var oBg = parseRGB(getComputedStyle(o).backgroundColor);
+		var oAfter = getComputedStyle(o, "::after");
+		var oAfterBg = parseRGB(oAfter.backgroundColor);
+		var oAfterMask = oAfter.maskImage || oAfter.webkitMaskImage || "none";
 		return p.classList.contains("is-done") && !p.classList.contains("is-flash-blue") && pBg.b > pBg.r && pBg.b > pBg.g &&
+			p.getAttribute("data-dot-icon") === "done" && !!p.querySelector("svg.dot-status-icon path") &&
 			pAfter.backgroundImage === "none" && pAfterMask === "none" && pAfterBg.b > pAfterBg.r && pAfterBg.b > pAfterBg.g &&
 			tm.classList.contains("is-done") && !tm.classList.contains("is-flash-blue") &&
-			o.classList.contains("is-error") && oBg.r > oBg.g && oBg.r > oBg.b;
+			tm.getAttribute("data-dot-icon") === "done" &&
+			o.classList.contains("is-error") && oBg.r > oBg.g && oBg.r > oBg.b &&
+			o.getAttribute("data-dot-icon") === "error" && !!o.querySelector("svg.dot-status-icon path") &&
+			oAfter.backgroundImage === "none" && oAfterMask === "none" && oAfter.borderTopWidth === "0px" &&
+			oAfterBg.r > oAfterBg.g && oAfterBg.r > oAfterBg.b;
 	})()`)
 	evalJS(t, ws, `window.__desktopOverlay.hoverDot("d-priv"); "ok"`)
 	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && document.querySelector("[data-pop-title]").textContent.indexOf("Priv Done") >= 0`)
 	saveShot(t, ws, "desktop-rail-finished-linger.png")
 
-	// At +28.5s total for d-priv (+23.5s for d-team/d-org): still lingering in minimized rail.
-	evalJS(t, ws, `window.__clockOffsetMs += 23500; "ok"`)
+	// At ~+26s total for d-priv (~+20s for d-team/d-org): still lingering in minimized rail (before 30s cutoff).
+	evalJS(t, ws, `window.__clockOffsetMs += 20000; "ok"`)
 	time.Sleep(600 * time.Millisecond)
 	if got := evalJS(t, ws, `String(document.querySelectorAll("[data-rail-dots] [data-run-id]").length)`); got != "3" {
-		t.Fatalf("expected all 3 finished dots to still stay on rail at +28.5s, got %s", got)
+		t.Fatalf("expected all 3 finished dots to still stay on rail before 30s linger cutoff, got %s", got)
 	}
 
-	// At +35.5s total (past 30s linger for both d-priv and d-team/d-org): all 3 disappear from minimized rail, railDots is :empty, done count badge shows 3.
-	evalJS(t, ws, `window.__clockOffsetMs += 7000; "ok"`)
+	// At ~+36.5s total (past 30s linger for both d-priv and d-team/d-org): all 3 disappear from minimized rail, railDots is :empty, done count badge shows 3.
+	evalJS(t, ws, `window.__clockOffsetMs += 10500; "ok"`)
 	waitJS(t, ws, `document.querySelector("[data-rail-dots]").children.length === 0 && !document.querySelector("[data-rail-done-count]").hidden && document.querySelector("[data-rail-done-count]").textContent === "3" && document.querySelector("[data-dot-popover]").hidden`)
 
 	// Duplicate run_completed signal after 30s must NOT re-add expired finished dot.
@@ -1874,6 +1892,7 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		var pop = document.querySelector("[data-shot-pop]");
 		if (!rDot || !row || !pctEl) return false;
 		if (rDot.classList.contains("is-done") || rDot.classList.contains("is-flash-blue")) return false;
+		if (rDot.hasAttribute("data-dot-icon") || rDot.querySelector("svg.dot-status-icon")) return false;
 		if (row.classList.contains("is-flash-blue")) return false;
 		if (!pop.hidden && pop.getAttribute("data-flash-kind") === "done") return false;
 		var pct = parseInt(pctEl.textContent, 10);
@@ -1978,9 +1997,9 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 	}); "ok"`)
 	waitJS(t, ws, `(function(){
 		var d = document.querySelector('[data-rail-section="private"] [data-run-id="w-priv"] .agent-dot.is-flash-blue');
-		return !!d && getComputedStyle(d).animationIterationCount === "infinite";
+		return !!d && d.getAttribute("data-dot-icon") === "done" && !!d.querySelector("svg.dot-status-icon path") && getComputedStyle(d).animationIterationCount === "infinite";
 	})()`)
-	evalJS(t, ws, `window.__webClockOffsetMs += 28500; "ok"`)
+	evalJS(t, ws, `window.__webClockOffsetMs += 26000; "ok"`)
 	time.Sleep(600 * time.Millisecond)
 	waitJS(t, ws, `(function(){
 		var d = document.querySelector('[data-rail-section="private"] [data-run-id="w-priv"] .agent-dot');
@@ -1998,19 +2017,31 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		var am = after.backgroundColor.match(/\d+/g) || [];
 		var aMask = after.maskImage || after.webkitMaskImage || "none";
 		return Number(m[2] || 0) > Number(m[0] || 0) && Number(m[2] || 0) > Number(m[1] || 0) &&
+			d.getAttribute("data-dot-icon") === "done" && !!d.querySelector("svg.dot-status-icon path") &&
 			after.backgroundImage === "none" && aMask === "none" &&
 			Number(am[2] || 0) > Number(am[0] || 0) && Number(am[2] || 0) > Number(am[1] || 0);
 	})()`)
-	evalJS(t, ws, `window.__webClockOffsetMs += 2000; "ok"`)
+	evalJS(t, ws, `window.__webClockOffsetMs += 4500; "ok"`)
 	waitJS(t, ws, `document.querySelector("[data-rail-dots]").children.length === 0`)
 
-	// Verify /app/settings Animations preview dot uses .is-yellow (start) and .is-blue (done, filled without ring).
+	// Verify /app/settings Animations preview dot uses .is-yellow (start, no icon), .is-red (question, solid filled with ?), and .is-blue (done, solid filled with ✓).
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/settings"})
 	time.Sleep(500 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!document.querySelector('[data-overlay-tab="animations"]')`)
 	evalJS(t, ws, `document.querySelector('[data-overlay-tab="animations"]').click(); document.querySelector('#live-overlay-settings [data-test="start"]').click(); "ok"`)
-	waitJS(t, ws, `document.getElementById("preview-dot").classList.contains("is-yellow") && document.getElementById("preview-caption").textContent.indexOf("yellow") >= 0`)
+	waitJS(t, ws, `document.getElementById("preview-dot").classList.contains("is-yellow") && !document.getElementById("preview-dot").hasAttribute("data-dot-icon") && document.getElementById("preview-caption").textContent.indexOf("yellow") >= 0`)
+	evalJS(t, ws, `document.querySelector('#live-overlay-settings [data-test="question"]').click(); "ok"`)
+	waitJS(t, ws, `(function(){
+		var pd = document.getElementById("preview-dot");
+		if (!pd || !pd.classList.contains("is-red")) return false;
+		var after = getComputedStyle(pd, "::after");
+		var aMask = after.maskImage || after.webkitMaskImage || "none";
+		var am = after.backgroundColor.match(/\d+/g) || [];
+		return pd.getAttribute("data-dot-icon") === "waiting" && !!pd.querySelector("svg.dot-status-icon circle") &&
+			after.backgroundImage === "none" && aMask === "none" && after.borderTopWidth === "0px" &&
+			Number(am[0] || 0) > Number(am[1] || 0) && Number(am[0] || 0) > Number(am[2] || 0);
+	})()`)
 	evalJS(t, ws, `document.querySelector('#live-overlay-settings [data-test="done"]').click(); "ok"`)
 	waitJS(t, ws, `(function(){
 		var pd = document.getElementById("preview-dot");
@@ -2019,7 +2050,8 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		var after = getComputedStyle(pd, "::after");
 		var aMask = after.maskImage || after.webkitMaskImage || "none";
 		var am = after.backgroundColor.match(/\d+/g) || [];
-		return after.backgroundImage === "none" && aMask === "none" &&
+		return pd.getAttribute("data-dot-icon") === "done" && !!pd.querySelector("svg.dot-status-icon path") &&
+			after.backgroundImage === "none" && aMask === "none" &&
 			Number(am[2] || 0) > Number(am[0] || 0) && Number(am[2] || 0) > Number(am[1] || 0);
 	})()`)
 }

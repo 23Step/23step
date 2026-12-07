@@ -145,7 +145,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 	for _, needle := range []string{
 		".overlay-tuning-card", ".overlay-settings-tabs", "button.overlay-settings-tab",
 		".overlay-switch", ".overlay-preset-chip", ".p-dot.is-shot",
-		".p-dot.is-yellow", ".p-dot.is-blue", ".p-dot.is-blue::after", ".p-dot.is-red", ".agent-dot.is-done::after", ".agent-dot.is-flash-yellow", ".agent-dot.is-flash-blue", ".agent-dot.is-flash-blue::after", ".agent-dot.is-flash-red", ".agent-dock-rail.is-flash-red",
+		".p-dot.is-yellow", ".p-dot.is-blue", ".p-dot.is-blue::after", ".p-dot.is-red", ".p-dot.is-red::after", ".dot-status-icon", ".agent-dot.is-done::after", ".agent-dot.is-error::after", ".agent-dot.is-quota::after", ".agent-dot.is-waiting::after", ".agent-dot.is-flash-yellow", ".agent-dot.is-flash-blue", ".agent-dot.is-flash-blue::after", ".agent-dot.is-flash-red", ".agent-dot.is-flash-red::after", ".agent-dock-rail.is-flash-red",
 		".agent-rail-section", ".agent-rail-section-label", ".agent-rail-section-dots", "@keyframes agent-blink-yellow-core", "@keyframes agent-blink-blue-core", "@keyframes agent-quota-pulse",
 		".chip-duration.is-completed .chip-icon { color: #38bdf8; }", ".sg-dot.is-stopped { background: #38bdf8; }",
 		".agent-panel-resize", "--dock-panel-width", ".agent-shot-actions",
@@ -168,7 +168,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`, `isDoneFlashActive`, `acknowledgeDoneFlash`, `acknowledgeAllDoneFlashes`,
 		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-yellow`, `is-flash-blue`, `is-flash-red`,
 		`DONE_RAIL_LINGER_MS = 30000`, `railDoneUntil`, `RAIL_SECTIONS`, `railSectionForAgent`, `data-rail-section`,
-		`progressDotColor`, `setDotStyle`, `isAgentStarting`, `resolveAgentDotColor`, `resolvePluginDotProgress`, `isAgentError`, `waiting_for_question`, `--dot-progress`,
+		`progressDotColor`, `setDotStyle`, `resolveDotIconKind`, `makeDotStatusIconSVG`, `syncDotIcon`, `isAgentStarting`, `resolveAgentDotColor`, `resolvePluginDotProgress`, `isAgentError`, `waiting_for_question`, `--dot-progress`,
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,
 		`data-pop-title-expand`, `data-pop-activity-expand`, `data-shot-title-expand`, `data-shot-caption-expand`, `configureExpandableText`, `syncExpandButtons`, `activityExpandText`,
 		`data-session-bg-btn`, `data-action-tip`, `/app/live/sessions/background`, `moveSessionBackground`, `makeSessionDismissIconSVG`, `manualBgOverrides`, `panelPointerDown`,
@@ -185,7 +185,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 			t.Errorf("nav.js should no longer contain removed token %s", forbidden)
 		}
 	}
-	for _, forbidden := range []string{`.is-flash-green`, `.p-dot.is-green`, `agent-blink-green-core`, `button.agent-notif-btn.is-filtered`, `.agent-notif-badge`} {
+	for _, forbidden := range []string{`.is-flash-green`, `.p-dot.is-green`, `agent-blink-green-core`, `agent-waiting-ring`, `button.agent-notif-btn.is-filtered`, `.agent-notif-badge`} {
 		if strings.Contains(string(CoreCSS), forbidden) {
 			t.Errorf("viewer.css should no longer contain removed token %s", forbidden)
 		}

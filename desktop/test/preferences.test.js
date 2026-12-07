@@ -418,6 +418,9 @@ test("desktop overlay JS files parse cleanly and default background notification
   for (const [name, src] of [["renderer.js", rendererSrc], ["nav.js", navSrc]]) {
     assert.match(src, /function progressDotColor\(/, `${name} must define progressDotColor`);
     assert.match(src, /function setDotStyle\(/, `${name} must define setDotStyle`);
+    assert.match(src, /function resolveDotIconKind\(/, `${name} must define resolveDotIconKind`);
+    assert.match(src, /function makeDotStatusIconSVG\(/, `${name} must define makeDotStatusIconSVG`);
+    assert.match(src, /function syncDotIcon\(/, `${name} must define syncDotIcon`);
     assert.match(src, /function resolveAgentDotColor\(/, `${name} must define resolveAgentDotColor`);
     assert.match(src, /function resolvePluginDotProgress\(/, `${name} must define resolvePluginDotProgress`);
     assert.match(src, /function isAgentError\(/, `${name} must define isAgentError`);
@@ -425,12 +428,17 @@ test("desktop overlay JS files parse cleanly and default background notification
     assert.match(src, /waiting_for_question/, `${name} must recognize waiting_for_question`);
   }
   assert.match(stylesCss, /--dot-color:\s*#34d399;/);
+  assert.match(stylesCss, /\.agent-dot\s*>\s*\.dot-status-icon\s*\{[^}]*width:\s*14px;[^}]*height:\s*14px;/);
   assert.match(stylesCss, /\.agent-dot\.is-done\s*\{[^}]*--dot-color:\s*#38bdf8;/);
   assert.match(stylesCss, /\.agent-dot\.is-done::after\s*\{[^}]*background:\s*var\(--dot-color\);[^}]*mask:\s*none;/);
+  assert.match(stylesCss, /\.agent-dot\.is-error::after\s*\{[^}]*background:\s*var\(--dot-color\);[^}]*mask:\s*none;/);
+  assert.match(stylesCss, /\.agent-dot\.is-quota::after\s*\{[^}]*background:\s*var\(--dot-color\);[^}]*mask:\s*none;/);
+  assert.match(stylesCss, /\.agent-dot\.is-waiting::after\s*\{[^}]*background:\s*#ef4444;[^}]*mask:\s*none;/);
+  assert.match(stylesCss, /\.agent-dot\.is-flash-red::after\s*\{[^}]*background-image:\s*none;[^}]*mask:\s*none;/);
   assert.match(stylesCss, /\.agent-dot\.is-flash-yellow\b/);
   assert.match(stylesCss, /\.agent-dot\.is-flash-blue\s*\{[^}]*infinite\s*!important/);
   assert.match(stylesCss, /\.agent-dot\.is-flash-blue::after\s*\{[^}]*background-image:\s*none;[^}]*mask:\s*none;/);
-  assert.doesNotMatch(stylesCss, /\.agent-dot\.is-flash-blue::after\s*\{[^}]*agent-waiting-ring/);
+  assert.doesNotMatch(stylesCss, /agent-waiting-ring/);
   assert.doesNotMatch(stylesCss, /\.agent-dot\.is-flash-green\b/);
   assert.doesNotMatch(stylesCss, /button\.agent-notif-btn\.is-filtered\b/);
   assert.doesNotMatch(stylesCss, /\.agent-notif-badge\b/);
@@ -445,9 +453,13 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(stylesCss, /--dot-progress/);
   const settingsCss = fs.readFileSync(path.join(DESKTOP_DIR, "settings.css"), "utf8");
   assert.match(settingsCss, /--dot-color:\s*#34d399;/);
+  assert.match(settingsCss, /\.p-dot\s*>\s*\.dot-status-icon\s*\{[^}]*width:\s*14px;[^}]*height:\s*14px;/);
   assert.match(settingsCss, /\.p-dot\.is-yellow\b/);
+  assert.match(settingsCss, /\.p-dot\.is-red::after\s*\{[^}]*background-image:\s*none;[^}]*mask:\s*none;/);
   assert.match(settingsCss, /\.p-dot\.is-blue\s*\{[^}]*infinite/);
   assert.match(settingsCss, /\.p-dot\.is-blue::after\s*\{[^}]*background-image:\s*none;[^}]*mask:\s*none;/);
+  assert.match(settingsSrc, /function resolveDotIconKind\(/);
+  assert.match(settingsSrc, /function syncDotIcon\(/);
   assert.doesNotMatch(settingsCss, /\.p-dot\.is-green\b/);
   assert.match(settingsCss, /conic-gradient\(/);
   assert.match(settingsHtml, /Yellow blink when agent starts/);
@@ -530,6 +542,7 @@ test("reopened running runs clamp progress <= 96, clear blue done flash, and sta
       "progressDotColor",
       "resolveAgentDotColor",
       "computeLiveProgressPct",
+      "resolveDotIconKind",
     ]
       .map((fn) => extractFn(src, fn))
       .join("\n");
@@ -544,10 +557,22 @@ test("reopened running runs clamp progress <= 96, clear blue done flash, and sta
       isFinite,
     });
     vm.runInContext(
-      `${fns}\nthis.api = { resolveAgentDotColor, computeLiveProgressPct, progressDotColor };`,
+      `${fns}\nthis.api = { resolveAgentDotColor, computeLiveProgressPct, progressDotColor, resolveDotIconKind };`,
       ctx
     );
-    const { resolveAgentDotColor, computeLiveProgressPct, progressDotColor } = ctx.api;
+    const { resolveAgentDotColor, computeLiveProgressPct, progressDotColor, resolveDotIconKind } = ctx.api;
+
+    const fakeDot = (...classes) => ({ classList: { contains: (c) => classes.includes(c) } });
+    assert.equal(resolveDotIconKind(fakeDot("agent-dot")), "", `${name}: running dot should have no icon`);
+    assert.equal(resolveDotIconKind(fakeDot("agent-dot", "is-flash-yellow")), "", `${name}: starting dot should have no icon`);
+    assert.equal(resolveDotIconKind(fakeDot("agent-dot", "is-done")), "done", `${name}: steady blue dot should show checkmark`);
+    assert.equal(resolveDotIconKind(fakeDot("agent-dot", "is-flash-blue")), "done", `${name}: blinking blue dot should show checkmark`);
+    assert.equal(resolveDotIconKind(fakeDot("p-dot", "is-blue")), "done", `${name}: blue preview dot should show checkmark`);
+    assert.equal(resolveDotIconKind(fakeDot("agent-dot", "is-waiting")), "waiting", `${name}: steady red waiting dot should show question mark`);
+    assert.equal(resolveDotIconKind(fakeDot("agent-dot", "is-waiting", "is-flash-red")), "waiting", `${name}: blinking red waiting dot should show question mark`);
+    assert.equal(resolveDotIconKind(fakeDot("p-dot", "is-red")), "waiting", `${name}: red preview dot should show question mark`);
+    assert.equal(resolveDotIconKind(fakeDot("agent-dot", "is-error")), "error", `${name}: red error dot should show cross`);
+    assert.equal(resolveDotIconKind(fakeDot("agent-dot", "is-quota")), "error", `${name}: red quota dot should show cross`);
 
     // A previously finalized run with latched maxProgress=100 reopened to running must clamp <= 96 and stay green.
     const now = 1_700_000_000_000;

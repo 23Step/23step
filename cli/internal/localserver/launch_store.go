@@ -164,6 +164,7 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 					Binary:          info.Binary,
 					CLILaunchable:   info.CLILaunchable,
 					ResumeSupported: info.ResumeSupported,
+					UILaunchURL:     info.UILaunchURL,
 					Hint:            info.Hint,
 				},
 			}
@@ -368,6 +369,9 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 		sort.Slice(hList, func(i, j int) bool {
 			if hList[i].CLILaunchable != hList[j].CLILaunchable {
 				return hList[i].CLILaunchable
+			}
+			if hList[i].ResumeSupported != hList[j].ResumeSupported {
+				return hList[i].ResumeSupported
 			}
 			if hList[i].LastSeenAt != hList[j].LastSeenAt {
 				return hList[i].LastSeenAt > hList[j].LastSeenAt

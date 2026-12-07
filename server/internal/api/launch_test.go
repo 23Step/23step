@@ -193,14 +193,45 @@ func TestLaunchTabHostHarnessIsolationResumeAndMCP(t *testing.T) {
 		resp.Body.Close()
 	}
 
-	// 5. UI-only Antigravity surfaces rejected with helpful error directing to Antigravity CLI (agy).
-	for _, uiHarness := range []string{"antigravity-app", "antigravity-ide"} {
+	// 5. UI-only Antigravity IDE rejected with helpful error directing to Antigravity CLI (agy).
+	{
 		resp := postBearer(aliceKey, "/app/launch", createLaunchBody{
-			Hostname: "alice-mac", Harness: uiHarness, Prompt: "Hello",
+			Hostname: "alice-mac", Harness: "antigravity-ide", Prompt: "Hello",
 		})
 		body := readBody(t, resp)
 		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "Antigravity CLI") {
-			t.Fatalf("%s launch got %d body=%s", uiHarness, resp.StatusCode, body)
+			t.Fatalf("antigravity-ide launch got %d body=%s", resp.StatusCode, body)
+		}
+	}
+
+	// 5b. Antigravity App delegates to Antigravity CLI (agy) in new/MCP-context mode (never native resume),
+	// even on a host where only antigravity-app has been recorded.
+	_ = seedSession(aliceKey, "alice-apponly", "antigravity-app", "gemini-agent-apponly-1", "apponly-1", "App only chat", "/Users/alice/app", "gemini-3-pro", "Start from app")
+	{
+		resp := postBearer(aliceKey, "/app/launch", createLaunchBody{
+			Hostname:        "alice-apponly",
+			Harness:         "antigravity-app",
+			Prompt:          "Run via agy",
+			ContextSessions: []string{"gemini-agent-apponly-1"},
+		})
+		raw := readBody(t, resp)
+		var out struct {
+			Launch tenant.SessionLaunchJob `json:"launch"`
+		}
+		_ = json.Unmarshal([]byte(raw), &out)
+		if resp.StatusCode != http.StatusCreated || out.Launch.Harness != "antigravity-cli" || out.Launch.Mode != tenant.LaunchModeMCPContext || out.Launch.ResumeConversationID != "" || !strings.Contains(out.Launch.CommandPreview, "agy -p") {
+			t.Fatalf("antigravity-app launch on app-only host got %d job=%+v raw=%s", resp.StatusCode, out.Launch, raw)
+		}
+	}
+	{
+		resp := postBearer(aliceKey, "/app/launch", createLaunchBody{
+			Hostname: "alice-apponly",
+			Harness:  "antigravity-cli",
+			Prompt:   "Companion agy launch",
+		})
+		raw := readBody(t, resp)
+		if resp.StatusCode != http.StatusCreated || !strings.Contains(raw, `"harness":"antigravity-cli"`) {
+			t.Fatalf("companion antigravity-cli launch on app-only host got %d raw=%s", resp.StatusCode, raw)
 		}
 	}
 

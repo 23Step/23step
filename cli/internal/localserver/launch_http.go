@@ -38,6 +38,22 @@ func (s *Server) buildLocalLaunchData(ctx context.Context) (map[string]any, erro
 	if err != nil {
 		return nil, err
 	}
+	if localHostKey != "" {
+		for i := range hosts {
+			if hosts[i].HostKey != localHostKey {
+				continue
+			}
+			for j := range hosts[i].Harnesses {
+				har := &hosts[i].Harnesses[j]
+				if !har.CLILaunchable || har.Binary == "" {
+					continue
+				}
+				_, berr := launcher.ResolveBinary(har.Binary, s.launchHomeDir, s.launchLookPath)
+				avail := berr == nil
+				har.CLIAvailable = &avail
+			}
+		}
+	}
 	runs, err := s.store.ListRuns(ctx, ListFilter{Limit: 300})
 	if err != nil {
 		return nil, err
@@ -223,6 +239,14 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if matchedHarness == nil {
+		for i := range matchedHost.Harnesses {
+			if contract.IsCompanionHostHarness(targetInfo.ID, matchedHost.Harnesses[i].Harness) {
+				matchedHarness = &matchedHost.Harnesses[i]
+				break
+			}
+		}
+	}
+	if matchedHarness == nil {
 		writeJSONErr(w, http.StatusBadRequest, fmt.Sprintf("%s has not been recorded on host %s yet; select a harness used on this host", targetInfo.Label, matchedHost.Hostname))
 		return
 	}
@@ -254,6 +278,7 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	plan := contract.ResolveSessionLaunchPlan(matchedHost.Hostname, targetInfo.ID, prompt, ctxItems, req.ForceNewWithMCP)
+	execInfo := contract.ExecutionLaunchHarness(targetInfo.ID)
 	_, _, preview, err := contract.BuildCLILaunchSpec(targetInfo.ID, ws, strings.TrimSpace(req.Model), permMode, plan.ResumeConversationID, plan.EffectivePrompt)
 	if err != nil {
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
@@ -263,8 +288,8 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 	job, err := s.store.CreateSessionLaunch(r.Context(), contract.SessionLaunchJob{
 		HostKey:              matchedHost.HostKey,
 		Hostname:             matchedHost.Hostname,
-		Harness:              targetInfo.ID,
-		HarnessLabel:         targetInfo.Label,
+		Harness:              execInfo.ID,
+		HarnessLabel:         execInfo.Label,
 		Workspace:            ws,
 		Model:                strings.TrimSpace(req.Model),
 		PermissionMode:       permMode,
@@ -522,13 +547,13 @@ __LOCAL_HEAD__
 .launch-dot.offline{background:#f59e0b}
 .launch-daemon-tip{margin-top:8px;padding:10px 12px;border-radius:8px;border:1px solid rgba(245,158,11,.35);background:rgba(245,158,11,.08);font-size:.78rem;color:var(--ink,#f3f4f6);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .launch-daemon-tip code{font-family:var(--mono,monospace);font-size:.74rem;word-break:break-all}
-.launch-harnesses{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:8px;min-width:0}
-.launch-hbtn{text-align:left;padding:10px 11px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.13));background:var(--surface-2,rgba(255,255,255,.03));color:var(--ink,#f3f4f6);cursor:pointer;display:flex;flex-direction:column;gap:4px;min-width:0;transition:border-color .12s,background .12s}
+.launch-harnesses{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:8px;min-width:0}
+.launch-hbtn{text-align:left;padding:10px 11px;border-radius:10px;border:1px solid var(--line,rgba(255,255,255,.13));background:var(--surface-2,rgba(255,255,255,.03));color:var(--ink,#f3f4f6);cursor:pointer;display:flex;flex-direction:column;align-items:stretch;gap:4px;min-width:0;transition:border-color .12s,background .12s}
 .launch-hbtn:hover{border-color:var(--accent-border,rgba(16,185,129,.45))}
 .launch-hbtn.active{border-color:var(--accent,#10b981);background:var(--accent-soft,rgba(16,185,129,.12))}
 .launch-hbtn.ui-only{opacity:.78}
-.launch-hbtn-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
-.launch-hbtn-name{font-weight:650;font-size:.84rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.launch-hbtn-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;width:100%}
+.launch-hbtn-name{font-weight:650;font-size:.84rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .launch-badge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:.66rem;font-weight:600;white-space:nowrap;border:1px solid transparent}
 .launch-badge.cli{color:#34d399;background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35)}
 .launch-badge.uionly{color:#fbbf24;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35)}
@@ -542,6 +567,7 @@ __LOCAL_HEAD__
 .launch-badge.st-canceled{color:#9ca3af;background:rgba(156,163,175,.12);border-color:rgba(156,163,175,.3)}
 .launch-hbtn-sub{font-size:.72rem;color:var(--mute,#9ca3af);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .launch-hint{margin-top:6px;padding:8px 10px;border-radius:8px;font-size:.78rem;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.3);color:#fde68a;overflow-wrap:anywhere}
+.launch-hint.info{background:rgba(59,130,246,.08);border-color:rgba(59,130,246,.3);color:#bfdbfe}
 .launch-ws-chips,.launch-selected-tray{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;min-width:0}
 .launch-ws-chip{font-family:var(--mono,monospace);font-size:.7rem;padding:3px 8px;border-radius:999px;border:1px solid var(--line,rgba(255,255,255,.14));background:transparent;color:var(--mute,#9ca3af);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .launch-ws-chip:hover{color:var(--ink,#fff);border-color:var(--accent-border,rgba(16,185,129,.45))}
@@ -586,7 +612,7 @@ __LOCAL_HEAD__
   <div class="page-head">
     <div>
       <h1>Launch</h1>
-      <p class="muted">Start a new agent session or resume an existing one from your 23step daemon using harnesses observed on your hosts. Selecting a single compatible session resumes it natively; non-resumable surfaces (like Antigravity UI/IDE) or multiple sessions/runs inject 23step MCP context IDs automatically.</p>
+      <p class="muted">Start a new agent session or resume an existing one from your 23step daemon using harnesses observed on your hosts. Antigravity App starts a new <code>agy</code> CLI session (loading selected App sessions via MCP context), and Claude Code can also open directly in Claude Desktop with a pre-filled prompt.</p>
     </div>
   </div>
 
@@ -662,6 +688,7 @@ __LOCAL_HEAD__
 
       <div class="launch-actions">
         <button type="button" class="btn" id="launch-submit">Launch session</button>
+        <button type="button" class="ghost btn" id="launch-open-ui" hidden>Open in Claude UI</button>
         <span id="launch-feedback" role="status" aria-live="polite"></span>
       </div>
     </section>
@@ -727,22 +754,78 @@ __LOCAL_HEAD__
   function normHost(raw) {
     return String(raw || '').trim().toLowerCase().replace(/\.+$/, '').replace(/\.local$/, '').trim();
   }
+  const MAX_CLAUDE_UI_URL_LEN = 6000;
   function canonHarness(raw) {
     const h = String(raw || '').trim().toLowerCase().replace(/[_ ]+/g, '-');
-    if (!h) return {id:'', label:'', bin:'', cli:false, resume:false};
-    if (h === 'antigravity-cli' || h === 'agy' || h === 'agy-cli' || h.includes('antigravity-cli')) return {id:'antigravity-cli', label:'Antigravity CLI', bin:'agy', cli:true, resume:true};
-    if (h === 'antigravity-ide' || h.includes('antigravity-ide')) return {id:'antigravity-ide', label:'Antigravity IDE', bin:'', cli:false, resume:false};
-    if (h === 'antigravity-app' || h.includes('antigravity-app')) return {id:'antigravity-app', label:'Antigravity App', bin:'', cli:false, resume:false};
-    if (h === 'antigravity-remote' || h.includes('antigravity-remote')) return {id:'antigravity-remote', label:'Antigravity Remote', bin:'', cli:false, resume:false};
-    if (h === 'antigravity' || h.includes('antigravity')) return {id:'antigravity', label:'Antigravity', bin:'', cli:false, resume:false};
-    if (h === 'gemini-cli' || h === 'geminicli' || h.includes('gemini-cli') || h.includes('geminicli')) return {id:'gemini-cli', label:'Gemini CLI', bin:'gemini', cli:true, resume:true};
-    if (h === 'gemini') return {id:'gemini', label:'Gemini', bin:'', cli:false, resume:false};
-    if (h === 'claude-desktop') return {id:'claude-desktop', label:'Claude Desktop', bin:'', cli:false, resume:false};
-    if (h.includes('claude')) return {id:'claude', label:'Claude Code', bin:'claude', cli:true, resume:true};
-    if (h.includes('codex') || h === 'openai') return {id:'codex', label:'Codex', bin:'codex', cli:true, resume:true};
-    if (h.includes('cursor')) return {id:'cursor', label:'Cursor', bin:'cursor-agent', cli:true, resume:true};
-    if (h.includes('opencode')) return {id:'opencode', label:'OpenCode', bin:'opencode', cli:true, resume:true};
-    return {id:h, label:h, bin:'', cli:false, resume:false};
+    if (!h) return {id:'', label:'', bin:'', cli:false, resume:false, uiUrl:''};
+    if (h === 'antigravity-cli' || h === 'agy' || h === 'agy-cli' || h.includes('antigravity-cli')) return {id:'antigravity-cli', label:'Antigravity CLI', bin:'agy', cli:true, resume:true, uiUrl:''};
+    if (h === 'antigravity-ide' || h.includes('antigravity-ide')) return {id:'antigravity-ide', label:'Antigravity IDE', bin:'', cli:false, resume:false, uiUrl:''};
+    if (h === 'antigravity-app' || h.includes('antigravity-app')) return {id:'antigravity-app', label:'Antigravity App', bin:'agy', cli:true, resume:false, uiUrl:''};
+    if (h === 'antigravity-remote' || h.includes('antigravity-remote')) return {id:'antigravity-remote', label:'Antigravity Remote', bin:'', cli:false, resume:false, uiUrl:''};
+    if (h === 'antigravity' || h.includes('antigravity')) return {id:'antigravity', label:'Antigravity', bin:'', cli:false, resume:false, uiUrl:''};
+    if (h === 'gemini-cli' || h === 'geminicli' || h.includes('gemini-cli') || h.includes('geminicli')) return {id:'gemini-cli', label:'Gemini CLI', bin:'gemini', cli:true, resume:true, uiUrl:''};
+    if (h === 'gemini') return {id:'gemini', label:'Gemini', bin:'', cli:false, resume:false, uiUrl:''};
+    if (h === 'claude-desktop') return {id:'claude-desktop', label:'Claude Desktop', bin:'', cli:false, resume:false, uiUrl:'claude://code/new'};
+    if (h.includes('claude')) return {id:'claude', label:'Claude Code', bin:'claude', cli:true, resume:true, uiUrl:'claude://code/new'};
+    if (h.includes('codex') || h === 'openai') return {id:'codex', label:'Codex', bin:'codex', cli:true, resume:true, uiUrl:''};
+    if (h.includes('cursor')) return {id:'cursor', label:'Cursor', bin:'cursor-agent', cli:true, resume:true, uiUrl:''};
+    if (h.includes('opencode')) return {id:'opencode', label:'OpenCode', bin:'opencode', cli:true, resume:true, uiUrl:''};
+    return {id:h, label:h, bin:'', cli:false, resume:false, uiUrl:''};
+  }
+  function buildClaudeUIURL(promptText) {
+    const clean = String(promptText || '').replace(/\u0000/g, '').replace(/\r\n?/g, '\n').trim();
+    if (!clean) return {url:'claude://code/new', tooLong:false};
+    const full = 'claude://code/new?q=' + encodeURIComponent(clean);
+    if (full.length > MAX_CLAUDE_UI_URL_LEN) return {url:'claude://code/new', tooLong:true};
+    return {url:full, tooLong:false};
+  }
+  function triggerExternalURI(uri) {
+    const a = document.createElement('a');
+    a.href = uri;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  async function openExternalHarnessURL(uri) {
+    if (state.localMode) {
+      try {
+        const resp = await fetch('/app/live/open-harness', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json', 'Accept':'application/json'},
+          credentials: 'same-origin',
+          body: JSON.stringify({url: uri}),
+        });
+        if (resp && resp.ok) return true;
+      } catch (e) {}
+    }
+    triggerExternalURI(uri);
+    return true;
+  }
+  async function openInClaudeUI(rawPrompt, items, workspace) {
+    const fb = $('launch-feedback');
+    const trimmed = String(rawPrompt || '').trim();
+    const effective = (items && items.length) ? buildMCPPrompt(trimmed, items) : trimmed;
+    const built = buildClaudeUIURL(effective);
+    let copied = false;
+    if (built.tooLong && effective && navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(effective);
+        copied = true;
+      } catch (e) {}
+    }
+    await openExternalHarnessURL(built.url);
+    const wsNote = workspace ? ' (' + workspace + ')' : '';
+    fb.className = 'launch-ok';
+    if (built.tooLong) {
+      fb.textContent = copied
+        ? 'Opened Claude Desktop — prompt exceeded deep-link length and was copied to clipboard. Paste, select folder' + wsNote + ', and press Enter.'
+        : 'Opened Claude Desktop — prompt exceeded deep-link length. Copy the prompt above, select folder' + wsNote + ', and press Enter.';
+    } else if (effective) {
+      fb.textContent = 'Opened Claude Desktop with your prompt pre-filled. Confirm folder' + wsNote + ' and press Enter to send (Claude Desktop does not auto-submit deep links).';
+    } else {
+      fb.textContent = 'Opened Claude Desktop new Code session screen.';
+    }
   }
   function isSafeID(id) {
     return /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/.test(id || '') && !String(id).includes('..');
@@ -786,7 +869,13 @@ __LOCAL_HEAD__
     const tgt = canonHarness(harnessObj.harness);
     const src = canonHarness(sess.harness);
     const cid = extractConvID(sess);
-    if (!tgt.cli || !tgt.resume) return {ok:false, reason:(tgt.label || harnessObj.harness) + ' does not support CLI resume; loading context via 23step MCP instead.'};
+    if (!tgt.cli || !tgt.resume) {
+      if (tgt.id === 'antigravity-app') {
+        if (src.id === 'antigravity-cli') return {ok:false, reason:'Antigravity App launches a new Antigravity CLI (agy) session; loading context via 23step MCP instead (select Antigravity CLI to resume natively).'};
+        return {ok:false, reason:'Antigravity App launches via Antigravity CLI (agy), which uses a separate store and cannot resume App sessions natively; starting a new agy session with 23step MCP context instead.'};
+      }
+      return {ok:false, reason:(tgt.label || harnessObj.harness) + ' does not support CLI resume; loading context via 23step MCP instead.'};
+    }
     if (!src.resume) {
       if (src.id.startsWith('antigravity')) return {ok:false, reason:(src.label || sess.harness) + ' uses a separate store and cannot be resumed from the CLI; loading context via 23step MCP instead.'};
       return {ok:false, reason:'Selected session harness (' + (src.label || sess.harness || 'unknown') + ') does not support CLI resume; loading context via 23step MCP instead.'};
@@ -845,7 +934,12 @@ __LOCAL_HEAD__
     const hostObj = currentHost();
     const hObj = currentHarness();
     const prompt = $('launch-prompt').value.trim();
-    if (!items.length) return {mode:'new', canOverride:false, reason:'No prior sessions or runs selected; starting a fresh session.', convId:'', effectivePrompt:prompt};
+    if (!items.length) {
+      const reason = (hObj && hObj.harness === 'antigravity-app')
+        ? 'No prior sessions or runs selected; starting a fresh Antigravity CLI (agy) session.'
+        : 'No prior sessions or runs selected; starting a fresh session.';
+      return {mode:'new', canOverride:false, reason, convId:'', effectivePrompt:prompt};
+    }
     if (items.length === 1 && items[0].kind === 'session') {
       const check = canResumeSession(items[0], hostObj, hObj);
       if (check.ok) {
@@ -863,19 +957,28 @@ __LOCAL_HEAD__
   }
   function buildCommandPreview(plan) {
     const hObj = currentHarness();
-    if (!hObj || !hObj.cli_launchable) return 'Select a CLI-launchable harness to preview the daemon command.';
+    if (!hObj) return 'Select a CLI-launchable harness to preview the daemon command.';
     const info = canonHarness(hObj.harness);
+    const uiUrl = hObj.ui_launch_url || info.uiUrl;
+    if (!hObj.cli_launchable) {
+      if (uiUrl) {
+        const p = plan.effectivePrompt || '<prompt>';
+        const short = p.length > 100 ? p.slice(0, 99) + '…' : p;
+        return uiUrl + '?q=' + encodeURIComponent(short) + '  (opens Claude Desktop — press Enter there to send)';
+      }
+      return 'Select a CLI-launchable harness to preview the daemon command.';
+    }
     const ws = $('launch-workspace').value.trim();
     const model = $('launch-model').value.trim();
     const perm = $('launch-perm').value;
     const p = plan.effectivePrompt || '<prompt>';
     const args = [];
-    if (info.id === 'antigravity-cli') {
+    if (info.id === 'antigravity-cli' || info.id === 'antigravity-app') {
       if (perm === 'plan') args.push('--mode', 'plan');
       else if (perm === 'auto-edit') args.push('--mode', 'accept-edits');
       else if (perm === 'full-auto') args.push('--dangerously-skip-permissions');
       if (model) args.push('--model', model);
-      if (plan.convId) args.push('--conversation', plan.convId);
+      if (info.id === 'antigravity-cli' && plan.convId) args.push('--conversation', plan.convId);
       args.push('-p', p);
     } else if (info.id === 'claude') {
       args.push('-p');
@@ -973,7 +1076,13 @@ __LOCAL_HEAD__
         const s = state.sessions.find((x) => x.id === sid);
         if (s) preferred = list.find((x) => x.cli_launchable && x.harness === canonHarness(s.harness).id);
       }
-      const firstCLI = preferred || list.find((x) => x.cli_launchable) || list[0];
+      const firstCLI = preferred
+        || list.find((x) => x.cli_launchable && x.cli_available !== false && x.resume_supported)
+        || list.find((x) => x.cli_launchable && x.cli_available !== false)
+        || list.find((x) => x.cli_launchable && x.resume_supported)
+        || list.find((x) => x.cli_launchable)
+        || list.find((x) => x.ui_launch_url)
+        || list[0];
       state.harness = firstCLI ? firstCLI.harness : '';
     }
   }
@@ -1046,11 +1155,29 @@ __LOCAL_HEAD__
       return;
     }
     for (const har of hObj.harnesses) {
-      const btn = el('button', 'launch-hbtn' + (har.harness === state.harness ? ' active' : '') + (har.cli_launchable ? '' : ' ui-only'));
+      const uiUrl = har.ui_launch_url || canonHarness(har.harness).uiUrl;
+      const cliMissing = har.cli_launchable && har.cli_available === false;
+      const isDim = !har.cli_launchable && !uiUrl;
+      const btn = el('button', 'launch-hbtn' + (har.harness === state.harness ? ' active' : '') + (isDim ? ' ui-only' : ''));
       btn.type = 'button';
       const top = el('div', 'launch-hbtn-top');
       top.appendChild(el('span', 'launch-hbtn-name', har.label || har.harness));
-      top.appendChild(el('span', 'launch-badge ' + (har.cli_launchable ? 'cli' : 'uionly'), har.cli_launchable ? 'CLI + Resume' : 'UI only'));
+      let badgeCls = 'uionly';
+      let badgeTxt = 'UI only';
+      if (cliMissing) {
+        badgeCls = 'uionly';
+        badgeTxt = uiUrl ? 'UI · no CLI' : 'CLI missing';
+      } else if (har.cli_launchable && har.resume_supported) {
+        badgeCls = 'cli';
+        badgeTxt = 'CLI + Resume';
+      } else if (har.cli_launchable) {
+        badgeCls = 'cli';
+        badgeTxt = har.binary ? har.binary + ' CLI' : 'CLI';
+      } else if (uiUrl) {
+        badgeCls = 'mcp';
+        badgeTxt = 'Desktop UI';
+      }
+      top.appendChild(el('span', 'launch-badge ' + badgeCls, badgeTxt));
       btn.appendChild(top);
       const subParts = [har.run_count + ' run' + (har.run_count === 1 ? '' : 's')];
       if (har.binary) subParts.push(har.binary);
@@ -1070,8 +1197,23 @@ __LOCAL_HEAD__
     const sel = currentHarness();
     if (sel && sel.last_model) $('launch-model').placeholder = 'Default (last: ' + sel.last_model + ')';
     else $('launch-model').placeholder = 'Harness default';
-    if (sel && !sel.cli_launchable) {
+    hint.className = 'launch-hint';
+    if (sel && sel.cli_launchable && sel.cli_available === false) {
+      const uiUrl = sel.ui_launch_url || canonHarness(sel.harness).uiUrl;
+      if (uiUrl) {
+        hint.textContent = 'Standalone ' + (sel.binary || 'claude') + ' CLI was not found on this host (Claude Desktop bundles an internal binary without standalone CLI login). Use "Open in Claude UI" below to pre-fill your prompt in Claude Desktop and press Enter there, or install the standalone CLI (curl -fsSL https://claude.ai/install.sh | bash) for unattended daemon launch & resume.';
+      } else if (sel.binary === 'agy') {
+        hint.textContent = 'Antigravity CLI (agy) was not found in PATH on this host. Install agy and sign in once with an interactive session to launch from the daemon.';
+      } else {
+        hint.textContent = (sel.label || sel.harness) + ' CLI (' + (sel.binary || '') + ') was not found in PATH on this host.';
+      }
+      hint.hidden = false;
+    } else if (sel && !sel.cli_launchable) {
       hint.textContent = sel.hint || 'This harness cannot be launched via CLI from the daemon.';
+      hint.hidden = false;
+    } else if (sel && sel.hint) {
+      hint.className = 'launch-hint info';
+      hint.textContent = sel.hint;
       hint.hidden = false;
     }
   }
@@ -1201,8 +1343,24 @@ __LOCAL_HEAD__
     const har = currentHarness();
     const host = currentHost();
     const btn = $('launch-submit');
+    const uiBtn = $('launch-open-ui');
+    const uiUrl = har ? (har.ui_launch_url || canonHarness(har.harness).uiUrl) : '';
+    const cliMissing = !!(har && har.cli_launchable && har.cli_available === false);
     btn.disabled = !host || !har || !har.cli_launchable;
-    btn.textContent = plan.mode === 'resume' ? 'Resume session' : 'Launch session';
+    if (har && har.harness === 'antigravity-app') {
+      btn.textContent = 'Launch via agy CLI';
+    } else {
+      btn.textContent = plan.mode === 'resume' ? 'Resume session' : 'Launch session';
+    }
+    if (host && uiUrl) {
+      uiBtn.hidden = false;
+      const promoteUI = !har.cli_launchable || cliMissing;
+      uiBtn.className = promoteUI ? 'btn' : 'ghost btn';
+      btn.className = promoteUI ? 'ghost btn' : 'btn';
+    } else {
+      uiBtn.hidden = true;
+      btn.className = 'btn';
+    }
   }
   function renderHistory() {
     const wrap = $('launch-history');
@@ -1227,6 +1385,15 @@ __LOCAL_HEAD__
         cbtn.type = 'button';
         cbtn.addEventListener('click', () => cancelJob(j.id));
         top.appendChild(cbtn);
+      } else if (j.status === 'failed' && (j.harness === 'claude' || j.harness === 'claude-desktop')) {
+        const ubtn = el('button', 'ghost btn btn-xs', 'Open in Claude UI');
+        ubtn.type = 'button';
+        ubtn.addEventListener('click', () => {
+          const items = (j.mode === 'resume' && j.context_items && j.context_items.length) ? j.context_items : [];
+          const text = items.length ? j.prompt : (j.effective_prompt || j.prompt);
+          openInClaudeUI(text, items, j.workspace || '');
+        });
+        top.appendChild(ubtn);
       }
       card.appendChild(top);
       card.appendChild(el('div', 'launch-job-prompt', j.prompt));
@@ -1311,10 +1478,17 @@ __LOCAL_HEAD__
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.error || ('HTTP ' + resp.status));
-      fb.className = 'launch-ok';
       const st = body.launch && body.launch.status ? body.launch.status : 'pending';
-      fb.textContent = st === 'running' ? 'Started via daemon (PID ' + (body.launch.pid || '?') + ').' : 'Queued launch (' + st + ').';
-      $('launch-prompt').value = '';
+      if (st === 'failed') {
+        fb.className = 'launch-err';
+        fb.textContent = (body.launch && body.launch.error) || 'Launch failed.';
+      } else {
+        fb.className = 'launch-ok';
+        fb.textContent = st === 'running'
+          ? 'Started via daemon (PID ' + (body.launch.pid || '?') + ').'
+          : (st === 'completed' ? 'Launch completed.' : 'Queued launch (' + st + ').');
+        $('launch-prompt').value = '';
+      }
       await loadData(true);
     } catch (e) {
       fb.className = 'launch-err';
@@ -1377,6 +1551,9 @@ __LOCAL_HEAD__
     if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
   });
   $('launch-submit').addEventListener('click', submitLaunch);
+  $('launch-open-ui').addEventListener('click', () => {
+    openInClaudeUI($('launch-prompt').value, selectedContextItems(), $('launch-workspace').value.trim());
+  });
   $('launch-refresh').addEventListener('click', () => loadData(false));
   loadData(false);
 })();

@@ -91,7 +91,7 @@ func (s *Server) handlePostOpenHarness(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&body); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}

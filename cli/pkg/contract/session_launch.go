@@ -41,6 +41,7 @@ type LaunchHarnessInfo struct {
 	Binary          string `json:"binary,omitempty"`
 	CLILaunchable   bool   `json:"cli_launchable"`
 	ResumeSupported bool   `json:"resume_supported"`
+	UILaunchURL     string `json:"ui_launch_url,omitempty"`
 	Hint            string `json:"hint,omitempty"`
 }
 
@@ -50,7 +51,9 @@ type HostHarnessRecord struct {
 	Label           string `json:"label"`
 	Binary          string `json:"binary,omitempty"`
 	CLILaunchable   bool   `json:"cli_launchable"`
+	CLIAvailable    *bool  `json:"cli_available,omitempty"`
 	ResumeSupported bool   `json:"resume_supported"`
+	UILaunchURL     string `json:"ui_launch_url,omitempty"`
 	Hint            string `json:"hint,omitempty"`
 	RunCount        int    `json:"run_count"`
 	FirstSeenAt     string `json:"first_seen_at,omitempty"`
@@ -190,9 +193,12 @@ func CanonicalLaunchHarness(raw string) LaunchHarnessInfo {
 		}
 	case h == "antigravity-app" || strings.Contains(h, "antigravity-app"):
 		return LaunchHarnessInfo{
-			ID:    "antigravity-app",
-			Label: "Antigravity App",
-			Hint:  "Antigravity UI does not support headless CLI launch or resume; use Antigravity CLI (agy) to start a new session with MCP context.",
+			ID:              "antigravity-app",
+			Label:           "Antigravity App",
+			Binary:          "agy",
+			CLILaunchable:   true,
+			ResumeSupported: false,
+			Hint:            "Starts a new Antigravity CLI (agy) session. Antigravity App UI conversations use a separate store (~/.gemini/antigravity), so selected App sessions load via 23step MCP context instead of native resume.",
 		}
 	case h == "antigravity-remote" || strings.Contains(h, "antigravity-remote"):
 		return LaunchHarnessInfo{
@@ -222,9 +228,10 @@ func CanonicalLaunchHarness(raw string) LaunchHarnessInfo {
 		}
 	case h == "claude-desktop":
 		return LaunchHarnessInfo{
-			ID:    "claude-desktop",
-			Label: "Claude Desktop",
-			Hint:  "Claude Desktop is a UI app; select Claude Code to launch or resume via CLI.",
+			ID:          "claude-desktop",
+			Label:       "Claude Desktop",
+			UILaunchURL: "claude://code/new",
+			Hint:        "Claude Desktop is a UI app and cannot run headlessly via the daemon. Use Open in Claude UI to pre-fill your prompt in Claude Desktop (press Enter there to send), or install the standalone Claude Code CLI for unattended launch & resume.",
 		}
 	case h == "claude" || h == "claude-code" || h == "claude-cli" || strings.Contains(h, "claude"):
 		return LaunchHarnessInfo{
@@ -233,6 +240,7 @@ func CanonicalLaunchHarness(raw string) LaunchHarnessInfo {
 			Binary:          "claude",
 			CLILaunchable:   true,
 			ResumeSupported: true,
+			UILaunchURL:     "claude://code/new",
 		}
 	case h == "codex" || h == "codex-cli" || h == "openai" || strings.Contains(h, "codex"):
 		return LaunchHarnessInfo{
@@ -388,20 +396,49 @@ func isCloudOnlyConversationID(harnessID, convID string) bool {
 	}
 }
 
+// ExecutionLaunchHarness returns the canonical CLI harness stored and executed by the
+// daemon for raw. Antigravity App delegates headless execution to Antigravity CLI (agy)
+// so both current and older daemons claim and execute the job cleanly.
+func ExecutionLaunchHarness(raw string) LaunchHarnessInfo {
+	info := CanonicalLaunchHarness(raw)
+	if info.ID == "antigravity-app" {
+		return CanonicalLaunchHarness("antigravity-cli")
+	}
+	return info
+}
+
+// IsCompanionHostHarness reports whether an observed host harness authorizes launching
+// targetID on that host (exact match, or Antigravity App <-> Antigravity CLI).
+func IsCompanionHostHarness(targetID, observedID string) bool {
+	t := CanonicalLaunchHarness(targetID).ID
+	o := CanonicalLaunchHarness(observedID).ID
+	if t == "" || o == "" {
+		return false
+	}
+	if t == o {
+		return true
+	}
+	return (t == "antigravity-cli" && o == "antigravity-app") || (t == "antigravity-app" && o == "antigravity-cli")
+}
+
 // ResolveSessionLaunchPlan decides between starting a clean new session, natively resuming
 // a single compatible same-host session via CLI, or starting a new session with injected
 // 23step MCP context instructions.
 func ResolveSessionLaunchPlan(targetHost, targetHarness, userPrompt string, items []SessionLaunchContextItem, forceNewWithMCP bool) SessionLaunchPlan {
 	prompt := strings.TrimSpace(userPrompt)
+	targetInfo := CanonicalLaunchHarness(targetHarness)
 	if len(items) == 0 {
+		reason := "No prior sessions or runs selected; starting a fresh session."
+		if targetInfo.ID == "antigravity-app" {
+			reason = "No prior sessions or runs selected; starting a fresh Antigravity CLI (agy) session."
+		}
 		return SessionLaunchPlan{
 			Mode:            LaunchModeNew,
-			Reason:          "No prior sessions or runs selected; starting a fresh session.",
+			Reason:          reason,
 			EffectivePrompt: prompt,
 		}
 	}
 
-	targetInfo := CanonicalLaunchHarness(targetHarness)
 	targetHostKey := NormalizeHostname(targetHost)
 
 	if len(items) == 1 && strings.EqualFold(strings.TrimSpace(items[0].Kind), "session") {
@@ -418,7 +455,15 @@ func ResolveSessionLaunchPlan(targetHost, targetHarness, userPrompt string, item
 		case forceNewWithMCP:
 			fallbackReason = "Started as a new session with 23step MCP context per user override."
 		case !targetInfo.CLILaunchable || !targetInfo.ResumeSupported:
-			fallbackReason = fmt.Sprintf("%s does not support CLI resume; loading session context via 23step MCP instead.", labelOrID(targetInfo, targetHarness))
+			if targetInfo.ID == "antigravity-app" {
+				if srcInfo.ID == "antigravity-cli" {
+					fallbackReason = "Antigravity App launches a new Antigravity CLI (agy) session; loading context via 23step MCP instead (select Antigravity CLI to resume natively)."
+				} else {
+					fallbackReason = "Antigravity App launches via Antigravity CLI (agy), which uses a separate store and cannot resume App sessions natively; starting a new agy session with 23step MCP context instead."
+				}
+			} else {
+				fallbackReason = fmt.Sprintf("%s does not support CLI resume; loading session context via 23step MCP instead.", labelOrID(targetInfo, targetHarness))
+			}
 		case !srcInfo.ResumeSupported:
 			if strings.HasPrefix(srcInfo.ID, "antigravity") {
 				fallbackReason = fmt.Sprintf("%s sessions use a separate store and cannot be resumed from the CLI; loading session context via 23step MCP instead.", labelOrID(srcInfo, it.Harness))
@@ -633,7 +678,10 @@ func BuildCLILaunchSpec(rawHarness, workspace, model, permMode, resumeConvID, ef
 
 	binary = info.Binary
 	switch info.ID {
-	case "antigravity-cli":
+	case "antigravity-cli", "antigravity-app":
+		if info.ID == "antigravity-app" && resumeConvID != "" {
+			return "", nil, "", fmt.Errorf("Antigravity App sessions cannot be resumed natively with agy; start a new session with MCP context instead")
+		}
 		// Note: `agy -p <prompt>` consumes the immediately following token, so all flags
 		// (including --conversation) MUST precede -p.
 		switch mode {

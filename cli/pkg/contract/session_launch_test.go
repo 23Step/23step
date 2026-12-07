@@ -17,7 +17,7 @@ func TestCanonicalLaunchHarness(t *testing.T) {
 		{"antigravity-cli", "antigravity-cli", "agy", true, true},
 		{"agy", "antigravity-cli", "agy", true, true},
 		{"agy-cli", "antigravity-cli", "agy", true, true},
-		{"antigravity-app", "antigravity-app", "", false, false},
+		{"antigravity-app", "antigravity-app", "agy", true, false},
 		{"antigravity-ide", "antigravity-ide", "", false, false},
 		{"antigravity-remote", "antigravity-remote", "", false, false},
 		{"antigravity", "antigravity", "", false, false},
@@ -44,6 +44,21 @@ func TestCanonicalLaunchHarness(t *testing.T) {
 		if !got.CLILaunchable && got.Hint == "" {
 			t.Errorf("CanonicalLaunchHarness(%q) expected non-empty Hint for non-CLI harness", tc.raw)
 		}
+	}
+	if got := CanonicalLaunchHarness("claude"); got.UILaunchURL != "claude://code/new" {
+		t.Errorf("claude UILaunchURL = %q, want claude://code/new", got.UILaunchURL)
+	}
+	if got := CanonicalLaunchHarness("claude-desktop"); got.UILaunchURL != "claude://code/new" {
+		t.Errorf("claude-desktop UILaunchURL = %q, want claude://code/new", got.UILaunchURL)
+	}
+	if execH := ExecutionLaunchHarness("antigravity-app"); execH.ID != "antigravity-cli" || execH.Binary != "agy" {
+		t.Errorf("ExecutionLaunchHarness(antigravity-app) = %+v, want antigravity-cli/agy", execH)
+	}
+	if !IsCompanionHostHarness("antigravity-cli", "antigravity-app") || !IsCompanionHostHarness("antigravity-app", "antigravity-cli") {
+		t.Errorf("expected antigravity-app <-> antigravity-cli companion match")
+	}
+	if IsCompanionHostHarness("codex", "antigravity-app") || IsCompanionHostHarness("antigravity-cli", "antigravity-ide") {
+		t.Errorf("unexpected companion match")
 	}
 }
 
@@ -96,6 +111,25 @@ func TestResolveSessionLaunchPlan(t *testing.T) {
 			if !strings.Contains(p.EffectivePrompt, want) {
 				t.Errorf("effective prompt missing %q:\n%s", want, p.EffectivePrompt)
 			}
+		}
+	})
+
+	t.Run("target antigravity-app starts new agy session or mcp_context (never resumes)", func(t *testing.T) {
+		pNew := ResolveSessionLaunchPlan("macbook", "antigravity-app", "Start fresh", nil, false)
+		if pNew.Mode != LaunchModeNew || !strings.Contains(pNew.Reason, "agy") {
+			t.Fatalf("unexpected new plan for antigravity-app: %+v", pNew)
+		}
+		pApp := ResolveSessionLaunchPlan("macbook", "antigravity-app", "Continue app chat", []SessionLaunchContextItem{{
+			Kind: "session", ID: "gemini-agent-ui-5678", ConversationID: "ui-5678", Harness: "antigravity-app", Hostname: "macbook",
+		}}, false)
+		if pApp.Mode != LaunchModeMCPContext || pApp.ResumeConversationID != "" || !strings.Contains(pApp.EffectivePrompt, "gemini-agent-ui-5678") {
+			t.Fatalf("expected mcp_context for antigravity-app target with app session, got %+v", pApp)
+		}
+		pCLI := ResolveSessionLaunchPlan("macbook", "antigravity-app", "Continue cli chat", []SessionLaunchContextItem{{
+			Kind: "session", ID: "gemini-agent-cli-9999", ConversationID: "cli-9999", Harness: "antigravity-cli", Hostname: "macbook",
+		}}, false)
+		if pCLI.Mode != LaunchModeMCPContext || pCLI.ResumeConversationID != "" {
+			t.Fatalf("expected mcp_context for antigravity-app target with cli session, got %+v", pCLI)
 		}
 	})
 
@@ -220,8 +254,19 @@ func TestBuildCLILaunchSpec(t *testing.T) {
 		t.Fatalf("got %s %v, want codex %v", bin, args, wantCodex)
 	}
 
-	if _, _, _, err := BuildCLILaunchSpec("antigravity-app", "/repo", "", "default", "", "Hi"); err == nil {
-		t.Fatalf("expected error for antigravity-app")
+	bin, args, preview, err = BuildCLILaunchSpec("antigravity-app", "/repo", "gemini-3-pro", "plan", "", "Hi")
+	if err != nil {
+		t.Fatalf("antigravity-app new spec failed: %v", err)
+	}
+	wantApp := []string{"--mode", "plan", "--model", "gemini-3-pro", "-p", "Hi"}
+	if bin != "agy" || !reflect.DeepEqual(args, wantApp) || !strings.Contains(preview, "agy --mode plan") {
+		t.Fatalf("got %s %v (%s), want agy %v", bin, args, preview, wantApp)
+	}
+	if _, _, _, err := BuildCLILaunchSpec("antigravity-app", "/repo", "", "default", "conv-app-1", "Hi"); err == nil {
+		t.Fatalf("expected error when passing resume conversation id to antigravity-app")
+	}
+	if _, _, _, err := BuildCLILaunchSpec("antigravity-ide", "/repo", "", "default", "", "Hi"); err == nil {
+		t.Fatalf("expected error for antigravity-ide")
 	}
 	if _, _, _, err := BuildCLILaunchSpec("antigravity-cli", "/repo", "-bad-flag", "default", "", "Hi"); err == nil {
 		t.Fatalf("expected error for leading-dash model")

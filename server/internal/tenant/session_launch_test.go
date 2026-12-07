@@ -49,19 +49,19 @@ func TestUserHostHarnessTrackingAndLaunchQueue(t *testing.T) {
 	if len(aliceHosts[0].Harnesses) != 2 {
 		t.Fatalf("expected 2 harnesses on alice-mac, got %+v", aliceHosts[0].Harnesses)
 	}
-	if aliceHosts[0].Harnesses[0].Harness != "antigravity-cli" || !aliceHosts[0].Harnesses[0].CLILaunchable {
-		t.Fatalf("expected CLI-launchable antigravity-cli sorted first, got %+v", aliceHosts[0].Harnesses[0])
+	if aliceHosts[0].Harnesses[0].Harness != "antigravity-cli" || !aliceHosts[0].Harnesses[0].CLILaunchable || !aliceHosts[0].Harnesses[0].ResumeSupported {
+		t.Fatalf("expected CLI+Resume antigravity-cli sorted first, got %+v", aliceHosts[0].Harnesses[0])
 	}
-	if aliceHosts[0].Harnesses[1].Harness != "antigravity-app" || aliceHosts[0].Harnesses[1].CLILaunchable {
-		t.Fatalf("expected UI-only antigravity-app second, got %+v", aliceHosts[0].Harnesses[1])
+	if aliceHosts[0].Harnesses[1].Harness != "antigravity-app" || !aliceHosts[0].Harnesses[1].CLILaunchable || aliceHosts[0].Harnesses[1].ResumeSupported || aliceHosts[0].Harnesses[1].Binary != "agy" {
+		t.Fatalf("expected agy-launchable non-resumable antigravity-app second, got %+v", aliceHosts[0].Harnesses[1])
 	}
 
 	bobHosts, err := db.ListUserHostsWithHarnesses(ctx, bob, bob.Email)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bobHosts) != 1 || bobHosts[0].HostKey != "bob-linux" || bobHosts[0].Harnesses[0].Harness != "claude" {
-		t.Fatalf("expected bob-linux with canonical claude, got %+v", bobHosts)
+	if len(bobHosts) != 1 || bobHosts[0].HostKey != "bob-linux" || bobHosts[0].Harnesses[0].Harness != "claude" || bobHosts[0].Harnesses[0].UILaunchURL != "claude://code/new" {
+		t.Fatalf("expected bob-linux with canonical claude and UI launch URL, got %+v", bobHosts)
 	}
 
 	// Daemon heartbeat marks alice-mac online without exposing new un-run hosts.

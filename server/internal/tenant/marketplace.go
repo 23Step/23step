@@ -1046,6 +1046,33 @@ func (d *DB) ListAllActivePluginEntitlements(ctx context.Context, now time.Time)
 	return out, err
 }
 
+// GetSessionPublication returns the current session_publications watermark for
+// (orgID, sessionID), or (zero, false, nil) when the session has not yet been published.
+func (d *DB) GetSessionPublication(ctx context.Context, orgID, sessionID string) (SessionPublication, bool, error) {
+	tx, err := d.begin(ctx, orgID)
+	if err != nil {
+		return SessionPublication{}, false, err
+	}
+	defer tx.Rollback()
+
+	var pub SessionPublication
+	pub.OrgID = orgID
+	pub.SessionID = sessionID
+	qerr := tx.QueryRowContext(ctx, d.rebind(`
+		SELECT session_revision, run_count, latest_run_id, last_finalized_unix, published_at
+		FROM session_publications
+		WHERE org_id = ? AND session_id = ?`), orgID, sessionID).Scan(
+		&pub.SessionRevision, &pub.RunCount, &pub.LatestRunID, &pub.LastFinalizedUnix, &pub.PublishedAt,
+	)
+	if errors.Is(qerr, sql.ErrNoRows) {
+		return SessionPublication{}, false, nil
+	}
+	if qerr != nil {
+		return SessionPublication{}, false, qerr
+	}
+	return pub, true, nil
+}
+
 // RecordSessionPublication atomically updates session_publications for (pub.OrgID, pub.SessionID)
 // and returns (assignedRevision, published, err) for Temporal workflow dispatch.
 func (d *DB) RecordSessionPublication(ctx context.Context, pub SessionPublication, forceNewRevision bool) (int, bool, error) {

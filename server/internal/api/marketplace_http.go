@@ -55,7 +55,11 @@ func (r serverObjectReader) ListAnnotations(ctx context.Context, runID string) (
 	if r.srv == nil || r.srv.store == nil {
 		return nil, nil
 	}
-	return r.srv.store.ListRunAnnotations(ctx, runID)
+	bundle, err := r.srv.loadRunAnnotations(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	return bundle.raw, nil
 }
 
 func (r serverObjectReader) PutOverflow(ctx context.Context, key string, data []byte) error {

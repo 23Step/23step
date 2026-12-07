@@ -3,6 +3,7 @@
   "version": "0.3.2",
   "description": "Standalone floating right-edge desktop overlay for live 23step cloud and local agents (macOS & Linux)",
   "main": "main.js",
+  "license": "AGPL-3.0-only",
   "private": true,
   "scripts": {
     "start": "env -u ELECTRON_RUN_AS_NODE electron .",

@@ -29,7 +29,7 @@ __LOCAL_HEAD__
   <section class="card local-plugins-hero">
     <span class="local-plugins-kicker">Local Mode · Plugins</span>
     <h1>Run AI review plugins on every session</h1>
-    <p>You&rsquo;re running 23step locally at <code>{{.BaseURL}}</code> &mdash; traces, screenshots, and MCP stay 100% on this machine. Connect <strong>23step Cloud</strong> for the full managed AI plugin suite, or <strong>Self-Host</strong> <code>23step-backend</code> in Docker to run LastLook reviews and PR badges inside your own VPC.</p>
+    <p>You&rsquo;re running 23step locally at <code>{{.BaseURL}}</code> &mdash; traces, screenshots, and MCP stay 100% on this machine. Connect <strong>23step Cloud</strong> for the full managed AI plugin suite, or <strong>Self-Host</strong> <code>23step</code> in Docker to run LastLook reviews and PR badges inside your own VPC.</p>
   </section>
 
   <section class="local-plugins-grid" aria-label="23step Cloud and Self-Host options">
@@ -82,14 +82,14 @@ __LOCAL_HEAD__
             <button type="button" class="btn ghost btn-xs" data-copy-snippet="selfhost">Copy</button>
           </div>
           <pre id="snippet-selfhost">docker run -d --name 23step -p 8080:8080 \
-  -v step23_data:/data ghcr.io/23step/23step-backend:latest
+  -v step23_data:/data ghcr.io/23step/23step:latest
 23step login --api http://localhost:8080</pre>
         </div>
       </div>
       <div class="local-plugins-tier-foot">
         <div class="row">
           <a class="btn local-btn-selfhost" data-plugins-cta="selfhost" href="https://open.23step.com/#self-host" target="_blank" rel="noopener">Self-Host Docker Guide &rarr;</a>
-          <a class="btn ghost" href="https://github.com/23Step/23step-backend" target="_blank" rel="noopener">23step-backend on GitHub &nearr;</a>
+          <a class="btn ghost" href="https://github.com/23Step/23step" target="_blank" rel="noopener">23step on GitHub &nearr;</a>
         </div>
         <p class="local-plugins-note">Exact same <code>23step</code> CLI, hooks, OTLP ingest, and Overlay app.</p>
       </div>

@@ -1,6 +1,6 @@
 # 23step End-to-End Container Test Suites
 
-Isolated Docker E2E test suites covering **every onboarding path** for both **Local Install (`23step Open`)** and **Self-Hosted Docker (`23Step/23step-backend` AGPLv3)**.
+Isolated Docker E2E test suites covering **every onboarding path** for both **Local Install (`23step Open`)** and **Self-Hosted Docker (`23Step/23step` AGPL-3.0 OSS + Enterprise)**.
 
 All suites are self-contained, require **zero external API keys or secrets**, and run identically on **GitHub Actions (`ubuntu-latest`)** and local Linux/macOS Docker.
 

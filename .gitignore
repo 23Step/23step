@@ -1,4 +1,16 @@
 /23step
+/23step.exe
+/23step-api
+/23step-migrate
+/23step-e2e-provision
+.env
+.secrets.json
+*.db
+*.db-shm
+*.db-wal
+data/
+server/data/
+server/dist/
 desktop/node_modules/
 desktop/dist/
 desktop/out/

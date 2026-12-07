@@ -138,7 +138,7 @@ class TestPyPIWheels(unittest.TestCase):
                 binary_path=stub_bin,
                 out_dir=out_dir,
                 readme_text="# 23step\n",
-                license_bytes=b"Apache-2.0\n",
+                license_bytes=b"AGPL-3.0-only\n",
             )
 
             venv_dir = tmp_path / "venv"
@@ -190,7 +190,7 @@ class TestHomebrewFormula(unittest.TestCase):
 
             formula = (out_dir / "Formula" / "step23.rb").read_text(encoding="utf-8")
             self.assertIn("class Step23 < Formula", formula)
-            self.assertIn('license "Apache-2.0"', formula)
+            self.assertIn('license "AGPL-3.0-only"', formula)
             self.assertIn("https://github.com/23Step/23step/releases/download/v0.3.0/23step_0.3.0_darwin_arm64.tar.gz", formula)
             self.assertIn("https://github.com/23Step/23step/releases/download/v0.3.0/23step_0.3.0_linux_amd64.tar.gz", formula)
             self.assertIn(f'sha256 "{"a" * 64}"', formula)

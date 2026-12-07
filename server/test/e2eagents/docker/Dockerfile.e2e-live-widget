@@ -1,0 +1,45 @@
+# Ephemeral GUI desktop E2E container for the 23step Live Widget Electron app.
+ARG E2E_IMAGE=step23-agent-e2e:latest
+FROM ${E2E_IMAGE}
+
+ARG ELECTRON_VERSION=45.5.0
+
+USER root
+
+RUN set -eux; \
+    apt-get update && apt-get install -y --no-install-recommends \
+      dbus-x11 \
+      openbox \
+      x11vnc \
+      libsecret-1-0 \
+      libnotify4 \
+      libxtst6 \
+      libxss1 \
+      libgtk-3-0t64 \
+      libgbm1 \
+      libdrm2 \
+      libxkbcommon0 \
+      libayatana-appindicator3-1 \
+      xdg-utils \
+      fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    mkdir -p /opt/step23-overlay-electron; \
+    cd /opt/step23-overlay-electron; \
+    npm init -y >/dev/null; \
+    env -u ELECTRON_SKIP_BINARY_DOWNLOAD npm install --no-audit --no-fund --foreground-scripts "electron@${ELECTRON_VERSION}"; \
+    if [ ! -x /opt/step23-overlay-electron/node_modules/electron/dist/electron ] && [ -f /opt/step23-overlay-electron/node_modules/electron/install.js ]; then \
+      env -u ELECTRON_SKIP_BINARY_DOWNLOAD node /opt/step23-overlay-electron/node_modules/electron/install.js; \
+    fi; \
+    rm -rf /root/.npm /cache/npm/* /cache/electron/* 2>/dev/null || true; \
+    chmod -R a+rX /opt/step23-overlay-electron; \
+    ln -sf /opt/step23-overlay-electron/node_modules/.bin/electron /usr/local/bin/step23-electron; \
+    test -x /opt/step23-overlay-electron/node_modules/electron/dist/electron
+
+ENV STEP23_ELECTRON_BIN=/opt/step23-overlay-electron/node_modules/electron/dist/electron
+
+USER runner
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["/bin/bash"]

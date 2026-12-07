@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
   id-token: write
   attestations: write
 
@@ -649,9 +650,85 @@ jobs:
           path: dist-wheels/
           retention-days: 7
 
+  build-server-binaries:
+    name: Build server binaries (OSS AGPL-3.0 + Enterprise)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Verify open-core AGPL-3.0 / EE boundary
+        run: bash scripts/check-ee-boundary.sh
+      - name: Build static OSS & Enterprise server archives
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          BUILT_AT: ${{ needs.prepare.outputs.built_at }}
+          LICENSE_PUBKEY: ${{ vars.STEP23_LICENSE_PUBKEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-server
+          mod="github.com/23Step/23step/cli/pkg/selfupdate"
+          base_ldflags="-s -w -X ${mod}.Version=${VERSION} -X ${mod}.Commit=${COMMIT} -X ${mod}.BuiltAt=${BUILT_AT}"
+          ee_ldflags="${base_ldflags}"
+          if [[ -n "${LICENSE_PUBKEY}" ]]; then
+            ee_ldflags+=" -X github.com/23Step/23step/server/ee/licensing.DefaultPublicKey=${LICENSE_PUBKEY}"
+          else
+            echo "::warning::STEP23_LICENSE_PUBKEY repo variable is not set; 23step-server-ee binaries will require STEP23_LICENSE_PUBKEY at runtime or will fall back to OSS mode."
+          fi
+
+          # Pure AGPL-3.0 OSS server binaries (linux + darwin, amd64 + arm64)
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            stage="${RUNNER_TEMP}/srv-oss-${goos}-${goarch}"
+            rm -rf "${stage}" && mkdir -p "${stage}"
+            (
+              cd server
+              CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
+                go build -trimpath -buildvcs=false -ldflags="${base_ldflags}" -o "${stage}/23step-api" ./cmd/api
+              CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
+                go build -trimpath -buildvcs=false -ldflags="${base_ldflags}" -o "${stage}/23step-migrate" ./cmd/migrate
+            )
+            if [[ "${goos}" == "linux" ]]; then
+              file "${stage}/23step-api" | grep -q 'statically linked'
+              file "${stage}/23step-migrate" | grep -q 'statically linked'
+            fi
+            cp LICENSE README.md .env.example "${stage}/"
+            tar -C "${stage}" -czf "dist-server/23step-server_${VERSION}_${goos}_${goarch}.tar.gz" .
+          done
+
+          # Enterprise Edition (-tags ee) server binaries (linux amd64 + arm64)
+          for goarch in amd64 arm64; do
+            stage="${RUNNER_TEMP}/srv-ee-linux-${goarch}"
+            rm -rf "${stage}" && mkdir -p "${stage}"
+            (
+              cd server
+              CGO_ENABLED=0 GOOS=linux GOARCH="${goarch}" \
+                go build -tags ee -trimpath -buildvcs=false -ldflags="${ee_ldflags}" -o "${stage}/23step-api-ee" ./cmd/api
+              CGO_ENABLED=0 GOOS=linux GOARCH="${goarch}" \
+                go build -tags ee -trimpath -buildvcs=false -ldflags="${ee_ldflags}" -o "${stage}/23step-migrate-ee" ./cmd/migrate
+            )
+            file "${stage}/23step-api-ee" | grep -q 'statically linked'
+            file "${stage}/23step-migrate-ee" | grep -q 'statically linked'
+            cp server/ee/LICENSE "${stage}/LICENSE-ENTERPRISE"
+            cp LICENSE COMMERCIAL_LICENSE.md .env.example "${stage}/"
+            tar -C "${stage}" -czf "dist-server/23step-server-ee_${VERSION}_linux_${goarch}.tar.gz" .
+          done
+          ls -lh dist-server/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-archives
+          path: dist-server/
+          retention-days: 7
+
   github-release:
     name: Publish GitHub Release
-    needs: [prepare, build-binaries, build-overlay, package-linux, package-overlay-linux, package-pypi]
+    needs: [prepare, build-binaries, build-server-binaries, build-overlay, package-linux, package-overlay-linux, package-pypi]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -684,6 +761,10 @@ jobs:
         with:
           name: pypi-wheels
           path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-archives
+          path: release-assets
 
       - name: Generate SHA256SUMS (and optional GPG signature)
         env:
@@ -693,7 +774,7 @@ jobs:
           set -euo pipefail
           (
             cd release-assets
-            LC_ALL=C sha256sum 23step_* 23step-overlay_* 23step-*.whl > SHA256SUMS
+            LC_ALL=C sha256sum 23step_* 23step-overlay_* 23step-server_* 23step-server-ee_* 23step-*.whl > SHA256SUMS
           )
           cat release-assets/SHA256SUMS
 
@@ -785,6 +866,14 @@ jobs:
           - **macOS direct download:** \`23step-overlay_${VERSION}_darwin_arm64.zip\` (Apple Silicon) or \`23step-overlay_${VERSION}_darwin_amd64.zip\` (Intel)
           - **Linux:** download \`23step-overlay_${VERSION}_linux_amd64.deb\` / \`arm64.deb\`, \`.rpm\`, or standalone \`.tar.gz\` below
 
+          ### Self-Hosted Team Server (Docker & Static Binaries)
+          - **Pure AGPL-3.0 OSS (unlimited local users, SQLite or Postgres 16 RLS, BYOK LastLook, Cloud Badge Relay):**
+            \`docker run -d -p 8080:8080 -v step23_data:/data ghcr.io/23step/23step:${TAG}\`
+            or download \`23step-server_${VERSION}_{linux,darwin}_{amd64,arm64}.tar.gz\` below.
+          - **Enterprise Edition (OIDC/Auth Proxy/Microsoft Entra ID SSO, Shared Team Brain, Attest, AI Marketplace plugins — requires \`STEP23_LICENSE_KEY\`; see \`COMMERCIAL_LICENSE.md\`):**
+            \`docker run -d -p 8080:8080 -v step23_data:/data -e STEP23_LICENSE_KEY=... ghcr.io/23step/23step-ee:${TAG}\`
+            or download \`23step-server-ee_${VERSION}_linux_{amd64,arm64}.tar.gz\` below.
+
           ### Verify checksums
           \`\`\`bash
           sha256sum -c --ignore-missing SHA256SUMS
@@ -834,6 +923,84 @@ jobs:
             release-assets/23step-overlay_*.tar.gz
             release-assets/23step-overlay_*.deb
             release-assets/23step-overlay_*.rpm
+            release-assets/23step-server_*.tar.gz
+            release-assets/23step-server-ee_*.tar.gz
+
+  publish-docker:
+    name: Publish GHCR Docker Images (OSS + EE)
+    needs: [prepare, github-release]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: oss
+            image: ghcr.io/23step/23step
+            cache_scope: ghcr-oss
+          - target: ee
+            image: ghcr.io/23step/23step-ee
+            cache_scope: ghcr-ee
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        if: needs.prepare.outputs.dry_run != 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute release image tags
+        id: tags
+        env:
+          IMAGE: ${{ matrix.image }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          major_minor="${VERSION%.*}"
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE}:${TAG}"
+            echo "${IMAGE}:${VERSION}"
+            if [[ "${IS_PRERELEASE}" != "true" ]]; then
+              echo "${IMAGE}:${major_minor}"
+              echo "${IMAGE}:latest"
+            fi
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Build & push multi-arch ${{ matrix.target }} image
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ needs.prepare.outputs.dry_run != 'true' }}
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            STEP23_VERSION=${{ needs.prepare.outputs.version }}
+            STEP23_COMMIT=${{ needs.prepare.outputs.commit }}
+            STEP23_BUILT_AT=${{ needs.prepare.outputs.built_at }}
+            STEP23_LICENSE_PUBKEY=${{ vars.STEP23_LICENSE_PUBKEY }}
+          cache-from: type=gha,scope=${{ matrix.cache_scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache_scope }}
+      - name: Attest container image provenance
+        if: needs.prepare.outputs.dry_run != 'true' && steps.push.outputs.digest != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   publish-homebrew:
     name: Update 23Step/homebrew-tap

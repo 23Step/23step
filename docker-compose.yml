@@ -1,0 +1,35 @@
+name: 23step
+
+services:
+  # Default single-container pure AGPL-3.0 server (embedded SQLite + local disk volume,
+  # zero external DB, unlimited local email/password users).
+  #
+  # Start (AGPL-3.0 SQLite):
+  #   docker compose up -d
+  # Add Postgres 16 with forced Row-Level Security:
+  #   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
+  # Switch to Enterprise Edition (OIDC/Auth Proxy/Entra ID SSO, Team Brain, AI plugins):
+  #   docker compose -f docker-compose.yml -f docker-compose.ee.yml up -d
+  23step:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: oss
+    image: ghcr.io/23step/23step:latest
+    restart: unless-stopped
+    ports:
+      - "${STEP23_PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      STEP23_EDITION: oss
+      STEP23_STORAGE: local
+      STEP23_LOCAL_DIR: /data
+      STEP23_SERVE_APP: "1"
+      STEP23_SERVE_MCP: "1"
+    volumes:
+      - step23_data:/data
+
+volumes:
+  step23_data:

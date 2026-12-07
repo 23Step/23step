@@ -1,0 +1,58 @@
+23step Enterprise License (LicenseRef-23step-Enterprise)
+Copyright (c) 2026 23step. All rights reserved.
+
+This license governs all source code, binaries, tests, documentation, and
+other files located inside the `server/ee/` directory of this repository, as
+well as any files anywhere in this repository carrying the `//go:build ee`
+constraint (`*_ee.go`, `*_ee_test.go`) or the header
+`SPDX-License-Identifier: LicenseRef-23step-Enterprise` (collectively, the
+"Enterprise Software").
+
+All other files in this repository (including `cli/`, `desktop/`,
+`integrations/`, `packaging/`, and `server/internal/` outside `*_ee.go`) are
+licensed separately under the GNU Affero General Public License v3.0
+(`LICENSE` at the repository root). Default builds (`go build ./cmd/api` and
+`ghcr.io/23step/23step`) do not compile or include any Enterprise Software.
+
+1. Permitted Non-Production Use
+   Subject to this license, you may view, copy, compile, and execute the
+   Enterprise Software solely for:
+   (a) inspecting and auditing the source code;
+   (b) local development, testing, security research, or preparing pull
+       requests to this repository; and
+   (c) non-production evaluation for up to 30 days.
+
+2. Production & Commercial Use Requires a Valid License Key
+   You may NOT use, deploy, host, operate, or distribute the Enterprise
+   Software (including Enterprise SSO — Generic OIDC, Trusted Auth Proxy,
+   and Microsoft Entra ID — Shared Team Brain, Enterprise Attest governance,
+   or the commercial AI Marketplace plugin suite) in production or for any
+   internal business or commercial purpose without a valid, active commercial
+   subscription and signed `STEP23_LICENSE_KEY` issued by 23step.
+
+   See `COMMERCIAL_LICENSE.md` or https://23step.com/pricing to obtain a
+   commercial license.
+
+3. Restrictions
+   Without express written permission from 23step, you may NOT:
+   (a) bypass, disable, alter, remove, or circumvent any license key
+       verification, feature gate, signature check, seat limit, or expiration
+       enforcement in the Enterprise Software;
+   (b) offer the Enterprise Software as a hosted, managed, or SaaS product
+       to third parties;
+   (c) sublicense, resell, redistribute, or transfer your license key to any
+       other organization; or
+   (d) remove or obscure copyright, SPDX, or license notices.
+
+4. No Trademark Rights
+   This license does not grant any rights to use the trademarks, service
+   marks, trade names, or logos of 23step (see `TRADEMARK.md`).
+
+5. Disclaimer of Warranty & Limitation of Liability
+   THE ENTERPRISE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT,
+   EXCEPT AS EXPRESSLY SET FORTH IN A SEPARATE SIGNED COMMERCIAL AGREEMENT
+   WITH 23STEP. IN NO EVENT SHALL 23STEP OR ITS COPYRIGHT HOLDERS BE LIABLE
+   FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN
+   CONNECTION WITH THE ENTERPRISE SOFTWARE.

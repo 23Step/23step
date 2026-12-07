@@ -1,0 +1,18 @@
+# 23step Enterprise Edition override (requires a signed offline STEP23_LICENSE_KEY).
+# See COMMERCIAL_LICENSE.md and server/ee/LICENSE.
+#
+# Run (SQLite):
+#   docker compose -f docker-compose.yml -f docker-compose.ee.yml up -d
+# Run (Postgres 16 RLS):
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.ee.yml up -d
+services:
+  23step:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: ee
+    image: ghcr.io/23step/23step-ee:latest
+    environment:
+      STEP23_EDITION: enterprise
+      STEP23_LICENSE_KEY: ${STEP23_LICENSE_KEY:-}
+      STEP23_LICENSE_KEY_FILE: ${STEP23_LICENSE_KEY_FILE:-}

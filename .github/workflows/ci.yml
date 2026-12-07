@@ -5,11 +5,28 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  ee-boundary:
+    name: Open-core AGPL-3.0 / EE boundary audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Verify default OSS build excludes server/ee & SPDX headers match
+        run: bash scripts/check-ee-boundary.sh
+
   cli:
     name: Go CLI build & tests (${{ matrix.os }})
     strategy:
@@ -53,6 +70,120 @@ jobs:
         run: go test -v ./internal/hooksinstall -run TestEmbeddedHookScriptsMatchRepoSources
       - name: Run unit tests
         run: go test ./...
+
+  server-oss:
+    name: Server OSS build & tests (AGPL-3.0, SQLite)
+    needs: ee-boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Build pure AGPL-3.0 static server binaries
+        run: |
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /tmp/23step-api-oss ./cmd/api
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /tmp/23step-migrate-oss ./cmd/migrate
+          file /tmp/23step-api-oss | grep -q 'statically linked'
+          rm -f /tmp/23step-*-oss
+      - name: Run self-hosted AGPL-3.0 tests (SQLite)
+        env:
+          TEST_DB: sqlite
+        run: |
+          go test ./internal/lastlook/... ./internal/prpreview/...
+          go test -run 'TestSQLiteSelfHostAuthAndRelay' ./internal/tenant/...
+          go test -run 'TestSelfHost|TestBadgeRelay' ./internal/api/...
+
+  server-ee:
+    name: Server EE build & full tests (Postgres 15 + Chromium)
+    needs: ee-boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: step23
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d step23"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Install Xvfb & opentelemetry-hooks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb x11-xserver-utils xserver-xorg-core xserver-xorg-video-dummy
+          python3 -m pip install --break-system-packages --user 'opentelemetry-hooks==0.15.0'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build -tags ee server binaries
+        working-directory: server
+        run: |
+          CGO_ENABLED=0 go build -tags ee -trimpath -buildvcs=false -o /tmp/23step-api-ee ./cmd/api
+          CGO_ENABLED=0 go build -tags ee -trimpath -buildvcs=false -o /tmp/23step-migrate-ee ./cmd/migrate
+          CGO_ENABLED=0 go build -tags ee -trimpath -buildvcs=false -o /tmp/23step-e2e-provision ./cmd/e2e-provision
+          rm -f /tmp/23step-*
+      - name: Run full -tags ee Go test suite
+        working-directory: server
+        env:
+          STEP23_TEST_POSTGRES_ADMIN: postgres://postgres:postgres@127.0.0.1:5432/step23?sslmode=disable
+        run: go test -tags ee -timeout 25m ./...
+
+  docker-smoke:
+    name: Docker static binary & /health smoke (OSS + EE)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build OSS (default) and EE Docker images
+        run: |
+          docker build --target oss -t 23step:smoke-oss .
+          docker build --target ee -t 23step:smoke-ee .
+      - name: Verify /api is statically linked & serves /health
+        run: |
+          set -euo pipefail
+          for tag in smoke-oss smoke-ee; do
+            cid=$(docker create "23step:${tag}")
+            docker cp "${cid}:/api" "/tmp/api-${tag}"
+            docker rm -f "${cid}"
+            file "/tmp/api-${tag}" | tee "/tmp/api-${tag}.file"
+            grep -q 'statically linked' "/tmp/api-${tag}.file"
+
+            cid=$(docker run -d -p 127.0.0.1::8080 \
+              -e STEP23_STORAGE=local \
+              -e STEP23_LOCAL_DIR=/data \
+              -e STEP23_TOKEN=ci-token-0123456789 \
+              "23step:${tag}")
+            port=$(docker port "${cid}" 8080/tcp | head -n1 | awk -F: '{print $NF}')
+            ok=0
+            for _ in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+                ok=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "${ok}" != "1" ]; then
+              docker logs "${cid}" || true
+              docker rm -f "${cid}" || true
+              exit 1
+            fi
+            docker rm -f "${cid}"
+          done
 
   desktop-hooks-docs-and-packaging:
     name: Desktop Overlay, hooks, docs & packaging tests

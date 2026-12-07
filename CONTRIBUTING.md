@@ -62,6 +62,9 @@ make test
 4. Run `make test` and ensure every check passes cleanly.
 5. Keep `cli/pkg/` API changes backwards-compatible when possible, as `github.com/23Step/23step/cli/pkg/...` is imported by downstream Go services.
 
-## License
+## License & Contributor License Agreement (CLA)
 
-By contributing, you agree that your contributions will be licensed under the [Apache License 2.0](LICENSE).
+- Core code (`cli/`, `desktop/`, `integrations/`, `packaging/`, and `server/internal/` outside `*_ee.go`) is licensed under the **[GNU Affero General Public License v3.0](LICENSE)** (`AGPL-3.0`).
+- Enterprise code (`server/ee/**`, `**/*_ee.go`, `**/*_ee_test.go`) is licensed under the **[23step Enterprise License](server/ee/LICENSE)** (`LicenseRef-23step-Enterprise`). Default OSS builds never compile Enterprise code (enforced in CI via `make check-ee-boundary`).
+
+**Contributor License Agreement:** By submitting a pull request, patch, or other contribution to this repository, you represent that you have the right to submit it and you grant **23step** a perpetual, worldwide, non-exclusive, royalty-free, irrevocable copyright and patent license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute your contribution under the repository's applicable open-source license (`AGPL-3.0`), the `23step Enterprise License`, and any separate commercial licenses offered by 23step (including AGPL-3.0 commercial waivers; see [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md)). You retain full copyright ownership of your original contribution.

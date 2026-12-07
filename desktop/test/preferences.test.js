@@ -432,6 +432,10 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(stylesCss, /\.agent-dot\.is-flash-blue::after\s*\{[^}]*background-image:\s*none;[^}]*mask:\s*none;/);
   assert.doesNotMatch(stylesCss, /\.agent-dot\.is-flash-blue::after\s*\{[^}]*agent-waiting-ring/);
   assert.doesNotMatch(stylesCss, /\.agent-dot\.is-flash-green\b/);
+  assert.doesNotMatch(stylesCss, /button\.agent-notif-btn\.is-filtered\b/);
+  assert.doesNotMatch(stylesCss, /\.agent-notif-badge\b/);
+  assert.doesNotMatch(indexHtml, /data-notif-badge/);
+  assert.doesNotMatch(rendererSrc, /data-notif-badge|is-filtered/);
   assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="start"\]\s*\{[^}]*rgb\(250 204 21/);
   assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="done"\]\s*\{[^}]*rgb\(56 189 248/);
   assert.match(stylesCss, /\.agent-rail-section\b/);

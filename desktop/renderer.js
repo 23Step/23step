@@ -387,7 +387,6 @@
   const livePip = document.querySelector("[data-live-pip]");
   const panelCounts = document.querySelector("[data-panel-counts]");
   const notifToggleBtn = document.querySelector("[data-notif-toggle]");
-  const notifBadge = document.querySelector("[data-notif-badge]");
   const notifDrawer = document.querySelector("[data-notif-drawer]");
   const notifSummaryEl = document.querySelector("[data-notif-summary]");
   const notifPresetBtns = Array.from(document.querySelectorAll("[data-notif-preset]"));
@@ -1077,9 +1076,7 @@
     const summary = formatNotificationSummary(prefs);
     const filtered = preset !== "all";
     if (notifSummaryEl) notifSummaryEl.textContent = summary;
-    if (notifBadge) notifBadge.hidden = !filtered;
     if (notifToggleBtn) {
-      notifToggleBtn.classList.toggle("is-filtered", filtered);
       notifToggleBtn.title = filtered
         ? "Tune live notifications (" + summary + ")"
         : "Tune live notifications";

@@ -1301,7 +1301,6 @@
           '<div class="agent-panel-actions">' +
             '<button type="button" class="agent-icon-btn agent-notif-btn" data-notif-toggle aria-expanded="false" aria-controls="agent-notif-drawer" title="Tune live notifications" aria-label="Tune live notifications">' +
               '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2a3.5 3.5 0 0 0-3.5 3.5v2.2c0 .6-.22 1.18-.62 1.63L3 10.3h10l-.88-.97a2.4 2.4 0 0 1-.62-1.63V5.5A3.5 3.5 0 0 0 8 2Zm-1.4 9.6a1.55 1.55 0 0 0 2.8 0" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-              '<span class="agent-notif-badge" data-notif-badge hidden></span>' +
             '</button>' +
             (dockSettingsHref ? ('<a class="agent-icon-btn" data-open-settings href="' + dockSettingsHref + '" title="Live widget settings" aria-label="Live widget settings">\u2699</a>') : '') +
             '<button type="button" class="agent-clear-btn" data-dock-disable title="Turn off web overlay (re-enable in Settings)">Turn off</button>' +
@@ -1574,7 +1573,6 @@
   var livePip = dock.querySelector("[data-live-pip]");
   var panelCounts = dock.querySelector("[data-panel-counts]");
   var notifToggleBtn = dock.querySelector("[data-notif-toggle]");
-  var notifBadge = dock.querySelector("[data-notif-badge]");
   var notifDrawer = dock.querySelector("[data-notif-drawer]");
   var notifSummaryEl = dock.querySelector("[data-notif-summary]");
   var notifPresetBtns = Array.prototype.slice.call(dock.querySelectorAll("[data-notif-preset]"));
@@ -1622,9 +1620,7 @@
     var summary = formatNotificationSummary(prefs);
     var filtered = preset !== "all";
     if (notifSummaryEl) notifSummaryEl.textContent = summary;
-    if (notifBadge) notifBadge.hidden = !filtered;
     if (notifToggleBtn) {
-      notifToggleBtn.classList.toggle("is-filtered", filtered);
       notifToggleBtn.title = filtered ? ("Tune live notifications (" + summary + ")") : "Tune live notifications";
     }
     for (var pb = 0; pb < notifPresetBtns.length; pb++) {

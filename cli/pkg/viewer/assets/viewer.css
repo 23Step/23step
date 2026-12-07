@@ -6575,11 +6575,17 @@ button.agent-dot-btn:focus-visible {
   box-shadow: 0 0 6px rgb(56 189 248 / 0.45);
 }
 .agent-dot.is-done::before {
+  inset: -4px;
   animation: none;
   opacity: 0.22;
 }
 .agent-dot.is-done::after {
-  opacity: 0.88;
+  inset: -3px;
+  background: var(--dot-color);
+  -webkit-mask: none;
+  mask: none;
+  box-shadow: 0 0 6px rgb(56 189 248 / 0.45);
+  opacity: 1;
 }
 .agent-dot.is-error {
   --dot-color: #f87171;
@@ -6649,17 +6655,19 @@ button.agent-dot-btn:focus-visible {
   animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
 }
 .agent-dot.is-flash-blue::before {
+  inset: -4px;
   background: #38bdf8 !important;
   filter: blur(calc(var(--dot-blur-radius, 6px) + 3px));
   animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out infinite !important;
 }
 .agent-dot.is-flash-blue::after {
-  inset: -4px;
-  background: transparent;
+  inset: -3px;
+  background-color: inherit;
+  background-image: none;
   -webkit-mask: none;
   mask: none;
-  border: 1.5px solid rgb(56 189 248 / 0.9);
-  animation: agent-waiting-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+  border: 0;
+  opacity: 1;
 }
 
 /* Captured screenshot: Shutter blink over the dot */
@@ -10289,8 +10297,17 @@ button.overlay-preset-chip.is-active {
   animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out infinite;
 }
 .p-dot.is-blue::before {
+  inset: -4px;
   background: #38bdf8;
   animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out infinite;
+}
+.p-dot.is-blue::after {
+  inset: -3px;
+  background-color: inherit;
+  background-image: none;
+  -webkit-mask: none;
+  mask: none;
+  opacity: 1;
 }
 .p-dot.is-shot::after {
   content: "";

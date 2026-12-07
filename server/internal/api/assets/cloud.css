@@ -1650,7 +1650,6 @@ select.chip-access-select.is-vis-org { border-color: rgb(251 191 36 / 0.36); col
   .agent-shot-pop.is-flash-red, .agent-dot-popover.is-flash-red { animation: agent-pop-red-flash var(--flash-step-duration, 0.56s) ease-in-out infinite !important; }
   .agent-dot.is-flash-blue, .p-dot.is-blue { animation: agent-blink-blue-core var(--flash-step-duration, 0.56s) ease-in-out infinite !important; }
   .agent-dot.is-flash-blue::before, .p-dot.is-blue::before { animation: agent-blink-blue-halo var(--flash-step-duration, 0.56s) ease-in-out infinite !important; }
-  .agent-dot.is-flash-blue::after { animation: agent-waiting-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite !important; }
   .agent-dot.is-shot-blink::after, .p-dot.is-shot::after { animation: agent-shot-flash 0.9s ease-out 1 !important; }
 }
 

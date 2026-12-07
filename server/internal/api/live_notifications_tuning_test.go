@@ -1732,9 +1732,14 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		var pBorder = parseRGB(getComputedStyle(pop).borderTopColor);
 		var rCS = getComputedStyle(rDot);
 		var rBg = parseRGB(rCS.backgroundColor);
+		var rAfter = getComputedStyle(rDot, "::after");
+		var rAfterBg = parseRGB(rAfter.backgroundColor);
+		var rAfterMask = rAfter.maskImage || rAfter.webkitMaskImage || "none";
 		return sDot.classList.contains("is-flash-blue") && rDot.classList.contains("is-flash-blue") &&
 			rCS.animationIterationCount === "infinite" &&
 			rBg.b > rBg.g && rBg.b > rBg.r &&
+			rAfter.backgroundImage === "none" && rAfterMask === "none" && rAfter.borderTopWidth === "0px" &&
+			rAfterBg.b > rAfterBg.g && rAfterBg.b > rAfterBg.r &&
 			pBorder.b > pBorder.r && pBorder.b > pBorder.g;
 	})()`)
 	saveShot(t, ws, "desktop-blue-done-popup.png")
@@ -1766,8 +1771,12 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		var o = document.querySelector('[data-rail-section="org"] [data-run-id="d-org"] .agent-dot');
 		if (!p || !tm || !o) return false;
 		var pBg = parseRGB(getComputedStyle(p).backgroundColor);
+		var pAfter = getComputedStyle(p, "::after");
+		var pAfterBg = parseRGB(pAfter.backgroundColor);
+		var pAfterMask = pAfter.maskImage || pAfter.webkitMaskImage || "none";
 		var oBg = parseRGB(getComputedStyle(o).backgroundColor);
 		return p.classList.contains("is-done") && !p.classList.contains("is-flash-blue") && pBg.b > pBg.r && pBg.b > pBg.g &&
+			pAfter.backgroundImage === "none" && pAfterMask === "none" && pAfterBg.b > pAfterBg.r && pAfterBg.b > pAfterBg.g &&
 			tm.classList.contains("is-done") && !tm.classList.contains("is-flash-blue") &&
 			o.classList.contains("is-error") && oBg.r > oBg.g && oBg.r > oBg.b;
 	})()`)
@@ -1949,12 +1958,17 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		var d = document.querySelector('[data-rail-section="private"] [data-run-id="w-priv"] .agent-dot');
 		if (!d || !d.classList.contains("is-done") || d.classList.contains("is-flash-blue")) return false;
 		var m = getComputedStyle(d).backgroundColor.match(/\d+/g) || [];
-		return Number(m[2] || 0) > Number(m[0] || 0) && Number(m[2] || 0) > Number(m[1] || 0);
+		var after = getComputedStyle(d, "::after");
+		var am = after.backgroundColor.match(/\d+/g) || [];
+		var aMask = after.maskImage || after.webkitMaskImage || "none";
+		return Number(m[2] || 0) > Number(m[0] || 0) && Number(m[2] || 0) > Number(m[1] || 0) &&
+			after.backgroundImage === "none" && aMask === "none" &&
+			Number(am[2] || 0) > Number(am[0] || 0) && Number(am[2] || 0) > Number(am[1] || 0);
 	})()`)
 	evalJS(t, ws, `window.__webClockOffsetMs += 2000; "ok"`)
 	waitJS(t, ws, `document.querySelector("[data-rail-dots]").children.length === 0`)
 
-	// Verify /app/settings Animations preview dot uses .is-yellow (start) and .is-blue (done).
+	// Verify /app/settings Animations preview dot uses .is-yellow (start) and .is-blue (done, filled without ring).
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/settings"})
 	time.Sleep(500 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
@@ -1962,5 +1976,14 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 	evalJS(t, ws, `document.querySelector('[data-overlay-tab="animations"]').click(); document.querySelector('#live-overlay-settings [data-test="start"]').click(); "ok"`)
 	waitJS(t, ws, `document.getElementById("preview-dot").classList.contains("is-yellow") && document.getElementById("preview-caption").textContent.indexOf("yellow") >= 0`)
 	evalJS(t, ws, `document.querySelector('#live-overlay-settings [data-test="done"]').click(); "ok"`)
-	waitJS(t, ws, `document.getElementById("preview-dot").classList.contains("is-blue") && document.getElementById("preview-caption").textContent.indexOf("blue") >= 0`)
+	waitJS(t, ws, `(function(){
+		var pd = document.getElementById("preview-dot");
+		var pc = document.getElementById("preview-caption");
+		if (!pd || !pc || !pd.classList.contains("is-blue") || pc.textContent.indexOf("blue") < 0) return false;
+		var after = getComputedStyle(pd, "::after");
+		var aMask = after.maskImage || after.webkitMaskImage || "none";
+		var am = after.backgroundColor.match(/\d+/g) || [];
+		return after.backgroundImage === "none" && aMask === "none" &&
+			Number(am[2] || 0) > Number(am[0] || 0) && Number(am[2] || 0) > Number(am[1] || 0);
+	})()`)
 }

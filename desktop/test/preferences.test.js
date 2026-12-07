@@ -426,9 +426,11 @@ test("desktop overlay JS files parse cleanly and default background notification
   }
   assert.match(stylesCss, /--dot-color:\s*#34d399;/);
   assert.match(stylesCss, /\.agent-dot\.is-done\s*\{[^}]*--dot-color:\s*#38bdf8;/);
+  assert.match(stylesCss, /\.agent-dot\.is-done::after\s*\{[^}]*background:\s*var\(--dot-color\);[^}]*mask:\s*none;/);
   assert.match(stylesCss, /\.agent-dot\.is-flash-yellow\b/);
   assert.match(stylesCss, /\.agent-dot\.is-flash-blue\s*\{[^}]*infinite\s*!important/);
-  assert.match(stylesCss, /\.agent-dot\.is-flash-blue::after\s*\{[^}]*agent-waiting-ring/);
+  assert.match(stylesCss, /\.agent-dot\.is-flash-blue::after\s*\{[^}]*background-image:\s*none;[^}]*mask:\s*none;/);
+  assert.doesNotMatch(stylesCss, /\.agent-dot\.is-flash-blue::after\s*\{[^}]*agent-waiting-ring/);
   assert.doesNotMatch(stylesCss, /\.agent-dot\.is-flash-green\b/);
   assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="start"\]\s*\{[^}]*rgb\(250 204 21/);
   assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="done"\]\s*\{[^}]*rgb\(56 189 248/);
@@ -441,6 +443,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(settingsCss, /--dot-color:\s*#34d399;/);
   assert.match(settingsCss, /\.p-dot\.is-yellow\b/);
   assert.match(settingsCss, /\.p-dot\.is-blue\s*\{[^}]*infinite/);
+  assert.match(settingsCss, /\.p-dot\.is-blue::after\s*\{[^}]*background-image:\s*none;[^}]*mask:\s*none;/);
   assert.doesNotMatch(settingsCss, /\.p-dot\.is-green\b/);
   assert.match(settingsCss, /conic-gradient\(/);
   assert.match(settingsHtml, /Yellow blink when agent starts/);

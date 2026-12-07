@@ -261,7 +261,25 @@ func TestDesktopLiveWidgetNotificationTuningBrowser(t *testing.T) {
 	evalJS(t, ws, `window.__desktopOverlay.expand(); document.querySelector("[data-notif-toggle]").click();`)
 	waitJS(t, ws, `!document.querySelector("[data-notif-drawer]").hidden && document.querySelectorAll('[data-notif-drawer] [data-notif-preset]').length === 3`)
 	evalJS(t, ws, `document.querySelector('[data-notif-drawer] [data-notif-preset="question_shot"]').click()`)
-	waitJS(t, ws, `window.__desktopOverlay.getNotifPreset() === "question_shot" && !document.querySelector("[data-notif-badge]").hidden && document.querySelector("[data-notif-summary]").textContent === "Questions & Screenshots"`)
+	waitJS(t, ws, `(function(){
+		var btn = document.querySelector("[data-notif-toggle]");
+		return window.__desktopOverlay.getNotifPreset() === "question_shot" &&
+			!document.querySelector("[data-notif-badge]") &&
+			!btn.classList.contains("is-filtered") &&
+			btn.title === "Tune live notifications (Questions & Screenshots)" &&
+			getComputedStyle(btn).color === "rgb(255, 255, 255)" &&
+			document.querySelector("[data-notif-summary]").textContent === "Questions & Screenshots";
+	})()`)
+	// Verify bell returns to the same neutral muted color as adjacent header icon buttons when closed.
+	evalJS(t, ws, `document.querySelector("[data-notif-toggle]").click()`)
+	waitJS(t, ws, `(function(){
+		var btn = document.querySelector("[data-notif-toggle]");
+		var settingsBtn = document.querySelector("[data-open-settings]");
+		return document.querySelector("[data-notif-drawer]").hidden &&
+			getComputedStyle(btn).color === getComputedStyle(settingsBtn).color;
+	})()`)
+	evalJS(t, ws, `document.querySelector("[data-notif-toggle]").click()`)
+	waitJS(t, ws, `!document.querySelector("[data-notif-drawer]").hidden`)
 	time.Sleep(500 * time.Millisecond)
 
 	// Initial empty snapshot marks renderer initialized.
@@ -430,7 +448,25 @@ func TestWebLiveWidgetNotificationTuningBrowser(t *testing.T) {
 	evalJS(t, ws, `window.__agentDock.expand(); document.querySelector("[data-notif-toggle]").click();`)
 	waitJS(t, ws, `!document.querySelector("[data-notif-drawer]").hidden && document.querySelectorAll('[data-notif-drawer] [data-notif-preset]').length === 3`)
 	evalJS(t, ws, `document.querySelector('[data-notif-drawer] [data-notif-preset="question_shot"]').click()`)
-	waitJS(t, ws, `window.__agentDock.getNotifPreset() === "question_shot" && !document.querySelector("[data-notif-badge]").hidden && document.querySelector("[data-notif-summary]").textContent === "Questions & Screenshots"`)
+	waitJS(t, ws, `(function(){
+		var btn = document.querySelector("[data-notif-toggle]");
+		return window.__agentDock.getNotifPreset() === "question_shot" &&
+			!document.querySelector("[data-notif-badge]") &&
+			!btn.classList.contains("is-filtered") &&
+			btn.title === "Tune live notifications (Questions & Screenshots)" &&
+			getComputedStyle(btn).color === "rgb(255, 255, 255)" &&
+			document.querySelector("[data-notif-summary]").textContent === "Questions & Screenshots";
+	})()`)
+	// Verify bell stays neutral (matching adjacent icon button color) when the drawer is closed.
+	evalJS(t, ws, `document.querySelector("[data-notif-toggle]").click()`)
+	waitJS(t, ws, `(function(){
+		var btn = document.querySelector("[data-notif-toggle]");
+		var settingsBtn = document.querySelector("[data-open-settings]");
+		return document.querySelector("[data-notif-drawer]").hidden &&
+			getComputedStyle(btn).color === getComputedStyle(settingsBtn).color;
+	})()`)
+	evalJS(t, ws, `document.querySelector("[data-notif-toggle]").click()`)
+	waitJS(t, ws, `!document.querySelector("[data-notif-drawer]").hidden`)
 	// Wait briefly for POST /app/live/preferences to finish writing to DB.
 	time.Sleep(400 * time.Millisecond)
 

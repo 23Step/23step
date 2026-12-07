@@ -180,14 +180,14 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 			t.Errorf("nav.js missing expected live widget/settings token %s", needle)
 		}
 	}
-	for _, forbidden := range []string{`data-session-complete-btn`, `forceCompleteSession`, `is-flash-green`, `flashGreenUntil`, `pref-notify-start`, `pref-notify-question`, `pref-notify-done`, `pref-notify-screenshots`, `question_done`, `shortLabel: "Priv"`} {
+	for _, forbidden := range []string{`data-session-complete-btn`, `forceCompleteSession`, `is-flash-green`, `flashGreenUntil`, `pref-notify-start`, `pref-notify-question`, `pref-notify-done`, `pref-notify-screenshots`, `question_done`, `shortLabel: "Priv"`, `data-notif-badge`, `is-filtered`} {
 		if strings.Contains(string(NavJS), forbidden) {
 			t.Errorf("nav.js should no longer contain removed token %s", forbidden)
 		}
 	}
-	for _, forbidden := range []string{`.is-flash-green`, `.p-dot.is-green`, `agent-blink-green-core`} {
+	for _, forbidden := range []string{`.is-flash-green`, `.p-dot.is-green`, `agent-blink-green-core`, `button.agent-notif-btn.is-filtered`, `.agent-notif-badge`} {
 		if strings.Contains(string(CoreCSS), forbidden) {
-			t.Errorf("viewer.css should no longer contain green done flash token %s", forbidden)
+			t.Errorf("viewer.css should no longer contain removed token %s", forbidden)
 		}
 	}
 }

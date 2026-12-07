@@ -4571,7 +4571,7 @@
   }
 
   var RAIL_SECTIONS = [
-    { key: "private", shortLabel: "Priv", label: "Private runs" },
+    { key: "private", shortLabel: "", label: "Private runs" },
     { key: "team", shortLabel: "Team", label: "Team runs" },
     { key: "org", shortLabel: "Org", label: "Org runs" }
   ];
@@ -4716,11 +4716,13 @@
         secEl.setAttribute("aria-label", def.label);
         secEl.title = def.label;
 
-        var lblEl = document.createElement("span");
-        lblEl.className = "agent-rail-section-label";
-        lblEl.setAttribute("aria-hidden", "true");
-        lblEl.textContent = def.shortLabel;
-        secEl.appendChild(lblEl);
+        if (def.shortLabel) {
+          var lblEl = document.createElement("span");
+          lblEl.className = "agent-rail-section-label";
+          lblEl.setAttribute("aria-hidden", "true");
+          lblEl.textContent = def.shortLabel;
+          secEl.appendChild(lblEl);
+        }
 
         dotsWrap = document.createElement("div");
         dotsWrap.className = "agent-rail-section-dots";

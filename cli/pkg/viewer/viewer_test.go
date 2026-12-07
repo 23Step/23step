@@ -143,7 +143,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 			t.Errorf("nav.js missing expected live widget/settings token %s", needle)
 		}
 	}
-	for _, forbidden := range []string{`data-session-complete-btn`, `forceCompleteSession`, `is-flash-green`, `flashGreenUntil`, `pref-notify-start`, `pref-notify-question`, `pref-notify-done`, `pref-notify-screenshots`, `question_done`} {
+	for _, forbidden := range []string{`data-session-complete-btn`, `forceCompleteSession`, `is-flash-green`, `flashGreenUntil`, `pref-notify-start`, `pref-notify-question`, `pref-notify-done`, `pref-notify-screenshots`, `question_done`, `shortLabel: "Priv"`} {
 		if strings.Contains(string(NavJS), forbidden) {
 			t.Errorf("nav.js should no longer contain removed token %s", forbidden)
 		}

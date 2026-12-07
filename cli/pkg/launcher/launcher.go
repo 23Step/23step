@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -117,6 +118,9 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 	}
 
 	info := contract.CanonicalLaunchHarness(job.Harness)
+	if job.Mode == contract.LaunchModeResume && info.ID == "antigravity-app" {
+		return fail(preview, "", fmt.Errorf("Antigravity App sessions cannot be resumed natively with agy; start a new session with MCP context instead"))
+	}
 	if job.Mode == contract.LaunchModeResume && info.ID == "antigravity-cli" {
 		if err := verifyAntigravityCLIConversation(homeDir, resumeConvID); err != nil {
 			return fail(preview, "", err)
@@ -136,13 +140,9 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 		workDir = cleanWS
 	}
 
-	lookPath := opt.LookPath
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-	binPath, err := lookPath(binary)
-	if err != nil || strings.TrimSpace(binPath) == "" {
-		return fail(preview, "", fmt.Errorf("%s CLI (%s) was not found in PATH on this host", info.Label, binary))
+	binPath, err := ResolveBinary(binary, homeDir, opt.LookPath)
+	if err != nil {
+		return fail(preview, "", missingBinaryError(info, binary, homeDir))
 	}
 
 	logDir := strings.TrimSpace(opt.LogDir)
@@ -165,7 +165,7 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.Env = cleanChildEnv(os.Environ())
+	cmd.Env = prependPathDir(cleanChildEnv(os.Environ()), filepath.Dir(binPath))
 	configureDetachedProcess(cmd)
 
 	if err := cmd.Start(); err != nil {
@@ -267,9 +267,169 @@ func hasAntigravityStoreConv(homeDir, storeName, convID string) bool {
 	return false
 }
 
+// ResolveBinary locates a vetted harness CLI binary. When customLookPath is provided,
+// only customLookPath is consulted (preserving hermetic unit tests). Otherwise it tries
+// exec.LookPath first and falls back to common user/system CLI install directories so
+// daemons started under minimal launchd/systemd/GUI PATH values still locate CLIs such
+// as Homebrew's /opt/homebrew/bin/agy or ~/.local/bin/claude.
+func ResolveBinary(binary, homeDir string, customLookPath func(string) (string, error)) (string, error) {
+	bin := strings.TrimSpace(binary)
+	if !contract.IsAllowedLaunchBinary(bin) {
+		return "", fmt.Errorf("binary %q is not in the allowed harness CLI list", binary)
+	}
+	if customLookPath != nil {
+		p, err := customLookPath(bin)
+		p = strings.TrimSpace(p)
+		if err != nil || p == "" {
+			if err == nil {
+				err = exec.ErrNotFound
+			}
+			return "", err
+		}
+		return p, nil
+	}
+	if p, err := exec.LookPath(bin); err == nil && strings.TrimSpace(p) != "" {
+		return p, nil
+	}
+	home := strings.TrimSpace(homeDir)
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	for _, cand := range fallbackBinaryCandidates(bin, home) {
+		if isExecutableFile(cand) {
+			return cand, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
+func fallbackBinaryCandidates(binary, homeDir string) []string {
+	var dirs []string
+	var names []string
+	if runtime.GOOS == "windows" {
+		names = []string{binary + ".exe", binary + ".cmd", binary}
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			dirs = append(dirs,
+				filepath.Join(localAppData, "Programs", binary),
+				filepath.Join(localAppData, "Programs", "claude"),
+			)
+		}
+		if homeDir != "" {
+			dirs = append(dirs, filepath.Join(homeDir, ".local", "bin"))
+		}
+		if appData := strings.TrimSpace(os.Getenv("APPDATA")); appData != "" {
+			dirs = append(dirs, filepath.Join(appData, "npm"))
+		}
+	} else {
+		names = []string{binary}
+		if homeDir != "" {
+			dirs = append(dirs,
+				filepath.Join(homeDir, ".local", "bin"),
+				filepath.Join(homeDir, ".claude", "local"),
+				filepath.Join(homeDir, ".gemini", "antigravity", "bin"),
+				filepath.Join(homeDir, ".gemini", "bin"),
+				filepath.Join(homeDir, ".opencode", "bin"),
+				filepath.Join(homeDir, ".npm-global", "bin"),
+				filepath.Join(homeDir, "bin"),
+			)
+		}
+		dirs = append(dirs, "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin")
+	}
+	out := make([]string, 0, len(dirs)*len(names))
+	for _, d := range dirs {
+		for _, n := range names {
+			out = append(out, filepath.Join(d, n))
+		}
+	}
+	return out
+}
+
+func isExecutableFile(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return fi.Mode()&0o111 != 0
+}
+
+func hasClaudeDesktop(homeDir string) bool {
+	var paths []string
+	switch runtime.GOOS {
+	case "darwin":
+		if homeDir != "" {
+			paths = append(paths,
+				filepath.Join(homeDir, "Library", "Application Support", "Claude", "claude-code"),
+				filepath.Join(homeDir, "Applications", "Claude.app"),
+			)
+		}
+		paths = append(paths, "/Applications/Claude.app")
+	case "windows":
+		if appData := strings.TrimSpace(os.Getenv("APPDATA")); appData != "" {
+			paths = append(paths, filepath.Join(appData, "Claude", "claude-code"))
+		}
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			paths = append(paths, filepath.Join(localAppData, "AnthropicClaude"))
+		}
+	default:
+		if homeDir != "" {
+			paths = append(paths, filepath.Join(homeDir, ".config", "Claude", "claude-code"))
+		}
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func missingBinaryError(info contract.LaunchHarnessInfo, binary, homeDir string) error {
+	switch info.ID {
+	case "claude":
+		if hasClaudeDesktop(homeDir) {
+			return fmt.Errorf("Claude Code CLI (%s) was not found in PATH on this host. Claude Desktop's built-in Code UI uses an internal app bundle without standalone CLI login. Use \"Open in Claude UI\" in Launch to pre-fill this prompt in Claude Desktop (press Enter there to send), or install the standalone CLI (curl -fsSL https://claude.ai/install.sh | bash) for unattended daemon launch and resume", binary)
+		}
+		return fmt.Errorf("Claude Code CLI (%s) was not found in PATH on this host. Install the standalone CLI (curl -fsSL https://claude.ai/install.sh | bash) for daemon launch, or use \"Open in Claude UI\" if Claude Desktop is installed", binary)
+	case "antigravity-cli", "antigravity-app":
+		return fmt.Errorf("Antigravity CLI (%s) was not found in PATH on this host. Install agy and authenticate once in an interactive session to launch sessions from the daemon", binary)
+	default:
+		return fmt.Errorf("%s CLI (%s) was not found in PATH on this host", info.Label, binary)
+	}
+}
+
+func prependPathDir(env []string, dir string) []string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || dir == "." {
+		return env
+	}
+	out := make([]string, len(env))
+	copy(out, env)
+	for i, kv := range out {
+		key, val, ok := strings.Cut(kv, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(key), "PATH") {
+			continue
+		}
+		for _, part := range filepath.SplitList(val) {
+			if filepath.Clean(part) == filepath.Clean(dir) {
+				return out
+			}
+		}
+		if val == "" {
+			out[i] = key + "=" + dir
+		} else {
+			out[i] = key + "=" + dir + string(os.PathListSeparator) + val
+		}
+		return out
+	}
+	return append(out, "PATH="+dir)
+}
+
 // cleanChildEnv removes inherited parent session/surface variables so a CLI launched
-// by a daemon originally spawned inside an IDE or App does not inherit stale run IDs
-// or Antigravity surface paths.
+// by a daemon originally spawned inside an IDE, App, or nested agent session does not
+// inherit stale run IDs, Antigravity surface paths, or Claude Code nesting guards.
 func cleanChildEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
@@ -278,8 +438,20 @@ func cleanChildEnv(env []string) []string {
 			continue
 		}
 		switch strings.ToUpper(strings.TrimSpace(key)) {
-		case "ANTIGRAVITY_APP_DATA_DIR",
+		case "AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP",
+			"ANTIGRAVITY_AGENT",
+			"ANTIGRAVITY_AGENTAPI_EXE",
+			"ANTIGRAVITY_APP_DATA_DIR",
+			"ANTIGRAVITY_CONVERSATION_ID",
+			"ANTIGRAVITY_CSRF_TOKEN",
+			"ANTIGRAVITY_LS_ADDRESS",
+			"ANTIGRAVITY_LS_VERSION",
+			"ANTIGRAVITY_PROJECT_ID",
+			"ANTIGRAVITY_SOURCE_METADATA",
 			"ANTIGRAVITY_SURFACE",
+			"ANTIGRAVITY_TRAJECTORY_ID",
+			"CLAUDECODE",
+			"CLAUDE_CODE_ENTRYPOINT",
 			"STEP23_HARNESS",
 			"STEP23_RUN_ID",
 			"STEP23_SESSION_ID",

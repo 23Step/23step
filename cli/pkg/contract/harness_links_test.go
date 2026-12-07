@@ -1,6 +1,9 @@
 package contract
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestResolveLiveHarnessLink(t *testing.T) {
 	t.Parallel()
@@ -428,5 +431,41 @@ func TestIsAllowedHarnessURL(t *testing.T) {
 		if got := IsAllowedHarnessURL(u); got != "" {
 			t.Fatalf("IsAllowedHarnessURL(%q) = %q, want empty", u, got)
 		}
+	}
+
+	longPrompt := strings.Repeat("a", 3000)
+	if got := IsAllowedHarnessURL("claude://code/new?q=" + longPrompt); got == "" {
+		t.Fatalf("expected prompt-bearing claude://code/new URL (>2048 bytes) to be allowed")
+	}
+	if got := IsAllowedHarnessURL("claude-cli://open?q=" + longPrompt); got == "" {
+		t.Fatalf("expected prompt-bearing claude-cli://open URL (>2048 bytes) to be allowed")
+	}
+	if got := IsAllowedHarnessURL("claude://code/new?q=" + strings.Repeat("a", MaxPromptHarnessURLBytes)); got != "" {
+		t.Fatalf("expected oversized claude://code/new URL (>%d bytes) to be rejected", MaxPromptHarnessURLBytes)
+	}
+	if got := IsAllowedHarnessURL("cursor://file/" + longPrompt); got != "" {
+		t.Fatalf("expected non-prompt cursor:// URL (>2048 bytes) to be rejected")
+	}
+	if got := IsAllowedHarnessURL("claude://claude.ai/code/" + longPrompt); got != "" {
+		t.Fatalf("expected non-prompt claude://claude.ai/code URL (>2048 bytes) to be rejected")
+	}
+}
+
+func TestBuildClaudeDesktopLaunchURL(t *testing.T) {
+	t.Parallel()
+	u, tooLong := BuildClaudeDesktopLaunchURL("   ")
+	if u != "claude://code/new" || tooLong {
+		t.Fatalf("empty prompt = (%q, %v), want (claude://code/new, false)", u, tooLong)
+	}
+	u, tooLong = BuildClaudeDesktopLaunchURL("Fix tests\r\nCheck logs\x00 now")
+	if tooLong || u != "claude://code/new?q=Fix%20tests%0ACheck%20logs%20now" {
+		t.Fatalf("multiline prompt = (%q, %v)", u, tooLong)
+	}
+	if strings.Contains(u, "+") {
+		t.Fatalf("expected %%20 spaces instead of '+': %q", u)
+	}
+	u, tooLong = BuildClaudeDesktopLaunchURL(strings.Repeat("word ", 1500))
+	if !tooLong || u != "claude://code/new" {
+		t.Fatalf("oversized prompt = (%q, %v), want (claude://code/new, true)", u, tooLong)
 	}
 }

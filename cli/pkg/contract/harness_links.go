@@ -20,12 +20,56 @@ var allowedHarnessSchemes = map[string]bool{
 	"grokbot":         true,
 }
 
+const (
+	// MaxHarnessURLBytes caps standard harness deep links.
+	MaxHarnessURLBytes = 2048
+	// MaxPromptHarnessURLBytes caps prompt-bearing deep links (claude://code/new and claude-cli://open).
+	MaxPromptHarnessURLBytes = 8192
+	// MaxClaudeDesktopLaunchURLBytes caps encoded claude://code/new?q=... URLs before falling back to clipboard copy.
+	MaxClaudeDesktopLaunchURLBytes = 6000
+)
+
+func isPromptHarnessDeepLink(scheme string, u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Host))
+	path := strings.TrimRight(strings.ToLower(strings.TrimSpace(u.Path)), "/")
+	if scheme == "claude" && host == "code" && path == "/new" {
+		return true
+	}
+	if scheme == "claude-cli" && host == "open" && path == "" {
+		return true
+	}
+	return false
+}
+
+// BuildClaudeDesktopLaunchURL constructs a Claude Desktop Code-tab deep link with an
+// optional URL-encoded prompt (?q=...). Claude Desktop pre-fills the prompt and never
+// auto-submits it. When the encoded URL exceeds MaxClaudeDesktopLaunchURLBytes, it
+// returns ("claude://code/new", true) so callers can copy the prompt to the clipboard.
+func BuildClaudeDesktopLaunchURL(prompt string) (deepLink string, tooLong bool) {
+	p := strings.ReplaceAll(prompt, "\x00", "")
+	p = strings.ReplaceAll(p, "\r\n", "\n")
+	p = strings.ReplaceAll(p, "\r", "\n")
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "claude://code/new", false
+	}
+	encoded := strings.ReplaceAll(url.QueryEscape(p), "+", "%20")
+	full := "claude://code/new?q=" + encoded
+	if len(full) > MaxClaudeDesktopLaunchURLBytes {
+		return "claude://code/new", true
+	}
+	return full, false
+}
+
 // IsAllowedHarnessURL validates that raw is a vetted harness custom URI scheme
 // or allowed cloud harness URL (cursor.com/agents/* or claude.ai/code/*) with
 // no control characters. Returns the trimmed valid URL or "" if rejected.
 func IsAllowedHarnessURL(raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" || len(s) > 2048 {
+	if s == "" || len(s) > MaxPromptHarnessURLBytes {
 		return ""
 	}
 	for _, r := range s {
@@ -38,6 +82,9 @@ func IsAllowedHarnessURL(raw string) string {
 		return ""
 	}
 	scheme := strings.ToLower(u.Scheme)
+	if len(s) > MaxHarnessURLBytes && !isPromptHarnessDeepLink(scheme, u) {
+		return ""
+	}
 	if allowedHarnessSchemes[scheme] {
 		return s
 	}

@@ -13,12 +13,20 @@
       <div class="agent-pop-top">
         <span class="agent-dot" data-pop-dot></span>
         <strong class="agent-pop-title" data-pop-title></strong>
+        <button type="button" class="agent-text-expand-btn" data-pop-title-expand data-expand-btn="pop-title" aria-expanded="false" aria-label="Expand prompt" hidden>
+          <svg class="agent-text-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25L8 10.25 12 6.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
       <div class="agent-pop-stage-row">
         <span class="agent-pop-stage" data-pop-stage></span>
         <span class="agent-thinking-pill" data-pop-thinking></span>
       </div>
-      <p class="agent-pop-activity" data-pop-activity hidden></p>
+      <div class="agent-activity-row agent-pop-activity-row" data-pop-activity-row hidden>
+        <p class="agent-pop-activity" data-pop-activity hidden></p>
+        <button type="button" class="agent-text-expand-btn" data-pop-activity-expand data-expand-btn="pop-activity" aria-expanded="false" aria-label="Expand activity" hidden>
+          <svg class="agent-text-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25L8 10.25 12 6.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
       <div class="agent-pop-meta">
         <span data-pop-duration>0s</span>
         <span data-pop-host-sep hidden>&middot;</span>
@@ -41,6 +49,9 @@
         <div class="agent-shot-head">
           <span class="agent-dot" data-shot-dot></span>
           <span class="agent-shot-title" data-shot-title></span>
+          <button type="button" class="agent-text-expand-btn" data-shot-title-expand data-expand-btn="shot-title" aria-expanded="false" aria-label="Expand prompt" hidden>
+            <svg class="agent-text-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25L8 10.25 12 6.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
           <button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss">&times;</button>
         </div>
         <div class="agent-shot-thumb-wrap" data-shot-thumb-wrap hidden>
@@ -49,6 +60,9 @@
         </div>
         <div class="agent-shot-foot">
           <span class="agent-shot-caption" data-shot-caption></span>
+          <button type="button" class="agent-text-expand-btn" data-shot-caption-expand data-expand-btn="shot-caption" aria-expanded="false" aria-label="Expand details" hidden>
+            <svg class="agent-text-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25L8 10.25 12 6.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
           <span class="agent-shot-tokens" data-shot-tokens>0 tokens</span>
         </div>
         <div class="agent-pop-actions agent-shot-actions">

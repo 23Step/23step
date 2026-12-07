@@ -95,6 +95,10 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(indexHtml, /data-upsell-selfhost/);
   assert.match(indexHtml, /data-upsell-settings/);
   assert.match(indexHtml, /data-prompt-tooltip/);
+  assert.match(indexHtml, /data-pop-title-expand/);
+  assert.match(indexHtml, /data-pop-activity-expand/);
+  assert.match(indexHtml, /data-shot-title-expand/);
+  assert.match(indexHtml, /data-shot-caption-expand/);
   assert.match(indexHtml, /data-notif-toggle/);
   assert.match(indexHtml, /data-notif-drawer/);
   assert.match(indexHtml, /data-notif-preset="all"/);
@@ -117,9 +121,16 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(rendererSrc, /tabPluginsCount\.textContent\s*=\s*String\(pluginsRunning\.length\)/);
   assert.match(rendererSrc, /tabMutedCount\.textContent\s*=\s*String\(/);
   assert.match(rendererSrc, /showPromptTooltip\(/);
-  assert.match(rendererSrc, /sessionTooltipText\(/);
+  assert.match(rendererSrc, /configureExpandableText\(/);
+  assert.match(rendererSrc, /syncExpandButtons\(/);
+  assert.match(rendererSrc, /activityExpandText\(/);
+  assert.match(rendererSrc, /data-expand-btn/);
   assert.match(rendererSrc, /"session-title"/);
   assert.match(rendererSrc, /data-full-prompt/);
+  assert.doesNotMatch(rendererSrc, /sessionTooltipText\(/, "session titles must use expand buttons, not tooltips");
+  assert.doesNotMatch(rendererSrc, /tooltipTextForSlot\(/, "prompts and commands must use expand buttons, not tooltips");
+  assert.doesNotMatch(rendererSrc, /bindSessionControlFocusTooltip\(/, "session controls must not bind hover/focus tooltips");
+  assert.doesNotMatch(rendererSrc, /shotCaption\.title\s*=/, "flash popup caption must use expand button instead of native title tooltip");
   assert.match(rendererSrc, /scheduleShotFullUpgrade\(/);
   assert.match(rendererSrc, /cancelShotFullUpgrade\(/);
   assert.match(rendererSrc, /canShowShotPopupForAgent\(/);
@@ -371,6 +382,8 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.doesNotMatch(stylesCss, /button\.agent-session-complete-btn/);
   assert.match(stylesCss, /button\.agent-session-bg-btn\.is-to-bg/);
   assert.match(stylesCss, /button\.agent-session-bg-btn\.is-to-live/);
+  assert.match(stylesCss, /button\.agent-text-expand-btn/);
+  assert.match(stylesCss, /\.agent-activity-row/);
   const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
   assert.match(preloadSrc, /onSelectTab:/);
   assert.match(preloadSrc, /openHarness:/);

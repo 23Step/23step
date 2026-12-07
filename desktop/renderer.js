@@ -317,8 +317,10 @@
 
   const dock = document.querySelector("[data-agent-dock]");
   const shotPop = document.querySelector("[data-shot-pop]");
+  const shotHead = shotPop ? shotPop.querySelector(".agent-shot-head") : null;
   const shotDot = document.querySelector("[data-shot-dot]");
   const shotTitle = document.querySelector("[data-shot-title]");
+  const shotTitleExpand = document.querySelector("[data-shot-title-expand]");
   const shotHarnessBtn = document.querySelector("[data-shot-harness]");
   const shotHarnessCliBtn = document.querySelector("[data-shot-harness-cli]");
   const shotLinkBtn = document.querySelector("[data-shot-link]");
@@ -326,12 +328,16 @@
   const shotThumbWrap = document.querySelector("[data-shot-thumb-wrap]");
   const shotImg = document.querySelector("[data-shot-img]");
   const shotSeq = document.querySelector("[data-shot-seq]");
+  const shotFoot = shotPop ? shotPop.querySelector(".agent-shot-foot") : null;
   const shotCaption = document.querySelector("[data-shot-caption]");
+  const shotCaptionExpand = document.querySelector("[data-shot-caption-expand]");
   const shotTokens = document.querySelector("[data-shot-tokens]");
 
   const dotPopover = document.querySelector("[data-dot-popover]");
+  const popTop = dotPopover ? dotPopover.querySelector(".agent-pop-top") : null;
   const popDot = document.querySelector("[data-pop-dot]");
   const popTitle = document.querySelector("[data-pop-title]");
+  const popTitleExpand = document.querySelector("[data-pop-title-expand]");
   const popStageRow = dotPopover ? dotPopover.querySelector(".agent-pop-stage-row") : null;
   const popStage = document.querySelector("[data-pop-stage]");
   const popThinking = document.querySelector("[data-pop-thinking]");
@@ -353,7 +359,10 @@
   popProgLabel.setAttribute("data-pop-prog-label", "");
   popProgMeta.appendChild(popProgSource);
   popProgMeta.appendChild(popProgLabel);
+  const popActivityRow = document.querySelector("[data-pop-activity-row]");
   const popActivity = document.querySelector("[data-pop-activity]");
+  const popActivityExpand = document.querySelector("[data-pop-activity-expand]");
+  const expandedTextMap = Object.create(null);
   const popDuration = document.querySelector("[data-pop-duration]");
   const popHostSep = document.querySelector("[data-pop-host-sep]");
   const popHostname = document.querySelector("[data-pop-hostname]");
@@ -1041,10 +1050,13 @@
     panel.hidden = !expanded;
     if (expanded) {
       hideDotPopover(true);
+      syncExpandButtons(panel);
     } else if (
-      tipSlot === "item-title" ||
-      tipSlot === "item-activity" ||
-      tipSlot === "session-title"
+      tipSlot === "action-tip" ||
+      tipSlot === "plugin-tip" ||
+      (tipSlot === "copy-tip" &&
+        (String(tipRunID).startsWith("copy:session-") ||
+          String(tipRunID).startsWith("copy:row-")))
     ) {
       hidePromptTooltip(true);
     }
@@ -1317,10 +1329,11 @@
     if (
       nextTab !== activeTab &&
       !promptTooltip.hidden &&
-      (tipSlot === "item-title" ||
-        tipSlot === "item-activity" ||
-        tipSlot === "session-title" ||
-        tipSlot === "action-tip")
+      (tipSlot === "action-tip" ||
+        (tipSlot === "plugin-tip" && !String(tipRunID).startsWith("tab:")) ||
+        (tipSlot === "copy-tip" &&
+          (String(tipRunID).startsWith("copy:session-") ||
+            String(tipRunID).startsWith("copy:row-"))))
     ) {
       hidePromptTooltip(true);
     }
@@ -1426,6 +1439,7 @@
           clearedDonePluginIDs[dID] = Number(dp.updated_unix_ms) || Date.now();
           delete pluginsDoneByID[dID];
           delete expandedSessions[sessionStateKey(dp.session_id)];
+          delete expandedTextMap["session-title:" + sessionStateKey(dp.session_id)];
           const pAn = animByID["plugin:" + dID];
           if (pAn) {
             pAn.flashBlueUntil = 0;
@@ -1460,6 +1474,9 @@
         clearedDoneIDs[id] = true;
         delete doneByID[id];
         delete expandedSessions[sessionStateKey(sk)];
+        delete expandedTextMap["session-title:" + sessionStateKey(sk)];
+        delete expandedTextMap["item-title:" + id];
+        delete expandedTextMap["item-activity:" + id];
         const dAn = animByID[id];
         if (dAn) {
           dAn.flashBlueUntil = 0;
@@ -2064,11 +2081,48 @@
     return "Agent started · Waiting for first action…";
   }
 
+  function formatStartCaptionFull(agent, shortCap) {
+    const base = String(shortCap || "");
+    const activity = String((agent && agent.activity) || "").trim();
+    if (!activity) return base;
+    const fullAct = activityExpandText(agent);
+    if (!fullAct || fullAct === activity) return base;
+    const idx = base.lastIndexOf(activity);
+    if (idx >= 0) {
+      return base.slice(0, idx) + fullAct + base.slice(idx + activity.length);
+    }
+    return base;
+  }
+
+  function isShotPopTextExpanded() {
+    if (!flashRunID) return false;
+    return !!(
+      expandedTextMap["shot-title:" + flashRunID] ||
+      expandedTextMap["shot-caption:" + flashRunID]
+    );
+  }
+
+  function clearExpandedKeysWithPrefix(prefix) {
+    for (const k of Object.keys(expandedTextMap)) {
+      if (k.startsWith(prefix)) delete expandedTextMap[k];
+    }
+  }
+
+  function clearShotPopExpanded() {
+    clearExpandedKeysWithPrefix("shot-title:");
+    clearExpandedKeysWithPrefix("shot-caption:");
+  }
+
+  function clearDotPopoverExpanded() {
+    clearExpandedKeysWithPrefix("pop-title:");
+    clearExpandedKeysWithPrefix("pop-activity:");
+  }
+
   function scheduleShotPopHide(kind) {
     if (flashHideTimer) clearTimeout(flashHideTimer);
-    if (flashHovered) return;
+    if (flashHovered || isShotPopTextExpanded()) return;
     flashHideTimer = setTimeout(() => {
-      if (!flashHovered) hideShotPop();
+      if (!flashHovered && !isShotPopTextExpanded()) hideShotPop();
     }, popupDurationMs(kind));
   }
 
@@ -2161,9 +2215,10 @@
       clearTimeout(flashHideTimer);
       flashHideTimer = null;
     }
-    if (tipSlot === "shot-title" || (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-"))) {
+    if (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-")) {
       hidePromptTooltip(true);
     }
+    clearShotPopExpanded();
     flashHovered = false;
     flashRunID = "";
     flashOpenUrl = "";
@@ -2231,15 +2286,26 @@
     if (kind === "start" && !canShowStartPopup()) return;
     if (kind === "question" && !canShowQuestionPopup()) return;
     if (kind === "done" && !canShowDonePopup()) return;
+    if (flashRunID !== agent.run_id) {
+      clearShotPopExpanded();
+    }
     flashRunID = agent.run_id;
     flashOpenUrl = agent.is_preview
       ? ""
       : agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
     shotPop.setAttribute("data-flash-kind", kind || "shot");
-    shotTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
+    const shotShortTitle = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     const shotPromptTxt = agentPromptTooltipText(agent);
     if (shotPromptTxt) shotTitle.setAttribute("data-full-prompt", shotPromptTxt);
     else shotTitle.removeAttribute("data-full-prompt");
+    configureExpandableText(shotTitle, shotTitleExpand, shotHead, {
+      key: "shot-title:" + agent.run_id,
+      collapsedText: shotShortTitle,
+      fullText: shotPromptTxt || shotShortTitle,
+      noun: "prompt",
+      slot: "shot-title",
+      isCommand: false,
+    });
     shotLinkBtn.textContent = kind === "question" ? "Answer \u2192" : "Open run \u2192";
     shotLinkBtn.hidden = !!agent.is_preview;
     flashHarnessAction = resolveAgentHarnessAction(agent);
@@ -2298,36 +2364,73 @@
         cancelShotFullUpgrade();
       }
       shotSeq.textContent = "#" + String(effectiveShot.seq || 1);
+      let shortShotCap = "";
+      let fullShotCap = "";
       if (kind === "question") {
-        shotCaption.textContent = agent.activity
-          ? "Waiting for user · " + agent.activity
-          : "Waiting for user · " + (effectiveShot.caption || "Question asked");
+        if (agent.activity) {
+          shortShotCap = "Waiting for user · " + agent.activity;
+          fullShotCap = "Waiting for user · " + (activityExpandText(agent) || agent.activity);
+        } else {
+          shortShotCap = "Waiting for user · " + (effectiveShot.caption || "Question asked");
+          fullShotCap = shortShotCap;
+        }
       } else {
-        shotCaption.textContent =
+        shortShotCap =
           effectiveShot.caption || agent.activity || agent.stage_label || "Captured screenshot";
+        fullShotCap = effectiveShot.caption
+          ? shortShotCap
+          : activityExpandText(agent) || shortShotCap;
       }
+      configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+        key: "shot-caption:" + agent.run_id,
+        collapsedText: shortShotCap,
+        fullText: fullShotCap,
+        noun: effectiveShot.caption ? "details" : activityExpandNoun(agent),
+        slot: "shot-caption",
+        isCommand: !effectiveShot.caption && agent.stage === "command",
+      });
     } else {
       cancelShotFullUpgrade();
       shotThumbWrap.hidden = true;
+      let shortNoShotCap = "";
+      let fullNoShotCap = "";
       if (kind === "question") {
-        shotCaption.textContent = agent.activity
-          ? "Waiting for user · " + agent.activity
-          : "Agent asked a question — waiting for your answer";
+        if (agent.activity) {
+          shortNoShotCap = "Waiting for user · " + agent.activity;
+          fullNoShotCap = "Waiting for user · " + (activityExpandText(agent) || agent.activity);
+        } else {
+          shortNoShotCap = "Agent asked a question — waiting for your answer";
+          fullNoShotCap = shortNoShotCap;
+        }
       } else if (kind === "start") {
-        shotCaption.textContent = formatStartCaption(agent);
+        shortNoShotCap = formatStartCaption(agent);
+        fullNoShotCap = formatStartCaptionFull(agent, shortNoShotCap);
       } else if (kind === "done") {
-        shotCaption.textContent =
+        shortNoShotCap =
           (agent.status_label || "Completed") + " in " + (agent.duration_label || "0s");
+        fullNoShotCap = shortNoShotCap;
       } else {
-        shotCaption.textContent = agent.activity || agent.stage_label || "Working";
+        shortNoShotCap = agent.activity || agent.stage_label || "Working";
+        fullNoShotCap = agent.activity
+          ? activityExpandText(agent) || shortNoShotCap
+          : shortNoShotCap;
       }
+      configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+        key: "shot-caption:" + agent.run_id,
+        collapsedText: shortNoShotCap,
+        fullText: fullNoShotCap,
+        noun: kind === "done" ? "details" : activityExpandNoun(agent),
+        slot: "shot-caption",
+        isCommand: kind !== "done" && agent.stage === "command" && !!agent.activity,
+      });
     }
-    shotCaption.title = shotCaption.textContent || "";
+    shotCaption.removeAttribute("title");
 
     shotTokens.textContent = agent.token_summary || "0 tokens";
     shotTokens.title = agent.token_detail || "";
 
     shotPop.hidden = false;
+    syncExpandButtons(shotPop);
     reportLayoutState();
     scheduleShotPopHide();
   }
@@ -2569,7 +2672,9 @@
       return;
     }
     cancelShotFullUpgrade();
-    flashRunID = "plugin:" + pluginItemKey(p);
+    const nextPluginFlashID = "plugin:" + pluginItemKey(p);
+    if (flashRunID !== nextPluginFlashID) clearShotPopExpanded();
+    flashRunID = nextPluginFlashID;
     flashOpenUrl =
       p.open_url || p.plugin_web_url || p.plugin_url || "/app/marketplace";
     flashHarnessAction = null;
@@ -2577,14 +2682,21 @@
     applyHarnessCliCopyBtn(shotHarnessCliBtn, null);
     shotPop.classList.remove("is-flash-red");
     shotPop.setAttribute("data-flash-kind", isReady ? "done" : "start");
-    shotTitle.textContent =
+    const pTitleText =
       (isReady
         ? (p.plugin_icon || "✦") + " " + p.plugin_name + " ready: "
         : isErr
           ? (p.plugin_icon || "✦") + " " + p.plugin_name + " failed: "
           : "⟳ " + p.plugin_name + " requested: ") + (p.title || p.session_id);
     shotTitle.removeAttribute("data-full-prompt");
-    if (tipSlot === "shot-title") hidePromptTooltip(true);
+    configureExpandableText(shotTitle, shotTitleExpand, shotHead, {
+      key: "shot-title:" + nextPluginFlashID,
+      collapsedText: pTitleText,
+      fullText: pTitleText,
+      noun: "title",
+      slot: "shot-title",
+      isCommand: false,
+    });
     shotLinkBtn.textContent = isReady
       ? p.plugin_name + " \u2192"
       : isErr
@@ -2605,16 +2717,25 @@
     setDotStyle(shotDot, isErr ? "#f87171" : isReady ? "#38bdf8" : "#facc15", resolvePluginDotProgress(p));
     shotThumbWrap.hidden = true;
     const vs = formatPluginVerdictSummary(p);
-    shotCaption.textContent = isReady
+    const pCapText = isReady
       ? (vs ? vs + (p.summary ? " · " : "") : "") +
         (p.summary || p.plugin_name + " " + (p.unit_label || "report") + " is ready to review")
       : isErr
         ? p.summary || p.plugin_name + " failed"
         : p.stage_label + " — it will be ready soon";
-    shotCaption.title = shotCaption.textContent;
+    configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+      key: "shot-caption:" + nextPluginFlashID,
+      collapsedText: pCapText,
+      fullText: pCapText,
+      noun: "details",
+      slot: "shot-caption",
+      isCommand: false,
+    });
+    shotCaption.removeAttribute("title");
     shotTokens.textContent = isReady ? vs || p.plugin_name : p.stage_label;
     shotTokens.title = "";
     shotPop.hidden = false;
+    syncExpandButtons(shotPop);
     reportLayoutState();
     scheduleShotPopHide();
   }
@@ -2622,6 +2743,7 @@
   function showQuotaFlashPop(quota) {
     if (!quota) return;
     cancelShotFullUpgrade();
+    if (flashRunID !== "__quota__") clearShotPopExpanded();
     flashRunID = "__quota__";
     flashOpenUrl = quota.open_url || quota.upgrade_url || "/app/billing";
     flashHarnessAction = null;
@@ -2629,26 +2751,42 @@
     applyHarnessCliCopyBtn(shotHarnessCliBtn, null);
     shotPop.classList.remove("is-flash-red");
     shotPop.setAttribute("data-flash-kind", "quota");
-    shotTitle.textContent = quota.blocked_label
+    const qTitleText = quota.blocked_label
       ? "Run paused · " + quota.blocked_label
       : "Monthly run limit reached";
     shotTitle.removeAttribute("data-full-prompt");
-    if (tipSlot === "shot-title") hidePromptTooltip(true);
+    configureExpandableText(shotTitle, shotTitleExpand, shotHead, {
+      key: "shot-title:__quota__",
+      collapsedText: qTitleText,
+      fullText: qTitleText,
+      noun: "title",
+      slot: "shot-title",
+      isCommand: false,
+    });
     shotLinkBtn.textContent = "Upgrade \u2192";
     shotLinkBtn.hidden = false;
     shotDot.className = "agent-dot is-error";
     setDotStyle(shotDot, "#f87171", 100);
     shotThumbWrap.hidden = true;
-    shotCaption.textContent =
+    const qCapText =
       String(quota.monthly_runs || 0) +
       " / " +
       String(quota.monthly_limit || 0) +
       " monthly runs used on " +
       (quota.plan_name || "Free");
-    shotCaption.title = shotCaption.textContent;
+    configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+      key: "shot-caption:__quota__",
+      collapsedText: qCapText,
+      fullText: qCapText,
+      noun: "details",
+      slot: "shot-caption",
+      isCommand: false,
+    });
+    shotCaption.removeAttribute("title");
     shotTokens.textContent = "0 runs left";
     shotTokens.title = "";
     shotPop.hidden = false;
+    syncExpandButtons(shotPop);
     reportLayoutState();
     scheduleShotPopHide();
   }
@@ -2662,10 +2800,18 @@
     shotTokens.textContent = agent.token_summary || "0 tokens";
     shotTokens.title = agent.token_detail || "";
     if (!agent.is_preview) {
-      shotTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
+      const nextShotShort = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
       const nextShotPrompt = agentPromptTooltipText(agent);
       if (nextShotPrompt) shotTitle.setAttribute("data-full-prompt", nextShotPrompt);
       else shotTitle.removeAttribute("data-full-prompt");
+      configureExpandableText(shotTitle, shotTitleExpand, shotHead, {
+        key: "shot-title:" + agent.run_id,
+        collapsedText: nextShotShort,
+        fullText: nextShotPrompt || nextShotShort,
+        noun: "prompt",
+        slot: "shot-title",
+        isCommand: false,
+      });
       flashOpenUrl =
         agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
       flashHarnessAction = resolveAgentHarnessAction(agent);
@@ -2696,8 +2842,18 @@
         const qCap = agent.activity
           ? "Waiting for user · " + agent.activity
           : "Agent asked a question — waiting for your answer";
-        shotCaption.textContent = qCap;
-        shotCaption.title = qCap;
+        const qCapFull = agent.activity
+          ? "Waiting for user · " + (activityExpandText(agent) || agent.activity)
+          : qCap;
+        configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+          key: "shot-caption:" + agent.run_id,
+          collapsedText: qCap,
+          fullText: qCapFull,
+          noun: "question",
+          slot: "shot-caption",
+          isCommand: false,
+        });
+        shotCaption.removeAttribute("title");
       } else {
         shotPop.classList.remove("is-flash-red");
         if (!canShowStartPopup()) {
@@ -2709,8 +2865,16 @@
         shotDot.className =
           "agent-dot" + (isAgentError(agent) ? " is-error" : agent.finalized ? " is-done" : "");
         setDotStyle(shotDot, syncDotColor, syncPct);
-        shotCaption.textContent = formatStartCaption(agent);
-        shotCaption.title = shotCaption.textContent;
+        const startCap = formatStartCaption(agent);
+        configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+          key: "shot-caption:" + agent.run_id,
+          collapsedText: startCap,
+          fullText: formatStartCaptionFull(agent, startCap),
+          noun: activityExpandNoun(agent),
+          slot: "shot-caption",
+          isCommand: agent.stage === "command" && !!agent.activity,
+        });
+        shotCaption.removeAttribute("title");
         scheduleShotPopHide();
       }
     } else if (curFlashKind === "start" && shotThumbWrap.hidden) {
@@ -2728,16 +2892,36 @@
           const upCap = agent.activity
             ? "Waiting for user · " + agent.activity
             : "Agent asked a question — waiting for your answer";
-          shotCaption.textContent = upCap;
-          shotCaption.title = upCap;
+          const upCapFull = agent.activity
+            ? "Waiting for user · " + (activityExpandText(agent) || agent.activity)
+            : upCap;
+          configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+            key: "shot-caption:" + agent.run_id,
+            collapsedText: upCap,
+            fullText: upCapFull,
+            noun: "question",
+            slot: "shot-caption",
+            isCommand: false,
+          });
+          shotCaption.removeAttribute("title");
           scheduleShotPopHide();
         }
       } else {
-        const prevCap = shotCaption.textContent || "";
+        const prevCfg = shotCaption._expandCfg;
+        const prevCap = prevCfg ? prevCfg.collapsedText : shotCaption.textContent || "";
+        const prevCapFull = prevCfg ? prevCfg.fullText : prevCap;
         const nextCap = formatStartCaption(agent);
-        if (nextCap && nextCap !== prevCap) {
-          shotCaption.textContent = nextCap;
-          shotCaption.title = nextCap;
+        const nextCapFull = formatStartCaptionFull(agent, nextCap);
+        if (nextCap && (nextCap !== prevCap || nextCapFull !== prevCapFull)) {
+          configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+            key: "shot-caption:" + agent.run_id,
+            collapsedText: nextCap,
+            fullText: nextCapFull,
+            noun: activityExpandNoun(agent),
+            slot: "shot-caption",
+            isCommand: agent.stage === "command" && !!agent.activity,
+          });
+          shotCaption.removeAttribute("title");
           const anim = ensureAnim(agent.run_id);
           if (
             !anim.startUpgraded &&
@@ -2751,6 +2935,7 @@
         }
       }
     }
+    syncExpandButtons(shotPop);
   }
 
   function lookupAgent(runID) {
@@ -2837,10 +3022,18 @@
     setDotStyle(popDot, popDotColor, popPct);
     dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
 
-    popTitle.textContent = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
+    const popShortTitle = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     const popPromptTxt = agentPromptTooltipText(agent);
     if (popPromptTxt) popTitle.setAttribute("data-full-prompt", popPromptTxt);
     else popTitle.removeAttribute("data-full-prompt");
+    configureExpandableText(popTitle, popTitleExpand, popTop, {
+      key: "pop-title:" + agent.run_id,
+      collapsedText: popShortTitle,
+      fullText: popPromptTxt || popShortTitle,
+      noun: "prompt",
+      slot: "pop-title",
+      isCommand: false,
+    });
     popThinking.textContent = "Thinking: " + (agent.thinking_label || "Medium");
     popThinking.setAttribute("data-level", agent.thinking_level || "medium");
 
@@ -2887,10 +3080,23 @@
     }
 
     if (agent.activity) {
-      popActivity.textContent = agent.activity;
+      if (popActivityRow) popActivityRow.hidden = false;
       popActivity.hidden = false;
+      configureExpandableText(popActivity, popActivityExpand, popActivityRow, {
+        key: "pop-activity:" + agent.run_id,
+        collapsedText: agent.activity,
+        fullText: activityExpandText(agent) || agent.activity,
+        noun: activityExpandNoun(agent),
+        slot: "pop-activity",
+        isCommand: agent.stage === "command",
+      });
     } else {
       popActivity.hidden = true;
+      if (popActivityExpand) popActivityExpand.hidden = true;
+      if (popActivityRow) {
+        popActivityRow.classList.remove("is-text-expanded");
+        popActivityRow.hidden = true;
+      }
     }
 
     let durText = agent.duration_label || "0s";
@@ -2952,10 +3158,14 @@
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = null;
     }
+    if (activeHoverRunID && activeHoverRunID !== runID) {
+      clearDotPopoverExpanded();
+    }
     activeHoverRunID = runID;
     activeAnchorEl = anchor || activeAnchorEl;
     renderDotPopoverContent(agent);
     dotPopover.hidden = false;
+    syncExpandButtons(dotPopover);
     positionDotPopover(activeAnchorEl);
     reportLayoutState();
   }
@@ -2966,13 +3176,10 @@
       hoverCloseTimer = null;
     }
     if (immediate) {
-      if (
-        tipSlot === "pop-title" ||
-        tipSlot === "pop-activity" ||
-        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))
-      ) {
+      if (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-")) {
         hidePromptTooltip(true);
       }
+      clearDotPopoverExpanded();
       activeHoverRunID = "";
       activeAnchorEl = null;
       dotPopover.classList.remove("is-flash-red");
@@ -2981,13 +3188,10 @@
       return;
     }
     hoverCloseTimer = setTimeout(() => {
-      if (
-        tipSlot === "pop-title" ||
-        tipSlot === "pop-activity" ||
-        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))
-      ) {
+      if (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-")) {
         hidePromptTooltip(true);
       }
+      clearDotPopoverExpanded();
       activeHoverRunID = "";
       activeAnchorEl = null;
       dotPopover.classList.remove("is-flash-red");
@@ -3019,6 +3223,7 @@
     if (
       st === "starting" ||
       st === "planning" ||
+      st === "reading_prompt" ||
       st === "error" ||
       st === "stopped" ||
       st === "quota"
@@ -3030,13 +3235,226 @@
     return !!(actNorm && prNorm && prNorm.startsWith(actNorm));
   }
 
-  function tooltipTextForSlot(agent, slot) {
+  function activityExpandText(agent) {
     if (!agent) return "";
-    if (slot === "item-activity" || slot === "pop-activity") {
-      if (isPromptActivity(agent)) return agentPromptTooltipText(agent);
-      return String(agent.activity || "").trim();
+    if (isPromptActivity(agent)) {
+      const pr = agentPromptTooltipText(agent);
+      if (pr) return pr;
     }
-    return agentPromptTooltipText(agent);
+    const full = String(agent.activity_full || "").trim();
+    if (full) return full;
+    return String(agent.activity || "").trim();
+  }
+
+  function activityExpandNoun(agent) {
+    if (!agent) return "activity";
+    if (agent.stage === "command") return "command";
+    if (agent.stage === "waiting_for_user") return "question";
+    if (isPromptActivity(agent)) return "prompt";
+    return "activity";
+  }
+
+  function isTextExpanded(key) {
+    return !!(key && expandedTextMap[key]);
+  }
+
+  function makeTextExpandChevronSVG() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "agent-text-expand-icon");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M4 6.25L8 10.25 12 6.25");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.8");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function hasMoreExpandableText(cfg) {
+    if (!cfg) return false;
+    const c = String(cfg.collapsedText || "").trim();
+    const f = String(cfg.fullText || "").trim();
+    return !!(f && f !== c);
+  }
+
+  function applyExpandableTextDOM(textEl) {
+    const cfg = textEl && textEl._expandCfg;
+    if (!cfg) return;
+    const open = isTextExpanded(cfg.key);
+    const noun = cfg.noun || "text";
+    textEl.textContent = open
+      ? cfg.fullText || cfg.collapsedText || ""
+      : cfg.collapsedText || "";
+    textEl.classList.toggle("is-expanded", open);
+    textEl.classList.toggle("is-command", !!cfg.isCommand);
+    if (cfg.rowEl) cfg.rowEl.classList.toggle("is-text-expanded", open);
+    if (cfg.btnEl) {
+      cfg.btnEl.classList.toggle("is-expanded", open);
+      cfg.btnEl.setAttribute("aria-expanded", open ? "true" : "false");
+      cfg.btnEl.setAttribute("aria-label", (open ? "Collapse " : "Expand ") + noun);
+      if (cfg.slot) cfg.btnEl.setAttribute("data-expand-btn", cfg.slot);
+      if (cfg.key) cfg.btnEl.setAttribute("data-expand-key", cfg.key);
+      cfg.btnEl.hidden = !(open || hasMoreExpandableText(cfg));
+    }
+  }
+
+  function configureExpandableText(textEl, btnEl, rowEl, opts) {
+    if (!textEl) return;
+    const o = opts || {};
+    textEl.setAttribute("data-expandable-text", "1");
+    textEl._expandCfg = {
+      btnEl: btnEl || null,
+      rowEl: rowEl || null,
+      key: String(o.key || ""),
+      collapsedText: String(o.collapsedText || ""),
+      fullText: String(o.fullText || ""),
+      noun: String(o.noun || "text"),
+      slot: String(o.slot || ""),
+      isCommand: !!o.isCommand,
+    };
+    applyExpandableTextDOM(textEl);
+  }
+
+  function syncExpandButtons(root) {
+    if (!root || root.hidden) return;
+    const nodes = root.querySelectorAll('[data-expandable-text="1"]');
+    if (!nodes || !nodes.length) return;
+    const candidates = [];
+    for (const el of nodes) {
+      const cfg = el._expandCfg;
+      if (!cfg || !cfg.btnEl) continue;
+      if (el.hidden || (cfg.rowEl && cfg.rowEl.hidden)) {
+        cfg.btnEl.hidden = true;
+        continue;
+      }
+      if (isTextExpanded(cfg.key) || hasMoreExpandableText(cfg)) {
+        cfg.btnEl.hidden = false;
+        continue;
+      }
+      cfg.btnEl.hidden = true;
+      candidates.push(el);
+    }
+    if (!candidates.length) return;
+    const results = candidates.map((cel) => {
+      const cw = cel.clientWidth;
+      return cw > 0 && cel.scrollWidth > cw + 1;
+    });
+    for (let i = 0; i < candidates.length; i++) {
+      const ccfg = candidates[i]._expandCfg;
+      if (ccfg && ccfg.btnEl) {
+        ccfg.btnEl.hidden = !results[i];
+      }
+    }
+  }
+
+  function toggleExpandableText(textEl, onToggle) {
+    const cfg = textEl && textEl._expandCfg;
+    if (!cfg || !cfg.key) return;
+    const next = !isTextExpanded(cfg.key);
+    if (next) {
+      expandedTextMap[cfg.key] = true;
+    } else {
+      delete expandedTextMap[cfg.key];
+    }
+    applyExpandableTextDOM(textEl);
+    if (!next && cfg.rowEl) {
+      syncExpandButtons(cfg.rowEl);
+    }
+    if (typeof onToggle === "function") onToggle(next);
+  }
+
+  function createTextExpandButton(textEl, slot, noun, onToggle) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "agent-text-expand-btn";
+    btn.setAttribute("data-expand-btn", slot || "text");
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-label", "Expand " + (noun || "text"));
+    btn.hidden = true;
+    btn.appendChild(makeTextExpandChevronSVG());
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleExpandableText(textEl, onToggle);
+    });
+    return btn;
+  }
+
+  if (shotTitleExpand) {
+    shotTitleExpand.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleExpandableText(shotTitle, () => {
+        reportLayoutState();
+        if (!shotPop.hidden) scheduleShotPopHide();
+      });
+    });
+  }
+  if (shotCaptionExpand) {
+    shotCaptionExpand.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleExpandableText(shotCaption, () => {
+        reportLayoutState();
+        if (!shotPop.hidden) scheduleShotPopHide();
+      });
+    });
+  }
+  if (popTitleExpand) {
+    popTitleExpand.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleExpandableText(popTitle, () => {
+        if (!dotPopover.hidden && activeAnchorEl) positionDotPopover(activeAnchorEl);
+        reportLayoutState();
+      });
+    });
+  }
+  if (popActivityExpand) {
+    popActivityExpand.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleExpandableText(popActivity, () => {
+        if (!dotPopover.hidden && activeAnchorEl) positionDotPopover(activeAnchorEl);
+        reportLayoutState();
+      });
+    });
+  }
+
+  if (typeof ResizeObserver === "function" && panel) {
+    try {
+      let lastExpandPanelW = 0;
+      const expandResizeObs = new ResizeObserver(() => {
+        if (panel.hidden) return;
+        const w = Math.round(panel.getBoundingClientRect().width);
+        if (w > 0 && w !== lastExpandPanelW) {
+          lastExpandPanelW = w;
+          syncExpandButtons(panel);
+        }
+      });
+      expandResizeObs.observe(panel);
+    } catch {}
+  }
+  window.addEventListener(
+    "resize",
+    () => {
+      if (!panel.hidden) syncExpandButtons(panel);
+      if (!dotPopover.hidden) syncExpandButtons(dotPopover);
+      if (!shotPop.hidden) syncExpandButtons(shotPop);
+    },
+    { passive: true }
+  );
+  if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
+    document.fonts.ready.then(() => {
+      if (!panel.hidden) syncExpandButtons(panel);
+      if (!dotPopover.hidden) syncExpandButtons(dotPopover);
+      if (!shotPop.hidden) syncExpandButtons(shotPop);
+    });
   }
 
   function positionPromptTooltip(anchor) {
@@ -3064,9 +3482,7 @@
     const belowTop = Math.round(rect.bottom + gap);
     const aboveTop = Math.round(rect.top - tipH - gap);
     let top = belowTop;
-    if (tipSlot === "session-title" && aboveTop >= margin) {
-      top = aboveTop;
-    } else if (belowTop + tipH > vh - margin && aboveTop >= margin) {
+    if (belowTop + tipH > vh - margin && aboveTop >= margin) {
       top = aboveTop;
     } else if (belowTop + tipH > vh - margin && vh - rect.bottom < rect.top) {
       top = Math.max(margin, aboveTop);
@@ -3076,46 +3492,6 @@
     }
     promptTooltip.style.left = left + "px";
     promptTooltip.style.top = top + "px";
-  }
-
-  function sessionTooltipText(sessionKey) {
-    if (!sessionKey) return "";
-    const allByID = buildAllKnownAgentsMap();
-    if (sessionKey === "__preview_session__") {
-      if (!previewAgent) return "";
-    } else {
-      let hasMember = false;
-      for (const id of Object.keys(allByID)) {
-        if (allByID[id] && effectiveSessionKey(allByID[id], allByID) === sessionKey) {
-          hasMember = true;
-          break;
-        }
-      }
-      if (!hasMember) {
-        for (const pID of pluginsRunningOrder) {
-          const rp = pluginsRunningByID[pID];
-          if (rp && rp.session_id === sessionKey) return String(rp.title || "").trim();
-        }
-        for (const dID of pluginsDoneOrder) {
-          const dp = pluginsDoneByID[dID];
-          if (dp && dp.session_id === sessionKey) return String(dp.title || "").trim();
-        }
-        return "";
-      }
-    }
-    const meta = resolveSessionMeta(sessionKey, allByID);
-    return String((meta && (meta.tooltip || meta.title)) || "").trim();
-  }
-
-  function findSessionTitleAnchor(sessionKey) {
-    if (!sessionKey || panel.hidden) return null;
-    const cards = panel.querySelectorAll("[data-session-card]");
-    for (const card of cards) {
-      if (card.getAttribute("data-session-card") === sessionKey) {
-        return card.querySelector(".agent-session-title");
-      }
-    }
-    return null;
   }
 
   function restoreAnchorSavedTitle(anchor) {
@@ -3166,11 +3542,6 @@
       text = String(anchor.getAttribute("data-plugin-tip") || "").trim();
     } else if (slot === "action-tip") {
       text = String(anchor.getAttribute("data-action-tip") || "").trim();
-    } else if (slot === "session-title") {
-      text = sessionTooltipText(runID);
-    } else {
-      const agent = lookupAgent(runID);
-      text = tooltipTextForSlot(agent, slot);
     }
     if (!text) return;
     if (tipCloseTimer) {
@@ -3283,52 +3654,12 @@
         return;
       }
       text = String(nextAnchor.getAttribute("data-action-tip") || "").trim();
-    } else if (tipSlot === "session-title") {
-      nextAnchor = findSessionTitleAnchor(tipRunID);
-      if (!nextAnchor) {
-        hidePromptTooltip(true);
-        return;
-      }
-      text = sessionTooltipText(tipRunID);
     } else {
-      const agent = lookupAgent(tipRunID);
-      if (!agent) {
-        hidePromptTooltip(true);
-        return;
-      }
-      const safeID = String(tipRunID).replace(/"/g, "");
-      if (tipSlot === "item-title") {
-        if (!panel.hidden) {
-          nextAnchor = panel.querySelector(
-            `[data-agent-row="${safeID}"] .agent-item-title`
-          );
-        }
-      } else if (tipSlot === "item-activity") {
-        if (!panel.hidden) {
-          nextAnchor = panel.querySelector(
-            `[data-agent-row="${safeID}"] .agent-item-activity`
-          );
-        }
-      } else if (tipSlot === "pop-title") {
-        if (!dotPopover.hidden && activeHoverRunID === tipRunID) nextAnchor = popTitle;
-      } else if (tipSlot === "pop-activity") {
-        if (!dotPopover.hidden && activeHoverRunID === tipRunID && !popActivity.hidden) {
-          nextAnchor = popActivity;
-        }
-      } else if (tipSlot === "shot-title") {
-        if (!shotPop.hidden && flashRunID === tipRunID) nextAnchor = shotTitle;
-      }
-      if (!nextAnchor) {
-        hidePromptTooltip(true);
-        return;
-      }
-      text = tooltipTextForSlot(agent, tipSlot);
+      hidePromptTooltip(true);
+      return;
     }
     if (
-      (tipSlot === "item-title" ||
-        tipSlot === "item-activity" ||
-        tipSlot === "session-title" ||
-        tipSlot === "action-tip" ||
+      (tipSlot === "action-tip" ||
         (tipSlot === "copy-tip" &&
           (String(tipRunID).startsWith("copy:session-") ||
             String(tipRunID).startsWith("copy:row-")))) &&
@@ -3404,18 +3735,14 @@
       tipCloseTimer = null;
     }
     if (
-      (tipSlot === "pop-title" ||
-        tipSlot === "pop-activity" ||
-        (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:pop-"))) &&
+      tipSlot === "copy-tip" &&
+      String(tipRunID).startsWith("copy:pop-") &&
       hoverCloseTimer
     ) {
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = null;
     }
-    if (
-      tipSlot === "shot-title" ||
-      (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-"))
-    ) {
+    if (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-")) {
       flashHovered = true;
       if (flashHideTimer) {
         clearTimeout(flashHideTimer);
@@ -3427,16 +3754,9 @@
     const prevSlot = tipSlot;
     const prevRunID = tipRunID;
     hidePromptTooltip(false);
-    if (
-      prevSlot === "pop-title" ||
-      prevSlot === "pop-activity" ||
-      (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:pop-"))
-    ) {
+    if (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:pop-")) {
       hideDotPopover(false);
-    } else if (
-      prevSlot === "shot-title" ||
-      (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:shot-"))
-    ) {
+    } else if (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:shot-")) {
       flashHovered = false;
       if (!shotPop.hidden) scheduleShotPopHide();
     }
@@ -3455,23 +3775,10 @@
     { passive: true }
   );
 
-  bindPromptTooltipTarget(shotTitle, () => flashRunID, "shot-title");
   bindPromptTooltipTarget(shotHarnessCliBtn, "copy:shot-cli", "copy-tip");
   bindPromptTooltipTarget(shotHarnessBtn, "copy:shot-btn", "copy-tip");
-  bindPromptTooltipTarget(popTitle, () => activeHoverRunID, "pop-title");
-  bindPromptTooltipTarget(popActivity, () => activeHoverRunID, "pop-activity");
   bindPromptTooltipTarget(popHarnessCliBtn, "copy:pop-cli", "copy-tip");
   bindPromptTooltipTarget(popHarnessBtn, "copy:pop-btn", "copy-tip");
-  function bindSessionControlFocusTooltip(ctrl, sessionKey, titleEl) {
-    if (!ctrl || !titleEl) return;
-    ctrl.addEventListener("focus", () => {
-      showPromptTooltip(sessionKey, "session-title", titleEl);
-    });
-    ctrl.addEventListener("blur", (ev) => {
-      if (ev && ev.relatedTarget && promptTooltip.contains(ev.relatedTarget)) return;
-      hidePromptTooltip(false);
-    });
-  }
 
   function findSessionBgBtnAnchor(sessionKey) {
     if (panel.hidden || !sessionKey) return null;
@@ -3514,11 +3821,7 @@
       () => {
         if (
           !promptTooltip.hidden &&
-          (tipSlot === "item-title" ||
-            tipSlot === "item-activity" ||
-            tipSlot === "session-title" ||
-            tipSlot === "action-tip" ||
-            tipSlot === "copy-tip")
+          (tipSlot === "action-tip" || tipSlot === "copy-tip" || tipSlot === "plugin-tip")
         ) {
           syncOpenPromptTooltip();
         }
@@ -4831,12 +5134,23 @@
     const titleBtn = document.createElement("button");
     titleBtn.type = "button";
     titleBtn.className = "agent-item-title";
-    titleBtn.textContent = rowLabel;
     const fullPrompt = agentPromptTooltipText(agent);
     if (fullPrompt) titleBtn.setAttribute("data-full-prompt", fullPrompt);
-    bindPromptTooltipTarget(titleBtn, agent.run_id, "item-title");
+    const rowTitleIsCmd =
+      agent.is_background && String(agent.background_kind || "").toLowerCase() === "command";
+    const rowTitleNoun = rowTitleIsCmd ? "command" : "prompt";
+    const titleExpandBtn = createTextExpandButton(titleBtn, "item-title", rowTitleNoun);
+    configureExpandableText(titleBtn, titleExpandBtn, top, {
+      key: "item-title:" + agent.run_id,
+      collapsedText: rowLabel,
+      fullText: fullPrompt || rowLabel,
+      noun: rowTitleNoun,
+      slot: "item-title",
+      isCommand: rowTitleIsCmd,
+    });
     titleBtn.addEventListener("click", () => openAgentStep(agent));
     top.appendChild(titleBtn);
+    top.appendChild(titleExpandBtn);
 
     li.appendChild(top);
 
@@ -4912,11 +5226,23 @@
       }
 
       if (agent.activity) {
+        const actRow = document.createElement("div");
+        actRow.className = "agent-activity-row";
         const act = document.createElement("p");
         act.className = "agent-item-activity";
-        act.textContent = agent.activity;
-        bindPromptTooltipTarget(act, agent.run_id, "item-activity");
-        li.appendChild(act);
+        const actNoun = activityExpandNoun(agent);
+        const actExpandBtn = createTextExpandButton(act, "item-activity", actNoun);
+        configureExpandableText(act, actExpandBtn, actRow, {
+          key: "item-activity:" + agent.run_id,
+          collapsedText: agent.activity,
+          fullText: activityExpandText(agent) || agent.activity,
+          noun: actNoun,
+          slot: "item-activity",
+          isCommand: agent.stage === "command",
+        });
+        actRow.appendChild(act);
+        actRow.appendChild(actExpandBtn);
+        li.appendChild(actRow);
       }
     }
 
@@ -5075,10 +5401,17 @@
 
     const titleSpan = document.createElement("span");
     titleSpan.className = "agent-session-title";
-    titleSpan.textContent = group.title;
     const sessTooltip = String(group.tooltip || group.title || "").trim();
     if (sessTooltip) titleSpan.setAttribute("data-full-prompt", sessTooltip);
-    bindPromptTooltipTarget(titleSpan, group.key, "session-title");
+    const sessTitleExpandBtn = createTextExpandButton(titleSpan, "session-title", "session title");
+    configureExpandableText(titleSpan, sessTitleExpandBtn, head, {
+      key: "session-title:" + sessionStateKey(group.key),
+      collapsedText: group.title,
+      fullText: sessTooltip || group.title,
+      noun: "session title",
+      slot: "session-title",
+      isCommand: false,
+    });
 
     if (hasDone) {
       const toggle = document.createElement("button");
@@ -5112,7 +5445,6 @@
           ? "1 run"
           : group.doneRuns.length + " runs";
       toggle.appendChild(countBadge);
-      bindSessionControlFocusTooltip(toggle, group.key, titleSpan);
 
       toggle.addEventListener("click", () => {
         toggleSessionExpandedState(group.key);
@@ -5130,10 +5462,10 @@
       lblBtn.className = "agent-session-label-link";
       lblBtn.appendChild(makeSessionIconSVG());
       lblBtn.appendChild(titleSpan);
-      bindSessionControlFocusTooltip(lblBtn, group.key, titleSpan);
       lblBtn.addEventListener("click", () => openAgentSession(group));
       head.appendChild(lblBtn);
     }
+    head.appendChild(sessTitleExpandBtn);
 
     const allGroupRuns = (group.runningRuns || []).concat(group.doneRuns || []);
     const canManageSess =
@@ -5543,10 +5875,17 @@
 
     const titleSpan = document.createElement("span");
     titleSpan.className = "agent-session-title";
-    titleSpan.textContent = group.title;
     const sessTooltip = String(group.tooltip || group.title || "").trim();
     if (sessTooltip) titleSpan.setAttribute("data-full-prompt", sessTooltip);
-    bindPromptTooltipTarget(titleSpan, group.key, "session-title");
+    const sessTitleExpandBtn = createTextExpandButton(titleSpan, "session-title", "session title");
+    configureExpandableText(titleSpan, sessTitleExpandBtn, head, {
+      key: "session-title:" + sessionStateKey(group.key),
+      collapsedText: group.title,
+      fullText: sessTooltip || group.title,
+      noun: "session title",
+      slot: "session-title",
+      isCommand: false,
+    });
 
     if (hasDone) {
       const toggle = document.createElement("button");
@@ -5577,7 +5916,6 @@
           ? "1 plugin"
           : group.donePlugins.length + " plugins";
       toggle.appendChild(countBadge);
-      bindSessionControlFocusTooltip(toggle, group.key, titleSpan);
 
       toggle.addEventListener("click", () => {
         toggleSessionExpandedState(group.key);
@@ -5589,10 +5927,10 @@
       lblBtn.className = "agent-session-label-link";
       lblBtn.appendChild(makeSessionIconSVG());
       lblBtn.appendChild(titleSpan);
-      bindSessionControlFocusTooltip(lblBtn, group.key, titleSpan);
       lblBtn.addEventListener("click", () => openAgentSession(group));
       head.appendChild(lblBtn);
     }
+    head.appendChild(sessTitleExpandBtn);
 
     sessLi.appendChild(head);
 
@@ -5879,6 +6217,9 @@
             ? "No plugin activity right now. LastLook, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog runs appear here."
             : "No active agents right now. Cloud & local runs flash here live.";
     emptyEl.hidden = hasVisibleItems || showPluginsUpsell;
+    if (!panel.hidden) {
+      syncExpandButtons(panel);
+    }
   }
 
   function renderQuota(now) {
@@ -6008,6 +6349,7 @@
       const hovered = lookupAgent(activeHoverRunID);
       if (hovered) {
         renderDotPopoverContent(hovered);
+        syncExpandButtons(dotPopover);
         positionDotPopover(activeAnchorEl);
       } else {
         hideDotPopover(true);

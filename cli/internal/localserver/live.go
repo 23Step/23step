@@ -81,6 +81,7 @@ type LiveAgent struct {
 	StageLabel      string    `json:"stage_label"`
 	StageColor      string    `json:"stage_color"`
 	Activity        string    `json:"activity,omitempty"`
+	ActivityFull    string    `json:"activity_full,omitempty"`
 	ThinkingLevel   string    `json:"thinking_level"`
 	ThinkingLabel   string    `json:"thinking_label"`
 	Progress        int       `json:"progress"`
@@ -769,7 +770,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			explicitLevel = s.hub.getThinkingLevel(r.ID)
 		}
 		thinkLevel, thinkLabel := contract.ResolveThinkingLevel(explicitLevel, model, thoughtCount, progSum.ThoughtRunes, r.OutputTokens)
-		stage, stageLabel, _, activity := inferStage(r, evs, frames, st.StepStatus)
+		stage, stageLabel, _, activity, activityFull := inferStage(r, evs, frames, st.StepStatus)
 
 		frameCount := r.FrameCount
 		if len(frames) > frameCount {
@@ -930,6 +931,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			StageLabel:      stageLabel,
 			StageColor:      resolveLiveDotColor(stage, st.StepStatus, r.Finalized, progEst.Progress),
 			Activity:        activity,
+			ActivityFull:    activityFull,
 			ThinkingLevel:   thinkLevel,
 			ThinkingLabel:   thinkLabel,
 			Progress:        progEst.Progress,
@@ -1046,30 +1048,32 @@ func resolveLiveDotColor(stage, stepStatus string, finalized bool, progress int)
 	return liveProgressDotColor(progress)
 }
 
-func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, stepStatus string) (stage, label, color, activity string) {
+func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, stepStatus string) (stage, label, color, activity, activityFull string) {
 	if r.Finalized {
 		if r.Killed {
-			return "stopped", "Stopped", "#38bdf8", firstNonEmpty(r.OutcomeDetail, "Killed")
+			return "stopped", "Stopped", "#38bdf8", firstNonEmpty(r.OutcomeDetail, "Killed"), ""
 		}
 		switch stepStatus {
 		case contract.StepStatusWaitingForUser:
-			return "waiting_for_user", "Waiting for you", "#ef4444", extractLiveWaitingQuestion(evs)
+			s, f := localActivityPair(extractLiveWaitingQuestion(evs), 80)
+			return "waiting_for_user", "Waiting for you", "#ef4444", s, f
 		case contract.StepStatusQuotaExceeded:
-			return "quota", "Out of quota", "#f87171", r.OutcomeDetail
+			return "quota", "Out of quota", "#f87171", r.OutcomeDetail, ""
 		case contract.StepStatusError:
-			return "failed", "Failed", "#f87171", r.OutcomeDetail
+			return "failed", "Failed", "#f87171", r.OutcomeDetail, ""
 		case contract.StepStatusStoppedByUser:
-			return "stopped", "Stopped", "#38bdf8", r.OutcomeDetail
+			return "stopped", "Stopped", "#38bdf8", r.OutcomeDetail, ""
 		case contract.StepStatusInactive:
-			return "stopped", "Inactive", "#38bdf8", r.OutcomeDetail
+			return "stopped", "Inactive", "#38bdf8", r.OutcomeDetail, ""
 		}
 		if strings.Contains(strings.ToLower(r.Status), "fail") || strings.Contains(strings.ToLower(r.Outcome), "error") {
-			return "failed", "Failed", "#f87171", r.OutcomeDetail
+			return "failed", "Failed", "#f87171", r.OutcomeDetail, ""
 		}
-		return "completed", "Done", "#38bdf8", ""
+		return "completed", "Done", "#38bdf8", "", ""
 	}
 	if stepStatus == contract.StepStatusWaitingForUser || contract.IsWaitingForUserStatus(r.Status) {
-		return "waiting_for_user", "Waiting for you", "#ef4444", extractLiveWaitingQuestion(evs)
+		s, f := localActivityPair(extractLiveWaitingQuestion(evs), 80)
+		return "waiting_for_user", "Waiting for you", "#ef4444", s, f
 	}
 	var lastEv *StoredEvent
 	if len(evs) > 0 {
@@ -1085,26 +1089,34 @@ func inferStage(r RunRecord, evs []StoredEvent, frames []contract.StoredFrame, s
 			frameUnix = t.UnixNano()
 		}
 		if lastEv == nil || frameUnix >= lastEv.TsUnix {
-			return "capturing", "Capturing screen", "#38bdf8", firstNonEmpty(lastFrame.URL, lastFrame.WindowTitle, lastFrame.Trigger)
+			return "capturing", "Capturing screen", "#38bdf8", firstNonEmpty(lastFrame.URL, lastFrame.WindowTitle, lastFrame.Trigger), ""
 		}
 	}
 	if lastEv != nil {
 		switch lastEv.Kind {
 		case "thought":
-			return "thinking", "Thinking", "#a78bfa", trimOneLine(lastEv.Text, 80)
+			s, f := localActivityPair(lastEv.Text, 80)
+			return "thinking", "Thinking", "#a78bfa", s, f
 		case "tool_call":
-			return "running_tool", "Running " + firstNonEmpty(lastEv.ToolName, "tool"), "#f59e0b", trimOneLine(lastEv.Args, 80)
+			s, f := localActivityPair(lastEv.Args, 80)
+			return "running_tool", "Running " + firstNonEmpty(lastEv.ToolName, "tool"), "#f59e0b", s, f
 		case "tool_result":
-			return "synthesizing", "Reviewing result", "#34d399", firstNonEmpty(lastEv.ToolName, "tool")
+			return "synthesizing", "Reviewing result", "#34d399", firstNonEmpty(lastEv.ToolName, "tool"), ""
 		case "command":
-			return "command", "Running command", "#f59e0b", trimOneLine(lastEv.Text, 80)
+			s, f := localActivityPair(lastEv.Text, 80)
+			return "command", "Running command", "#f59e0b", s, f
 		case "assistant_response":
-			return "responding", "Responding", "#34d399", trimOneLine(lastEv.Text, 80)
+			s, f := localActivityPair(lastEv.Text, 80)
+			return "responding", "Responding", "#34d399", s, f
 		case "user_prompt":
-			return "reading_prompt", "Reading prompt", "#60a5fa", trimOneLine(lastEv.Text, 80)
+			s, f := localActivityPair(lastEv.Text, 80)
+			if strings.TrimSpace(lastEv.Text) == strings.TrimSpace(r.Prompt) {
+				f = ""
+			}
+			return "reading_prompt", "Reading prompt", "#60a5fa", s, f
 		}
 	}
-	return "thinking", "Thinking", "#a78bfa", ""
+	return "thinking", "Thinking", "#a78bfa", "", ""
 }
 
 func formatTokens(n int64) string {
@@ -1122,8 +1134,26 @@ func formatTokens(n int64) string {
 
 func trimOneLine(s string, max int) string {
 	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
-	if len(s) <= max {
+	r := []rune(s)
+	if len(r) <= max {
 		return s
 	}
-	return s[:max-1] + "…"
+	return string(r[:max-1]) + "…"
+}
+
+func localActivityPair(raw string, shortMax int) (string, string) {
+	short := trimOneLine(raw, shortMax)
+	if short == "" {
+		return "", ""
+	}
+	full := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n"))
+	r := []rune(full)
+	const maxFullRunes = 2000
+	if len(r) > maxFullRunes {
+		full = string(r[:maxFullRunes-1]) + "…"
+	}
+	if full == short {
+		return short, ""
+	}
+	return short, full
 }

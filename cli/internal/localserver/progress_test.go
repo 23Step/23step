@@ -388,3 +388,35 @@ func TestLocalPreferencesSyncWithSharedFileAndSSESettingsChanged(t *testing.T) {
 		t.Fatalf("expected snapshot to pick up newer preferences.json showProgressBar=true, got %v", snap1.ShowProgressBar)
 	}
 }
+
+func TestLocalInferStageActivityFullForCommands(t *testing.T) {
+	shortCmd := "go test ./..."
+	stage, label, _, act, actFull := inferStage(RunRecord{}, []StoredEvent{
+		{Kind: "command", Text: shortCmd, TsUnix: 100},
+	}, nil, "")
+	if stage != "command" || label != "Running command" || act != shortCmd || actFull != "" {
+		t.Fatalf("unexpected short command result: stage=%q label=%q act=%q full=%q", stage, label, act, actFull)
+	}
+
+	longCmd := "go test -v -count=1 ./internal/localserver/... ./pkg/viewer/... -run TestLiveWidgetExpandButton\necho \"done\""
+	stage, _, _, act, actFull = inferStage(RunRecord{}, []StoredEvent{
+		{Kind: "command", Text: longCmd, TsUnix: 200},
+	}, nil, "")
+	if stage != "command" {
+		t.Fatalf("expected command stage, got %q", stage)
+	}
+	if act == longCmd || !strings.HasSuffix(act, "…") {
+		t.Fatalf("expected truncated 1-line command activity, got %q", act)
+	}
+	if actFull != longCmd {
+		t.Fatalf("expected full multi-line command in activityFull:\ngot:  %q\nwant: %q", actFull, longCmd)
+	}
+
+	multiShort := "git status\ngit diff --stat"
+	_, _, _, act, actFull = inferStage(RunRecord{}, []StoredEvent{
+		{Kind: "command", Text: multiShort, TsUnix: 300},
+	}, nil, "")
+	if act != "git status git diff --stat" || actFull != multiShort {
+		t.Fatalf("expected multi-line short command preserved in activityFull: act=%q full=%q", act, actFull)
+	}
+}

@@ -108,7 +108,7 @@ description: |
   with OS keyring token encryption.
 vendor: "23step"
 homepage: "https://open.23step.com"
-license: "Apache-2.0"
+license: "AGPL-3.0-only"
 contents:
   - src: "${bundle_dir}/"
     dst: "/opt/23step-overlay"

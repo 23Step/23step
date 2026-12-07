@@ -53,7 +53,7 @@ def render_formula(*, version: str, tag: str, repo: str, sha_by_target: dict[str
         'class Step23 < Formula\n'
         '  desc "Local replay server, capture daemon, and hooks for AI coding agents"\n'
         '  homepage "https://open.23step.com"\n'
-        '  license "Apache-2.0"\n\n'
+        '  license "AGPL-3.0-only"\n\n'
         '  on_macos do\n'
         '    if Hardware::CPU.arm?\n'
         f'      url "{archive_url("darwin_arm64")}"\n'

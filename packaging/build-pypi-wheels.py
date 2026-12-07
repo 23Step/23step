@@ -155,7 +155,7 @@ def _render_metadata(version: str, readme_text: str) -> bytes:
         "Home-page: https://open.23step.com",
         "Author: 23step",
         "Author-email: hello@23step.com",
-        "License: Apache-2.0",
+        "License: AGPL-3.0-only",
         "Project-URL: Homepage, https://open.23step.com",
         "Project-URL: Repository, https://github.com/23Step/23step",
         "Project-URL: Releases, https://github.com/23Step/23step/releases",
@@ -164,7 +164,7 @@ def _render_metadata(version: str, readme_text: str) -> bytes:
         "Classifier: Development Status :: 4 - Beta",
         "Classifier: Environment :: Console",
         "Classifier: Intended Audience :: Developers",
-        "Classifier: License :: OSI Approved :: Apache Software License",
+        "Classifier: License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)",
         "Classifier: Operating System :: MacOS",
         "Classifier: Operating System :: Microsoft :: Windows",
         "Classifier: Operating System :: POSIX :: Linux",
@@ -301,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     readme_text = args.readme.read_text(encoding="utf-8") if args.readme.is_file() else "# 23step\n"
-    license_bytes = args.license.read_bytes() if args.license.is_file() else b"Apache-2.0\n"
+    license_bytes = args.license.read_bytes() if args.license.is_file() else b"AGPL-3.0-only\n"
 
     for target in targets:
         whl = build_wheel(

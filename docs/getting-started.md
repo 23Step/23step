@@ -1,6 +1,6 @@
 # 23step Open: getting started (100% local)
 
-23step Open records every AI coding agent prompt, thinking trace, tool call, shell command, and browser click/screenshot **100% locally on `127.0.0.1:8787`** under Apache-2.0 — zero cloud, zero account, and zero API key.
+23step Open records every AI coding agent prompt, thinking trace, tool call, shell command, and browser click/screenshot **100% locally on `127.0.0.1:8787`** under GNU AGPL-3.0 — zero cloud, zero account, and zero API key.
 
 Human site: https://open.23step.com/
 

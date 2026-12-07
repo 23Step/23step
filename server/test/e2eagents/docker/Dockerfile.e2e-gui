@@ -1,0 +1,43 @@
+# Ephemeral GUI desktop agent sandbox image for the native Linux Antigravity Desktop App.
+ARG E2E_IMAGE=step23-agent-e2e:latest
+FROM ${E2E_IMAGE}
+
+ARG ANTIGRAVITY_APP_VERSION=2.35.2-4585983447007232
+
+USER root
+
+RUN set -eux; \
+    apt-get update && apt-get install -y --no-install-recommends \
+      dbus-x11 \
+      openbox \
+      x11vnc \
+      libsecret-1-0 \
+      libnotify4 \
+      libxtst6 \
+      libxss1 \
+      libgtk-3-0t64 \
+      libgbm1 \
+      libdrm2 \
+      libxkbcommon0 \
+      xdg-utils \
+      fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+      arm64) AGY_TAR_ARCH="linux-arm" ;; \
+      amd64) AGY_TAR_ARCH="linux-x64" ;; \
+      *) echo "Unsupported arch: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /opt/antigravity-app; \
+    curl -fsSL "https://storage.googleapis.com/antigravity-public/antigravity-hub/${ANTIGRAVITY_APP_VERSION}/${AGY_TAR_ARCH}/Antigravity.tar.gz" \
+      | tar -xz -C /opt/antigravity-app; \
+    chmod -R a+rX /opt/antigravity-app; \
+    AGY_APP_BIN="$(find /opt/antigravity-app -maxdepth 3 -type f \( -name 'Antigravity' -o -name 'antigravity' \) -perm -111 | head -n1)"; \
+    test -n "${AGY_APP_BIN}" -a -x "${AGY_APP_BIN}"; \
+    ln -sf "${AGY_APP_BIN}" /usr/local/bin/antigravity-app
+
+USER runner
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["/bin/bash"]

@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    # Weekly freshness check against latest upstream distro & 23step-backend images.
+    # Weekly freshness check against latest upstream distro & Postgres images.
     - cron: "0 4 * * 0"
   workflow_dispatch:
     inputs:
@@ -72,27 +72,33 @@ jobs:
         run: docker run --rm --init 23step-e2e-sandbox:local python3 /opt/e2e/test_local_e2e.py
 
   e2e-selfhost-onboarding:
-    name: Self-Hosted Docker Onboarding (SQLite · Postgres 16 RLS · OIDC · Auth Proxy · LastLook BYOK · Badge Relay)
+    name: Self-Hosted Docker Onboarding (OSS SQLite · Postgres 16 RLS · EE OIDC & Auth Proxy · LastLook BYOK · Badge Relay)
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'selfhost'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
-      - name: Checkout public 23Step/23step-backend
-        uses: actions/checkout@v7
-        with:
-          repository: 23Step/23step-backend
-          path: _23step-backend
       - uses: docker/setup-buildx-action@v3
-      - name: Build 23step-backend image with GHA cache
+      - name: Build OSS server image (AGPL-3.0) with GHA cache
         uses: docker/build-push-action@v6
         with:
-          context: _23step-backend
-          file: _23step-backend/Dockerfile.oss
+          context: .
+          file: Dockerfile
+          target: oss
           load: true
-          tags: 23step-backend:e2e
-          cache-from: type=gha,scope=e2e-23step-backend
-          cache-to: type=gha,mode=max,scope=e2e-23step-backend
+          tags: 23step:e2e
+          cache-from: type=gha,scope=e2e-server-oss
+          cache-to: type=gha,mode=max,scope=e2e-server-oss
+      - name: Build EE server image (Enterprise SSO test target) with GHA cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: ee
+          load: true
+          tags: 23step-ee:e2e
+          cache-from: type=gha,scope=e2e-server-ee
+          cache-to: type=gha,mode=max,scope=e2e-server-ee
       - name: Build sandbox image with GHA cache
         uses: docker/build-push-action@v6
         with:
@@ -104,8 +110,9 @@ jobs:
           cache-to: type=gha,mode=max,scope=e2e-sandbox
       - name: Run self-hosted Docker onboarding E2E suite
         env:
-          STEP23_SERVER_DIR: ${{ github.workspace }}/_23step-backend
-          STEP23_SERVER_IMAGE: 23step-backend:e2e
+          STEP23_SERVER_DIR: ${{ github.workspace }}
+          STEP23_SERVER_IMAGE: 23step:e2e
+          STEP23_SERVER_EE_IMAGE: 23step-ee:e2e
           STEP23_SANDBOX_IMAGE: 23step-e2e-sandbox:local
           STEP23_E2E_SKIP_BUILD: "1"
         run: bash e2e/test_selfhost_e2e.sh

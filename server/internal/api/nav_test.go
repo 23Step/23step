@@ -1,0 +1,347 @@
+package api
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNavOnEveryPage(t *testing.T) {
+	ts := newTestServer(t)
+	_, shareID := seedStep(t, ts)
+
+	signedIn := []struct{ path, current string }{
+		{"/app/account", "account"},
+		{"/app/billing", "billing"},
+		{"/app/sessions", "sessions"},
+		{"/app/runs", "runs"},
+		{"/app/steps", "runs"},
+		{"/app/plugins", "plugins"},
+		{"/app/marketplace", "marketplace"},
+		{"/app/marketplace/catalog", "marketplace"},
+		{"/app/dashboard", "dashboard"},
+		{"/app/settings", "settings"},
+		{"/s/" + shareID, ""},
+	}
+	for _, page := range signedIn {
+		res := sessionReq(t, http.MethodGet, ts.URL+page.path, "", testOwner)
+		body := readBody(t, res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s %d %s", page.path, res.StatusCode, body)
+		}
+		assertNav(t, page.path, body, true)
+		if page.current == "sessions" || page.current == "runs" || page.current == "plugins" || page.current == "marketplace" || page.current == "dashboard" || page.current == "settings" {
+			href := "/app/" + page.current
+			if !strings.Contains(body, `href="`+href+`" aria-current="page"`) {
+				t.Fatalf("%s did not highlight %s", page.path, href)
+			}
+		}
+		if page.current == "account" {
+			if !strings.Contains(body, `href="/app/account" aria-current="page"`) {
+				t.Fatalf("account page did not mark the Account item current: %s", body)
+			}
+		}
+		if page.current == "billing" {
+			if !strings.Contains(body, `href="/app/billing" aria-current="page"`) {
+				t.Fatalf("billing page did not mark the Billing item current: %s", body)
+			}
+		}
+		if strings.Contains(body, "lh3.googleusercontent.com") || strings.Contains(body, `src="https://`) {
+			t.Fatalf("%s embedded a remote avatar url", page.path)
+		}
+		if !strings.Contains(res.Header.Get("Content-Security-Policy"), "img-src 'self'") {
+			t.Fatalf("%s CSP %s", page.path, res.Header.Get("Content-Security-Policy"))
+		}
+		if strings.Contains(res.Header.Get("Content-Security-Policy"), "googleusercontent") {
+			t.Fatalf("%s CSP allows remote images", page.path)
+		}
+	}
+
+	step := sessionReq(t, http.MethodGet, ts.URL+"/s/"+shareID, "", "")
+	stepBody := readBody(t, step)
+	if step.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("signed-out step %d", step.StatusCode)
+	}
+	assertNav(t, "gate", stepBody, false)
+
+	font := sessionReq(t, http.MethodGet, ts.URL+"/app/font/inter-latin.woff2", "", "")
+	fontBody := readBody(t, font)
+	if font.StatusCode != http.StatusOK || !strings.HasPrefix(font.Header.Get("Content-Type"), "font/woff2") || len(fontBody) < 1000 {
+		t.Fatalf("font %d %s (%d bytes)", font.StatusCode, font.Header.Get("Content-Type"), len(fontBody))
+	}
+
+	mark := sessionReq(t, http.MethodGet, ts.URL+"/app/mark.png", "", "")
+	markBody := readBody(t, mark)
+	if mark.StatusCode != http.StatusOK || mark.Header.Get("Content-Type") != "image/png" || markBody != string(markPNG) {
+		t.Fatalf("mark %d %s (%d bytes)", mark.StatusCode, mark.Header.Get("Content-Type"), len(markBody))
+	}
+
+	fav := sessionReq(t, http.MethodGet, ts.URL+"/favicon.ico", "", "")
+	favBody := readBody(t, fav)
+	if fav.StatusCode != http.StatusOK || fav.Header.Get("Content-Type") != "image/png" || favBody != string(faviconPNG) {
+		t.Fatalf("favicon %d %s (%d bytes)", fav.StatusCode, fav.Header.Get("Content-Type"), len(favBody))
+	}
+}
+
+func assertNav(t *testing.T, name, body string, signedIn bool) {
+	t.Helper()
+	if !strings.Contains(body, `class="brand" href="/app/dashboard"`) {
+		t.Fatalf("%s brand does not link to /app/dashboard", name)
+	}
+	if !strings.Contains(body, `src="/app/mark.png"`) || !strings.Contains(body, `alt="23step"`) {
+		t.Fatalf("%s missing landing page logo mark or alt text", name)
+	}
+	if strings.Contains(body, `<span>23step</span>`) {
+		t.Fatalf("%s unexpectedly renders 23step text next to logo", name)
+	}
+	orderedHrefs := []string{`href="/app/dashboard"`, `href="/app/sessions"`, `href="/app/runs"`, `href="/app/plugins"`, `href="/app/marketplace"`, `href="/app/settings"`}
+	navStart := strings.Index(body, `<nav class="site-nav"`)
+	if navStart < 0 {
+		t.Fatalf("%s missing primary site-nav", name)
+	}
+	navBody := body[navStart:]
+	prevPos := -1
+	for _, href := range orderedHrefs {
+		pos := strings.Index(navBody, href)
+		if pos < 0 {
+			t.Fatalf("%s missing %s", name, href)
+		}
+		if pos <= prevPos {
+			t.Fatalf("%s navbar order wrong for %s in %s", name, href, navBody)
+		}
+		prevPos = pos
+	}
+	if strings.Contains(body, "&lt;header") || strings.Contains(body, "&lt;nav") {
+		t.Fatalf("%s escaped the header", name)
+	}
+	if signedIn {
+		for _, bit := range []string{
+			`class="avatar-btn"`,
+			`aria-haspopup="menu"`,
+			`aria-expanded="false"`,
+			`role="menu"`,
+			`href="/app/account"`,
+			`>Account</a>`,
+			`href="/app/billing"`,
+			`>Billing</a>`,
+			`method="post" action="/auth/logout"`,
+			`>Log out</button>`,
+			`src="/app/avatar"`,
+			navScript,
+		} {
+			if !strings.Contains(body, bit) {
+				t.Fatalf("%s missing %s", name, bit)
+			}
+		}
+		if strings.Contains(body, `fetch("/auth/logout"`) {
+			t.Fatalf("%s still logs out with fetch", name)
+		}
+		return
+	}
+	if strings.Contains(body, `action="/auth/logout"`) || strings.Contains(body, navScript) {
+		t.Fatalf("%s showed a signed-in menu", name)
+	}
+}
+
+func TestAvatarProxyAndInitials(t *testing.T) {
+	if !allowedAvatarURL("https://lh3.googleusercontent.com/a/example") {
+		t.Fatal("google avatar host rejected")
+	}
+	rejected := []string{
+		"http://lh3.googleusercontent.com/a/example",
+		"https://evil.example/a.png",
+		"https://lh3.googleusercontent.com.evil/a.png",
+		"https://user:pw@lh3.googleusercontent.com/a",
+		"https://lh3.googleusercontent.com/a\nSet-Cookie",
+		"https://lh3.googleusercontent.com:444/a",
+	}
+	for _, raw := range rejected {
+		if allowedAvatarURL(raw) {
+			t.Fatalf("allowed %q", raw)
+		}
+	}
+	if avatarInitials("", "owner@example.com") != "O" || avatarInitials("", "konrad.janica@example.com") != "K" || avatarInitials("", "ada_lovelace@example.com") != "A" {
+		t.Fatalf("email first letter %q %q %q", avatarInitials("", "owner@example.com"), avatarInitials("", "konrad.janica@example.com"), avatarInitials("", "ada_lovelace@example.com"))
+	}
+	if avatarInitials("Konrad Janica", "owner@example.com") != "KJ" || avatarInitials("Cher", "cher@example.com") != "C" || avatarInitials("Mary Ann Smith", "m@example.com") != "MS" {
+		t.Fatalf("name initials %q %q %q", avatarInitials("Konrad Janica", "owner@example.com"), avatarInitials("Cher", "cher@example.com"), avatarInitials("Mary Ann Smith", "m@example.com"))
+	}
+	if nameFromClaims(map[string]any{"name": " Konrad Janica "}) != "Konrad Janica" {
+		t.Fatalf("name claim %q", nameFromClaims(map[string]any{"name": " Konrad Janica "}))
+	}
+	if nameFromClaims(map[string]any{"given_name": "Konrad", "family_name": "Janica"}) != "Konrad Janica" {
+		t.Fatalf("given+family %q", nameFromClaims(map[string]any{"given_name": "Konrad", "family_name": "Janica"}))
+	}
+	if nameFromClaims(map[string]any{"name": "Konrad Janica", "given_name": "Other", "family_name": "Person"}) != "Konrad Janica" {
+		t.Fatal("name claim should win over given and family")
+	}
+
+	ts := newTestServer(t)
+	anon := sessionReq(t, http.MethodGet, ts.URL+"/app/avatar", "", "")
+	anon.Body.Close()
+	if anon.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anon avatar %d", anon.StatusCode)
+	}
+	initialsRes := sessionReq(t, http.MethodGet, ts.URL+"/app/avatar", "", testOwner)
+	body := readBody(t, initialsRes)
+	if initialsRes.StatusCode != http.StatusOK || initialsRes.Header.Get("Content-Type") != "image/svg+xml; charset=utf-8" || !strings.Contains(body, ">O<") {
+		t.Fatalf("initials avatar %d %s %s", initialsRes.StatusCode, initialsRes.Header.Get("Content-Type"), body)
+	}
+	if cc := initialsRes.Header.Get("Cache-Control"); !strings.Contains(cc, "private") || !strings.Contains(cc, "max-age=300") {
+		t.Fatalf("avatar Cache-Control = %q, want private max-age=300", cc)
+	}
+	if vary := initialsRes.Header.Get("Vary"); !strings.Contains(vary, "Cookie") {
+		t.Fatalf("avatar Vary = %q, want Cookie", vary)
+	}
+	etag := initialsRes.Header.Get("ETag")
+	if etag == "" {
+		t.Fatal("avatar missing ETag")
+	}
+	revalReq, err := http.NewRequest(http.MethodGet, ts.URL+"/app/avatar", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revalReq.AddCookie(stepCookie(testOwner))
+	revalReq.Header.Set("If-None-Match", etag)
+	revalRes, err := http.DefaultClient.Do(revalReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revalBody := readBody(t, revalRes)
+	if revalRes.StatusCode != http.StatusNotModified || revalBody != "" {
+		t.Fatalf("avatar If-None-Match %q -> %d %q", etag, revalRes.StatusCode, revalBody)
+	}
+
+	sum := sha256.Sum256([]byte("step23-session:" + testToken))
+	picture := "https://lh3.googleusercontent.com/a/konrad-janica"
+	named := signSessionProfile(sum[:], "konrad.janica@example.com", "", "Konrad Janica", time.Now().Add(time.Hour))
+	email, gotPicture, gotName, ok := openSession(sum[:], named, time.Now())
+	if !ok || email != "konrad.janica@example.com" || gotPicture != "" || gotName != "Konrad Janica" {
+		t.Fatalf("named session %q %q %q %v", email, gotPicture, gotName, ok)
+	}
+	namedReq, err := http.NewRequest(http.MethodGet, ts.URL+"/app/avatar", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	namedReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: named})
+	namedHTTP, err := http.DefaultClient.Do(namedReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	namedBody := readBody(t, namedHTTP)
+	if namedHTTP.StatusCode != http.StatusOK || !strings.Contains(namedBody, ">KJ<") {
+		t.Fatalf("named initials %d %s", namedHTTP.StatusCode, namedBody)
+	}
+
+	cookie := &http.Cookie{Name: sessionCookie, Value: signSessionPicture(sum[:], testOwner, picture, time.Now().Add(time.Hour))}
+	email, gotPicture, gotName, ok = openSession(sum[:], cookie.Value, time.Now())
+	if !ok || email != testOwner || gotPicture != picture || gotName != "" {
+		t.Fatalf("session picture %q %q %q %v", email, gotPicture, gotName, ok)
+	}
+	oldEmail, oldPicture, oldName, oldOK := openSession(sum[:], signSession(sum[:], testOwner, time.Now().Add(time.Hour)), time.Now())
+	if !oldOK || oldEmail != testOwner || oldPicture != "" || oldName != "" {
+		t.Fatalf("legacy session %q %q %q %v", oldEmail, oldPicture, oldName, oldOK)
+	}
+
+	pngBytes := portraitPNG(t)
+	prevClient := avatarClient
+	t.Cleanup(func() { avatarClient = prevClient })
+	avatarClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Scheme != "https" || req.URL.Host != "lh3.googleusercontent.com" {
+			t.Errorf("avatar fetch %s", req.URL)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"image/png"}},
+			Body:       io.NopCloser(bytes.NewReader(pngBytes)),
+			Request:    req,
+		}, nil
+	})}
+	photo := signSessionProfile(sum[:], "konrad.janica@example.com", picture, "Konrad Janica", time.Now().Add(time.Hour))
+	photoReq, err := http.NewRequest(http.MethodGet, ts.URL+"/app/avatar", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	photoReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: photo})
+	photoRes, err := http.DefaultClient.Do(photoReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readBody(t, photoRes)
+	if photoRes.StatusCode != http.StatusOK || photoRes.Header.Get("Content-Type") != "image/png" || got != string(pngBytes) {
+		t.Fatalf("proxy %d %s %d bytes", photoRes.StatusCode, photoRes.Header.Get("Content-Type"), len(got))
+	}
+
+	avatarClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/html"}},
+			Body:       io.NopCloser(strings.NewReader("<html></html>")),
+			Request:    req,
+		}, nil
+	})}
+	fallbackReq, err := http.NewRequest(http.MethodGet, ts.URL+"/app/avatar", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: photo})
+	fallbackRes, err := http.DefaultClient.Do(fallbackReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackBody := readBody(t, fallbackRes)
+	if fallbackRes.Header.Get("Content-Type") != "image/svg+xml; charset=utf-8" || !strings.Contains(fallbackBody, ">KJ<") {
+		t.Fatalf("bad picture fell back to %s %s", fallbackRes.Header.Get("Content-Type"), fallbackBody)
+	}
+
+	emailOnly := signSessionProfile(sum[:], "konrad.janica@example.com", picture, "", time.Now().Add(time.Hour))
+	emailOnlyReq, err := http.NewRequest(http.MethodGet, ts.URL+"/app/avatar", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emailOnlyReq.AddCookie(&http.Cookie{Name: sessionCookie, Value: emailOnly})
+	emailOnlyRes, err := http.DefaultClient.Do(emailOnlyReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emailOnlyBody := readBody(t, emailOnlyRes)
+	if emailOnlyRes.Header.Get("Content-Type") != "image/svg+xml; charset=utf-8" || !strings.Contains(emailOnlyBody, ">K<") {
+		t.Fatalf("email fallback avatar %s %s", emailOnlyRes.Header.Get("Content-Type"), emailOnlyBody)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func portraitPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 96, 96))
+	for y := 0; y < 96; y++ {
+		for x := 0; x < 96; x++ {
+			dx, dy := x-48, y-42
+			switch {
+			case dx*dx+dy*dy < 28*28:
+				img.SetNRGBA(x, y, color.NRGBA{R: 224, G: 176, B: 140, A: 255})
+			case y < 46 && dx*dx+(y-36)*(y-36) < 34*34:
+				img.SetNRGBA(x, y, color.NRGBA{R: 42, G: 32, B: 28, A: 255})
+			default:
+				img.SetNRGBA(x, y, color.NRGBA{R: 14, G: 116, B: 144, A: 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}

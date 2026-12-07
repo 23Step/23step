@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
-# Suite 3: Self-Hosted Docker (`23Step/23step-backend` AGPLv3) Full Onboarding E2E.
+# Suite 3: Self-Hosted Docker (`23Step/23step` AGPL-3.0 OSS + Enterprise SSO) Full Onboarding E2E.
 #
-# Builds `23step-backend:e2e` directly from public `23Step/23step-backend` (zero
-# private GHCR registry auth needed) and verifies all self-hosted onboarding paths:
+# Builds `23step:e2e` (pure AGPL-3.0) and `23step-ee:e2e` (Enterprise) directly from
+# this repository (zero external repo clones or private registry auth needed):
 #   3A. 1-Container Embedded SQLite (zero-env-var auto-secrets, restart persistence,
 #       non-interactive admin bootstrap, CLI hooks, CDP screenshot, authenticated MCP)
 #   3B. Postgres 16 + Forced Row-Level Security (`postgres-init.sql`, `/migrate`,
 #       unprivileged `step23_runtime`, pg_class `relforcerowsecurity` verification)
 #   3C. Generic OIDC (RS256 + PKCE S256 + allowed domains) & Trusted Auth Proxy
 #       (fail-closed boot without CIDRs, untrusted spoof blocked, trusted CIDR allowed)
-#   3D. LastLook BYOK (in-process OpenAI-compatible mock LLM) + Free Cloud Badge Relay
-#       (mint sr_ key, sandboxed SVG + ETag/304, 302 enterprise redirect, base_url update,
-#       open-redirect defense, key revocation)
+#   3D. LastLook BYOK (in-process OpenAI-compatible mock LLM) + Enterprise Cloud Badge Relay
+#       (verify Free gets 402, upgrade org to Enterprise, mint sr_ key, sandboxed SVG + ETag/304,
+#       302 enterprise redirect, base_url update, open-redirect defense, key revocation)
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
 
-SERVER_DIR="${STEP23_SERVER_DIR:-}"
-SERVER_IMG="${STEP23_SERVER_IMAGE:-23step-backend:e2e}"
+SERVER_DIR="${STEP23_SERVER_DIR:-${REPO_ROOT}}"
+SERVER_IMG="${STEP23_SERVER_IMAGE:-23step:e2e}"
+SERVER_EE_IMG="${STEP23_SERVER_EE_IMAGE:-23step-ee:e2e}"
 SANDBOX_IMG="${STEP23_SANDBOX_IMAGE:-23step-e2e-sandbox:local}"
 SKIP_BUILD="${STEP23_E2E_SKIP_BUILD:-0}"
 
@@ -26,6 +27,7 @@ WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/23step-e2e-sh.XXXXXX")
 NET_NAME="step23-e2e-sh-$$"
 VOL_SQLITE="step23-e2e-sh-sqlite-$$"
 VOL_PG="step23-e2e-sh-pg-$$"
+VOL_CLOUD_RELAY="step23-e2e-sh-relay-$$"
 
 CONTAINERS=(
   "sh-sqlite-$$"
@@ -54,7 +56,7 @@ cleanup() {
   for c in "${CONTAINERS[@]}"; do
     docker rm -f "${c}" >/dev/null 2>&1 || true
   done
-  docker volume rm -f "${VOL_SQLITE}" "${VOL_PG}" >/dev/null 2>&1 || true
+  docker volume rm -f "${VOL_SQLITE}" "${VOL_PG}" "${VOL_CLOUD_RELAY}" >/dev/null 2>&1 || true
   docker network rm "${NET_NAME}" >/dev/null 2>&1 || true
   if [[ -d "${WORK_DIR}" ]]; then
     if ! rm -rf "${WORK_DIR}" 2>/dev/null; then
@@ -65,38 +67,67 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [[ -z "${SERVER_DIR}" ]]; then
-  echo "==> [1/8] Cloning public 23Step/23step-backend..."
-  SERVER_DIR="${WORK_DIR}/23step-backend"
-  git clone --depth 1 https://github.com/23Step/23step-backend.git "${SERVER_DIR}"
-else
-  echo "==> [1/8] Using 23step-backend checkout at ${SERVER_DIR}"
-fi
+echo "==> [1/8] Using unified 23step checkout at ${SERVER_DIR}"
 
 if [[ "${SKIP_BUILD}" != "1" ]]; then
-  echo "==> [2/8] Building 23step-backend:e2e and 23step-e2e-sandbox images..."
-  if [[ -f "${SERVER_DIR}/Dockerfile.oss" ]]; then docker build -f "${SERVER_DIR}/Dockerfile.oss" -t "${SERVER_IMG}" "${SERVER_DIR}"; else docker build -t "${SERVER_IMG}" "${SERVER_DIR}"; fi
+  echo "==> [2/8] Building ${SERVER_IMG} (AGPL-3.0 OSS), ${SERVER_EE_IMG} (Enterprise), and ${SANDBOX_IMG} images..."
+  docker build --target oss -f "${SERVER_DIR}/Dockerfile" -t "${SERVER_IMG}" "${SERVER_DIR}"
+  docker build --target ee -f "${SERVER_DIR}/Dockerfile" -t "${SERVER_EE_IMG}" "${SERVER_DIR}"
   docker build -f "${REPO_ROOT}/e2e/Dockerfile.sandbox" -t "${SANDBOX_IMG}" "${REPO_ROOT}"
 else
-  echo "==> [2/8] Reusing prebuilt images (${SERVER_IMG}, ${SANDBOX_IMG})"
+  echo "==> [2/8] Reusing prebuilt images (${SERVER_IMG}, ${SERVER_EE_IMG}, ${SANDBOX_IMG})"
 fi
 
 echo "==> [3/8] Creating isolated Docker network & verifying fail-closed Auth Proxy boot..."
 docker network create "${NET_NAME}" >/dev/null
 
-# Fail-closed boot check: STEP23_AUTH_PROXY_HEADER without STEP23_AUTH_PROXY_TRUSTED_CIDRS MUST exit non-zero!
-if docker run --rm \
-  -e STEP23_EDITION=oss \
-  -e STEP23_STORAGE=local \
-  -e STEP23_LOCAL_DIR=/data \
-  -e STEP23_AUTH_PROXY_HEADER=X-Auth-Request-Email \
-  "${SERVER_IMG}" >"${WORK_DIR}/fail-closed.log" 2>&1; then
-  echo "ERROR: 23step-backend booted with STEP23_AUTH_PROXY_HEADER and empty TRUSTED_CIDRS!" >&2
-  cat "${WORK_DIR}/fail-closed.log" >&2
-  exit 1
-fi
-grep -qi "STEP23_AUTH_PROXY_TRUSTED_CIDRS" "${WORK_DIR}/fail-closed.log"
-echo "  Verified fail-closed Auth Proxy boot check."
+# Mint an ephemeral Ed25519 test license keypair + SSO & Badge Relay token for Path 3C/3D Enterprise containers.
+EE_LIC_JSON=$(docker run --rm -i "${SANDBOX_IMG}" python3 - <<'PY'
+import base64, datetime, json, subprocess, tempfile, os
+with tempfile.TemporaryDirectory() as td:
+    priv = os.path.join(td, "priv.pem")
+    pub_der = os.path.join(td, "pub.der")
+    msg = os.path.join(td, "msg.bin")
+    sig = os.path.join(td, "sig.bin")
+    subprocess.check_call(["openssl", "genpkey", "-algorithm", "ED25519", "-out", priv], stderr=subprocess.DEVNULL)
+    subprocess.check_call(["openssl", "pkey", "-in", priv, "-pubout", "-outform", "DER", "-out", pub_der], stderr=subprocess.DEVNULL)
+    # SPKI DER for Ed25519 ends with the raw 32-byte public key.
+    raw_pub = open(pub_der, "rb").read()[-32:]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    claims = {
+        "id": "lic_e2e_selfhost",
+        "customer": "23step E2E",
+        "tier": "enterprise",
+        "features": ["sso", "badge_relay"],
+        "issued_at": (now - datetime.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires_at": (now + datetime.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "grace_days": 1,
+    }
+    payload = base64.urlsafe_b64encode(json.dumps(claims, separators=(",", ":")).encode()).rstrip(b"=").decode()
+    signing_input = ("st23lic_v1." + payload).encode()
+    open(msg, "wb").write(signing_input)
+    subprocess.check_call(["openssl", "pkeyutl", "-sign", "-inkey", priv, "-rawin", "-in", msg, "-out", sig])
+    sig_b64 = base64.urlsafe_b64encode(open(sig, "rb").read()).rstrip(b"=").decode()
+    print(json.dumps({"pub": raw_pub.hex(), "key": f"st23lic_v1.{payload}.{sig_b64}"}))
+PY
+)
+EE_TEST_PUB=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["pub"])' "${EE_LIC_JSON}")
+EE_TEST_KEY=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["key"])' "${EE_LIC_JSON}")
+
+# Fail-closed boot check (both OSS and EE): STEP23_AUTH_PROXY_HEADER without TRUSTED_CIDRS MUST exit non-zero!
+for check_img in "${SERVER_IMG}" "${SERVER_EE_IMG}"; do
+  if docker run --rm \
+    -e STEP23_STORAGE=local \
+    -e STEP23_LOCAL_DIR=/data \
+    -e STEP23_AUTH_PROXY_HEADER=X-Auth-Request-Email \
+    "${check_img}" >"${WORK_DIR}/fail-closed.log" 2>&1; then
+    echo "ERROR: ${check_img} booted with STEP23_AUTH_PROXY_HEADER and empty TRUSTED_CIDRS!" >&2
+    cat "${WORK_DIR}/fail-closed.log" >&2
+    exit 1
+  fi
+  grep -qi "STEP23_AUTH_PROXY_TRUSTED_CIDRS" "${WORK_DIR}/fail-closed.log"
+done
+echo "  Verified fail-closed Auth Proxy boot check (OSS + EE)."
 
 echo "==> [4/8] Starting Path 3A (SQLite + Bootstrap), Path 3B (Postgres 16 + /migrate + Forced RLS), Path 3C (Proxy + Mock OIDC), and Cloud Relay..."
 # 3A-1: Zero-env-var 1-container SQLite with persistent named volume /data.
@@ -125,7 +156,7 @@ docker run -d --name "sh-postgres-$$" \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres_change_me \
   -v "${VOL_PG}:/var/lib/postgresql/data" \
-  -v "${SERVER_DIR}/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro" \
+  -v "${SERVER_DIR}/server/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro" \
   postgres:16-alpine >/dev/null
 
 echo "  Waiting for Postgres 16 TCP + 01-roles.sql initialization..."
@@ -172,22 +203,28 @@ docker run -d --name "sh-pg-$$" \
   -e DATABASE_URL="postgres://step23_runtime:step23_runtime_change_me@postgres:5432/step23?sslmode=disable" \
   "${SERVER_IMG}" >/dev/null
 
-# 3C: Untrusted vs Trusted Auth Proxy containers.
+# 3C: Untrusted vs Trusted Auth Proxy containers (Enterprise edition + ephemeral signed test license).
 docker run -d --name "sh-proxy-untrusted-$$" \
   --network "${NET_NAME}" \
   --network-alias sh-proxy-untrusted \
+  -e STEP23_EDITION=enterprise \
+  -e STEP23_LICENSE_PUBKEY="${EE_TEST_PUB}" \
+  -e STEP23_LICENSE_KEY="${EE_TEST_KEY}" \
   -e STEP23_AUTH_PROXY_HEADER=X-Auth-Request-Email \
   -e STEP23_AUTH_PROXY_NAME_HEADER=X-Auth-Request-Name \
   -e STEP23_AUTH_PROXY_TRUSTED_CIDRS=203.0.113.0/24 \
-  "${SERVER_IMG}" >/dev/null
+  "${SERVER_EE_IMG}" >/dev/null
 
 docker run -d --name "sh-proxy-trusted-$$" \
   --network "${NET_NAME}" \
   --network-alias sh-proxy-trusted \
+  -e STEP23_EDITION=enterprise \
+  -e STEP23_LICENSE_PUBKEY="${EE_TEST_PUB}" \
+  -e STEP23_LICENSE_KEY="${EE_TEST_KEY}" \
   -e STEP23_AUTH_PROXY_HEADER=X-Auth-Request-Email \
   -e STEP23_AUTH_PROXY_NAME_HEADER=X-Auth-Request-Name \
   -e STEP23_AUTH_PROXY_TRUSTED_CIDRS=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1/32 \
-  "${SERVER_IMG}" >/dev/null
+  "${SERVER_EE_IMG}" >/dev/null
 
 # Mock services container (OpenAI-compatible BYOK LLM on :18080 + RS256/PKCE OIDC IdP on :18090).
 docker run -d --name "sh-mock-services-$$" \
@@ -199,11 +236,15 @@ docker run -d --name "sh-mock-services-$$" \
   "${SANDBOX_IMG}" \
   python3 /opt/e2e/mock_services.py >/dev/null
 
-# Cloud Badge Relay server (runs 23step-backend with STEP23_EDITION=cloud + STEP23_LOCAL_AUTH=1).
+# Cloud Badge Relay server (runs 23step-ee with STEP23_EDITION=cloud + STEP23_LOCAL_AUTH=1).
+docker volume create "${VOL_CLOUD_RELAY}" >/dev/null
 docker run -d --name "sh-cloud-relay-$$" \
   --network "${NET_NAME}" \
   --network-alias sh-cloud-relay \
+  -v "${VOL_CLOUD_RELAY}:/data" \
   -e STEP23_EDITION=cloud \
+  -e STEP23_LICENSE_PUBKEY="${EE_TEST_PUB}" \
+  -e STEP23_LICENSE_KEY="${EE_TEST_KEY}" \
   -e STEP23_LOCAL_AUTH=1 \
   -e STEP23_STORAGE=local \
   -e STEP23_LOCAL_DIR=/data \
@@ -212,10 +253,10 @@ docker run -d --name "sh-cloud-relay-$$" \
   -e STEP23_AUTO_SECRETS=1 \
   -e STEP23_PUBLIC_URL=http://sh-cloud-relay:8080 \
   -e STEP23_APP_URL=http://sh-cloud-relay:8080 \
-  "${SERVER_IMG}" >/dev/null
+  "${SERVER_EE_IMG}" >/dev/null
 
 # Wait for mock-services & core servers to report healthy before starting OIDC & Enterprise containers.
-echo "==> [5/8] Waiting for services and minting Free Cloud Badge Relay key..."
+echo "==> [5/8] Waiting for services and verifying Enterprise Cloud Badge Relay gating..."
 docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
 import time, urllib.request
 targets = [
@@ -242,10 +283,27 @@ for url in targets:
 print("  All base containers healthy.")
 PY
 
-# Start OIDC server now that mock-services:18090 is ready for discovery.
+# Verify pure AGPL-3.0 OSS image refuses Enterprise SSO, plugin, Team Brain, and Badge Relay routes (HTTP 501).
+docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
+import urllib.error, urllib.request
+for path in ("/auth/oidc/start", "/auth/microsoft/start", "/app/marketplace/lore", "/app/brain", "/app/relay-keys"):
+    req = urllib.request.Request(f"http://sh-sqlite:8080{path}", headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            raise SystemExit(f"Expected 501 for OSS {path}, got {r.status}")
+    except urllib.error.HTTPError as e:
+        if e.code != 501:
+            raise SystemExit(f"Expected 501 for OSS {path}, got {e.code}")
+print("  Verified OSS image gates Enterprise SSO, plugins, Team Brain, and Badge Relay (501).")
+PY
+
+# Start OIDC server (Enterprise edition + ephemeral signed test license) now that mock-services:18090 is ready.
 docker run -d --name "sh-oidc-$$" \
   --network "${NET_NAME}" \
   --network-alias sh-oidc \
+  -e STEP23_EDITION=enterprise \
+  -e STEP23_LICENSE_PUBKEY="${EE_TEST_PUB}" \
+  -e STEP23_LICENSE_KEY="${EE_TEST_KEY}" \
   -e STEP23_PUBLIC_URL=http://sh-oidc:8080 \
   -e STEP23_APP_URL=http://sh-oidc:8080 \
   -e STEP23_OIDC_NAME="E2E Keycloak" \
@@ -253,16 +311,17 @@ docker run -d --name "sh-oidc-$$" \
   -e STEP23_OIDC_CLIENT_ID=23step-e2e \
   -e STEP23_OIDC_CLIENT_SECRET=e2e-oidc-secret \
   -e STEP23_OIDC_ALLOWED_DOMAINS=@corp.example \
-  "${SERVER_IMG}" >/dev/null
+  "${SERVER_EE_IMG}" >/dev/null
 
-# Bootstrap a Free account on sh-cloud-relay and mint an sr_ relay key pinned to https://23step.internal.corp.
-RELAY_ENV_JSON=$(docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
-import json, urllib.request
+# Bootstrap an account on sh-cloud-relay, confirm Free plan is blocked (402), upgrade org to Enterprise,
+# and mint an sr_ relay key pinned to https://23step.internal.corp.
+RELAY_COOKIE=$(docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
+import json, urllib.error, urllib.request
 
 base = "http://sh-cloud-relay:8080"
 req = urllib.request.Request(
     f"{base}/auth/local/setup",
-    data=json.dumps({"email": "freeuser@acme.example", "password": "free-relay-password", "display_name": "Free User"}).encode(),
+    data=json.dumps({"email": "relayadmin@acme.example", "password": "enterprise-relay-password", "display_name": "Relay Admin"}).encode(),
     headers={"Content-Type": "application/json", "Accept": "application/json"},
     method="POST",
 )
@@ -270,6 +329,45 @@ with urllib.request.urlopen(req, timeout=10) as r:
     assert r.status == 201, r.status
     cookies = "; ".join(c.split(";", 1)[0] for c in (r.headers.get_all("Set-Cookie") or []))
 
+# Fresh Free-tier org MUST receive 402 Payment Required on POST /app/relay-keys.
+req_free = urllib.request.Request(
+    f"{base}/app/relay-keys",
+    data=json.dumps({"name": "Acme Internal VPC", "base_url": "https://23step.internal.corp"}).encode(),
+    headers={"Content-Type": "application/json", "Accept": "application/json", "Cookie": cookies, "Sec-Fetch-Site": "same-origin"},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(req_free, timeout=10) as r:
+        raise SystemExit(f"Expected 402 for Free plan POST /app/relay-keys, got {r.status}")
+except urllib.error.HTTPError as e:
+    if e.code != 402:
+        raise SystemExit(f"Expected 402 for Free plan POST /app/relay-keys, got {e.code}: {e.read()!r}")
+
+print(cookies)
+PY
+)
+echo "  Verified Free Cloud plan receives 402 Payment Required on POST /app/relay-keys."
+
+docker run --rm -i --user 0:0 -v "${VOL_CLOUD_RELAY}:/data" "${SANDBOX_IMG}" python3 - <<'PY'
+import glob, os, sqlite3
+
+db_path = "/data/meta.db"
+st = os.stat(db_path)
+conn = sqlite3.connect(db_path, timeout=15)
+conn.execute("PRAGMA busy_timeout=5000")
+cur = conn.execute("UPDATE orgs SET plan = 'enterprise', plan_status = 'active'")
+assert cur.rowcount >= 1, f"Expected >=1 org row updated, got {cur.rowcount}"
+conn.commit()
+conn.close()
+for p in glob.glob("/data/meta.db*"):
+    os.chown(p, st.st_uid, st.st_gid)
+PY
+
+RELAY_ENV_JSON=$(docker run --rm -i --network "${NET_NAME}" -e RELAY_COOKIE="${RELAY_COOKIE}" "${SANDBOX_IMG}" python3 - <<'PY'
+import json, os, urllib.request
+
+base = "http://sh-cloud-relay:8080"
+cookies = os.environ["RELAY_COOKIE"]
 req2 = urllib.request.Request(
     f"{base}/app/relay-keys",
     data=json.dumps({"name": "Acme Internal VPC", "base_url": "https://23step.internal.corp"}).encode(),
@@ -280,19 +378,20 @@ with urllib.request.urlopen(req2, timeout=10) as r:
     assert r.status == 201, r.status
     minted = json.loads(r.read().decode())
 
-print(json.dumps({"cookie": cookies, "id": minted["id"], "key": minted["key"]}))
+print(json.dumps({"id": minted["id"], "key": minted["key"]}))
 PY
 )
 
-RELAY_COOKIE=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["cookie"])' "${RELAY_ENV_JSON}")
 RELAY_KEY_ID=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["id"])' "${RELAY_ENV_JSON}")
 RELAY_KEY=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["key"])' "${RELAY_ENV_JSON}")
 
-# Start Path 3D Enterprise self-hosted server wired to mock BYOK LLM + Free Cloud Badge Relay.
+# Start Path 3D Enterprise self-hosted server wired to mock BYOK LLM + Enterprise Cloud Badge Relay.
 docker run -d --name "sh-enterprise-$$" \
   --network "${NET_NAME}" \
   --network-alias sh-enterprise \
-  -e STEP23_EDITION=oss \
+  -e STEP23_EDITION=enterprise \
+  -e STEP23_LICENSE_PUBKEY="${EE_TEST_PUB}" \
+  -e STEP23_LICENSE_KEY="${EE_TEST_KEY}" \
   -e STEP23_STORAGE=local \
   -e STEP23_LOCAL_DIR=/data \
   -e STEP23_SERVE_APP=1 \
@@ -305,7 +404,7 @@ docker run -d --name "sh-enterprise-$$" \
   -e STEP23_LLM_MODEL=e2e-mock-model \
   -e STEP23_BADGE_RELAY_URL=http://sh-cloud-relay:8080 \
   -e STEP23_BADGE_RELAY_KEY="${RELAY_KEY}" \
-  "${SERVER_IMG}" >/dev/null
+  "${SERVER_EE_IMG}" >/dev/null
 
 docker run --rm -i --network "${NET_NAME}" "${SANDBOX_IMG}" python3 - <<'PY'
 import time, urllib.request

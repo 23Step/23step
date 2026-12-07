@@ -61,7 +61,7 @@ run_local() {
 
 run_selfhost() {
   echo "================================================================"
-  echo "  Suite 3: Self-Hosted Docker (23step-backend AGPLv3) E2E"
+  echo "  Suite 3: Self-Hosted Docker (23step AGPL-3.0 OSS + Enterprise SSO) E2E"
   echo "================================================================"
   ensure_sandbox_image
   STEP23_SERVER_DIR="${SERVER_DIR}" \

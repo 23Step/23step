@@ -150,7 +150,7 @@
       navHref: "/app/plugins",
       kicker: "Plugins",
       title: "Optional AI Plugins \u2014 Cloud or Self-Host",
-      body: "Local mode keeps full replay, search, screenshots, annotations, and keyless MCP free and offline forever. Whenever you want automated PR CodeStamps, LastLook pre-merge reviews, or 11+ AI review plugins, connect 23step Cloud or self-host AGPLv3 23step-backend in Docker.",
+      body: "Local mode keeps full replay, search, screenshots, annotations, and keyless MCP free and offline forever. Whenever you want automated PR CodeStamps, LastLook pre-merge reviews, or 11+ AI review plugins, connect 23step Cloud or self-host AGPL-3.0 23step in Docker.",
       badges: ["Local stays free forever", "Cloud or AGPLv3 Docker"],
       matchPath: function (p) { return p === "/app/plugins"; },
       resolveRoute: function () { return "/app/plugins"; },

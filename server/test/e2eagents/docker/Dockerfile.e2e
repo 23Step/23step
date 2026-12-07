@@ -1,0 +1,57 @@
+# Ephemeral agent sandbox image for isolated E2E onboarding & usage tests.
+ARG BASE_IMAGE=step23-e2e-base:latest
+FROM ${BASE_IMAGE}
+
+ARG GO_VERSION=1.26.0
+
+USER root
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    PATH="/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
+
+# 1. Install Go toolchain + xdotool (for Xvfb desktop checks) + Playwright JS library.
+RUN set -eux; \
+    apt-get update && apt-get install -y --no-install-recommends xdotool sqlite3 && \
+    rm -rf /var/lib/apt/lists/*; \
+    case "$(dpkg --print-architecture)" in \
+      arm64) GO_ARCH="arm64" ;; \
+      amd64) GO_ARCH="amd64" ;; \
+      *) echo "Unsupported arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" | tar -xz -C /usr/local; \
+    mkdir -p /opt/e2e-playwright; \
+    cd /opt/e2e-playwright && npm init -y >/dev/null && npm install --no-audit --no-fund playwright@1.51.0 && \
+    chmod -R a+rX /opt/e2e-playwright
+
+# 2. Install Claude Code CLI (`claude`) and OpenAI Codex CLI (`codex`) globally in /usr/local/bin.
+RUN set -eux; \
+    npm install -g --no-audit --no-fund @anthropic-ai/claude-code @openai/codex; \
+    rm -rf /root/.npm /cache/npm/* 2>/dev/null || true; \
+    claude --version; \
+    codex --version
+
+# 3. Install Cursor Agent CLI (`cursor-agent` / `agent`) into /opt/cursor-cli and link into /usr/local/bin.
+RUN set -eux; \
+    mkdir -p /opt/cursor-cli; \
+    HOME=/opt/cursor-cli curl -fsSL https://cursor.com/install | HOME=/opt/cursor-cli bash; \
+    chmod -R a+rX /opt/cursor-cli; \
+    CURSOR_TARGET="$(readlink -f /opt/cursor-cli/.local/bin/cursor-agent || readlink -f /opt/cursor-cli/.local/bin/agent)"; \
+    test -n "${CURSOR_TARGET}" -a -x "${CURSOR_TARGET}"; \
+    ln -sf "${CURSOR_TARGET}" /usr/local/bin/cursor-agent; \
+    ln -sf "${CURSOR_TARGET}" /usr/local/bin/agent; \
+    cursor-agent --version
+
+# 4. Install Antigravity CLI (`agy`) into /opt/agy-cli and link into /usr/local/bin.
+RUN set -eux; \
+    mkdir -p /opt/agy-cli; \
+    HOME=/opt/agy-cli curl -fsSL https://antigravity.google/cli/install.sh | HOME=/opt/agy-cli bash; \
+    chmod -R a+rX /opt/agy-cli; \
+    AGY_TARGET="$(find /opt/agy-cli -type f -name agy -perm -111 | head -n1)"; \
+    test -n "${AGY_TARGET}" -a -x "${AGY_TARGET}"; \
+    ln -sf "${AGY_TARGET}" /usr/local/bin/agy; \
+    agy --version
+
+USER runner
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["/bin/bash"]

@@ -1,10 +1,10 @@
 # 23step
 
 [![CI](https://github.com/23Step/23step/actions/workflows/ci.yml/badge.svg)](https://github.com/23Step/23step/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Site](https://img.shields.io/badge/site-open.23step.com-111827.svg)](https://open.23step.com)
 
-**Open-source local replay server, CLI, Desktop Overlay, and OpenTelemetry hooks for AI coding agents.**
+**Open-source visual replay platform for AI coding agents — CLI, Desktop Overlay, OpenTelemetry hooks, and self-hosted team server in one repository.**
 
 Record every prompt, thinking trace, tool call, shell command, and browser click/screenshot into a single visual timeline — **100% locally on your machine with zero cloud or account required**.
 
@@ -73,18 +73,39 @@ make test    # runs Go CLI, Desktop Overlay, hook, and open.23step.com tests
 | Path | Description |
 | --- | --- |
 | `cli/cmd/23step/` | `23step` CLI entrypoint (`serve`, `start`, `stop`, `hooks`, `mcp-proxy`, `doctor`, `pause`, `redact`, `update`) |
-| `cli/pkg/` | Public Go packages (`contract`, `otel`, `client`, `reconcile`, `selfupdate`, `upload`) importable via `github.com/23Step/23step/cli/pkg/...` |
+| `cli/pkg/` | Public Go packages (`contract`, `otel`, `client`, `reconcile`, `selfupdate`, `upload`, `viewer`) importable via `github.com/23Step/23step/cli/pkg/...` |
 | `cli/internal/` | Local server & capture internals (`localserver`, `agent`, `authstore`, `capture`, `cdpinput`, `hooksinstall`, `tokenfile`, `urlprobe`, `x11`) |
-| `desktop/` | Hardened Electron `23step Overlay` floating HUD |
+| `desktop/` | Hardened Electron `23step Overlay` floating HUD (`AGPL-3.0`) |
+| `server/cmd/`, `server/internal/` | Self-hosted AGPL-3.0 team server (`23step-api`, `23step-migrate`, embedded SQLite or Postgres 16 RLS, unlimited local users, OAuth 2.1 MCP, direct CodeStamp PR badges, BYOK LastLook) |
+| `server/ee/`, `**/*_ee.go` | Commercial Enterprise modules ([`server/ee/LICENSE`](server/ee/LICENSE)) — compiled only with `-tags ee` and unlocked via offline Ed25519 `STEP23_LICENSE_KEY` (OIDC, Auth Proxy, Microsoft Entra ID SSO, Cloud Badge Relay, Shared Team Brain, Attest governance, AI Marketplace plugins) |
+| `e2e/`, `server/test/` | Containerized installer, local, self-hosted OSS + EE Docker, and agent harness E2E test suites |
 | `.agents/hooks/`, `.cursor/hooks/`, `integrations/grokbot/` | Coding-agent hook scripts (run `make sync-hooks` after editing to update embedded copies) |
 | `docs/` | Static site & hosted APT/RPM repos published at [open.23step.com](https://open.23step.com) |
 | `packaging/` | Release packaging scripts (PyPI binary wheels, Homebrew formula renderer, Linux `.deb`/`.rpm`/`.apk`/Arch builders) |
 
-## Local Binary vs. Self-Hosted Docker vs. 23step Cloud
+## Quick Start — Self-Hosted Team Server (Docker · AGPL-3.0)
 
-- **23step Open (Local · Apache-2.0 — this repo):** Everything you need for individual local recording, thinking traces, click/screenshot replay, local MCP context sharing, semantic search, progress bars, steering pins, and export in a single 15 MB binary (`23step serve`).
-- **23step Self-Hosted Server (Docker · AGPLv3 — [`23Step/23step-backend`](https://github.com/23Step/23step-backend)):** Deploy a shared team server inside your own Docker host or VPC (`ghcr.io/23step/23step-backend:latest`) with embedded SQLite or Postgres 16 RLS, Local / Generic OIDC / Trusted Auth Proxy sign-in, OAuth 2.1 MCP, in-process **LastLook (BYOK)** reviews, and optional free **Cloud Badge Relay** for firewalled GitHub/GitLab PRs.
-- **23step Cloud (Managed — [23step.com](https://23step.com)):** Hosted multi-tenant workspaces, Shared Team Brain hybrid RAG, all 11 Marketplace AI plugins, FinOps analytics, and Enterprise compliance—connected via the exact same `23step` CLI and hooks.
+```bash
+# Single-container SQLite default (unlimited local users, zero external DB)
+docker run -d --name 23step \
+  -p 8080:8080 \
+  -v step23_data:/data \
+  ghcr.io/23step/23step:latest
+
+# Or with Docker Compose (add -f docker-compose.postgres.yml for Postgres 16 RLS)
+cp .env.example .env
+docker compose up -d
+
+# Enterprise Edition (adds OIDC/Auth Proxy/Entra ID SSO, Shared Team Brain, Attest & AI plugins)
+docker compose -f docker-compose.yml -f docker-compose.ee.yml up -d
+```
+
+## Editions & Licensing
+
+- **23step Open & Self-Hosted Core (`AGPL-3.0` — [`LICENSE`](LICENSE)):** Single-binary local server (`23step serve`), CLI, Desktop Overlay, hooks, and self-hosted Docker team server (`ghcr.io/23step/23step`) with **unlimited local email/password users**, SQLite or Postgres 16 forced RLS, OAuth 2.1 MCP, direct CodeStamp PR badges, and in-process **LastLook (BYOK)** reviews.
+- **23step Enterprise Self-Hosted (`LicenseRef-23step-Enterprise` — [`server/ee/LICENSE`](server/ee/LICENSE)):** `ghcr.io/23step/23step-ee` (`-tags ee`) unlocked offline with a signed `STEP23_LICENSE_KEY` (zero phone-home). Adds Enterprise SSO (Generic OIDC, Trusted Auth Proxy, Microsoft Entra ID), Cloud Badge Relay for firewalled PRs, Shared Team Brain hybrid RAG, Attest governance (SOC 2 / GDPR / ISO 27001), and the full AI Marketplace plugin suite. Commercial AGPL-3.0 waivers are also available — see [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md).
+- **23step Cloud (Managed — [23step.com](https://23step.com)):** Hosted multi-tenant workspaces powered by the exact same codebase, CLI, and hooks.
+- **Trademarks:** See [TRADEMARK.md](TRADEMARK.md).
 
 ## Contributing & Security
 

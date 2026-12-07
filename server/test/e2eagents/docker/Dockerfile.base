@@ -1,0 +1,67 @@
+# Standalone Ubuntu 24.04 E2E base image for public GitHub Actions runners (ubuntu-latest)
+# and local Docker Desktop (supports both linux/amd64 and linux/arm64).
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    ELECTRON_CACHE=/cache/electron \
+    npm_config_cache=/cache/npm \
+    GOCACHE=/cache/go-build \
+    GOMODCACHE=/cache/go-mod
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      gnupg \
+      git \
+      jq \
+      sudo \
+      unzip \
+      zip \
+      tar \
+      gzip \
+      xz-utils \
+      bzip2 \
+      file \
+      procps \
+      psmisc \
+      iproute2 \
+      netcat-openbsd \
+      build-essential \
+      pkg-config \
+      libicu74 \
+      libkrb5-3 \
+      zlib1g \
+      libssl3t64 \
+      python3 \
+      python3-pip \
+      python3-venv \
+      xvfb \
+      x11-xserver-utils \
+      xserver-xorg-core \
+      xserver-xorg-video-dummy \
+    && case "$(dpkg --print-architecture)" in \
+         arm64) NODE_ARCH="arm64" ;; \
+         amd64) NODE_ARCH="x64" ;; \
+         *) echo "Unsupported arch: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSL "https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-${NODE_ARCH}.tar.xz" \
+      | tar -xJ --strip-components=1 -C /usr/local \
+    && PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright npx -y playwright@1.51.0 install --with-deps chromium \
+    && CHROME_BIN="$(find /opt/ms-playwright -maxdepth 4 -type f -name chrome | head -n1)" \
+    && test -n "${CHROME_BIN}" -a -x "${CHROME_BIN}" \
+    && chmod -R a+rX /opt/ms-playwright \
+    && ln -sf "${CHROME_BIN}" /usr/local/bin/chromium \
+    && ln -sf "${CHROME_BIN}" /usr/local/bin/google-chrome \
+    && python3 -m pip install --no-cache-dir 'opentelemetry-hooks==0.15.0' \
+    && rm -rf /var/lib/apt/lists/* /root/.npm
+
+RUN useradd -m -u 1001 -s /bin/bash runner \
+    && echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner \
+    && chmod 0440 /etc/sudoers.d/runner \
+    && mkdir -p /cache/electron /cache/npm /cache/go-build /cache/go-mod /workspace \
+    && chown -R runner:runner /cache /workspace /home/runner
+
+USER runner
+WORKDIR /workspace
+CMD ["/bin/bash"]

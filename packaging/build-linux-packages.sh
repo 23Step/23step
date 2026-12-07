@@ -77,7 +77,7 @@ description: |
   for AI coding agents (Claude Code, Cursor, Codex, Gemini CLI, Antigravity).
 vendor: "23step"
 homepage: "https://open.23step.com"
-license: "Apache-2.0"
+license: "AGPL-3.0-only"
 contents:
   - src: "${bin_path}"
     dst: "/usr/bin/23step"

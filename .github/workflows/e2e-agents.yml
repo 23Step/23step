@@ -1,0 +1,123 @@
+name: Agent & Live Widget E2E
+
+# Runs on standard GitHub-hosted ubuntu-latest runners.
+# Triggered strictly via workflow_dispatch (never pull_request_target) so repository
+# secrets (dev API keys & optional LLM provider keys) are never exposed to fork PRs.
+on:
+  workflow_dispatch:
+    inputs:
+      agent:
+        description: "Agent target to test"
+        required: true
+        default: "preflight"
+        type: choice
+        options:
+          - all
+          - preflight
+          - claude
+          - codex
+          - cursor
+          - antigravity
+          - antigravity-app
+          - live-widget
+      suite:
+        description: "Test suite slice"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - onboarding
+          - usage
+      api_url:
+        description: "Target API base URL"
+        required: false
+        default: "https://dev.23step.com"
+        type: string
+      require_llm_secrets:
+        description: "Fail (instead of skip) if an agent's LLM provider API key secret is unset"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-agents-${{ inputs.agent || 'preflight' }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: Containerized E2E (${{ inputs.agent }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      STEP23_E2E_API: ${{ inputs.api_url || 'https://dev.23step.com' }}
+      STEP23_E2E_AUTO_PROVISION: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build base E2E image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server/test/e2eagents/docker
+          file: ./server/test/e2eagents/docker/Dockerfile.base
+          load: true
+          tags: step23-e2e-base:latest
+          cache-from: type=gha,scope=e2e-agents-base
+          cache-to: type=gha,mode=max,scope=e2e-agents-base
+
+      - name: Build CLI E2E sandbox image
+        run: ./server/test/e2eagents/docker/build-images.sh e2e
+
+      - name: Build Live Widget Electron E2E image
+        if: ${{ inputs.agent == 'all' || inputs.agent == 'live-widget' }}
+        run: ./server/test/e2eagents/docker/build-images.sh live-widget
+
+      - name: Build Antigravity App GUI E2E image
+        if: ${{ inputs.agent == 'antigravity-app' }}
+        run: ./server/test/e2eagents/docker/build-images.sh gui
+
+      - name: Stage live-widget provision file (if secret configured)
+        if: ${{ inputs.agent == 'all' || inputs.agent == 'live-widget' }}
+        id: lw_prov
+        env:
+          LW_JSON: ${{ secrets.STEP23_E2E_LIVE_WIDGET_PROVISION_JSON }}
+        run: |
+          if [ -n "${LW_JSON}" ]; then
+            f="${RUNNER_TEMP}/live-widget-provision.json"
+            printf '%s' "${LW_JSON}" > "${f}"
+            chmod 600 "${f}"
+            echo "file=${f}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run requested E2E targets
+        env:
+          STEP23_E2E_REQUIRE_LLM: ${{ inputs.require_llm_secrets && '1' || '0' }}
+          STEP23_DEV_E2E_ORG_ID: ${{ secrets.STEP23_DEV_E2E_ORG_ID }}
+          STEP23_DEV_E2E_WRITE_KEY: ${{ secrets.STEP23_DEV_E2E_WRITE_KEY }}
+          STEP23_DEV_E2E_READ_KEY: ${{ secrets.STEP23_DEV_E2E_READ_KEY }}
+          STEP23_DEV_E2E_RW_KEY: ${{ secrets.STEP23_DEV_E2E_RW_KEY }}
+          STEP23_DEV_E2E_SESSION_COOKIE: ${{ secrets.STEP23_DEV_E2E_SESSION_COOKIE }}
+          STEP23_MANIFEST_PUBKEY: ${{ vars.STEP23_MANIFEST_PUBKEY }}
+          STEP23_E2E_PROVISION_FILE: ${{ steps.lw_prov.outputs.file }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          STEP23_E2E_MODEL_CLAUDE: ${{ vars.STEP23_E2E_MODEL_CLAUDE }}
+          STEP23_E2E_MODEL_CODEX: ${{ vars.STEP23_E2E_MODEL_CODEX }}
+          STEP23_E2E_MODEL_CURSOR: ${{ vars.STEP23_E2E_MODEL_CURSOR }}
+          STEP23_E2E_MODEL_AGY: ${{ vars.STEP23_E2E_MODEL_AGY }}
+          STEP23_E2E_MODEL_AGY_APP: ${{ vars.STEP23_E2E_MODEL_AGY_APP }}
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.agent }}" = "all" ]; then
+            for target in preflight claude codex cursor antigravity live-widget; do
+              ./server/test/e2eagents/run-ephemeral.sh "${target}" "${{ inputs.suite }}"
+            done
+          else
+            ./server/test/e2eagents/run-ephemeral.sh "${{ inputs.agent }}" "${{ inputs.suite }}"
+          fi

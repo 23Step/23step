@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>23step Open — Local AI Agent Replay, Cross-Harness Search &amp; Prompt Progress</title>
-  <meta name="description" content="Replay every AI agent thought, tool call, and browser click 100% locally on 127.0.0.1. Apache-2.0 single binary with semantic search over multiple harnesses, accurate live progress bars for prompts, OTLP ingest for Vertex AI, CDP screenshots, and Overlay HUD." />
+  <meta name="description" content="Replay every AI agent thought, tool call, and browser click 100% locally on 127.0.0.1. AGPL-3.0 single binary with semantic search over multiple harnesses, accurate live progress bars for prompts, OTLP ingest for Vertex AI, CDP screenshots, and Overlay HUD." />
   <link rel="canonical" href="https://open.23step.com/" />
   <link rel="icon" href="./favicon.ico" sizes="32x32" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
@@ -15,7 +15,7 @@
   <meta name="theme-color" content="#0b0f17" />
   <meta property="og:site_name" content="23step Open" />
   <meta property="og:title" content="23step Open — Local AI Agent Replay, Cross-Harness Search &amp; Prompt Progress" />
-  <meta property="og:description" content="Zero cloud. Zero account. Single 15 MB Apache-2.0 binary with semantic search across Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity, accurate live progress bars for your prompts, and click-marked browser replay on 127.0.0.1." />
+  <meta property="og:description" content="Zero cloud. Zero account. Single 15 MB AGPL-3.0 binary with semantic search across Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity, accurate live progress bars for your prompts, and click-marked browser replay on 127.0.0.1." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://open.23step.com/" />
   <meta property="og:image" content="https://open.23step.com/og-image.png" />
@@ -89,7 +89,7 @@
   <main id="top">
     <section class="hero">
       <div class="wrap">
-        <span class="kicker"><span class="kicker-dot"></span>Apache-2.0 · 100% local on 127.0.0.1</span>
+        <span class="kicker"><span class="kicker-dot"></span>AGPL-3.0 · 100% local on 127.0.0.1</span>
         <h1>Replay every AI agent locally.</h1>
         <p class="lede">
           Single-binary local replay, <a href="#search">semantic search over multiple harnesses</a>, and
@@ -1110,7 +1110,7 @@ await generateText({
         <h2>Need a shared server in your VPC? Deploy 23step Server in one container.</h2>
         <p class="section-lede">
           When your team wants shared links, team auth, and pre-merge PR badges inside your own Docker host or VPN, run
-          <a href="https://github.com/23Step/23step-backend" target="_blank" rel="noopener"><code>23Step/23step-backend</code> (AGPLv3) ↗</a>.
+          <a href="https://github.com/23Step/23step" target="_blank" rel="noopener"><code>23Step/23step</code> (AGPLv3) ↗</a>.
           Start with a single zero-config SQLite container or scale to Postgres 16 with forced Row-Level Security—using the exact same <code>23step</code> CLI and hooks.
         </p>
 
@@ -1131,9 +1131,9 @@ await generateText({
             <p>Run the LastLook pre-merge review plugin directly inside your server using your own Gemini AI Studio, OpenAI, Anthropic, or local Ollama/vLLM key—no Temporal cluster and no Cloud AI credit limits.</p>
           </article>
           <article class="card card-selfhost">
-            <span class="card-tag tag-selfhost">Free Cloud Badge Relay</span>
+            <span class="card-tag tag-selfhost">Enterprise · Cloud Badge Relay</span>
             <h3>Live GitHub &amp; GitLab PR Badges Behind Firewalls</h3>
-            <p>Mint a free <code>sr_</code> relay key at <a href="https://app.23step.com/app/account#badge-relay" target="_blank" rel="noopener"><code>app.23step.com/app/account</code></a> pinned to your internal URL. Only zero-PII verdict metadata (<code>Safe to merge · 94</code>) leaves your VPC; 23step Cloud serves the canonical SVG and <code>302</code> redirects clicks straight to your internal server.</p>
+            <p>Direct CodeStamp PR badges work natively in AGPL-3.0 OSS. For air-gapped or firewalled VPCs, Enterprise includes zero-PII Cloud Badge Relay: mint an <code>sr_</code> key at <a href="https://app.23step.com/app/account#badge-relay" target="_blank" rel="noopener"><code>app.23step.com/app/account</code></a> pinned to your internal URL and only verdict metadata (<code>Safe to merge · 94</code>) leaves your VPC while 23step Cloud serves the SVG and <code>302</code> redirects clicks to your server.</p>
           </article>
         </div>
 
@@ -1152,15 +1152,15 @@ await generateText({
 docker run -d --name 23step \
   -p 8080:8080 \
   -v step23_data:/data \
-  ghcr.io/23step/23step-backend:latest
+  ghcr.io/23step/23step:latest
 
 <span class="cm"># 2. Open http://localhost:8080 to create your first local admin account, then point the CLI at it:</span>
 23step login --api http://localhost:8080
 23step hooks install --global claude cursor codex gemini antigravity</pre>
 
           <pre class="code-pre" role="tabpanel" id="sh-pg" hidden><span class="cm"># Clone the standalone AGPLv3 server repo (zero proprietary code)</span>
-git clone https://github.com/23Step/23step-backend.git
-cd 23step-backend
+git clone https://github.com/23Step/23step.git
+cd 23step
 cp .env.example .env
 
 <span class="cm"># Run with Postgres 16, least-privilege roles, forced RLS, and automatic /migrate init container</span>
@@ -1186,8 +1186,8 @@ GEMINI_API_KEY=AIza...
 <span class="cm"># STEP23_LLM_PROVIDER=anthropic         ANTHROPIC_API_KEY=sk-ant-...</span>
 <span class="cm"># STEP23_LLM_PROVIDER=openai_compatible STEP23_LLM_BASE_URL=http://host.docker.internal:11434/v1</span>
 
-<span class="cm"># Optional: Firewall-friendly GitHub/GitLab PR badges via Free Cloud Badge Relay</span>
-<span class="cm"># Mint an sr_ key for free at https://app.23step.com/app/account#badge-relay</span>
+<span class="cm"># Enterprise Edition (23step-ee): Firewall-friendly GitHub/GitLab PR badges via Cloud Badge Relay</span>
+<span class="cm"># Mint an Enterprise sr_ key at https://app.23step.com/app/account#badge-relay</span>
 STEP23_BADGE_RELAY_URL=https://api.23step.com
 STEP23_BADGE_RELAY_KEY=sr_...</pre>
         </div>
@@ -1199,7 +1199,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
         <p class="section-kicker">Open Core · Pick Your Deployment Model</p>
         <h2>Solo on your laptop, self-hosted in Docker, or managed on 23step Cloud.</h2>
         <p class="section-lede">
-          Every edition speaks the exact same <code>23step</code> CLI, hooks, and OTLP format—start locally under Apache-2.0,
+          Every edition speaks the exact same <code>23step</code> CLI, hooks, and OTLP format—start locally under AGPL-3.0,
           move to a self-hosted AGPLv3 Docker server inside your VPC, or adopt 23step Cloud with zero lock-in.
         </p>
 
@@ -1207,7 +1207,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
           <div class="tier-card open">
             <div>
               <h3>23step Open (Local)</h3>
-              <p class="tier-sub">Apache-2.0 · Free forever · Runs on <code>127.0.0.1</code></p>
+              <p class="tier-sub">AGPL-3.0 · Free forever · Runs on <code>127.0.0.1</code></p>
               <ul class="tier-list">
                 <li><code>23step serve</code> 15 MB binary (embedded SQLite + PNGs, zero Docker)</li>
                 <li>Semantic search over multiple harnesses via local MCP + UI search (<code>harness:</code>, <code>thought:</code>, <code>has:errors</code>)</li>
@@ -1225,15 +1225,15 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
               <h3>23step Self-Hosted</h3>
               <p class="tier-sub">AGPLv3 · Free forever · Docker in your VPC</p>
               <ul class="tier-list">
-                <li>1-container SQLite default (<code>ghcr.io/23step/23step-backend</code>) or Postgres 16 with forced RLS</li>
-                <li>Local first-run admin auth, Generic OIDC (PKCE + JWKS), Google / Entra, or Trusted Auth Proxy</li>
+                <li>1-container SQLite default (<code>ghcr.io/23step/23step</code>) or Postgres 16 with forced RLS · unlimited local users</li>
+                <li>Local email/password admin auth included in OSS; Generic OIDC, Entra ID &amp; Trusted Auth Proxy via Enterprise Edition</li>
                 <li>Team shareable step &amp; session links across laptops, VMs, and CI runners</li>
                 <li>OAuth 2.1 MCP server &amp; scoped API keys with per-org isolation</li>
                 <li>In-process <strong>LastLook (BYOK)</strong> reviews with Gemini, OpenAI, Anthropic, or Ollama</li>
-                <li>CR Badges / CodeStamp + optional <strong>Free Cloud Badge Relay</strong> for firewalled PRs</li>
+                <li>Direct CR Badges / CodeStamp included; <strong>Cloud Badge Relay</strong> for firewalled PRs in Enterprise</li>
               </ul>
             </div>
-            <a class="btn" href="https://github.com/23Step/23step-backend" target="_blank" rel="noopener">Inspect 23step-backend on GitHub ↗</a>
+            <a class="btn" href="https://github.com/23Step/23step/tree/main/server" target="_blank" rel="noopener">Inspect server on GitHub ↗</a>
           </div>
 
           <div class="tier-card cloud">
@@ -1244,7 +1244,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
                 <li>Managed multi-tenant org/team/squad workspaces, SSO, RBAC &amp; encrypted media</li>
                 <li>Shared Team Brain — hybrid semantic + keyword engineering RAG over MCP</li>
                 <li>All 11 Marketplace AI plugins (LastLook, DebtRadar, SchemaWatch, Stride, TestForge, Aegis, ShipLog, GuideCraft, Lore, TechRadar)</li>
-                <li>Free CodeStamp PR badges &amp; free Cloud Badge Relay key minting on every plan</li>
+                <li>Free CodeStamp PR badges on every plan; Cloud Badge Relay key minting on Enterprise</li>
                 <li>Hosted OAuth 2.1 MCP (<code>mcp.23step.com</code>) with org read audit logs</li>
                 <li>Team AI spend &amp; prompt-cache FinOps analytics + Enterprise Attest custody packages</li>
               </ul>
@@ -1258,10 +1258,10 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
 
   <footer class="site-footer">
     <div class="wrap footer-row">
-      <span>23step Open · Apache-2.0 client &amp; local server · AGPLv3 self-hosted server.</span>
+      <span>23step Open · AGPL-3.0 CLI, Overlay &amp; core server · Enterprise <code>ee/</code> commercial license.</span>
       <nav class="footer-links" aria-label="Footer">
         <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub (Client)</a>
-        <a href="https://github.com/23Step/23step-backend" target="_blank" rel="noopener">GitHub (Server)</a>
+        <a href="https://github.com/23Step/23step/blob/main/COMMERCIAL_LICENSE.md" target="_blank" rel="noopener">Enterprise License</a>
         <a href="https://23step.com/security" target="_blank" rel="noopener">Security &amp; Signatures</a>
         <a href="https://23step.com/privacy#session-recording" target="_blank" rel="noopener">Privacy</a>
         <a href="https://23step.com/docs" target="_blank" rel="noopener">Docs</a>

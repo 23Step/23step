@@ -1,0 +1,45 @@
+# Optional team/HA Postgres 16 override with forced Row-Level Security.
+# Run:
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: step23
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-postgres_change_me}
+    volumes:
+      - step23_pg:/var/lib/postgresql/data
+      - ./server/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d step23"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: oss
+    image: ghcr.io/23step/23step:latest
+    entrypoint: ["/migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      STEP23_MIGRATE_URL: ${STEP23_MIGRATE_URL:-postgres://step23_migrator:step23_migrator_change_me@postgres:5432/step23?sslmode=disable}
+      STEP23_DB_RUNTIME_ROLE: step23_runtime
+    restart: "no"
+
+  23step:
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      STEP23_AUTO_SECRETS: "1"
+      DATABASE_URL: ${DATABASE_URL:-postgres://step23_runtime:step23_runtime_change_me@postgres:5432/step23?sslmode=disable}
+
+volumes:
+  step23_pg:

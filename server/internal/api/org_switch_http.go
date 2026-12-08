@@ -34,7 +34,7 @@ func safeOrgSwitchNext(raw string) string {
 	switch pathOnly {
 	case "/app/dashboard", "/app/sessions", "/app/runs", "/app/steps",
 		"/app/brain", "/app/plugins", "/app/marketplace", "/app/marketplace/catalog",
-		"/app/settings", "/app/account", "/app/billing", "/app/keys/new":
+		"/app/settings", "/app/account", "/app/organization", "/app/billing", "/app/keys/new":
 		return pathOnly
 	default:
 		return "/app/dashboard"
@@ -144,11 +144,11 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, code, msg)
 			return
 		}
-		http.Redirect(w, r, "/app/settings?err="+url.QueryEscape(msg), http.StatusSeeOther)
+		http.Redirect(w, r, "/app/organization?err="+url.QueryEscape(msg), http.StatusSeeOther)
 		return
 	}
 	s.setActiveOrg(w, r, email, created.ID)
-	dest := "/app/settings"
+	dest := "/app/organization"
 	if jsonResp {
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"ok":       true,
@@ -259,7 +259,7 @@ func (s *Server) leaveOrg(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusBadRequest, msg)
 				return
 			}
-			http.Redirect(w, r, "/app/settings?err="+url.QueryEscape(msg), http.StatusSeeOther)
+			http.Redirect(w, r, "/app/organization?err="+url.QueryEscape(msg), http.StatusSeeOther)
 			return
 		case errors.Is(err, tenant.ErrNotFound):
 			if jsonResp {
@@ -364,7 +364,7 @@ func (s *Server) createOrgInvite(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "role must be member or admin")
 			return
 		}
-		http.Redirect(w, r, "/app/settings?err="+url.QueryEscape("Role must be member or admin.")+"#org-invites", http.StatusSeeOther)
+		http.Redirect(w, r, "/app/organization?err="+url.QueryEscape("Role must be member or admin.")+"#org-invites", http.StatusSeeOther)
 		return
 	}
 	maxUses := 0
@@ -375,7 +375,7 @@ func (s *Server) createOrgInvite(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusBadRequest, "max_uses must be 0 (unlimited) or a positive integer")
 				return
 			}
-			http.Redirect(w, r, "/app/settings?err="+url.QueryEscape("Max uses must be empty/0 (unlimited) or a positive number.")+"#org-invites", http.StatusSeeOther)
+			http.Redirect(w, r, "/app/organization?err="+url.QueryEscape("Max uses must be empty/0 (unlimited) or a positive number.")+"#org-invites", http.StatusSeeOther)
 			return
 		}
 		maxUses = n
@@ -386,7 +386,7 @@ func (s *Server) createOrgInvite(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "invalid expiration option")
 			return
 		}
-		http.Redirect(w, r, "/app/settings?err="+url.QueryEscape("Invalid expiration option.")+"#org-invites", http.StatusSeeOther)
+		http.Redirect(w, r, "/app/organization?err="+url.QueryEscape("Invalid expiration option.")+"#org-invites", http.StatusSeeOther)
 		return
 	}
 	inv, err := s.accounts.CreateOrgInvite(r.Context(), p, fields["label"], role, maxUses, expPtr)
@@ -397,7 +397,7 @@ func (s *Server) createOrgInvite(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusTooManyRequests, msg)
 				return
 			}
-			http.Redirect(w, r, "/app/settings?err="+url.QueryEscape(msg)+"#org-invites", http.StatusSeeOther)
+			http.Redirect(w, r, "/app/organization?err="+url.QueryEscape(msg)+"#org-invites", http.StatusSeeOther)
 			return
 		}
 		if errors.Is(err, tenant.ErrInvalidName) {
@@ -405,7 +405,7 @@ func (s *Server) createOrgInvite(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusBadRequest, "invalid invite parameters")
 				return
 			}
-			http.Redirect(w, r, "/app/settings?err="+url.QueryEscape("Invalid invite parameters.")+"#org-invites", http.StatusSeeOther)
+			http.Redirect(w, r, "/app/organization?err="+url.QueryEscape("Invalid invite parameters.")+"#org-invites", http.StatusSeeOther)
 			return
 		}
 		s.fail(w, err)
@@ -421,7 +421,7 @@ func (s *Server) createOrgInvite(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	http.Redirect(w, r, "/app/settings?invite_created="+url.QueryEscape(inv.ID)+"#org-invites", http.StatusSeeOther)
+	http.Redirect(w, r, "/app/organization?invite_created="+url.QueryEscape(inv.ID)+"#org-invites", http.StatusSeeOther)
 }
 
 func (s *Server) revokeOrgInvite(w http.ResponseWriter, r *http.Request) {
@@ -454,7 +454,7 @@ func (s *Server) revokeOrgInvite(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusNotFound, "invite not found")
 				return
 			}
-			http.Redirect(w, r, "/app/settings#org-invites", http.StatusSeeOther)
+			http.Redirect(w, r, "/app/organization#org-invites", http.StatusSeeOther)
 			return
 		}
 		s.fail(w, err)
@@ -465,7 +465,7 @@ func (s *Server) revokeOrgInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": inviteID})
 		return
 	}
-	http.Redirect(w, r, "/app/settings#org-invites", http.StatusSeeOther)
+	http.Redirect(w, r, "/app/organization#org-invites", http.StatusSeeOther)
 }
 
 func (s *Server) invitePage(w http.ResponseWriter, r *http.Request) {
@@ -758,7 +758,7 @@ __APP_HEAD__
           <a class="btn ghost" href="/app/dashboard">Back to dashboard</a>
         </div>
       {{else}}
-        <p class="muted" style="font-size:0.875rem">Signed in as <strong>{{.Email}}</strong>. You can switch organizations or leave at any time from Settings.</p>
+        <p class="muted" style="font-size:0.875rem">Signed in as <strong>{{.Email}}</strong>. You can switch organizations or leave at any time from Organization.</p>
         <form method="POST" action="/invite/{{.Token}}" class="stack-sm">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <button type="submit" class="btn" style="width:100%">Join {{.Org.Name}}</button>

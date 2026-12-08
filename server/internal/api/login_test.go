@@ -227,6 +227,7 @@ func TestBrowserLoginPagesMatchCleanReturnPath(t *testing.T) {
 		{"/app/dashboard?scope=team&range=7d", "/app/dashboard?scope=team&range=7d"},
 		{"/app/brain", "/app/brain"},
 		{"/app/brain?q=oauth&mode=hybrid", "/app/brain?q=oauth&mode=hybrid"},
+		{"/app/organization", "/app/organization"},
 		{"/app/settings", "/app/settings"},
 		{"/s/" + shareID, "/s/" + shareID},
 	}
@@ -254,6 +255,7 @@ func TestReturnURLValidation(t *testing.T) {
 		"/app/steps?view=team&q=hello",
 		"/app",
 		"/app/account",
+		"/app/organization",
 		"/app/billing",
 		"/app/brain",
 		"/app/brain?q=oauth",

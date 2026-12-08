@@ -218,7 +218,7 @@ func TestPagesLinkAssetsAndCompress(t *testing.T) {
 		t.Fatalf("run json enc %q", res.Header.Get("Content-Encoding"))
 	}
 	// Pages that can show a credential are not compressed.
-	for _, path := range []string{"/app/account", "/app/billing", "/app/settings"} {
+	for _, path := range []string{"/app/account", "/app/organization", "/app/billing", "/app/settings"} {
 		res, _ := rawGet(t, ts.URL+path, "br, gzip", signedIn)
 		if res.Header.Get("Content-Encoding") != "" {
 			t.Fatalf("%s is compressed", path)

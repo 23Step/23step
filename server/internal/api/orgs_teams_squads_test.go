@@ -169,11 +169,11 @@ func TestOrgsTeamsSquadsHierarchyAndMultiMembership(t *testing.T) {
 		t.Fatal("owner and bob should not share a squad")
 	}
 
-	// Check member read-only view on /app/settings lists Alice's multiple teams & squads.
-	aliceSettings := sessionReq(t, http.MethodGet, ts.URL+"/app/settings", "", "alice@example.com")
-	aliceHTML := readBody(t, aliceSettings)
+	// Check member read-only view on /app/organization lists Alice's multiple teams & squads.
+	aliceOrg := sessionReq(t, http.MethodGet, ts.URL+"/app/organization", "", "alice@example.com")
+	aliceHTML := readBody(t, aliceOrg)
 	if !strings.Contains(aliceHTML, "Alpha") || !strings.Contains(aliceHTML, "Beta") || !strings.Contains(aliceHTML, "Checkout (Alpha)") || !strings.Contains(aliceHTML, "Infra (Beta)") {
-		t.Fatalf("alice settings missing teams/squads summary: %s", aliceHTML)
+		t.Fatalf("alice organization missing teams/squads summary: %s", aliceHTML)
 	}
 
 	// Removing Alice from Alpha cascades to Alpha's squads (Checkout, Payments) while keeping Alice in Beta & Infra!
@@ -425,16 +425,20 @@ func TestLiveDockMutedTabBrowser(t *testing.T) {
 	port, ws, logBuf := launchChrome(t, "--force-device-scale-factor=1")
 	setChromeWindow(t, port, ws, 1280, 900)
 
-	// 1. Verify owner settings page renders Organization, Teams & Squads + Default Visibility options,
+	// 1. Verify owner organization page renders Organization, Teams & Squads and settings renders Default Visibility options,
 	//    AND owner sees all 4 of their own runs (squad, team, org, public) unmuted in the live dock!
 	ownerCookie := stepCookie(testOwner)
 	cdpCall(t, ws, "Network.setCookie", map[string]any{
 		"name": sessionCookie, "value": ownerCookie.Value, "url": ts.URL,
 	})
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/organization"})
+	time.Sleep(500 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `document.body.textContent.indexOf("Frontend") >= 0 && document.body.textContent.indexOf("UI") >= 0`)
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/settings"})
 	time.Sleep(700 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `document.querySelectorAll('select[name="default_visibility"] option').length === 4 && document.body.textContent.indexOf("Frontend") >= 0 && document.body.textContent.indexOf("UI") >= 0`)
+	waitJS(t, ws, `document.querySelectorAll('select[name="default_visibility"] option').length === 4`)
 	waitJS(t, ws, `window.__agentDock && document.querySelectorAll("[data-rail-dots] [data-run-id]").length === 4`)
 	evalJS(t, ws, `window.__agentDock.expand()`)
 	waitJS(t, ws, `document.querySelector("[data-tab-live-count]").textContent === "4" && document.querySelector("[data-tab-muted-count]").textContent === "0" && !!document.querySelector('.agent-scope-pill[data-scope="public"]') && !!document.querySelector('.agent-scope-pill[data-scope="org"]')`)

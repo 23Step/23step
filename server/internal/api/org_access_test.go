@@ -92,9 +92,9 @@ func TestGoogleHDAutomaticOrgsAndSettingsFlow(t *testing.T) {
 	if oldWizard.code != http.StatusFound || oldWizard.header.Get("Location") != "/app/settings" {
 		t.Fatalf("/app/onboarding = %d %q, want 302 to /app/settings", oldWizard.code, oldWizard.header.Get("Location"))
 	}
-	settingsOrg := doCookie(t, ts, http.MethodGet, "/app/settings", "app.23step.com", "text/html", aliceCookie)
-	if settingsOrg.code != http.StatusOK || !strings.Contains(settingsOrg.body, "Enable all (@acme.com)") || strings.Contains(settingsOrg.body, `href="/app/onboarding"`) {
-		t.Fatalf("alice settings org access unexpected: %d\n%s", settingsOrg.code, settingsOrg.body)
+	orgPage := doCookie(t, ts, http.MethodGet, "/app/organization", "app.23step.com", "text/html", aliceCookie)
+	if orgPage.code != http.StatusOK || !strings.Contains(orgPage.body, "Enable all (@acme.com)") || strings.Contains(orgPage.body, `href="/app/onboarding"`) {
+		t.Fatalf("alice organization access unexpected: %d\n%s", orgPage.code, orgPage.body)
 	}
 
 	// 2. A personal Gmail user is isolated from acme.com and also lands straight in the app.
@@ -206,8 +206,8 @@ func TestOrgAccessSettingsBrowser(t *testing.T) {
 		"name": sessionCookie, "value": stepCookie("alice@acme.com").Value, "url": ts.URL,
 	})
 
-	// 1. Settings: org access, individual toggles & "Enable all (@acme.com)".
-	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/settings"})
+	// 1. Organization: org access, individual toggles & "Enable all (@acme.com)".
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/organization"})
 	time.Sleep(600 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!document.querySelector("[data-org-enable-all]") && document.querySelector("[data-enabled-summary]").textContent.indexOf("1 of 4 enabled") >= 0`)
@@ -266,7 +266,7 @@ func TestSettingsRemoveUserConfirmDialogMarkup(t *testing.T) {
 	t.Cleanup(ts.Close)
 	t.Cleanup(func() { _ = srv.Close() })
 
-	ownerHTML := readBody(t, sessionReq(t, http.MethodGet, ts.URL+"/app/settings", "", testOwner))
+	ownerHTML := readBody(t, sessionReq(t, http.MethodGet, ts.URL+"/app/organization", "", testOwner))
 	for _, want := range []string{
 		`id="confirm-remove-user-dialog"`,
 		`data-confirm-remove`,
@@ -275,13 +275,13 @@ func TestSettingsRemoveUserConfirmDialogMarkup(t *testing.T) {
 		`Are you sure you want to remove bob@example.com from Checkout?`,
 	} {
 		if !strings.Contains(ownerHTML, want) {
-			t.Fatalf("owner settings page missing %q", want)
+			t.Fatalf("owner organization page missing %q", want)
 		}
 	}
 
-	memberHTML := readBody(t, sessionReq(t, http.MethodGet, ts.URL+"/app/settings", "", "bob@example.com"))
+	memberHTML := readBody(t, sessionReq(t, http.MethodGet, ts.URL+"/app/organization", "", "bob@example.com"))
 	if strings.Contains(memberHTML, `id="confirm-remove-user-dialog"`) {
-		t.Fatal("non-owner member settings page should not render remove confirmation dialog")
+		t.Fatal("non-owner member organization page should not render remove confirmation dialog")
 	}
 }
 
@@ -335,7 +335,7 @@ func TestSettingsRemoveUserConfirmDialogBrowser(t *testing.T) {
 		"name": sessionCookie, "value": stepCookie("alice@acme.com").Value, "url": ts.URL,
 	})
 
-	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/settings"})
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/organization"})
 	time.Sleep(600 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!document.getElementById("confirm-remove-user-dialog") && !!document.querySelector('button[aria-label="Remove bob@acme.com from org"]')`)
@@ -407,13 +407,13 @@ func TestSettingsRemoveUserConfirmDialogBrowser(t *testing.T) {
 		t.Fatal("carol should remain an org member")
 	}
 
-	// 4. Soft navigation to /app/settings -> dialog still intercepts Remove clicks.
+	// 4. Soft navigation to /app/organization -> dialog still intercepts Remove clicks.
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/steps"})
 	time.Sleep(500 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `!!document.querySelector('a[href="/app/settings"]') && !!window.__step23SoftNav`)
-	evalJS(t, ws, `document.querySelector('a[href="/app/settings"]').click()`)
-	waitJS(t, ws, `location.pathname === "/app/settings" && !!document.querySelector('button[aria-label="Remove carol@acme.com from org"]')`)
+	waitJS(t, ws, `!!document.querySelector('#account-menu a[href="/app/organization"]') && !!window.__step23SoftNav`)
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/organization"]').click()`)
+	waitJS(t, ws, `location.pathname === "/app/organization" && !!document.querySelector('button[aria-label="Remove carol@acme.com from org"]')`)
 	evalJS(t, ws, `document.querySelector('button[aria-label="Remove carol@acme.com from org"]').click()`)
 	waitJS(t, ws, `document.getElementById("confirm-remove-user-dialog").open === true && document.getElementById("confirm-remove-user-email").textContent === "carol@acme.com"`)
 	evalJS(t, ws, `document.querySelector("#confirm-remove-user-dialog [data-confirm-cancel]").click()`)

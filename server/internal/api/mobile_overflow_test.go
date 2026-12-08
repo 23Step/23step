@@ -280,6 +280,7 @@ func TestAppPagesMobileNoHorizontalOverflow(t *testing.T) {
 		{"dashboard", "/app/dashboard", true},
 		{"brain", "/app/brain", true},
 		{"account", "/app/account", true},
+		{"organization", "/app/organization", true},
 		{"keys-new", "/app/keys/new", true},
 		{"billing", "/app/billing", true},
 		{"settings", "/app/settings", true},

@@ -120,7 +120,7 @@ func navLinks(active string) string {
 	return navLinksAdmin(active, false)
 }
 
-func navLinksAdmin(active string, isAdmin bool) string {
+func navLinksAdmin(active string, _ bool) string {
 	if active == "steps" {
 		active = "runs"
 	}
@@ -133,11 +133,6 @@ func navLinksAdmin(active string, isAdmin bool) string {
 		{"launch", "/app/launch", "Launch"},
 		{"brain", "/app/brain", "Brain"},
 		{"plugins", "/app/plugins", "Plugins"},
-		{"marketplace", "/app/marketplace", "Marketplace"},
-		{"settings", "/app/settings", "Settings"},
-	}
-	if isAdmin {
-		items = append(items, struct{ id, href, label string }{"admin", "/app/admin", "Admin"})
 	}
 	for _, item := range items {
 		if item.id == active {
@@ -150,34 +145,33 @@ func navLinksAdmin(active string, isAdmin bool) string {
 	return b.String()
 }
 
+func menuCurrentAttr(isCurrent bool) string {
+	if isCurrent {
+		return ` aria-current="page"`
+	}
+	return ""
+}
+
 func profileWidget(email, name string, accountCurrent bool) string {
-	return profileWidgetWithWizard(email, name, email, name, accountCurrent, false, false, false, false)
+	active := ""
+	if accountCurrent {
+		active = "account"
+	}
+	return profileWidgetWithWizard(email, name, email, name, active, false, false)
 }
 
-func profileWidgetFull(email, name, slEmail, slName string, accountCurrent, billingCurrent, adminCurrent, isAdmin bool) string {
-	return profileWidgetWithWizard(email, name, slEmail, slName, accountCurrent, billingCurrent, adminCurrent, isAdmin, false)
+func profileWidgetFull(email, name, slEmail, slName, active string, isAdmin bool) string {
+	return profileWidgetWithWizard(email, name, slEmail, slName, active, isAdmin, false)
 }
 
-func profileWidgetWithWizard(email, name, slEmail, slName string, accountCurrent, billingCurrent, adminCurrent, isAdmin, wizardAuto bool) string {
+func profileWidgetWithWizard(email, name, slEmail, slName, active string, isAdmin, wizardAuto bool) string {
 	label := "Account menu"
 	if email != "" {
 		label = "Account menu for " + email
 	}
-	current := ""
-	if accountCurrent {
-		current = ` aria-current="page"`
-	}
-	billCurrent := ""
-	if billingCurrent {
-		billCurrent = ` aria-current="page"`
-	}
-	admCurrent := ""
-	if adminCurrent {
-		admCurrent = ` aria-current="page"`
-	}
 	adminItem := ""
 	if isAdmin {
-		adminItem = `<a role="menuitem" href="/app/admin"` + admCurrent + `>Admin</a>`
+		adminItem = `<a role="menuitem" href="/app/admin"` + menuCurrentAttr(active == "admin") + `>Admin</a>`
 	}
 	identEmail := strings.TrimSpace(slEmail)
 	identName := strings.TrimSpace(slName)
@@ -204,12 +198,17 @@ func profileWidgetWithWizard(email, name, slEmail, slName string, accountCurrent
 		`<span class="avatar-fallback" aria-hidden="true" hidden>` + html.EscapeString(initials) + `</span>` +
 		`</button>` +
 		`<div id="account-menu" class="menu" role="menu" hidden>` +
-		`<a role="menuitem" href="/app/account"` + current + `>Account</a>` +
-		`<a role="menuitem" href="/app/billing"` + billCurrent + `>Billing</a>` +
+		`<a role="menuitem" href="/app/account"` + menuCurrentAttr(active == "account") + `>Account</a>` +
+		`<a role="menuitem" href="/app/organization"` + menuCurrentAttr(active == "organization") + `>Organization</a>` +
+		`<a role="menuitem" href="/app/billing"` + menuCurrentAttr(active == "billing") + `>Billing</a>` +
+		`<a role="menuitem" href="/app/marketplace"` + menuCurrentAttr(active == "marketplace") + `>Marketplace</a>` +
+		`<a role="menuitem" href="/app/settings"` + menuCurrentAttr(active == "settings") + `>Settings</a>` +
+		adminItem +
+		`<div class="menu-sep" role="separator"></div>` +
 		`<a role="menuitem" href="https://23step.com/getting-started" target="_blank" rel="noopener">Setup guide</a>` +
 		`<button type="button" role="menuitem" data-start-tour>Product tour</button>` +
 		`<a role="menuitem" href="mailto:` + supportEmail + `">Support</a>` +
-		adminItem +
+		`<div class="menu-sep" role="separator"></div>` +
 		`<form method="post" action="/auth/logout"><button type="submit" role="menuitem">Log out</button></form>` +
 		`</div></div>` + navScript
 }
@@ -217,7 +216,7 @@ func profileWidgetWithWizard(email, name, slEmail, slName string, accountCurrent
 func appHeader(active, email, name string) template.HTML {
 	body := brandHTML + navLinks(active)
 	if strings.TrimSpace(email) != "" {
-		body += profileWidgetFull(email, name, email, name, active == "account", active == "billing", false, false)
+		body += profileWidgetFull(email, name, email, name, active, false)
 	}
 	return template.HTML(`<header class="topbar">` + body + `</header>`)
 }
@@ -334,14 +333,14 @@ func (s *Server) orgSwitcherHTML(r *http.Request) string {
 	b.WriteString(`<div class="org-switch-foot">`)
 	b.WriteString(`<button type="button" class="org-switch-action is-create" data-org-create-open>+ Create organization</button>`)
 	if canManageActive {
-		b.WriteString(`<a class="org-switch-action" href="/app/settings#org-invites">Invite &amp; manage →</a>`)
+		b.WriteString(`<a class="org-switch-action" href="/app/organization#org-invites">Invite &amp; manage →</a>`)
 	} else {
-		b.WriteString(`<a class="org-switch-action" href="/app/settings#org-section">Organization settings →</a>`)
+		b.WriteString(`<a class="org-switch-action" href="/app/organization#org-section">Manage organization →</a>`)
 	}
 	b.WriteString(`</div></div>`)
 
 	b.WriteString(`<dialog id="org-create-dialog" class="confirm org-create-dialog" data-org-create-dialog aria-labelledby="org-create-title">`)
-	b.WriteString(`<div class="confirm-head"><div><h2 id="org-create-title">Create organization</h2><p class="muted confirm-sub">Start a workspace for your team or open-source project. Invite links and roles are managed in Settings.</p></div></div>`)
+	b.WriteString(`<div class="confirm-head"><div><h2 id="org-create-title">Create organization</h2><p class="muted confirm-sub">Start a workspace for your team or open-source project. Invite links and roles are managed in Organization.</p></div></div>`)
 	b.WriteString(`<form method="POST" action="/app/orgs" class="stack-sm org-create-form" data-org-create-form>`)
 	b.WriteString(`<input type="hidden" name="csrf" value="` + html.EscapeString(csrf) + `">`)
 	b.WriteString(`<label class="org-create-field"><span>Organization name</span><input type="text" name="name" maxlength="80" placeholder="e.g. OpenUI, Acme Engineering" required autocomplete="organization" data-org-create-input></label>`)
@@ -371,7 +370,7 @@ func (s *Server) pageHeader(r *http.Request, active string) template.HTML {
 	body := brandHTML + orgSwitch + navLinksAdmin(active, isAdmin)
 	if strings.TrimSpace(email) != "" {
 		wizardAuto := s.shouldAutoStartWizard(r)
-		body += profileWidgetWithWizard(email, name, slEmail, slName, active == "account", active == "billing", active == "admin", isAdmin, wizardAuto)
+		body += profileWidgetWithWizard(email, name, slEmail, slName, active, isAdmin, wizardAuto)
 	}
 	banner := ""
 	if targetEmail, targetOrg, pOK := s.perspectiveStatus(r); pOK {
@@ -395,7 +394,11 @@ func (s *Server) accountSlot(r *http.Request, accountCurrent bool) string {
 	if realOK && strings.TrimSpace(realEmail) != "" {
 		slEmail, slName = realEmail, realName
 	}
-	return profileWidgetWithWizard(email, name, slEmail, slName, accountCurrent, false, false, realOK && s.isAdminEmail(realEmail), s.shouldAutoStartWizard(r))
+	active := ""
+	if accountCurrent {
+		active = "account"
+	}
+	return profileWidgetWithWizard(email, name, slEmail, slName, active, realOK && s.isAdminEmail(realEmail), s.shouldAutoStartWizard(r))
 }
 
 func (s *Server) appFont(w http.ResponseWriter, r *http.Request) {

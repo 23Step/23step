@@ -482,26 +482,11 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, p tenant.
 	if planStatus == "" {
 		planStatus = "active"
 	}
-	var userOrgs []tenant.UserOrg
-	accountCSRF := ""
-	if p.Session && strings.TrimSpace(p.Email) != "" {
-		accountCSRF = s.csrfToken(p.Email)
-		if allOrgs, oerr := s.accounts.ListUserOrgs(r.Context(), p.Email); oerr == nil {
-			for _, uo := range allOrgs {
-				if uo.Enabled {
-					userOrgs = append(userOrgs, uo)
-				}
-			}
-		}
-	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", accountPageCSP())
 	if err := appPageTmpl.Execute(w, map[string]any{
 		"Org":                org,
-		"UserOrgs":           userOrgs,
-		"TotalOrgCount":      len(userOrgs),
-		"CSRF":               accountCSRF,
 		"APIKeysDisabled":    org.APIKeysDisabled,
 		"Plan":               plan.Name,
 		"PlanStatus":         planStatus,
@@ -562,6 +547,7 @@ __APP_HEAD__</head><body>
         <p class="account-hero-meta">{{.Org.Name}} · {{.Org.OwnerEmail}} · plan {{.Plan}}</p>
       </div>
       <div class="row account-hero-actions">
+        <a class="btn ghost btn-sm" href="/app/organization">Organization</a>
         <a class="btn ghost btn-sm" href="/app/settings">Settings</a>
         <a class="btn ghost btn-sm" href="/app/billing">Billing &amp; plans →</a>
       </div>
@@ -589,55 +575,6 @@ __APP_HEAD__</head><body>
       </div>
     </div>
   </section>
-
-  {{if .Session}}
-  <section class="card account-keys-card" id="your-organizations">
-    <div class="account-section-head">
-      <div>
-        <div class="account-section-title">
-          <h2>Organizations</h2>
-          <span class="count-pill">{{.TotalOrgCount}}</span>
-        </div>
-        <p class="muted account-section-sub">Switch between workspaces, create a new organization for your team or open-source project, or leave organizations you no longer contribute to.</p>
-      </div>
-      <div class="row">
-        <button type="button" class="btn btn-sm" data-org-create-open>+ Create organization</button>
-      </div>
-    </div>
-    <ul class="org-roster">
-      {{range .UserOrgs}}
-      <li class="org-member-row">
-        <div class="org-member-id">
-          <span class="org-member-avatar" aria-hidden="true">{{if eq .OrgID $.Org.ID}}✓{{else}}●{{end}}</span>
-          <span class="org-member-email">{{.Name}}</span>
-          <span class="badge">{{.Role}}</span>
-          <span class="badge">{{.EffectivePlanDisplayName}}</span>
-          {{if eq .OrgID $.Org.ID}}<span class="member-state is-on">Active</span>{{end}}
-        </div>
-        <div class="org-member-actions">
-          {{if ne .OrgID $.Org.ID}}
-          <form method="POST" action="/app/orgs/switch" data-org-switch-form>
-            <input type="hidden" name="csrf" value="{{$.CSRF}}">
-            <input type="hidden" name="org_id" value="{{.OrgID}}">
-            <input type="hidden" name="next" value="/app/account">
-            <button type="submit" class="ghost btn-xs">Switch</button>
-          </form>
-          {{else}}
-          <a class="ghost btn btn-xs" href="/app/settings#org-invites">Manage &amp; invites</a>
-          {{end}}
-          {{if ne .Role "owner"}}
-          <form method="POST" action="/app/orgs/leave" data-confirm-leave="{{.Name}}">
-            <input type="hidden" name="csrf" value="{{$.CSRF}}">
-            <input type="hidden" name="org_id" value="{{.OrgID}}">
-            <button type="submit" class="ghost btn-xs danger-ghost">Leave</button>
-          </form>
-          {{end}}
-        </div>
-      </li>
-      {{end}}
-    </ul>
-  </section>
-  {{end}}
 
   <section class="card account-keys-card" id="connected-sessions">
     <div class="account-section-head">

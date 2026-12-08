@@ -7358,7 +7358,9 @@ button.share-pop-close:hover {
   word-break: break-word;
 }
 .account-hero-actions {
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .account-stats {
   display: grid;
@@ -9672,11 +9674,26 @@ button.share-pop-close:hover {
   }
 }
 
+/* Profile dropdown menu separator & layering above the floating right-edge dock */
+.menu .menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-soft);
+}
+.topbar:has(.avatar-btn[aria-expanded="true"]),
+.topbar:has(.org-switch-btn[aria-expanded="true"]) {
+  z-index: 65;
+}
+
 /* First-login interactive multi-tab Onboarding Wizard */
 .site-nav a.is-wizard-tab {
   color: #fff;
   background: rgb(52 211 153 / 0.16);
   box-shadow: inset 0 0 0 1px rgb(52 211 153 / 0.55);
+}
+button.avatar-btn.is-wizard-tab {
+  border-color: rgb(52 211 153 / 0.8);
+  box-shadow: 0 0 0 2px rgb(52 211 153 / 0.55);
 }
 .wizard-root {
   position: fixed;

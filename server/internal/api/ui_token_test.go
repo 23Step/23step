@@ -383,7 +383,7 @@ func TestUIScopeBearerAndTokenSignIn(t *testing.T) {
 	}
 
 	// Human-only pages return 403 Forbidden (and never loop to /auth/start) when using a token session cookie.
-	for _, restricted := range []string{"/app/account", "/app/billing", "/app/settings"} {
+	for _, restricted := range []string{"/app/account", "/app/organization", "/app/billing", "/app/settings"} {
 		req, _ := http.NewRequest(http.MethodGet, ts.URL+restricted, nil)
 		req.Host = "app.23step.com"
 		req.Header.Set("Accept", "text/html")

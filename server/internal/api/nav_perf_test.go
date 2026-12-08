@@ -462,7 +462,7 @@ func TestSoftNavJoinsInflightPrefetchAndKeepsStaticCacheOnLiveEventBrowser(t *te
 
 	// 2. Navigate to /app/settings, then back to /app/runs, then dispatch a step23:live run_updated event.
 	// /app/settings must stay fresh in soft cache (0 extra requests on return)!
-	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/settings"]').click(); "ok"`)
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/settings"]').click(); "ok"`)
 	waitJS(t, ws, `location.pathname === "/app/settings"`)
 	settingsBefore := settingsHits.Load()
 
@@ -470,7 +470,7 @@ func TestSoftNavJoinsInflightPrefetchAndKeepsStaticCacheOnLiveEventBrowser(t *te
 	waitJS(t, ws, `location.pathname === "/app/runs"`)
 
 	evalJS(t, ws, `window.dispatchEvent(new CustomEvent("step23:live", {detail: {reason: "run_updated", agents: []}})); "ok"`)
-	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/settings"]').click(); "ok"`)
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/settings"]').click(); "ok"`)
 	waitJS(t, ws, `location.pathname === "/app/settings" && window.__step23SoftNav.stats().cacheHits >= 1`)
 	time.Sleep(150 * time.Millisecond)
 

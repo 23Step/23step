@@ -82,16 +82,29 @@ func TestProfileMenuKeyboard(t *testing.T) {
 	saveShot(t, ws, "nav-dropdown-mobile.png")
 
 	ws = open(ts.URL+"/app/settings", false)
-	if cur := evalJS(t, ws, `document.querySelector('.site-nav a[aria-current="page"]').textContent`); cur != "Settings" {
+	if cur := evalJS(t, ws, `document.querySelector('[role=menuitem][aria-current="page"]').textContent`); cur != "Settings" {
 		t.Fatalf("settings current %s", cur)
 	}
 	saveShot(t, ws, "nav-current-desktop.png")
 	ws = open(ts.URL+"/app/settings", true)
 	saveShot(t, ws, "nav-current-mobile.png")
 
+	ws = open(ts.URL+"/app/organization", false)
+	if cur := evalJS(t, ws, `document.querySelector('[role=menuitem][aria-current="page"]').textContent`); cur != "Organization" {
+		t.Fatalf("organization current %s", cur)
+	}
+	evalJS(t, ws, `document.querySelector(".avatar-btn").click()`)
+	waitJS(t, ws, `document.querySelector("[role=menu]").hidden === false`)
+	saveShot(t, ws, "organization-menu-desktop.png")
+
+	ws = open(ts.URL+"/app/marketplace", false)
+	if cur := evalJS(t, ws, `document.querySelector('[role=menuitem][aria-current="page"]').textContent`); cur != "Marketplace" {
+		t.Fatalf("marketplace current %s", cur)
+	}
+
 	ws = open(ts.URL+"/s/"+shareID, false)
 	waitJS(t, ws, `!!window.__step`)
-	if links := evalJS(t, ws, `document.querySelectorAll(".site-nav a").length`); links != "8" {
+	if links := evalJS(t, ws, `document.querySelectorAll(".site-nav a").length`); links != "6" {
 		t.Fatalf("viewer links %s", links)
 	}
 	saveShot(t, ws, "step-viewer-desktop.png")

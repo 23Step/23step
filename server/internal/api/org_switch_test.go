@@ -434,7 +434,7 @@ func TestOrgSwitcherInviteAndLeaveBrowserE2E(t *testing.T) {
 		var btn = document.querySelector('[data-org-create-form] button[type="submit"]');
 		btn.click();
 	})()`)
-	waitJS(t, ws, `location.pathname === '/app/settings' && document.querySelector('[data-org-switcher] .org-switch-name').textContent.trim() === 'Hyperion OSS'`)
+	waitJS(t, ws, `location.pathname === '/app/organization' && document.querySelector('[data-org-switcher] .org-switch-name').textContent.trim() === 'Hyperion OSS'`)
 
 	// Upgrade Hyperion OSS to Team so contributor can join.
 	createdOrgID := evalJS(t, ws, `document.querySelector('[data-org-switcher]').getAttribute('data-org-id')`)
@@ -488,8 +488,8 @@ func TestOrgSwitcherInviteAndLeaveBrowserE2E(t *testing.T) {
 	})()`)
 	waitJS(t, ws, `document.querySelector('[data-org-switcher] .org-switch-name').textContent.trim() === 'Hyperion OSS'`)
 
-	// 5. Contributor navigates to Settings and leaves Hyperion OSS via the confirmation modal.
-	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/settings"})
+	// 5. Contributor navigates to Organization and leaves Hyperion OSS via the confirmation modal.
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/organization"})
 	time.Sleep(350 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!document.querySelector('form[data-confirm-leave] button[type="submit"]')`)

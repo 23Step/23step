@@ -953,24 +953,28 @@ func launchChrome(t *testing.T, extra ...string) (int, string, *chromeLog) {
 		if err := cmd.Start(); err != nil {
 			return 0, "", logBuf, err
 		}
-		var readyAt time.Time
-		var boundPort int
-		t.Cleanup(func() {
+		disarmWatchdog := startChromeParentWatchdog(cmd.Process.Pid, dir)
+		stopChrome := sync.OnceFunc(func() {
+			disarmWatchdog()
 			if cmd.Process == nil {
 				return
 			}
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_, _ = cmd.Process.Wait()
+		})
+		var readyAt time.Time
+		var boundPort int
+		t.Cleanup(func() {
 			if !ci && boundPort == 9222 && !readyAt.IsZero() {
 				if wait := 900*time.Millisecond - time.Since(readyAt); wait > 0 {
 					time.Sleep(wait)
 				}
 			}
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			_, _ = cmd.Process.Wait()
+			stopChrome()
 		})
 		port, ws, err := awaitDevTools(cmd, dir, logBuf, 30*time.Second)
 		if err != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			_, _ = cmd.Process.Wait()
+			stopChrome()
 			return 0, "", logBuf, err
 		}
 		boundPort = port
@@ -989,6 +993,59 @@ func launchChrome(t *testing.T, extra ...string) (int, string, *chromeLog) {
 		chromeStartFailed(t, err, logBuf)
 	}
 	return port, ws, logBuf
+}
+
+// startChromeParentWatchdog spawns a tiny sleeping /bin/sh process reading from
+// an anonymous pipe whose write end stays open only inside this test process
+// (O_CLOEXEC). If `go test` crashes, receives SIGKILL, or aborts with
+// `panic: test timed out` (skipping t.Cleanup), the kernel closes the pipe and
+// the watchdog immediately kills the detached Chrome process group (after
+// verifying its command line still matches userDataDir to avoid PID-reuse
+// hazards) and removes the /tmp/s23b-* profile directory.
+func startChromeParentWatchdog(chromePID int, userDataDir string) func() {
+	disarm, _, _ := startChromeParentWatchdogWithPipe(chromePID, userDataDir)
+	return disarm
+}
+
+func startChromeParentWatchdogWithPipe(chromePID int, userDataDir string) (disarm func(), closeWrite func(), watchdogPID int) {
+	noop := func() {}
+	if runtime.GOOS == "windows" || chromePID <= 1 || userDataDir == "" {
+		return noop, noop, 0
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return noop, noop, 0
+	}
+	const script = `IFS= read -r _ || true
+if ps -o args= -p "$1" 2>/dev/null | grep -Fq -- "$2"; then
+  kill -KILL -"$1" "$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null || true
+fi
+case "$2" in
+  /tmp/s23b-*|/private/tmp/s23b-*) rm -rf -- "$2" 2>/dev/null || true ;;
+esac`
+	w := exec.Command("/bin/sh", "-c", script, "s23-chrome-watchdog", strconv.Itoa(chromePID), userDataDir)
+	w.Stdin = pr
+	w.Stdout = io.Discard
+	w.Stderr = io.Discard
+	w.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := w.Start(); err != nil {
+		_ = pr.Close()
+		_ = pw.Close()
+		return noop, noop, 0
+	}
+	_ = pr.Close()
+	wpid := w.Process.Pid
+	closeOnce := sync.OnceFunc(func() {
+		_ = pw.Close()
+	})
+	// Stop and reap the watchdog BEFORE closing pw so normal t.Cleanup never
+	// races against PID recycling after cmd.Process.Wait().
+	disarmOnce := sync.OnceFunc(func() {
+		_ = syscall.Kill(-wpid, syscall.SIGKILL)
+		_ = w.Wait()
+		closeOnce()
+	})
+	return disarmOnce, closeOnce, wpid
 }
 
 func chromeStartFailed(t *testing.T, err error, logBuf *chromeLog) {
@@ -1219,5 +1276,127 @@ func TestChromeHeadlessArgs(t *testing.T) {
 	}
 	if compareVersionDesc("mac_arm-139.0.7258.138", "mac_arm-127.0.6533.88") >= 0 {
 		t.Fatal("expected 139.x to sort ahead of 127.x")
+	}
+}
+
+func TestChromeParentWatchdogReapsDetachedGroupOnEOF(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix-only watchdog test")
+	}
+	waitDead := func(pid int, limit time.Duration) bool {
+		deadline := time.Now().Add(limit)
+		for time.Now().Before(deadline) {
+			if syscall.Kill(pid, 0) == syscall.ESRCH {
+				return true
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		return syscall.Kill(pid, 0) == syscall.ESRCH
+	}
+
+	// 1. Disarm stops the watchdog without disturbing the child or profile dir.
+	dir1, err := os.MkdirTemp("/tmp", "s23b-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir1) })
+	c1 := exec.Command("/bin/sh", "-c", "sleep 30; true", "fake-chrome", "--user-data-dir="+dir1)
+	c1.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c1.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-c1.Process.Pid, syscall.SIGKILL)
+		_ = c1.Wait()
+	})
+	disarm1, _, wpid1 := startChromeParentWatchdogWithPipe(c1.Process.Pid, dir1)
+	if wpid1 <= 1 {
+		t.Fatal("expected watchdog pid > 1")
+	}
+	disarm1()
+	if !waitDead(wpid1, 2*time.Second) {
+		t.Fatalf("watchdog %d still alive after disarm", wpid1)
+	}
+	if syscall.Kill(c1.Process.Pid, 0) != nil {
+		t.Fatal("disarm unexpectedly killed target process")
+	}
+	if _, err := os.Stat(dir1); err != nil {
+		t.Fatalf("disarm unexpectedly removed %s: %v", dir1, err)
+	}
+
+	// 2. Closing the write end (same as kernel EOF on SIGKILL / timeout panic)
+	// kills the entire detached target process group and removes /tmp/s23b-*.
+	dir2, err := os.MkdirTemp("/tmp", "s23b-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir2) })
+	// "; true" prevents /bin/sh from tail-execing sleep and dropping argv,
+	// and spawns a child process in the same PGID to exercise group killing.
+	c2 := exec.Command("/bin/sh", "-c", "sleep 30; true", "fake-chrome", "--user-data-dir="+dir2)
+	c2.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c2.Start(); err != nil {
+		t.Fatal(err)
+	}
+	c2Done := make(chan struct{})
+	go func() {
+		_ = c2.Wait()
+		close(c2Done)
+	}()
+	t.Cleanup(func() {
+		_ = syscall.Kill(-c2.Process.Pid, syscall.SIGKILL)
+		<-c2Done
+	})
+	disarm2, closeWrite2, _ := startChromeParentWatchdogWithPipe(c2.Process.Pid, dir2)
+	t.Cleanup(disarm2)
+	time.Sleep(80 * time.Millisecond)
+	closeWrite2()
+
+	select {
+	case <-c2Done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("detached target %d survived watchdog EOF", c2.Process.Pid)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(dir2); os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if _, err := os.Stat(dir2); !os.IsNotExist(err) {
+		t.Fatalf("expected watchdog to remove %s, stat err=%v", dir2, err)
+	}
+
+	// 3. Watchdog must NOT kill an unrelated process whose args lack dir3 (PID reuse guard).
+	dir3, err := os.MkdirTemp("/tmp", "s23b-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir3) })
+	c3 := exec.Command("/bin/sh", "-c", "sleep 30", "unrelated-proc")
+	c3.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c3.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-c3.Process.Pid, syscall.SIGKILL)
+		_ = c3.Wait()
+	})
+	disarm3, closeWrite3, wpid3 := startChromeParentWatchdogWithPipe(c3.Process.Pid, dir3)
+	t.Cleanup(disarm3)
+	time.Sleep(80 * time.Millisecond)
+	closeWrite3()
+	// Wait for watchdog to finish checking and exit (profile dir removed).
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(dir3); os.IsNotExist(err) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	_ = wpid3
+	if syscall.Kill(c3.Process.Pid, 0) != nil {
+		t.Fatal("watchdog killed unrelated process without matching user-data-dir")
 	}
 }

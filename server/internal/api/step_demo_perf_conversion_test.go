@@ -458,13 +458,14 @@ func TestPublicDemoBrowserHydrationAndLeanPreload(t *testing.T) {
 		t.Fatalf("CreateRun: %v", err)
 	}
 
-	// Upload 25 distinct screenshot frames so we can verify initial paused load does NOT eagerly fetch all 25 thumbnails.
+	// Upload 35 distinct screenshot frames so we can verify initial paused load (at the last frame,
+	// with bottom viewport lazy thumbs + wrap-around Play buffer) does NOT eagerly fetch all 35 thumbnails.
 	up, err := upload.New(cl, created.RunID, t.TempDir())
 	if err != nil {
 		t.Fatalf("upload.New: %v", err)
 	}
 	baseTS := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
-	for seq := 1; seq <= 25; seq++ {
+	for seq := 1; seq <= 35; seq++ {
 		im := image.NewNRGBA(image.Rect(0, 0, 160, 100))
 		for y := 0; y < 100; y++ {
 			for x := 0; x < 160; x++ {
@@ -516,14 +517,14 @@ func TestPublicDemoBrowserHydrationAndLeanPreload(t *testing.T) {
 	if err := srv.accounts.InsertTraceEvents(ctx, caller, []tenant.TraceEvent{
 		{
 			ID: "ev-click-hydrate", RunID: created.RunID, Kind: "tool_result", ToolName: "read_file",
-			Ts:     baseTS.Add(26 * time.Second).Format(time.RFC3339),
-			TsUnix: baseTS.Add(26 * time.Second).Unix(),
+			Ts:     baseTS.Add(12*time.Second + 500*time.Millisecond).Format(time.RFC3339Nano),
+			TsUnix: baseTS.Add(12 * time.Second).Unix(),
 			Result: strings.Repeat("header log line 0123456789\n", 600) + "\n" + tailClickSentinel,
 		},
 		{
 			ID: "ev-search-hydrate", RunID: created.RunID, Kind: "tool_result", ToolName: "run_command",
-			Ts:     baseTS.Add(27 * time.Second).Format(time.RFC3339),
-			TsUnix: baseTS.Add(27 * time.Second).Unix(),
+			Ts:     baseTS.Add(13*time.Second + 500*time.Millisecond).Format(time.RFC3339Nano),
+			TsUnix: baseTS.Add(13 * time.Second).Unix(),
 			Result: strings.Repeat("build output line abcdefgh\n", 600) + "\n" + tailSearchSentinel,
 		},
 	}); err != nil {
@@ -554,13 +555,13 @@ func TestPublicDemoBrowserHydrationAndLeanPreload(t *testing.T) {
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__step && document.querySelector("#public-demo-banner") && document.querySelectorAll("#contextlist .ctx-card").length > 0)`)
 
-	// Wait briefly to confirm paused preloader settles lean (NOT all 25 frames).
+	// Wait briefly to confirm paused preloader settles lean (NOT all 35 frames).
 	time.Sleep(800 * time.Millisecond)
 	initialThumbs := thumbHits.Load()
-	if initialThumbs >= 20 {
-		t.Fatalf("expected lean initial paused preload (<20 of 25 thumbs), got %d thumb requests", initialThumbs)
+	if initialThumbs >= 28 {
+		t.Fatalf("expected lean initial paused preload (<28 of 35 thumbs), got %d thumb requests", initialThumbs)
 	}
-	t.Logf("Lean paused preload fetched %d / 25 thumbnails on initial load", initialThumbs)
+	t.Logf("Lean paused preload fetched %d / 35 thumbnails on initial load", initialThumbs)
 
 	// Verify desktop public conversion UX + single-row topbar + zero horizontal overflow.
 	desktopCheck := evalJS(t, ws, `(function(){
@@ -597,8 +598,8 @@ func TestPublicDemoBrowserHydrationAndLeanPreload(t *testing.T) {
 	evalJS(t, ws, `document.getElementById("public-demo-dismiss").click()`)
 	waitJS(t, ws, `document.getElementById("public-demo-banner").hidden === true`)
 
-	// Select the deferred event (index 25 after 25 screenshot frames) -> auto-hydrates via /trace-events/{eid}!
-	evalJS(t, ws, `window.__step.show(25)`)
+	// Select the mid-run deferred event (index 12 after screenshot seq 12) -> auto-hydrates via /trace-events/{eid}!
+	evalJS(t, ws, `window.__step.show(12)`)
 	waitJS(t, ws, `document.body.textContent.indexOf("`+tailClickSentinel+`") >= 0`)
 	if singleHydrateHits.Load() < 1 {
 		t.Fatalf("expected single-event /trace-events/{eid} fetch on selecting deferred event, got %d", singleHydrateHits.Load())

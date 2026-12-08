@@ -135,8 +135,15 @@ func TestStepPlayerGoLiveButton(t *testing.T) {
 	time.Sleep(400 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 
-	// 1. Running run opens at index 0: Go live is visible directly below Play and marked behind.
-	waitJS(t, ws, `!!window.__step && window.__step.view === "context" && !document.getElementById("golive").hidden && document.getElementById("golive").textContent === "Go live"`)
+	// 1. Running run opens at the last step (index 90), scrolled to bottom, in Live mode (Go live visible below Play, not behind).
+	waitJS(t, ws, `(function(){
+		var sc = document.getElementById("contextscroll");
+		var dist = sc ? (sc.scrollHeight - sc.clientHeight - sc.scrollTop) : 999;
+		return !!window.__step && window.__step.view === "context" && window.__step.index === 90 && window.__step.live === true &&
+			document.getElementById("play").classList.contains("is-live") &&
+			!document.getElementById("golive").hidden && document.getElementById("golive").textContent === "Go live" &&
+			!document.getElementById("golive").classList.contains("is-behind") && dist <= 2;
+	})()`)
 	if posOK := evalJS(t, ws, `(function(){
 		var p = document.getElementById("play").getBoundingClientRect();
 		var g = document.getElementById("golive").getBoundingClientRect();
@@ -145,9 +152,10 @@ func TestStepPlayerGoLiveButton(t *testing.T) {
 	})()`); posOK != "ok" {
 		t.Fatalf("expected #golive directly below #play and scrollable context view, got %s", posOK)
 	}
-	if behind := evalJS(t, ws, `String(document.getElementById("golive").classList.contains("is-behind"))`); behind != "true" {
-		t.Fatalf("expected #golive to have is-behind at index 0, got %s", behind)
-	}
+
+	// Seeking back to index 0 marks Go live behind.
+	evalJS(t, ws, `window.__step.show(0); document.getElementById("contextscroll").scrollTop = 0; "ok"`)
+	waitJS(t, ws, `window.__step.index === 0 && window.__step.live === false && document.getElementById("golive").classList.contains("is-behind")`)
 
 	// 2. Clicking Go live in Context view selects the last step (index 90), switches Play to Live, and scrolls #contextscroll to bottom.
 	evalJS(t, ws, `document.getElementById("golive").click(); "ok"`)

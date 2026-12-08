@@ -150,8 +150,10 @@ func TestPlaybackLargeScreenshotRunAndIncomingLiveFrames(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 
-	// Wait until initial buffer is ready and #play says "Play" (enabled).
-	waitJS(t, ws, `!!window.__step && document.getElementById("play") && !document.getElementById("play").disabled && document.getElementById("play").textContent === "Play"`)
+	// Active run opens at the last screenshot in Live mode; jump to index 0 to verify continuous playback from frame 1.
+	waitJS(t, ws, `!!window.__step && window.__step.live === true && document.getElementById("framecount").textContent === "65 / 65" && document.getElementById("play").classList.contains("is-live")`)
+	evalJS(t, ws, `window.__step.show(0); ""`)
+	waitJS(t, ws, `!!window.__step && window.__step.index === 0 && document.getElementById("play") && !document.getElementById("play").disabled && document.getElementById("play").textContent === "Play"`)
 
 	// Speed up playback to 25x (30ms per frame) and record every #play state transition during playback.
 	evalJS(t, ws, `(function(){

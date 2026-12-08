@@ -14157,12 +14157,24 @@
       if (nl >= 0) show(nl);
     }
   });
-  function openingIndex() {
+  function lastAllowedOpeningIndex() {
+    if (!frames.length) return 0;
+    var lastAllowed = hasActiveStageFilter() ? nextAllowedIndex(frames.length, -1) : (frames.length - 1);
+    if (lastAllowed >= 0) return lastAllowed;
+    if (isSearchFilterActive()) {
+      for (var j = frames.length - 1; j >= 0; j--) {
+        if (momentMatchesStageFilter(j)) return j;
+      }
+    }
+    return frames.length - 1;
+  }
+  function resolveOpeningTarget(rawSearch) {
+    if (!frames.length) return {index: 0, tail: false};
     var asked = 0;
     var askedIdx = -1;
     var askedStep = -1;
     try {
-      var sp = new URLSearchParams(location.search);
+      var sp = new URLSearchParams(typeof rawSearch === "string" ? rawSearch : location.search);
       if (sp.has("step")) {
         var rawStep = Number(sp.get("step"));
         if (!isNaN(rawStep) && isFinite(rawStep)) {
@@ -14175,36 +14187,39 @@
         if (!isNaN(rawIdx) && rawIdx >= 0) askedIdx = Math.floor(rawIdx);
       }
     } catch (e) { asked = 0; askedIdx = -1; askedStep = -1; }
-    if (askedStep >= 0 && frames.length) {
-      return Math.min(frames.length - 1, askedStep);
+    if (askedStep >= 0) {
+      return {index: Math.min(frames.length - 1, askedStep), tail: false};
     }
-    if (askedIdx >= 0 && frames.length) {
-      return Math.min(frames.length - 1, askedIdx);
+    if (askedIdx >= 0) {
+      return {index: Math.min(frames.length - 1, askedIdx), tail: false};
     }
     if (asked) {
-      for (var n = 0; n < frames.length; n++) if (frames[n].kind === "frame" && frames[n].seq === asked) return n;
-      for (var m = 0; m < frames.length; m++) if (frames[m].seq === asked) return m;
+      for (var n = 0; n < frames.length; n++) if (frames[n].kind === "frame" && frames[n].seq === asked) return {index: n, tail: false};
+      for (var m = 0; m < frames.length; m++) if (frames[m].seq === asked) return {index: m, tail: false};
     }
     if (activeTerms.length) {
       for (var s = 0; s < frames.length; s++) {
-        if (matchedFrames[s]) return s;
+        if (matchedFrames[s]) return {index: s, tail: false};
       }
     }
-    if (isScreenshotsFilterActive() || isInteractionFilterActive() || isErrorsFilterActive() || (isStepFilterScopeView() && eventFilterMode === "include")) {
-      var firstAllowed = nearestAllowedMomentIndex(0);
-      if (firstAllowed >= 0) return firstAllowed;
-      return 0;
+    return {index: lastAllowedOpeningIndex(), tail: !activeTerms.length};
+  }
+  function openingIndex() {
+    return resolveOpeningTarget().index;
+  }
+  function showOpeningTarget(opening, initialOpen) {
+    var openAtTail = !!(opening && opening.tail);
+    show(opening.index, {
+      instant: true,
+      initialOpen: initialOpen,
+      keepContextScroll: openAtTail && viewMode === "context",
+      keepTextScroll: openAtTail && viewMode === "raw"
+    });
+    if (openAtTail) {
+      if (viewMode === "context") scrollContextToBottom();
+      else if (viewMode === "raw") scrollRawToBottom();
+      syncGoLiveButton();
     }
-    for (var i = 0; i < frames.length; i++) {
-      if (hasActiveStageFilter() && !momentMatchesPlayerFilter(i)) continue;
-      var f = frames[i];
-      if ((f.url && f.url.length) || f.trigger === "click") return i;
-    }
-    if (hasActiveStageFilter()) {
-      var fallbackAllowed = nearestAllowedMomentIndex(0);
-      if (fallbackAllowed >= 0) return fallbackAllowed;
-    }
-    return 0;
   }
   var api = {
     show: show, play: play, pause: pause, goLive: goLive, setView: setView, view: viewMode,
@@ -14226,18 +14241,18 @@
     },
     syncFromURL: function () {
       try {
-        var sp = new URLSearchParams(location.search);
+        var rawSearch = location.search;
+        var sp = new URLSearchParams(rawSearch);
         var hasStep = sp.has("step");
-        var targetAt = frames.length ? openingIndex() : 0;
+        stepPinnedInURL = false;
+        var rv = normalizeViewMode(sp.get("view")) || defaultViewMode;
+        if (rv !== viewMode) setView(rv);
         stepPinnedInURL = hasStep;
         if (hasStep) hadExplicitStepQueryParam = true;
         if (frames.length) {
-          index = targetAt;
-        }
-        var rv = normalizeViewMode(sp.get("view")) || defaultViewMode;
-        if (rv !== viewMode) setView(rv);
-        if (frames.length) {
-          show(targetAt, {instant: true, initialOpen: !hasStep});
+          var opening = resolveOpeningTarget(rawSearch);
+          index = opening.index;
+          showOpeningTarget(opening, !hasStep);
         } else {
           syncTopbarSteplink();
         }
@@ -14548,10 +14563,10 @@
   })();
   renderThread();
   if (frames.length) {
-    var openAt = openingIndex();
-    api.opening = openAt;
+    var opening = resolveOpeningTarget();
+    api.opening = opening.index;
     syncViewVisibility();
-    show(openAt, {instant: true, initialOpen: true});
+    showOpeningTarget(opening, true);
     if (activeTerms.length && searchFocusTarget) {
       if (searchFocusTarget.type === "moment") scrollFocusedSearchHitIntoList(searchFocusTarget, false);
       else syncActiveSearchMarks();

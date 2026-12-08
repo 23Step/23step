@@ -640,7 +640,7 @@ func TestContextViewVirtualizationOnLargeStepInChrome(t *testing.T) {
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__step && window.__step.view === "context" && document.getElementById("contextlist").getAttribute("data-virtualized") === "true")`)
 
-	// 1. Verify initial windowed mount: far fewer than 601 cards mounted, hidden Raw view not eagerly built.
+	// 1. Verify initial windowed mount at the last frame (600): far fewer than 601 cards mounted, hidden Raw view not eagerly built.
 	initJSON := evalJS(t, ws, `(function(){
 		var st = window.__step.contextVirtualState();
 		var topSp = document.querySelector('#contextlist [data-ctx-spacer="top"]');
@@ -650,9 +650,11 @@ func TestContextViewVirtualizationOnLargeStepInChrome(t *testing.T) {
 			total: st.total,
 			mounted: document.querySelectorAll('#contextlist .ctx-card').length,
 			meta: document.getElementById('contextmeta').textContent,
+			index: window.__step.index,
 			hasCard0: !!document.querySelector('#contextlist .ctx-card[data-index="0"]'),
 			hasCard135: !!document.querySelector('#contextlist .ctx-card[data-index="135"]'),
-			topHidden: topSp ? topSp.hidden : false,
+			hasCardLast: !!document.querySelector('#contextlist .ctx-card[data-index="600"]'),
+			topHeight: topSp ? Math.round(topSp.offsetHeight) : 0,
 			botHeight: botSp ? Math.round(botSp.offsetHeight) : 0,
 			eagerTextEntries: document.querySelectorAll('#textlist .text-entry').length
 		});
@@ -662,9 +664,11 @@ func TestContextViewVirtualizationOnLargeStepInChrome(t *testing.T) {
 		Total            int    `json:"total"`
 		Mounted          int    `json:"mounted"`
 		Meta             string `json:"meta"`
+		Index            int    `json:"index"`
 		HasCard0         bool   `json:"hasCard0"`
 		HasCard135       bool   `json:"hasCard135"`
-		TopHidden        bool   `json:"topHidden"`
+		HasCardLast      bool   `json:"hasCardLast"`
+		TopHeight        int    `json:"topHeight"`
 		BotHeight        int    `json:"botHeight"`
 		EagerTextEntries int    `json:"eagerTextEntries"`
 	}
@@ -672,12 +676,14 @@ func TestContextViewVirtualizationOnLargeStepInChrome(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !initSt.Active || initSt.Total != totalEvents || initSt.Mounted < 2 || initSt.Mounted >= 40 ||
-		initSt.Meta != "601 steps" || !initSt.HasCard0 || initSt.HasCard135 ||
-		!initSt.TopHidden || initSt.BotHeight < 2000 || initSt.EagerTextEntries != 0 {
+		initSt.Meta != "601 steps" || initSt.Index != 600 || initSt.HasCard0 || initSt.HasCard135 || !initSt.HasCardLast ||
+		initSt.TopHeight < 2000 || initSt.BotHeight != 0 || initSt.EagerTextEntries != 0 {
 		t.Fatalf("unexpected initial virtualized state: %+v", initSt)
 	}
 
-	// 2. Scroll down incrementally: overlapping DOM nodes stay mounted in-place, and scrolling further unmounts card 0 & activates top spacer.
+	// 2. Scroll to top and then down incrementally: overlapping DOM nodes stay mounted in-place, and scrolling further unmounts card 0 & activates top spacer.
+	evalJS(t, ws, `document.getElementById('contextscroll').scrollTop = 0;`)
+	waitJS(t, ws, `!!document.querySelector('#contextlist .ctx-card[data-index="0"]')`)
 	evalJS(t, ws, `(function(){
 		var st = window.__step.contextVirtualState();
 		var keepIdx = st.end - 1;

@@ -446,9 +446,21 @@ button.edge-btn.is-active {
   font-weight: 500;
   color: var(--ink);
 }
+.setting-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
 .setting-desc {
   font-size: 0.72rem;
   color: var(--mute);
+}
+.setting-desc.is-warn {
+  color: #fde68a;
+}
+.setting-desc.is-err {
+  color: #fca5a5;
 }
 
 .switch {
@@ -494,6 +506,10 @@ button.edge-btn.is-active {
 .switch input:focus-visible + .switch-track {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.switch input:disabled + .switch-track {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Slider Controls */

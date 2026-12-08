@@ -22,6 +22,7 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
 - **Expanded drawer:** Shows active thinking stages, live progress bars, token usage, and completed runs (using rough telemetry/history estimates by default, or opt-in accurate agent estimates when enabled in Settings or during setup).
 - **Settings window (`Cmd+,` / Menu Bar → `Settings…` / `⚙` in panel):**
   - **Hide overlay:** Toggle the floating dock off/on while keeping Settings accessible from the menu bar
+  - **Reopen after restart:** Automatically reopen packaged 23step Overlay installs after a system restart / login (on by default via native macOS Login Items / `SMAppService` and Linux `~/.config/autostart/23step-overlay.desktop`; toggleable in Settings → General or the Menu Bar / Tray menu, and suppressible with `STEP23_NO_LOGIN_ITEM=1`)
   - **Monitor / Display:** Choose which connected monitor hosts the floating overlay (with a visual screen arrangement picker, quick "Next monitor" toggle in Settings/panel header, and a Menu Bar / Tray **Monitor** submenu; automatically falls back to Primary when unplugged and returns when reconnected)
   - **Show logo on overlay:** Toggle the stepping-stairs brand mark on the rail and `Live Agents` header
   - **Use accurate progress bar:** Off by default (uses a rough estimate based on steps, time, and run history with zero extra tokens); toggle on anytime in Settings or pass `--progress-bar` to `install.sh` to use agent-provided progress estimates (plan checklists and scope tags)

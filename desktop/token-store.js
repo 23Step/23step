@@ -89,7 +89,10 @@ function decryptToken(stored, safeStorage) {
   return { token: "", storage: "none", shouldMigrate: false };
 }
 
-function serializeConfig({ apiUrl, appUrl, token, preferences, showProgressBarExplicit }, safeStorage) {
+function serializeConfig(
+  { apiUrl, appUrl, token, preferences, showProgressBarExplicit, loginItemAppliedPath },
+  safeStorage
+) {
   const out = {
     apiUrl,
     appUrl,
@@ -97,6 +100,9 @@ function serializeConfig({ apiUrl, appUrl, token, preferences, showProgressBarEx
   };
   if (typeof showProgressBarExplicit === "boolean") {
     out.showProgressBarExplicit = showProgressBarExplicit;
+  }
+  if (typeof loginItemAppliedPath === "string" && loginItemAppliedPath.trim()) {
+    out.loginItemAppliedPath = loginItemAppliedPath.trim();
   }
   const protectedToken = encryptToken(token, safeStorage);
   if (protectedToken.tokenEnc) {

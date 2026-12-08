@@ -1998,6 +1998,7 @@ function buildRelaunchArgs(argv) {
     return (
       s !== "--relaunching" &&
       s !== "--open-settings" &&
+      s !== "--opened-at-login" &&
       !s.startsWith("-psn_")
     );
   });
@@ -2010,8 +2011,9 @@ function shouldOpenSettingsOnLaunch({
   allowLocalNoAuth = false,
   openSettings = false,
   relaunching = false,
+  openedAtLogin = false,
 } = {}) {
-  if (relaunching) return false;
+  if (relaunching || openedAtLogin) return false;
   if (openSettings) return true;
   if (String(token || "").trim()) return false;
   if (allowLocalNoAuth) return false;

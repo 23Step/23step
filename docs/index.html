@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>23step Open — Local AI Agent Replay, Cross-Harness Search &amp; Prompt Progress</title>
-  <meta name="description" content="Replay every AI agent thought, tool call, and browser click 100% locally on 127.0.0.1. AGPL-3.0 single binary with semantic search over multiple harnesses, accurate live progress bars for prompts, OTLP ingest for Vertex AI, CDP screenshots, and Overlay HUD." />
+  <title>23step Open — Watch, Search &amp; Steer AI Coding Agents Locally</title>
+  <meta name="description" content="Record every AI coding and browser run 100% locally on 127.0.0.1. Free AGPL-3.0 single binary with live progress bars, cross-harness search over local SQLite + MCP, mid-run steering, and Vertex AI OTLP support." />
   <link rel="canonical" href="https://open.23step.com/" />
   <link rel="icon" href="./favicon.ico" sizes="32x32" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
@@ -14,8 +14,8 @@
   <link rel="manifest" href="./site.webmanifest" />
   <meta name="theme-color" content="#0b0f17" />
   <meta property="og:site_name" content="23step Open" />
-  <meta property="og:title" content="23step Open — Local AI Agent Replay, Cross-Harness Search &amp; Prompt Progress" />
-  <meta property="og:description" content="Zero cloud. Zero account. Single 15 MB AGPL-3.0 binary with semantic search across Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity, accurate live progress bars for your prompts, and click-marked browser replay on 127.0.0.1." />
+  <meta property="og:title" content="23step Open — Watch, Search &amp; Steer AI Coding Agents Locally" />
+  <meta property="og:description" content="Zero cloud. Zero account. Single 15 MB AGPL-3.0 binary to record coding &amp; browser runs, steer agents mid-run, watch live progress, and search across Claude Code, Cursor, Codex, Gemini CLI, Antigravity &amp; GitHub Copilot CLI on 127.0.0.1." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://open.23step.com/" />
   <meta property="og:image" content="https://open.23step.com/og-image.png" />
@@ -23,8 +23,29 @@
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="23step Open — Replay every AI agent locally on 127.0.0.1" />
   <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="23step Open — Watch, Search &amp; Steer AI Coding Agents Locally" />
+  <meta name="twitter:description" content="Zero cloud. Zero account. Record coding &amp; browser runs, steer agents mid-run, watch live progress, and search across Claude Code, Cursor, Codex, Gemini CLI, Antigravity &amp; GitHub Copilot CLI on 127.0.0.1." />
   <meta name="twitter:image" content="https://open.23step.com/og-image.png" />
   <meta name="twitter:image:alt" content="23step Open — Replay every AI agent locally on 127.0.0.1" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "23step Open",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "macOS, Linux, Windows",
+    "url": "https://open.23step.com/",
+    "downloadUrl": "https://github.com/23Step/23step/releases",
+    "codeRepository": "https://github.com/23Step/23step",
+    "license": "https://www.gnu.org/licenses/agpl-3.0.en.html",
+    "description": "Free, open-source (AGPL-3.0) local replay, live prompt progress bars, mid-run steering, and cross-harness MCP search for AI coding and browser agents on 127.0.0.1.",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
   <link
     rel="preload"
     as="image"
@@ -106,8 +127,9 @@
         <span class="kicker"><span class="kicker-dot"></span>AGPL-3.0 · 100% local on 127.0.0.1</span>
         <h1>Replay every AI agent locally.</h1>
         <p class="lede">
-          Single-binary local replay, <a href="#search">semantic search over multiple harnesses</a>, and
-          <a href="#progress">accurate progress bars for your prompts</a> — zero cloud or account.
+          Record every coding and browser run on your own machine, iterate while agents are still running,
+          switch tools without losing context via <a href="#search">semantic search over multiple harnesses</a>,
+          and watch <a href="#progress">accurate progress bars for your prompts</a> — zero cloud or account.
         </p>
 
         <div class="hero-actions">
@@ -278,7 +300,7 @@
         </div>
         <div class="trust-item">
           <strong>Signed &amp; verifiable</strong>
-          <span>Apple notarized, GPG-signed APT/RPM, Cosign attestations, SBOM, and <code>23step doctor</code>.</span>
+          <span>Apple notarized, GPG-signed APT/RPM, Ed25519 manifests, GitHub build provenance attestations, and <code>23step doctor</code>.</span>
         </div>
         <div class="trust-item">
           <strong>15 MB, zero dependencies</strong>
@@ -292,7 +314,7 @@
         <p class="section-kicker">Quickstart · CLI &amp; AI Setup</p>
         <h2>Install in 30 seconds — zero cloud, zero login.</h2>
         <p class="section-lede">
-          One static binary for macOS, Linux, and Windows. Start <code>23step serve</code> on <code>127.0.0.1:8787</code> and wire coding-agent hooks plus local MCP in two commands.
+          One 15 MB binary for macOS, Linux, and Windows. Start your local replay UI on <code>127.0.0.1:8787</code> and connect all six coding-agent harnesses plus local MCP in two commands.
         </p>
 
         <div class="install-card" style="margin-bottom:0" data-tab-group>
@@ -306,7 +328,7 @@
             </div>
             <button type="button" class="copy-btn" data-copy-active>Copy</button>
           </div>
-          <pre class="code-pre" role="tabpanel" id="install-brew"><span class="cm"># 1. Install CLI (and optional floating Overlay HUD on macOS)</span>
+          <pre class="code-pre" role="tabpanel" id="install-brew"><span class="cm"># 1. Install CLI (and optional floating Overlay HUD on macOS; Linux bundles on GitHub Releases)</span>
 brew install 23step/tap/23step
 brew install --cask 23step/tap/23step-overlay
 
@@ -314,7 +336,7 @@ brew install --cask 23step/tap/23step-overlay
 23step serve --open
 
 <span class="cm"># 3. Wire coding-agent hooks &amp; local MCP context sharing across harnesses</span>
-23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step hooks install --global --local-server claude cursor codex gemini antigravity copilot
 23step mcp install --global --local all</pre>
 
           <pre class="code-pre" role="tabpanel" id="install-pypi" hidden><span class="cm"># Works on Linux, macOS, and Windows (bundles the native static binary)</span>
@@ -324,7 +346,7 @@ uv tool install 23step
 
 <span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787 and connect hooks + MCP</span>
 23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step hooks install --global --local-server claude cursor codex gemini antigravity copilot
 23step mcp install --global --local all</pre>
 
           <pre class="code-pre" role="tabpanel" id="install-linux" hidden><span class="cm"># Debian / Ubuntu (APT repo hosted on open.23step.com)</span>
@@ -337,7 +359,7 @@ sudo dnf install -y 23step
 
 <span class="cm"># Run locally on 127.0.0.1:8787 and connect hooks + local MCP</span>
 23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step hooks install --global --local-server claude cursor codex gemini antigravity copilot
 23step mcp install --global --local all</pre>
 
           <pre class="code-pre" role="tabpanel" id="install-windows" hidden><span class="cm"># Install native Windows binary via PyPI (amd64 &amp; arm64)</span>
@@ -346,7 +368,7 @@ pip install 23step
 
 <span class="cm"># Start the local replay + MCP server on 127.0.0.1:8787</span>
 23step serve --open
-23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step hooks install --global --local-server claude cursor codex gemini antigravity copilot
 23step mcp install --global --local all</pre>
 
           <pre class="code-pre" role="tabpanel" id="install-src" hidden><span class="cm"># Auditable, reproducible static build (CGO_ENABLED=0)</span>
@@ -355,7 +377,7 @@ cd 23step
 make build
 
 ./23step serve --addr 127.0.0.1:8787 --open
-./23step hooks install --global --local-server claude cursor codex gemini antigravity
+./23step hooks install --global --local-server claude cursor codex gemini antigravity copilot
 ./23step mcp install --global --local all</pre>
         </div>
 
@@ -441,6 +463,19 @@ make build
                   class="hero-agent-tab"
                   aria-selected="false"
                   tabindex="-1"
+                  data-hero-agent="copilot"
+                  data-prompt-prefix="Follow "
+                  data-prompt-url="https://open.23step.com/getting-started/copilot.md"
+                  data-prompt-suffix=" to set up 23step Open locally for GitHub Copilot CLI."
+                >
+                  GitHub Copilot CLI
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="hero-agent-tab"
+                  aria-selected="false"
+                  tabindex="-1"
                   data-hero-agent="any"
                   data-prompt-prefix="Follow "
                   data-prompt-url="https://open.23step.com/getting-started.md"
@@ -471,47 +506,52 @@ make build
           Local setup on <code>127.0.0.1:8787</code> (zero login) ·
           <a href="./getting-started.md">Markdown guide</a>
         </p>
+        <p class="sibling-repos-note">
+          <strong>Prefer marketplace or zero-hook installs?</strong>
+          <a href="https://github.com/23Step/23step-marketplace" target="_blank" rel="noopener"><code>23Step/23step-marketplace</code></a> (Apache-2.0 — full plugin-marketplace recorder &amp; MDM templates) ·
+          <a href="https://github.com/23Step/23step-plugins" target="_blank" rel="noopener"><code>23Step/23step-plugins</code></a> (MIT — zero-hook pure-MCP IDE extensions &amp; skills)
+        </p>
       </div>
     </section>
 
     <section class="section" id="features">
       <div class="wrap">
         <p class="section-kicker">What's in 23step Open</p>
-        <h2>Everything a solo developer needs to see and steer agents.</h2>
+        <h2>Everything you need to watch, search, and steer coding agents.</h2>
         <p class="section-lede">
-          Built from the exact same capture engine, OTLP mapper, and hardened Electron overlay as 23step Cloud—packaged to run privately on your laptop.
+          Record what every coding and browser agent is doing, iterate while a run is still in progress, and switch between AI tools without re-explaining your codebase — all privately on your laptop.
         </p>
 
         <div class="grid-3">
           <article class="card card-featured">
             <span class="card-tag">Cross-Harness Search</span>
-            <h3>Semantic Search Over Multiple Harnesses</h3>
-            <p>Unify Claude Code, Cursor, Codex, Gemini CLI, Antigravity, Cline, and Vertex AI runs in one local SQLite index at <code>http://127.0.0.1:8787</code>. Ask in plain English over local MCP or slice instantly with <code>harness:</code>, <code>thought:</code>, <code>tool:</code>, and <code>has:errors</code>. <a href="#search">Explore search →</a></p>
+            <h3>Search Across Every Harness</h3>
+            <p>Unify Claude Code, Cursor, Codex, Gemini CLI, Antigravity, GitHub Copilot CLI, Cline, and Vertex AI runs in one local SQLite index at <code>http://127.0.0.1:8787</code>. Query via keyword, regex, and operators (<code>harness:</code>, <code>thought:</code>, <code>tool:</code>, <code>has:errors</code>) or over local MCP — with hybrid vector RAG in Cloud/Enterprise. <a href="#search">Explore search →</a></p>
           </article>
           <article class="card card-featured">
             <span class="card-tag">Live Progress &amp; HUD</span>
-            <h3>Accurate Progress Bars for Prompts</h3>
-            <p>Opt in to real-time progress bars with step-tick dividers and ETAs in the floating <code>23step Overlay</code> and local web Live Widget—calibrated from agent plan checklists, <code>[est:]</code> tags, and live stages, pausing cleanly when waiting for your answer. <a href="#progress">See live progress →</a></p>
+            <h3>Watch Progress of Every Agent Live</h3>
+            <p>Rough live progress bars from step telemetry are <strong>on by default</strong> (zero extra tokens). Opt in with <code>--progress-bar</code> for calibrated AI plan checklists, step ticks, and ETAs in the floating <code>23step Overlay</code> (macOS &amp; Linux, silent background auto-updates) and web Live Widget—plus a unified <strong>Notifications</strong> tab with <code>All</code>, <code>Questions &amp; Screenshots</code>, and <code>Quiet</code> presets. <a href="#progress">See live progress →</a></p>
           </article>
           <article class="card">
             <span class="card-tag">Hooks + Reconcile</span>
-            <h3>All Major Coding Agents</h3>
-            <p>Zero-dependency Python stdlib hooks for Claude Code, Cursor, Codex, Gemini CLI, and Antigravity—plus background <code>23step reconcile</code> for Cline and orphaned turns.</p>
+            <h3>All Six Major Coding Harnesses</h3>
+            <p>Zero-dependency Python stdlib hooks for Claude Code, Cursor, Codex, Gemini CLI, Antigravity (distinguishing <code>antigravity-app</code>, <code>antigravity-ide</code>, <code>antigravity-cli</code>, and <code>gemini-cli</code>), and GitHub Copilot CLI (<code>copilot</code>), capturing thinking effort levels (<code>xhigh</code>/<code>max</code>/effort)—plus background <code>23step reconcile</code> for Cline and orphaned turns.</p>
           </article>
           <article class="card">
             <span class="card-tag">OTLP /v1/traces</span>
-            <h3>Vertex AI &amp; OpenTelemetry SDKs</h3>
-            <p>Accepts standard OTLP protobuf &amp; hex JSON directly from Vertex AI (<code>google-genai</code>), OpenLLMetry, OpenInference, OpenLIT, and Vercel AI SDK—automatically splitting multi-part <code>generate_content</code> spans into thoughts, tool calls, and replies.</p>
+            <h3>Vertex AI &amp; Custom AI SDKs</h3>
+            <p>Capture custom agents and scripts built with Vertex AI (<code>google-genai</code>), Vercel AI SDK, OpenLLMetry, OpenInference, or OpenLIT over standard OpenTelemetry—automatically splitting each model call into readable thoughts, tool calls, and replies.</p>
           </article>
           <article class="card">
             <span class="card-tag">Headless CDP &amp; X11</span>
             <h3>Browser Click Screenshots</h3>
-            <p>Attach <code>23step start --headless --cdp http://127.0.0.1:9222</code> to Playwright, Puppeteer, or Chrome. Captures viewport PNGs, click reticles, DOM element bounding boxes, URLs, and safe key categories (never raw keystrokes).</p>
+            <p>See every page your browser agent visits and exactly where it clicked. Attach <code>23step start --headless --cdp http://127.0.0.1:9222</code> to Playwright, Puppeteer, or Chrome for viewport PNGs, click reticles, element bounding boxes, URLs, and safe key categories (never raw keystrokes).</p>
           </article>
           <article class="card">
-            <span class="card-tag">Mid-Run Steering</span>
-            <h3>Pin Screenshots &amp; Steer Live</h3>
-            <p>Click anywhere on a live screenshot or leave a note in the local UI. Running hooks poll <code>GET /runs/{id}/feedback</code> and inject your guidance straight into the agent's next turn. Export any run as Markdown or JSON, or prune with <code>--retain</code> and <code>--max-disk</code>.</p>
+            <span class="card-tag">Mid-Run Steering &amp; Launch</span>
+            <h3>Iterate While Agents Are Running</h3>
+            <p>Catch wrong turns before a run finishes: click any live screenshot or drop a note, and active hooks inject your feedback straight into the agent's next turn (<code>GET /runs/{id}/feedback</code>). Expand long prompts and commands inline with a button, export Markdown/JSON, or start and resume sessions from <strong>Launch</strong> (<code>/app/launch</code>).</p>
           </article>
         </div>
       </div>
@@ -519,21 +559,21 @@ make build
 
     <section class="section" id="search">
       <div class="wrap">
-        <p class="section-kicker">Cross-Harness Semantic Search</p>
-        <h2>Semantic search across every coding harness—from one local index.</h2>
+        <p class="section-kicker">Cross-Harness Search</p>
+        <h2>Switch harnesses without losing context—from one local index.</h2>
         <p class="section-lede">
-          Switch freely between <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Codex</strong>,
-          <strong>Gemini CLI</strong>, <strong>Antigravity</strong>, <strong>Cline</strong>, and <strong>Vertex AI</strong>
-          without hunting through siloed chat logs. Every prompt, thought, tool call, diff, command, and note lands in
-          one local SQLite index (<code>~/.local/share/23step/local/index.db</code>)—so any agent can run plain-English
-          semantic recall over local MCP (<code>127.0.0.1:8787/mcp</code>) while you filter visually in the local UI.
+          Move freely between <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Codex</strong>,
+          <strong>Gemini CLI</strong>, <strong>Antigravity</strong>, <strong>GitHub Copilot CLI</strong>, <strong>Cline</strong>, and <strong>Vertex AI</strong>
+          without digging through siloed chat logs. Every prompt, thought, tool call, diff, command, and note lands in
+          one local SQLite index (<code>~/.local/share/23step/local/index.db</code>) with fast keyword, regex, and operator search—plus
+          plain-English lookup via local MCP (<code>127.0.0.1:8787/mcp</code>), with hybrid vector RAG available in 23step Cloud and Enterprise.
         </p>
 
         <div class="showcase search-showcase" data-search-demo aria-label="Cross-harness semantic search preview">
           <div class="window-bar">
             <div class="dots"><span></span><span></span><span></span></div>
             <div class="url-pill">http://127.0.0.1:8787/app/sessions · POST /mcp</div>
-            <span>5 harnesses · 1 local SQLite index · 0 bytes to cloud</span>
+            <span>6 harnesses · 1 local SQLite index · 0 bytes to cloud</span>
           </div>
 
           <div class="search-bar-row">
@@ -545,7 +585,7 @@ make build
               <span>“how did we fix the webhook replay clock skew and staging OAuth redirect loop?”</span>
             </div>
             <div class="search-bar-meta">
-              <span class="pill-accent">Semantic MCP + Local Index</span>
+              <span class="pill-accent">Local SQLite + MCP Search</span>
               <span class="search-count" data-search-count>4 matches across 4 harnesses</span>
             </div>
           </div>
@@ -685,11 +725,11 @@ make build
         <div class="grid-3 mini-pillars">
           <article class="card">
             <h3>Every harness, one timeline</h3>
-            <p>Never dig separately through <code>.claude/</code>, Cursor histories, Codex logs, Gemini CLI transcripts, or Cline tasks—every tool lands in one queryable timeline.</p>
+            <p>Never dig separately through <code>.claude/</code>, Cursor histories, Codex logs, Gemini CLI transcripts, Antigravity surfaces (<code>antigravity-app</code>, <code>antigravity-ide</code>, <code>antigravity-cli</code>, <code>gemini-cli</code>), GitHub Copilot CLI (<code>~/.copilot/</code>), or Cline tasks—including resolved thinking effort levels (<code>xhigh</code>/<code>max</code>/effort).</p>
           </article>
           <article class="card">
-            <h3>Recall by meaning or exact syntax</h3>
-            <p>Ask any MCP-connected agent in natural language when you remember the problem, or jump straight to exact tool results and error traces in the local web UI.</p>
+            <h3>Fast local SQLite + MCP recall</h3>
+            <p>Run keyword, regex, and structured operator queries locally in SQLite—or let any MCP-connected agent call <code>search_run_logs</code> across runs. Need hybrid vector + keyword semantic RAG across a whole team? That's built into 23step Cloud &amp; Enterprise.</p>
           </article>
           <article class="card">
             <h3>Redacted &amp; private on disk</h3>
@@ -701,21 +741,20 @@ make build
 
     <section class="section" id="progress">
       <div class="wrap">
-        <p class="section-kicker">Accurate Prompt Progress Bars</p>
-        <h2>Real progress bars &amp; ETAs for your prompts—not a fake spinner.</h2>
+        <p class="section-kicker">Live Prompt Progress Bars</p>
+        <h2>Watch multiple agents make real progress—not mystery spinners.</h2>
         <p class="section-lede">
-          Running three coding agents in parallel shouldn't feel like staring at three mystery spinners.
-          Opt in to <strong>accurate live progress bars</strong> with plan step ticks and remaining ETAs in both the
-          floating <strong>23step Overlay</strong> desktop HUD and the local web <strong>Live Widget</strong>—grounded
-          in each agent's real plan checklist, mid-run estimates, and execution stages, and pausing cleanly in amber the
-          moment an agent waits for your answer.
+          Running three coding agents in parallel shouldn't feel like guessing when they'll finish.
+          <strong>Rough live progress bars</strong> derived from step telemetry are <strong>on by default</strong> (zero extra tokens),
+          and you can opt in to <strong>accurate calibrated progress bars</strong> with plan step ticks and ETAs in both the
+          floating <strong>23step Overlay</strong> (macOS &amp; Linux) and the local web <strong>Live Widget</strong>.
         </p>
 
         <div class="showcase progress-showcase" aria-label="Accurate live prompt progress bars preview">
           <div class="window-bar">
             <div class="dots"><span></span><span></span><span></span></div>
             <div class="url-pill">23step Overlay · Live Widget · 127.0.0.1:8787</div>
-            <span>Opt-in · Plan ticks + [est:] tags + Waiting-for-you pause</span>
+            <span>Rough bars on by default · Opt-in AI plan ticks + [est:] tags</span>
           </div>
 
           <div class="progress-grid">
@@ -790,7 +829,7 @@ make build
                   <span>Completed in 42s · 14 steps · 18.4k tok</span>
                   <strong class="prog-eta eta-done">100%</strong>
                 </div>
-                <div class="prog-signal">Verified via <code>update_plan</code> (4/4 steps done) · green completion flash</div>
+                <div class="prog-signal">Verified via <code>update_plan</code> (4/4 steps done) · blinking solid blue dot until clicked</div>
               </article>
             </div>
 
@@ -813,14 +852,14 @@ make build
 
               <div class="progress-detail-card">
                 <div class="progress-detail-head">
-                  <span>3 · Honest Stage &amp; Waiting States</span>
+                  <span>3 · Status Dots, Rings &amp; Notifications</span>
                   <code>SSE live</code>
                 </div>
-                <p>Streams live stages (<code>Reading prompt</code> → <code>Thinking</code> → <code>Running tool</code> → <code>Capturing screen</code> → <code>Responding</code>) over local SSE and freezes the bar in amber whenever the agent is waiting for your input.</p>
+                <p>Glanceable dot states over local SSE: yellow when starting → green with a conic progress ring while active → red waiting dot pausing the amber bar when blocked → blinking solid blue dot when done (lingers 30s until clicked). Configure alerts in the unified <strong>Notifications</strong> tab (<code>All</code>, <code>Questions &amp; Screenshots</code>, or <code>Quiet</code> presets; pop-ups merged in), with inline expand/collapse buttons for long prompts and commands.</p>
               </div>
 
               <div class="progress-optin-note">
-                <strong>Rough estimate by default · Zero extra tokens unless enabled:</strong> opt in to accurate agent estimates via <code>--progress-bar</code>, <code>STEP23_PROGRESS_BAR=1</code>, or <strong>Use accurate progress bar</strong> in Overlay / Local Settings.
+                <strong>Rough live progress bars are on by default (zero extra tokens):</strong> computed automatically from step telemetry. Opt in to calibrated AI plan checklists &amp; estimates via <code>--progress-bar</code>, <code>STEP23_PROGRESS_BAR=1</code>, or <strong>Use accurate progress bar</strong> in Overlay / Local Settings.
               </div>
             </div>
           </div>
@@ -835,22 +874,24 @@ make build
             <button type="button" class="copy-btn" data-copy-active>Copy</button>
           </div>
 
-          <pre class="code-pre" role="tabpanel" id="prog-cli"><span class="cm"># Opt in when installing local hooks (off by default to keep turns token-lean)</span>
-23step hooks install --global --local-server --progress-bar claude cursor codex gemini antigravity
+          <pre class="code-pre" role="tabpanel" id="prog-cli"><span class="cm"># Rough live progress bars are ON by default (step telemetry, zero extra tokens).</span>
+<span class="cm"># Opt in to calibrated AI plan checklists &amp; [est:] estimates when installing hooks:</span>
+23step hooks install --global --local-server --progress-bar claude cursor codex gemini antigravity copilot
 
-<span class="cm"># Or enable temporarily for a single shell session</span>
+<span class="cm"># Or enable accurate calibration temporarily for a single shell session</span>
 export STEP23_PROGRESS_BAR=1
 
-<span class="cm"># Turn back off anytime</span>
-23step hooks install --global --local-server --no-progress-bar claude cursor codex gemini antigravity</pre>
+<span class="cm"># Return to default rough telemetry bars anytime</span>
+23step hooks install --global --local-server --no-progress-bar claude cursor codex gemini antigravity copilot</pre>
 
           <pre class="code-pre" role="tabpanel" id="prog-ui" hidden><span class="cm"># Toggle live without reinstalling hooks (saved in local SQLite index.db):</span>
 <span class="cm"># 1. Local Web UI:</span>
 open http://127.0.0.1:8787/app/settings#live-overlay-settings
 <span class="cm">#    → Enable "Use accurate progress bar"</span>
 
-<span class="cm"># 2. Floating 23step Overlay (macOS / Linux):</span>
-<span class="cm">#    Press Cmd+, → Enable "Use accurate progress bar"</span></pre>
+<span class="cm"># 2. Floating 23step Overlay (macOS / Linux · silent background auto-updates):</span>
+<span class="cm">#    Press Cmd+, (or Ctrl+, on Linux) → Enable "Use accurate progress bar"</span>
+<span class="cm">#    Notifications tab presets: All · Questions &amp; Screenshots · Quiet</span></pre>
         </div>
       </div>
     </section>
@@ -860,9 +901,9 @@ open http://127.0.0.1:8787/app/settings#live-overlay-settings
         <p class="section-kicker">Local MCP Context Sharing</p>
         <h2>Hand off runs across harnesses &amp; models in under 400 tokens.</h2>
         <p class="section-lede">
-          <code>23step serve</code> ships a local Streamable HTTP MCP server at <code>http://127.0.0.1:8787/mcp</code> (keyless on loopback).
-          Switching from Claude Code to Codex, Cursor, Gemini CLI, or Antigravity? Paste any local run, deep step (<code>?step=N</code>),
-          or session link—the next model loads a compact manifest first and drills into exact unified diffs, cleaned logs, or cropped screenshots on demand.
+          Switch seamlessly between Claude Code, Cursor, Codex, Gemini CLI, Antigravity, and GitHub Copilot CLI without re-explaining your task or burning context windows.
+          <code>23step serve</code> ships a keyless local Streamable HTTP MCP server at <code>http://127.0.0.1:8787/mcp</code>: paste any run, deep step (<code>?step=N</code>),
+          or session link—or start and resume CLI agent sessions per host from the <strong>Launch</strong> tab (<code>/app/launch</code>) with automatic MCP context handoff.
         </p>
 
         <div class="showcase mcp-showcase" aria-label="Local MCP cross-harness context sharing example">
@@ -950,7 +991,7 @@ s|dt_s|kind|st|shot|summary
           <pre class="code-pre" role="tabpanel" id="mcp-setup"><span class="cm"># 1. Start the local server (exposes http://127.0.0.1:8787/mcp)</span>
 23step serve
 
-<span class="cm"># 2. Wire `23step-local` into Antigravity, Claude Code, Codex, Cursor &amp; Gemini CLI</span>
+<span class="cm"># 2. Wire `23step-local` into Antigravity, Claude Code, Codex, Copilot CLI, Cursor &amp; Gemini CLI</span>
 <span class="cm">#    (merges cleanly without touching existing Cloud or third-party MCP servers)</span>
 23step mcp install --global --local all
 
@@ -974,6 +1015,9 @@ and check which runs still have errors."</pre>
 
 <span class="cm">// Claude Code (~/.claude.json or .mcp.json)</span>
 { "mcpServers": { "23step-local": { "type": "http", "url": "http://127.0.0.1:8787/mcp" } } }
+
+<span class="cm">// GitHub Copilot CLI (~/.copilot/mcp-config.json or .github/mcp.json)</span>
+{ "mcpServers": { "23step-local": { "type": "http", "url": "http://127.0.0.1:8787/mcp", "tools": ["*"] } } }
 
 <span class="cm">// Gemini CLI (~/.gemini/settings.json)</span>
 { "mcpServers": { "23step-local": { "httpUrl": "http://127.0.0.1:8787/mcp" } } }
@@ -1092,11 +1136,12 @@ await generateText({
           <h2>Plain SQLite and PNG files you own completely.</h2>
           <p class="section-lede" style="margin-bottom:16px">
             Every run lives inside <code>~/.local/share/23step/local/</code> (or any directory passed via <code>--data</code>).
-            No opaque cloud buckets, no telemetry phone-home, and automatic disk hygiene whenever you want it.
+            No opaque cloud buckets, zero recording telemetry phone-home, and automatic disk hygiene whenever you want it.
           </p>
           <p style="font-size:13.5px;color:var(--muted)">
             Pause capture in any repository with <code>23step pause --repo</code> (creates <code>.23stepignore</code>),
             preview secret/PII scrubbing offline with <code>23step redact</code>, and inspect every outbound endpoint with <code>23step doctor</code>.
+            Standalone CLI update checks respect <code>STEP23_NO_AUTO_UPDATE=1</code> (already off on Homebrew, APT, and RPM installs), and <code>23step Overlay</code> runs silent background auto-updates without reopening Settings.
           </p>
         </div>
         <div class="install-card" style="margin-bottom:0">
@@ -1120,12 +1165,12 @@ await generateText({
 
     <section class="section" id="self-host">
       <div class="wrap">
-        <p class="section-kicker">Self-Hosted Team Server · AGPLv3 · Docker</p>
-        <h2>Need a shared server in your VPC? Deploy 23step Server in one container.</h2>
+        <p class="section-kicker">Self-Hosted Team Server · AGPL-3.0 (AGPLv3) · Docker</p>
+        <h2>Share runs across your team inside your own VPC.</h2>
         <p class="section-lede">
-          When your team wants shared links, team auth, and pre-merge PR badges inside your own Docker host or VPN, run
+          Ready for shareable team links, multi-user logins, and pre-merge PR badges on your own Docker host or VPN? Deploy
           <a href="https://github.com/23Step/23step" target="_blank" rel="noopener"><code>23Step/23step</code> (AGPLv3) ↗</a>.
-          Start with a single zero-config SQLite container or scale to Postgres 16 with forced Row-Level Security—using the exact same <code>23step</code> CLI and hooks.
+          Start with one zero-config SQLite container or scale to Postgres 16 with forced Row-Level Security—using the exact same <code>23step</code> CLI and hooks.
         </p>
 
         <div class="grid-2" style="margin-bottom:24px">
@@ -1135,9 +1180,9 @@ await generateText({
             <p>Boots immediately with zero required env vars—auto-persisting <code>meta.db</code>, media, and generated secrets in <code>/data</code>. Add <code>docker-compose.postgres.yml</code> anytime for least-privilege Postgres 16 roles and forced Row-Level Security.</p>
           </article>
           <article class="card card-selfhost">
-            <span class="card-tag tag-selfhost">Local · OIDC · Auth Proxy</span>
+            <span class="card-tag tag-selfhost">OSS Local · EE SSO &amp; Proxy</span>
             <h3>Built-In Self-Host Authentication</h3>
-            <p>Includes a one-time first-run local admin setup (<code>/auth/local</code>, PBKDF2-HMAC-SHA256), Generic OIDC with PKCE &amp; RS256/ES256 JWKS (Okta, Keycloak, Authentik, Dex), Google / Microsoft Entra, or fail-closed Trusted Auth Proxy headers (<code>STEP23_AUTH_PROXY_TRUSTED_CIDRS</code>).</p>
+            <p><strong>AGPL-3.0 OSS</strong> includes unlimited local email/password users with one-time setup at <code>/auth/local/setup</code> (PBKDF2-HMAC-SHA256). <strong>Enterprise Edition</strong> (<code>ghcr.io/23step/23step-ee</code> / <code>-tags ee</code> + offline <code>STEP23_LICENSE_KEY</code>) is required for Generic OIDC (PKCE + RS256/ES256 JWKS), Microsoft Entra ID, and fail-closed Trusted Auth Proxy headers (<code>STEP23_AUTH_PROXY_TRUSTED_CIDRS</code>).</p>
           </article>
           <article class="card card-selfhost">
             <span class="card-tag tag-selfhost">LastLook · BYOK</span>
@@ -1168,11 +1213,11 @@ docker run -d --name 23step \
   -v step23_data:/data \
   ghcr.io/23step/23step:latest
 
-<span class="cm"># 2. Open http://localhost:8080 to create your first local admin account, then point the CLI at it:</span>
+<span class="cm"># 2. Open http://localhost:8080/auth/local/setup to create your first local admin account, then point the CLI at it:</span>
 23step login --api http://localhost:8080
-23step hooks install --global claude cursor codex gemini antigravity</pre>
+23step hooks install --global claude cursor codex gemini antigravity copilot</pre>
 
-          <pre class="code-pre" role="tabpanel" id="sh-pg" hidden><span class="cm"># Clone the standalone AGPLv3 server repo (zero proprietary code)</span>
+          <pre class="code-pre" role="tabpanel" id="sh-pg" hidden><span class="cm"># Clone the unified 23step repo (default build is pure AGPL-3.0; server/ee requires -tags ee)</span>
 git clone https://github.com/23Step/23step.git
 cd 23step
 cp .env.example .env
@@ -1180,16 +1225,16 @@ cp .env.example .env
 <span class="cm"># Run with Postgres 16, least-privilege roles, forced RLS, and automatic /migrate init container</span>
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d</pre>
 
-          <pre class="code-pre" role="tabpanel" id="sh-auth" hidden><span class="cm"># Option A: Local email/password (enabled automatically when no SSO provider is set)</span>
+          <pre class="code-pre" role="tabpanel" id="sh-auth" hidden><span class="cm"># Option A (AGPL-3.0 OSS): Unlimited local email/password users (/auth/local/setup)</span>
 STEP23_LOCAL_AUTH=1
 
-<span class="cm"># Option B: Generic OIDC (Keycloak, Authentik, Okta OIDC, PocketID, Dex)</span>
+<span class="cm"># Enterprise Edition (ghcr.io/23step/23step-ee + STEP23_LICENSE_KEY): Option B — Generic OIDC (Keycloak, Authentik, Okta OIDC, PocketID, Dex)</span>
 STEP23_OIDC_ISSUER=https://auth.corp.example.com/realms/eng
 STEP23_OIDC_CLIENT_ID=23step
 STEP23_OIDC_CLIENT_SECRET=your-oidc-secret
 STEP23_OIDC_NAME="Corp SSO"
 
-<span class="cm"># Option C: Fail-closed Trusted Auth Proxy (Tailscale Serve, Cloudflare Access, Pomerium, oauth2-proxy)</span>
+<span class="cm"># Enterprise Edition (ghcr.io/23step/23step-ee + STEP23_LICENSE_KEY): Option C — Fail-closed Trusted Auth Proxy (Tailscale Serve, Cloudflare Access, Pomerium, oauth2-proxy)</span>
 STEP23_AUTH_PROXY_HEADER=X-Forwarded-Email
 STEP23_AUTH_PROXY_TRUSTED_CIDRS=127.0.0.1/32,10.0.0.0/8,100.64.0.0/10</pre>
 
@@ -1205,6 +1250,9 @@ GEMINI_API_KEY=AIza...
 STEP23_BADGE_RELAY_URL=https://api.23step.com
 STEP23_BADGE_RELAY_KEY=sr_...</pre>
         </div>
+        <p class="selfhost-note">
+          <strong>Headless remote VMs &amp; cloud devboxes:</strong> authenticate without a local browser via RFC 8628 OAuth 2.1 Device Flow (<code>POST /oauth/device_authorization</code>) and record turns explicitly with the <code>23step-remote-record</code> skill whenever native workspace hooks are unavailable.
+        </p>
       </div>
     </section>
 
@@ -1224,10 +1272,10 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
               <p class="tier-sub">AGPL-3.0 · Free forever · Runs on <code>127.0.0.1</code></p>
               <ul class="tier-list">
                 <li><code>23step serve</code> 15 MB binary (embedded SQLite + PNGs, zero Docker)</li>
-                <li>Semantic search over multiple harnesses via local MCP + UI search (<code>harness:</code>, <code>thought:</code>, <code>has:errors</code>)</li>
-                <li>Opt-in accurate prompt progress bars with plan ticks &amp; ETAs in Overlay HUD</li>
-                <li>Local keyless MCP server (<code>127.0.0.1:8787/mcp</code>) &amp; <code>23step mcp-proxy --local</code></li>
-                <li>Hooks for Claude Code, Cursor, Codex, Gemini CLI &amp; Antigravity + Vertex AI OTLP</li>
+                <li>Local SQLite keyword/regex/operator search (<code>harness:</code>, <code>thought:</code>, <code>has:errors</code>) + cross-harness MCP recall</li>
+                <li>Rough live progress bars on by default (zero extra tokens); opt-in accurate AI plan ticks &amp; ETAs in Overlay HUD (macOS &amp; Linux)</li>
+                <li>Local keyless MCP server (<code>127.0.0.1:8787/mcp</code>), <code>23step mcp-proxy --local</code> &amp; <code>/app/launch</code> session launcher</li>
+                <li>Hooks for Claude Code, Cursor, Codex, Gemini CLI, Antigravity &amp; GitHub Copilot CLI + Vertex AI OTLP</li>
                 <li>Headless CDP &amp; X11 screenshots, mid-run pins, Markdown/JSON export &amp; pruning</li>
               </ul>
             </div>
@@ -1240,11 +1288,11 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
               <p class="tier-sub">AGPLv3 · Free forever · Docker in your VPC</p>
               <ul class="tier-list">
                 <li>1-container SQLite default (<code>ghcr.io/23step/23step</code>) or Postgres 16 with forced RLS · unlimited local users</li>
-                <li>Local email/password admin auth included in OSS; Generic OIDC, Entra ID &amp; Trusted Auth Proxy via Enterprise Edition</li>
+                <li>Local email/password admin auth (<code>/auth/local/setup</code>) in OSS; Generic OIDC, Entra ID &amp; Trusted Auth Proxy via Enterprise Edition</li>
                 <li>Team shareable step &amp; session links across laptops, VMs, and CI runners</li>
-                <li>OAuth 2.1 MCP server &amp; scoped API keys with per-org isolation</li>
+                <li>OAuth 2.1 MCP server, RFC 8628 Device Flow &amp; scoped API keys with per-org isolation</li>
                 <li>In-process <strong>LastLook (BYOK)</strong> reviews with Gemini, OpenAI, Anthropic, or Ollama</li>
-                <li>Direct CR Badges / CodeStamp included; <strong>Cloud Badge Relay</strong> for firewalled PRs in Enterprise</li>
+                <li>Direct CodeStamp PR badges included; <strong>Cloud Badge Relay</strong> for firewalled PRs in Enterprise</li>
               </ul>
             </div>
             <a class="btn" href="https://github.com/23Step/23step/tree/main/server" target="_blank" rel="noopener">Inspect server on GitHub ↗</a>
@@ -1257,7 +1305,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
               <ul class="tier-list">
                 <li>Managed multi-tenant org/team/squad workspaces, SSO, RBAC &amp; encrypted media</li>
                 <li>Shared Team Brain — hybrid semantic + keyword engineering RAG over MCP</li>
-                <li>All 11 Marketplace AI plugins (LastLook, DebtRadar, SchemaWatch, Stride, TestForge, Aegis, ShipLog, GuideCraft, Lore, TechRadar)</li>
+                <li>All 12 Marketplace AI plugins (LastLook, DebtRadar, SchemaWatch, Stride, TestForge, Aegis, Polygraph, ShipLog, GuideCraft, Lore, TechRadar, Skilled)</li>
                 <li>Free CodeStamp PR badges on every plan; Cloud Badge Relay key minting on Enterprise</li>
                 <li>Hosted OAuth 2.1 MCP (<code>mcp.23step.com</code>) with org read audit logs</li>
                 <li>Team AI spend &amp; prompt-cache FinOps analytics + Enterprise Attest custody packages</li>
@@ -1272,11 +1320,13 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
 
   <footer class="site-footer">
     <div class="wrap footer-row">
-      <span>23step Open · AGPL-3.0 CLI, Overlay &amp; core server · Enterprise <code>ee/</code> commercial license.</span>
+      <span>23step Open · AGPL-3.0 CLI, Overlay &amp; core server · Enterprise <code>server/ee/</code> commercial license.</span>
       <nav class="footer-links" aria-label="Footer">
-        <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub (Client)</a>
+        <a href="https://github.com/23Step/23step" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/23Step/23step-marketplace" target="_blank" rel="noopener">Marketplace</a>
+        <a href="https://github.com/23Step/23step-plugins" target="_blank" rel="noopener">Plugins</a>
         <a href="https://github.com/23Step/23step/blob/main/COMMERCIAL_LICENSE.md" target="_blank" rel="noopener">Enterprise License</a>
-        <a href="https://23step.com/security" target="_blank" rel="noopener">Security &amp; Signatures</a>
+        <a href="https://23step.com/security" target="_blank" rel="noopener">Security</a>
         <a href="https://23step.com/privacy#session-recording" target="_blank" rel="noopener">Privacy</a>
         <a href="https://23step.com/docs" target="_blank" rel="noopener">Docs</a>
         <a href="https://23step.com" target="_blank" rel="noopener">23step Cloud</a>

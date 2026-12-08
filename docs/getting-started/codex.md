@@ -10,8 +10,8 @@ Human site: https://open.23step.com/ · All agents: https://open.23step.com/gett
 - **Ask quick preferences before editing config** (unless the user already stated them):
   1. **Scope:** Install hooks **globally** in `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`) (`--global`, recommended) or **in this repository only** in `.codex/hooks.json` (`--repo`)?
   2. **Local MCP server (optional):** Also register `23step-local` (`http://127.0.0.1:8787/mcp`) in `~/.codex/config.toml` (or `.codex/config.toml`) so Codex can inspect local replay links?
-  3. **23step Overlay desktop HUD (optional, macOS):** Also install `23step Overlay` (`brew install --cask 23step/tap/23step-overlay`)?
-  4. **Optional turn flags (off by default):** Opt in to `--step-link` or `--progress-bar`? Both are off by default so turns stay fast and token-lean.
+  3. **23step Overlay desktop HUD (optional, macOS & Linux):** Also install `23step Overlay` (`brew install --cask 23step/tap/23step-overlay` on macOS, or `.deb`/`.rpm`/`.tar.gz` from GitHub Releases on Linux)?
+  4. **Optional turn flags:** Rough live progress bars (from step telemetry, zero extra tokens) are **on by default**. Opt in to `--progress-bar` (calibrated AI plan checklists & estimates; same as `"Use accurate progress bar"` in Settings) or `--step-link`? Both opt-in flags are off by default so turns stay token-lean.
 - **No `curl | sh`:** Prefer Homebrew, PyPI (`pip` / `uv`), signed APT/RPM repos, or building from source.
 - **Verify before finishing:** Complete **Check that it worked** and report the result plus `http://127.0.0.1:8787`.
 
@@ -92,16 +92,20 @@ If the user opted in to inspecting local replay links from Codex:
 23step mcp install --repo --local codex
 ```
 
-## 5. Install the 23step Overlay desktop HUD (optional, macOS)
+## 5. Install the 23step Overlay desktop HUD (optional, macOS & Linux)
 
-If the user wants the floating live HUD:
+If the user wants the floating live HUD (with silent background auto-updates):
+
+macOS (Homebrew Cask):
 
 ```sh
 brew install --cask 23step/tap/23step-overlay
 open -a "23step Overlay"
 ```
 
-Open **Settings (`Cmd+,`)** and click **"Use local 23step serve (127.0.0.1:8787)"**.
+Linux: download `23step-overlay_<ver>_linux_<arch>.deb`, `.rpm`, or `.tar.gz` from https://github.com/23Step/23step/releases.
+
+Open **Settings (`Cmd+,` on macOS / `Ctrl+,` on Linux)** and click **"Use local 23step serve (127.0.0.1:8787)"**.
 
 ## Check that it worked
 

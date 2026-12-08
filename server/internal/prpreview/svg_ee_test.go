@@ -44,7 +44,7 @@ func TestRenderAll12PluginPreviewSVGsValidAndUnique(t *testing.T) {
 		"attest":      {"23step Attest", "Attest Compliance Attestation", "SHA-256", "DLP &amp; Custody Channels"},
 		"shiplog":     {"23step ShipLog", "Customer Changelog Highlights", "Technical Upgrade &amp; Rollout Notes"},
 		"guidecraft":  {"23step GuideCraft", "Annotated Walkthrough Steps", "Publish Ready"},
-		"lore":        {"23step Lore", "Lore Living Documentation Sync", "Synced Wiki Pages"},
+		"lore":        {"23step ADR", "Architecture Decision Record", "Options Considered"},
 		"techradar":   {"23step TechRadar", "TechRadar Stack &amp; Migration Sweep", "Detected Technology Blips", "Active Stack Migrations"},
 	}
 

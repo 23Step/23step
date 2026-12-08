@@ -157,16 +157,16 @@ Every live 1st-party plugin is 1-click enable and draws from your plan's shared 
 		Category: "Marketplace",
 		URL:      "https://23step.com/marketplace",
 		Keywords: []string{
-			"aegis", "attest", "stride", "lore", "shiplog", "guidecraft", "techradar", "skilled",
+			"aegis", "attest", "stride", "adr", "lore", "shiplog", "guidecraft", "techradar", "skilled",
 			"owasp", "soc 2", "soc2", "gdpr", "iso 27001", "compliance", "efficiency", "agents.md",
 			"wiki", "changelog", "help guide", "skill.md", "cost optimization", "finops", "dashboard",
 		},
-		Summary: "Aegis & Attest for security/compliance, Stride & Usage Dashboard for AI FinOps, plus Lore, ShipLog, GuideCraft, TechRadar, and Skilled for automated engineering docs.",
+		Summary: "Aegis & Attest for security/compliance, Stride & Usage Dashboard for AI FinOps, plus ADR, ShipLog, GuideCraft, TechRadar, and Skilled for engineering docs.",
 		Content: `Security, FinOps & Documentation Plugins (all 1st-party plugins use shared monthly AI credits, except Attest on Enterprise Governance):
 - Aegis (1 credit): Audits sessions 0–100 against OWASP ASVS, SOC 2 Type II, GDPR, and ISO 27001:2022, checks for leaked secrets and risky shell/SQL commands, and exports SHA-256 evidence packages.
 - Attest (Enterprise Governance Suite): Compliance custody & audit evidence packages for Enterprise customers (contact support@23step.com).
 - Stride (1 credit) + Usage Dashboard (https://app.23step.com/app/dashboard): Attributes model tokens, prompt-cache hit rates, runtime, and errors by org, team, squad, engineer, agent, and model with CSV export; Stride scores efficiency 0–100, flags retry loops and file churn, and drafts copy-ready AGENTS.md rules.
-- Lore (1 credit): Living repository documentation, architecture/design diagrams, decisions, and onboarding wikis with step citations.
+- ADR (1 credit, on-demand only): Concise, illustrative Architecture Decision Records (context, component diagram, rejected options, consequences) exportable to docs/adr/.
 - ShipLog (1 credit): Generates customer-facing changelogs, enablement playbooks, and technical upgrade notes from merged sessions.
 - GuideCraft (1 credit): Converts verified browser/app sessions into annotated step-by-step visual help guides.
 - TechRadar (1 credit): Live 5-ring company technology sonar tracking languages, frameworks, infra, and migrations across sessions.
@@ -181,10 +181,10 @@ Every live 1st-party plugin is 1-click enable and draws from your plan's shared 
 			"brain", "team brain", "memory", "rag", "recall", "recall_memory", "semantic",
 			"search memory", "knowledge", "reindex", "sync memory", "app/brain",
 		},
-		Summary: "Shared Team Brain indexes completed run summaries, error-to-fix paths, review notes, Lore wikis, and plugin findings for cited Q&A in the app and `recall_memory` over MCP.",
+		Summary: "Shared Team Brain indexes completed run summaries, error-to-fix paths, review notes, ADR records, and plugin findings for cited Q&A in the app and `recall_memory` over MCP.",
 		Content: `Shared Team Brain (included on every plan at https://app.23step.com/app/brain):
 - Hybrid semantic + keyword retrieval (RAG) across your workspace's completed agent history.
-- Selectively indexes high-signal records—run summaries, error-to-fix paths, modified files, human review notes, Lore wikis, and LastLook/DebtRadar/Stride findings (never noisy raw logs).
+- Selectively indexes high-signal records—run summaries, error-to-fix paths, modified files, human review notes, ADR records, and LastLook/DebtRadar/Stride findings (never noisy raw logs).
 - Ask plain-English questions in the web app (/app/brain) and get concise answers with clickable step citations, or let coding agents query past solutions via the MCP ` + "`recall_memory`" + ` tool.
 - Strictly enforces Postgres Row-Level Security (RLS) and per-step visibility (private, squad, team, org) so teammates and agents only recall work they are permitted to view.`,
 	},

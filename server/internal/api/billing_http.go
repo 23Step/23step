@@ -576,7 +576,7 @@ __APP_HEAD__</head><body>
 </div>
 </section>
 <section class="card"><h2>Subscription &amp; plan</h2>
-<p class="muted"><strong>V2</strong> — shared AI plugin credits, decoupled media/text retention, and 1-click 1st-party plugins. Monthly plan credits reset on the 1st of each month (UTC) with zero automatic overage fees: standard runs use 1 credit, deep scans (Aegis, TestForge, Lore) use 2 credits, and CodeStamp is free (0 credits). Need extra capacity? Buy non-expiring credit packs below anytime.</p>
+<p class="muted"><strong>V2</strong> — shared AI plugin credits, decoupled media/text retention, and 1-click 1st-party plugins. Monthly plan credits reset on the 1st of each month (UTC) with zero automatic overage fees: standard runs use 1 credit (including on-demand ADR), deep scans (Aegis, TestForge, Skilled) use 2 credits, and CodeStamp is free (0 credits). Need extra capacity? Buy non-expiring credit packs below anytime.</p>
 {{if .BillingNotice}}<p class="billing-notice" role="status">{{.BillingNotice}}{{if .ReturnNext}} <a href="{{.ReturnNext}}">Continue →</a>{{end}}</p>{{end}}
 {{if .SelectedPlanNotice}}<p class="billing-notice" role="status" data-selected-plan-notice>{{.SelectedPlanNotice}}</p>{{end}}
 <div class="billing-stats" aria-label="Plan status and limits">

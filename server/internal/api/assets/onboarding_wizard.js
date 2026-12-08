@@ -18,7 +18,7 @@
     attest: { name: "Attest", icon: "\u2713", blurb: "SOC 2 Type II, GDPR, ISO 27001:2022, and PII boundary compliance attestation." },
     stride: { name: "Stride", icon: "\u26a1", blurb: "Execution efficiency score, retry-loop detection, file churn, and copy-ready AGENTS.md rules." },
     guidecraft: { name: "GuideCraft", icon: "\ud83e\udded", blurb: "Annotated step-by-step product guide crafted from verified UI screenshots." },
-    lore: { name: "Lore", icon: "\ud83d\udcda", blurb: "Evergreen repository wiki pages with architecture diagrams, decisions, and step citations." },
+    lore: { name: "ADR", icon: "\u2696", blurb: "On-demand, concise Architecture Decision Records with diagrams, rejected options, and docs/adr/ export." },
     shiplog: { name: "ShipLog", icon: "\ud83d\ude80", blurb: "Customer changelog, sales/support walkthrough, and technical upgrade notes." },
     schemawatch: { name: "SchemaWatch", icon: "\u25c7", blurb: "API contract, wire schema, SQL migration safety, and config drift check." },
     testforge: { name: "TestForge", icon: "\ud83e\uddea", blurb: "Runnable Playwright & Cypress E2E specs plus unit and regression tests." },
@@ -367,7 +367,7 @@
           tab: "TechRadar & Free Tier",
           kicker: "TechRadar & 12+ Plugins",
           title: "Explore TechRadar Sonar & Start Free",
-          body: "Every recorded session also powers TechRadar (living company stack sonar), LastLook pre-merge reviews, DebtRadar, Aegis, Polygraph, Stride, GuideCraft, Lore, ShipLog, and Skilled (reusable SKILL.md distillation). Open the live TechRadar sonar, start free on Cloud, or self-host AGPL-3.0 23step in Docker.",
+          body: "Every recorded session also powers TechRadar (living company stack sonar), LastLook pre-merge reviews, DebtRadar, Aegis, Polygraph, Stride, GuideCraft, ADR, ShipLog, and Skilled (reusable SKILL.md distillation). Open the live TechRadar sonar, start free on Cloud, or self-host AGPL-3.0 23step in Docker.",
           badges: ["Free tier \u00b7 No card", "First 5 PR LastLook reviews free"],
           ctaLinks: [
             {
@@ -777,7 +777,7 @@
       navHref: "/app/marketplace",
       kicker: "Marketplace",
       title: "Marketplace \u2014 CodeStamp First & Shared Credits",
-      body: "All 1st-party plugins toggle on in place with zero per-plugin fees via one shared monthly AI credit pool. CodeStamp is pinned first (always free), ahead of LastLook, Aegis, ShipLog, DebtRadar, SchemaWatch, Stride, TestForge, Polygraph, GuideCraft, Lore, TechRadar, and Skilled (multi-session SKILL.md generator).",
+      body: "All 1st-party plugins toggle on in place with zero per-plugin fees via one shared monthly AI credit pool. CodeStamp is pinned first (always free), ahead of LastLook, Aegis, ShipLog, DebtRadar, SchemaWatch, Stride, TestForge, Polygraph, GuideCraft, ADR, TechRadar, and Skilled (multi-session SKILL.md generator).",
       badges: ["CodeStamp #1 \u00b7 Free", "1-click enable"],
       matchPath: function (p) { return p === "/app/marketplace" || p === "/app/marketplace/catalog"; },
       resolveRoute: function () { return "/app/marketplace"; },

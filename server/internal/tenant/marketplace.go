@@ -131,7 +131,12 @@ func (s PluginSubscription) EffectiveUsedDocs(now time.Time) int {
 // IsOnDemandOnlyPlugin reports whether pluginID may only be executed explicitly on demand
 // (never triggered automatically on session completion or historical backfill).
 func IsOnDemandOnlyPlugin(pluginID string) bool {
-	return strings.EqualFold(strings.TrimSpace(pluginID), PluginSkilled)
+	switch strings.ToLower(strings.TrimSpace(pluginID)) {
+	case PluginSkilled, PluginLore, "adr":
+		return true
+	default:
+		return false
+	}
 }
 
 // EffectiveTriggerMode returns the active trigger mode for a plugin subscription.

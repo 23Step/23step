@@ -66,7 +66,7 @@ func LookupPlugin(pluginID string) (PluginInfo, bool) {
 	case tenant.PluginAttest:
 		return PluginInfo{ID: id, Name: "Attest", Tagline: "SOC 2, GDPR, ISO 27001 & privacy compliance attestation", AppPrefix: "/app/marketplace/attest", SharePrefix: "/t/"}, true
 	case tenant.PluginLore:
-		return PluginInfo{ID: id, Name: "Lore", Tagline: "Feature docs, fixes, design diagrams, decisions, onboarding & open gaps", AppPrefix: "/app/marketplace/lore", SharePrefix: "/l/"}, true
+		return PluginInfo{ID: id, Name: "ADR", Tagline: "On-demand, concise Architecture Decision Records (context, diagram, rejected options & trade-offs)", AppPrefix: "/app/marketplace/adr", SharePrefix: "/l/"}, true
 	case tenant.PluginStride:
 		return PluginInfo{ID: id, Name: "Stride", Tagline: "Agent execution efficiency, churn hotspots & AGENTS.md rules", AppPrefix: "/app/marketplace/stride", SharePrefix: "/e/"}, true
 	case tenant.PluginDebtRadar:
@@ -1039,12 +1039,22 @@ func FromLoreSync(doc tenant.LoreSync, externalSafe bool) PluginDoc {
 	}
 	title := strings.TrimSpace(doc.Title)
 	if title == "" {
-		title = "Lore Sync · " + doc.SessionID
+		title = "ADR · " + doc.SessionID
 	}
-	verdict := fmt.Sprintf("+%d created · ~%d updated", doc.PagesCreated, doc.PagesUpdated)
+	verdict := "ADR"
+	var extra map[string]string
+	var st lore.StructuredLoreSync
+	if err := json.Unmarshal([]byte(doc.SyncJSON), &st); err == nil && st.ADR != nil {
+		verdict = lore.NormalizeADRStatus(st.ADR.Status, lore.ADRStatusProposed)
+		if h := strings.TrimSpace(lore.CompileADRHandoff(firstNonEmpty(st.RepoKey, doc.RepoKey), st.ADR)); h != "" {
+			extra = map[string]string{"agent_handoff": h}
+		}
+	} else if doc.PagesCreated > 0 || doc.PagesUpdated > 0 {
+		verdict = fmt.Sprintf("+%d created · ~%d updated", doc.PagesCreated, doc.PagesUpdated)
+	}
 	return PluginDoc{
 		PluginID:        tenant.PluginLore,
-		PluginName:      "Lore",
+		PluginName:      "ADR",
 		OrgID:           doc.OrgID,
 		TargetID:        doc.SessionID,
 		SessionID:       doc.SessionID,
@@ -1061,10 +1071,11 @@ func FromLoreSync(doc tenant.LoreSync, externalSafe bool) PluginDoc {
 		GitBranch:       doc.GitBranch,
 		Verdict:         verdict,
 		Summary:         doc.Summary,
-		WebPath:         "/app/marketplace/lore/" + doc.SessionID,
+		WebPath:         "/app/marketplace/adr/" + doc.SessionID,
 		SharePath:       sharePath,
 		Markdown:        doc.Markdown,
 		SectionsJSON:    doc.SyncJSON,
+		ExtraArtifacts:  extra,
 		UpdatedAt:       doc.UpdatedAt,
 		UpdatedUnix:     doc.UpdatedUnix,
 		ExternalSafe:    externalSafe,
@@ -1084,7 +1095,7 @@ func FromLorePage(pg tenant.LorePage, externalSafe bool) PluginDoc {
 	if title == "" {
 		title = pg.Slug
 	}
-	webPath := "/app/marketplace/lore?repo=" + url.QueryEscape(pg.RepoKey) + "&page=" + url.QueryEscape(pg.Slug)
+	webPath := "/app/marketplace/adr?repo=" + url.QueryEscape(pg.RepoKey) + "&page=" + url.QueryEscape(pg.Slug)
 	var extra map[string]string
 	var payload lore.StoredPagePayload
 	if err := json.Unmarshal([]byte(pg.PageJSON), &payload); err == nil {
@@ -1094,7 +1105,7 @@ func FromLorePage(pg tenant.LorePage, externalSafe bool) PluginDoc {
 	}
 	return PluginDoc{
 		PluginID:        tenant.PluginLore,
-		PluginName:      "Lore",
+		PluginName:      "ADR",
 		OrgID:           pg.OrgID,
 		TargetID:        LorePageTargetID(pg.RepoKey, pg.Slug),
 		SessionID:       pg.LastSessionID,
@@ -2054,6 +2065,51 @@ func extractLoreTasks(doc PluginDoc) []PluginTask {
 	var st lore.StructuredLoreSync
 	_ = json.Unmarshal([]byte(doc.SectionsJSON), &st)
 	seenGap := map[string]bool{}
+	if st.ADR != nil {
+		cmd := ""
+		if len(st.ADR.VerifyCommands) > 0 {
+			cmd = st.ADR.VerifyCommands[0]
+		}
+		for qi, q := range st.ADR.OpenQuestions {
+			if strings.TrimSpace(q.Title) == "" && strings.TrimSpace(q.Detail) == "" {
+				continue
+			}
+			tok := slugToken(firstNonEmpty(q.ID, q.Title), 40)
+			if tok == "item" || seenGap[tok] {
+				tok = fmt.Sprintf("q-%d", qi+1)
+			}
+			seenGap[tok] = true
+			sev := strings.ToLower(strings.TrimSpace(q.Severity))
+			if sev != "high" && sev != "medium" && sev != "low" {
+				sev = "medium"
+			}
+			out = append(out, PluginTask{
+				ID:          "adr-q-" + tok,
+				Severity:    sev,
+				Category:    "Open Question",
+				Title:       firstNonEmpty(q.Title, q.Detail),
+				Problem:     firstNonEmpty(q.Detail, q.Title),
+				Evidence:    firstNonEmpty(st.ADR.TLDR, st.ADR.Decision),
+				Remediation: firstNonEmpty(q.NextStep, fmt.Sprintf("Resolve open question for `%s` and update the ADR status.", firstNonEmpty(st.ADR.Filename, st.ADR.Title))),
+				TargetFile:  q.TargetFile,
+				Command:     cmd,
+			})
+		}
+		if len(out) > 0 {
+			return out
+		}
+		out = append(out, PluginTask{
+			ID:          "adr-review-" + slugToken(firstNonEmpty(st.ADR.Slug, st.ADR.Title, "record"), 36),
+			Severity:    "low",
+			Category:    "ADR Review",
+			Title:       fmt.Sprintf("Review & commit ADR: %s", firstNonEmpty(st.ADR.Title, doc.Title)),
+			Problem:     firstNonEmpty(st.ADR.TLDR, doc.Summary, "Confirm the decision, rejected alternatives, and trade-offs reflect team consensus."),
+			Evidence:    st.ADR.Decision,
+			Remediation: fmt.Sprintf("Commit `%s` to `%s` (or update its status from %s).", firstNonEmpty(st.ADR.Filename, "docs/adr/"), firstNonEmpty(doc.GitRepo, st.RepoKey, "the repo"), firstNonEmpty(st.ADR.Status, lore.ADRStatusProposed)),
+			Command:     cmd,
+		})
+		return out
+	}
 	for _, pg := range st.Pages {
 		for gi, gp := range pg.Gaps {
 			if strings.TrimSpace(gp.Title) == "" && strings.TrimSpace(gp.Detail) == "" {
@@ -2121,10 +2177,10 @@ func extractLoreTasks(doc PluginDoc) []PluginTask {
 		out = append(out, PluginTask{
 			ID:          "lore-verify-1",
 			Severity:    "low",
-			Category:    "Feature Docs",
-			Title:       "Review Lore feature doc & onboarding notes",
-			Problem:     firstNonEmpty(doc.Summary, st.Summary, "Ensure feature documentation and onboarding stay current for the next developer or agent."),
-			Remediation: "Verify entry points, run commands, design decisions, and open gaps against the codebase.",
+			Category:    "ADR Review",
+			Title:       "Review Architecture Decision Record",
+			Problem:     firstNonEmpty(doc.Summary, st.Summary, "Confirm the decision, rejected alternatives, and trade-offs reflect team consensus."),
+			Remediation: "Verify entry points, decision rationale, and open questions against the repository before committing to docs/adr/.",
 		})
 	}
 	return out

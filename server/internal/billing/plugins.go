@@ -19,6 +19,7 @@ const (
 	PluginShipLog      = "shiplog"
 	PluginPRSync        = "pr-sync"
 	PluginCodeStampSlug = "codestamp"
+	PluginADRSlug       = "adr"
 
 	// Legacy / folded plugin IDs kept as constants so historical DB rows and internal
 	// sub-tools remain addressable without breaking existing references.
@@ -255,7 +256,7 @@ func NewPluginCatalog(_ PluginPrices) PluginCatalog {
 			UseCases: []string{
 				"Unified PR & quality gate — LastLook merge review, 0–100 Review Score, DebtRadar shortcuts, SchemaWatch breaking API/SQL guards, Stride efficiency, and TestForge specs.",
 				"Security & compliance coverage — Aegis AppSec scans (and Attest custody packages on Enterprise Governance) across OWASP ASVS, SOC 2 Type II, GDPR, and ISO 27001:2022.",
-				"Automated release, docs & sonar — ShipLog changelogs, GuideCraft visual walkthroughs, Lore living team wiki, and TechRadar technology sonar.",
+				"Automated release, docs & sonar — ShipLog changelogs, GuideCraft visual walkthroughs, on-demand ADR decision records, and TechRadar technology sonar.",
 			},
 			Highlights: []string{
 				"1-click enable",
@@ -426,6 +427,19 @@ func NewPluginCatalog(_ PluginPrices) PluginCatalog {
 	)
 	skilledSpec.OnDemandOnly = true
 
+	adrSpec := includedPluginSpec(
+		PluginLore, "ADR", "⚖", "docs", "Docs & Intelligence", PluginShipLog, "record", 1,
+		"Draft concise, illustrative Architecture Decision Records on demand—context, diagrams, rejected options, and trade-offs.",
+		"ADR is built by 23step and included in every plan via shared monthly AI credits (1 credit per record; 2 in Deep mode). Strictly on-demand—pick any completed session to capture the architectural context, chosen design, illustrative SVG/Mermaid diagram, rejected alternatives, and honest trade-offs in a repo-ready MADR Markdown file for docs/adr/.",
+		[]string{
+			"Capture what git diff leaves out — record constraints, mid-session corrections, dead ends, and rejected options so teammates don't re-litigate or retry them.",
+			"Illustrative diagrams & trade-offs — generate a crisp component flow diagram (SVG + copyable Mermaid) alongside pros/cons comparison cards and honest consequences.",
+			"Repo-ready MADR export — download docs/adr/YYYY-MM-DD-<slug>.md, copy Markdown, toggle status (Proposed/Accepted/Superseded), or copy a compact agent handoff brief.",
+		},
+		[]string{"On-demand only · 1 AI credit", "Options & Rejected Alternatives", "SVG + Mermaid · docs/adr/ Export"},
+	)
+	adrSpec.OnDemandOnly = true
+
 	legacySpecs := []PluginSpec{
 		includedPluginSpec(
 			PluginDebtRadar, "DebtRadar", "🎯", "review", "Review & Quality", PluginLastLook, "scan", 1,
@@ -494,17 +508,7 @@ func NewPluginCatalog(_ PluginPrices) PluginCatalog {
 			},
 			[]string{"Included in plan · 1 AI credit", "Annotated Click Callouts", "Share-Safe Public Guides"},
 		),
-		includedPluginSpec(
-			PluginLore, "Lore", "📚", "docs", "Docs & Intelligence", PluginShipLog, "sync", 2,
-			"Document features, fixes, design diagrams, decisions, onboarding, and open gaps so the next developer or agent can continue work.",
-			"Lore is built by 23step and included in every plan (2 AI credits per sync). Instead of narrating session steps, it maintains simple, evergreen repository documentation covering what was built, fixes made, design diagrams, key decisions, onboarding, and open gaps.",
-			[]string{
-				"Feature & fix docs — keep simple, current documentation of what was built, how it works, and what bugs were fixed.",
-				"Design diagrams & decisions — capture component flows and engineering trade-offs so future contributors don't re-litigate or undo them.",
-				"Onboarding & open gaps — give the next developer or coding agent entry points, run commands, and concrete next steps to continue work.",
-			},
-			[]string{"Included in plan · 2 AI credits", "Design Diagrams & Decisions", "Onboarding & Open Gaps"},
-		),
+		adrSpec,
 		includedPluginSpec(
 			PluginTechRadar, "TechRadar", "📡", "docs", "Docs & Intelligence", PluginShipLog, "sweep", 1,
 			"Sweep languages, frameworks, infrastructure, and migrations across sessions onto a live 5-ring technology sonar.",
@@ -593,18 +597,24 @@ func (c PluginCatalog) ParentSuiteFor(id string) (PluginSpec, bool) {
 // remain seamlessly compatible without a database migration.
 func CanonicalPluginID(id string) string {
 	key := strings.ToLower(strings.TrimSpace(id))
-	if key == PluginCodeStampSlug {
+	switch key {
+	case PluginCodeStampSlug:
 		return PluginPRSync
+	case PluginADRSlug:
+		return PluginLore
 	}
 	return key
 }
 
 // PluginSlug returns the public URL slug for a plugin ID (e.g. "codestamp" for
-// PluginPRSync, and the normalized ID for all other plugins).
+// PluginPRSync, "adr" for PluginLore, and the normalized ID for all other plugins).
 func PluginSlug(id string) string {
 	key := CanonicalPluginID(id)
-	if key == PluginPRSync {
+	switch key {
+	case PluginPRSync:
 		return PluginCodeStampSlug
+	case PluginLore:
+		return PluginADRSlug
 	}
 	return key
 }

@@ -694,7 +694,7 @@ func PluginCreditCost(pluginID string) int {
 	switch strings.ToLower(strings.TrimSpace(pluginID)) {
 	case PluginPRSync:
 		return 0
-	case PluginAegis, PluginAttest, PluginLore, PluginTestForge, PluginSkilled:
+	case PluginAegis, PluginAttest, PluginTestForge, PluginSkilled:
 		return 2
 	default:
 		return 1

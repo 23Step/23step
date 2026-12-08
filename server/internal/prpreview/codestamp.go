@@ -335,8 +335,8 @@ func codeStampPluginName(pid, fallback string) string {
 		return "ShipLog"
 	case "guidecraft":
 		return "GuideCraft"
-	case "lore":
-		return "Lore"
+	case "lore", "adr":
+		return "ADR"
 	case "techradar":
 		return "TechRadar"
 	case "skilled":

@@ -103,7 +103,7 @@ func TestPluginButtonsHaveExplanatoryTooltipsSSRAndBrowser(t *testing.T) {
 		body := fetchHTML(pagePath)
 		for _, want := range []string{
 			`data-plugin-tip="LastLook — Find out one last look before merge`,
-			`data-plugin-tip="Lore — Document the feature, fixes, design diagram, decisions, onboarding, and open gaps`,
+			`data-plugin-tip="ADR — Draft a concise Architecture Decision Record`,
 			`data-plugin-tip="Stride — Score session execution efficiency`,
 			`data-plugin-tip="DebtRadar — Scan this session for silent workarounds`,
 			`data-plugin-tip="Polygraph — Independently audit this session for silent sabotage`,

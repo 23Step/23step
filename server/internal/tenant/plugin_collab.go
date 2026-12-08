@@ -50,6 +50,9 @@ var AllCollabPluginIDs = []string{
 // ValidCollabPluginID normalizes and validates a Session Marketplace plugin identifier.
 func ValidCollabPluginID(raw string) (string, bool) {
 	id := strings.ToLower(strings.TrimSpace(raw))
+	if id == "adr" {
+		return PluginLore, true
+	}
 	switch id {
 	case PluginLastLook, PluginAegis, PluginAttest, PluginLore,
 		PluginStride, PluginDebtRadar, PluginPolygraph, PluginGuideCraft,

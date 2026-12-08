@@ -49,7 +49,7 @@ func TestRenderVerdictAndReplayBadgesMatchHeightAndFormat(t *testing.T) {
 		{"shiplog_ready", PluginBadgeInput{PluginID: "shiplog", Status: "ready", PrimaryCount: 4}, "23step ShipLog", "4 highlights · Ready", "#34d399"},
 		{"shiplog_breaking", PluginBadgeInput{PluginID: "shiplog", Status: "ready", PrimaryCount: 3, SecondaryCount: 1}, "23step ShipLog", "3 highlights · 1 breaking", "#fbbf24"},
 		{"guidecraft_ready", PluginBadgeInput{PluginID: "guidecraft", Status: "ready", Verdict: "Publish Ready", Score: 92, ScoreSet: true, PrimaryCount: 6}, "23step GuideCraft", "92/100 · 6 steps", "#34d399"},
-		{"lore_synced", PluginBadgeInput{PluginID: "lore", Status: "ready", PrimaryCount: 2, SecondaryCount: 3}, "23step Lore", "2 created · 3 updated", "#34d399"},
+		{"lore_synced", PluginBadgeInput{PluginID: "lore", Status: "ready", PrimaryCount: 1}, "23step ADR", "ADR ready", "#34d399"},
 		{"techradar_blips", PluginBadgeInput{PluginID: "techradar", Status: "ready", PrimaryCount: 4, TertiaryCount: 2}, "23step TechRadar", "4 blips · 2 moved", "#34d399"},
 		{"techradar_mig", PluginBadgeInput{PluginID: "techradar", Status: "ready", PrimaryCount: 3, SecondaryCount: 1}, "23step TechRadar", "3 blips · 1 migration", "#fbbf24"},
 	}

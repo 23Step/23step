@@ -1252,19 +1252,12 @@ func (s *Server) collectLivePluginsUncached(ctx context.Context, p tenant.Princi
 				if !ok {
 					continue
 				}
-				pURL, pWeb, sURL, sWeb := buildURLs(tenant.PluginLore, d.SessionID)
+				pURL, pWeb, sURL, sWeb := buildURLs("adr", d.SessionID)
 				updMS := resolveUpdatedMS(d.UpdatedUnix, d.UpdatedAt)
-				stStage, stLabel := formatPluginStageAndStatus(d.Status, "Syncing", "Wiki")
+				stStage, stLabel := formatPluginStageAndStatus(d.Status, "Drafting", "ADR")
 				verdict := ""
-				if d.Status == "ready" && (d.PagesCreated > 0 || d.PagesUpdated > 0) {
-					parts := make([]string, 0, 2)
-					if d.PagesCreated > 0 {
-						parts = append(parts, fmt.Sprintf("%d new", d.PagesCreated))
-					}
-					if d.PagesUpdated > 0 {
-						parts = append(parts, fmt.Sprintf("%d updated", d.PagesUpdated))
-					}
-					verdict = strings.Join(parts, ", ")
+				if d.Status == "ready" {
+					verdict = "ADR ready"
 				}
 				sum := cleanOneLine(d.Summary, 140)
 				if d.Status == "failed" && sum == "" {
@@ -1273,9 +1266,9 @@ func (s *Server) collectLivePluginsUncached(ctx context.Context, p tenant.Princi
 				out = append(out, LivePluginItem{
 					ID:            tenant.PluginLore + ":" + d.SessionID,
 					PluginID:      tenant.PluginLore,
-					PluginName:    "Lore",
-					PluginIcon:    "📚",
-					UnitLabel:     "sync",
+					PluginName:    "ADR",
+					PluginIcon:    "⚖",
+					UnitLabel:     "record",
 					SessionID:     d.SessionID,
 					Title:         cleanTitle(d.Title),
 					Status:        d.Status,

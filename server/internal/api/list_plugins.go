@@ -157,8 +157,8 @@ func (s *Server) populateListedSessionsPlugins(ctx context.Context, p tenant.Pri
 		if loreActive {
 			sessions[i].LoreSubscribed = true
 			sessions[i].LoreEnabled = eval.EnabledForSession(tenant.PluginLore, owner)
-			sessions[i].LoreHref = "/app/marketplace/lore/" + esc
-			sessions[i].LoreGenerateHref = "/app/marketplace/lore/" + esc + "/generate"
+			sessions[i].LoreHref = "/app/marketplace/adr/" + esc
+			sessions[i].LoreGenerateHref = "/app/marketplace/adr/" + esc + "/generate"
 			if doc, found := lMap[sid]; found {
 				sessions[i].LoreStatus = doc.Status
 			}

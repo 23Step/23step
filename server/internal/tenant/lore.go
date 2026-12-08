@@ -1024,3 +1024,67 @@ func (d *DB) ListRecentLoreActivity(ctx context.Context, p Principal, sinceUnixN
 	}
 	return out, nil
 }
+
+// UpdateLoreSyncPayload updates sync_json, markdown, and optional title/summary for an existing ADR record
+// when edited (for example, changing the ADR lifecycle status) by its owner or an org manager.
+func (d *DB) UpdateLoreSyncPayload(ctx context.Context, p Principal, idOrShareID, title, summary, syncJSON, markdown string) (LoreSync, error) {
+	var zero LoreSync
+	doc, err := d.GetLoreSync(ctx, p, idOrShareID)
+	if err != nil {
+		return zero, err
+	}
+	callerEmail := strings.ToLower(strings.TrimSpace(p.Email))
+	isOrgKey := p.KeyID != "" && !p.Session && callerEmail == ""
+	if !isOrgKey {
+		if callerEmail == "" || (!strings.EqualFold(callerEmail, doc.OwnerEmail) && !d.CanManageOrg(ctx, p.OrgID, callerEmail)) {
+			return zero, ErrForbidden
+		}
+	}
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339Nano)
+	nowUnix := now.UnixNano()
+	if strings.TrimSpace(title) != "" {
+		doc.Title = strings.TrimSpace(title)
+	}
+	if strings.TrimSpace(summary) != "" {
+		doc.Summary = strings.TrimSpace(summary)
+	}
+	doc.SyncJSON = syncJSON
+	doc.Markdown = markdown
+	doc.UpdatedAt = nowStr
+	doc.UpdatedUnix = nowUnix
+	if err := d.execOrg(ctx, p.OrgID, `
+		UPDATE plugin_lore_syncs
+		SET title = ?, summary = ?, sync_json = ?, markdown = ?, updated_at = ?, updated_unix = ?
+		WHERE org_id = ? AND session_id = ?`,
+		doc.Title, doc.Summary, doc.SyncJSON, doc.Markdown, doc.UpdatedAt, doc.UpdatedUnix, p.OrgID, doc.SessionID,
+	); err != nil {
+		return zero, err
+	}
+	_ = d.Audit(ctx, p, "adr_update", doc.SessionID, doc.Title, 0)
+	return doc, nil
+}
+
+// DeleteLoreSync removes an ADR record owned by caller p (or by an org manager / org write key).
+func (d *DB) DeleteLoreSync(ctx context.Context, p Principal, idOrShareID string) error {
+	idOrShareID = strings.TrimSpace(idOrShareID)
+	if idOrShareID == "" || p.OrgID == "" {
+		return ErrNotFound
+	}
+	doc, err := d.GetLoreSync(ctx, p, idOrShareID)
+	if err != nil {
+		return err
+	}
+	callerEmail := strings.ToLower(strings.TrimSpace(p.Email))
+	isOrgKey := p.KeyID != "" && !p.Session && callerEmail == ""
+	if !isOrgKey {
+		if callerEmail == "" || (!strings.EqualFold(callerEmail, doc.OwnerEmail) && !d.CanManageOrg(ctx, p.OrgID, callerEmail)) {
+			return ErrForbidden
+		}
+	}
+	if err := d.execOrg(ctx, p.OrgID, `DELETE FROM plugin_lore_syncs WHERE org_id = ? AND session_id = ?`, p.OrgID, doc.SessionID); err != nil {
+		return err
+	}
+	_ = d.Audit(ctx, p, "adr_delete", doc.SessionID, doc.Title, 0)
+	return nil
+}

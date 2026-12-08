@@ -83,6 +83,12 @@ func TestConsolidatedCatalogTiersAndCheckout(t *testing.T) {
 	if skilledSpec, ok := cat.Resolve(PluginSkilled); !ok || !skilledSpec.Available || !skilledSpec.IncludedInPlan || !skilledSpec.IsFirstParty() || !skilledSpec.OnDemandOnly || skilledSpec.CreditCost != 2 || skilledSpec.MonthlyUSD != 0 || skilledSpec.ParentSuiteID != PluginShipLog {
 		t.Fatalf("expected Skilled to be on-demand-only 1st-party plugin (2 cr, parent shiplog), got ok=%v spec=%+v", ok, skilledSpec)
 	}
+	if adrSpec, ok := cat.Resolve(PluginADRSlug); !ok || adrSpec.ID != PluginLore || adrSpec.Name != "ADR" || !adrSpec.Available || !adrSpec.IncludedInPlan || !adrSpec.IsFirstParty() || !adrSpec.OnDemandOnly || adrSpec.CreditCost != 1 || adrSpec.ParentSuiteID != PluginShipLog {
+		t.Fatalf("expected ADR slug to resolve to on-demand-only PluginLore (1 cr, parent shiplog), got ok=%v spec=%+v", ok, adrSpec)
+	}
+	if PluginSlug(PluginLore) != PluginADRSlug || CanonicalPluginID(PluginADRSlug) != PluginLore {
+		t.Fatalf("unexpected adr slug/canonical mapping: slug=%q canonical=%q", PluginSlug(PluginLore), CanonicalPluginID(PluginADRSlug))
+	}
 	// Retired standalone duplicates should no longer appear in the top-level catalog
 	for _, retired := range []string{PluginAttest, PluginDebtRadar, PluginPolygraph, PluginSchemaWatch, PluginStride, PluginTestForge, PluginGuideCraft, PluginLore, PluginTechRadar, PluginSkilled} {
 		if _, exists := cat.Get(retired); exists {

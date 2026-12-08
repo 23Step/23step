@@ -21,9 +21,10 @@ type WorkerConfig struct {
 	Now       func() time.Time
 }
 
-// Worker executes Lore living wiki synthesis inside a Temporal Activity (implementing
-// marketplace.PluginHandler), verifying active Lore subscription & hierarchical enablement,
-// updating plugin_lore_pages and plugin_lore_syncs, and reporting metered usage/overage.
+// Worker executes on-demand ADR (Architecture Decision Record) synthesis inside
+// a Temporal Activity (implementing marketplace.PluginHandler). It stores one
+// self-contained ADR per session in plugin_lore_syncs without auto-triggering or
+// overwriting shared wiki pages.
 type Worker struct {
 	db   *tenant.DB
 	objs marketplace.ObjectReader
@@ -65,8 +66,15 @@ func (w *Worker) HandleSession(ctx context.Context, env marketplace.SessionEnvel
 	}
 
 	now := w.cfg.Now().UTC()
-	sub, err := w.db.GetPluginSubscription(ctx, orgID, tenant.PluginLore)
 	external := env.ExternalReview
+
+	// ADR is strictly on-demand: never auto-run on background session completions
+	// or backfill sweeps so credits are only spent when a developer requests a record.
+	if !external && trigger != "" && trigger != marketplace.TriggerOnDemand {
+		return out, nil
+	}
+
+	sub, err := w.db.GetPluginSubscription(ctx, orgID, tenant.PluginLore)
 	hasActiveSub := err == nil && sub.Active(now)
 	if !external && !hasActiveSub {
 		return out, nil
@@ -86,7 +94,7 @@ func (w *Worker) HandleSession(ctx context.Context, env marketplace.SessionEnvel
 
 	snap, err := marketplace.HydrateEnvelope(ctx, env, w.objs)
 	if err != nil {
-		log.Printf("lore temporal activity hydrate (%s/%s): %v", orgID, sessionID, err)
+		log.Printf("adr temporal activity hydrate (%s/%s): %v", orgID, sessionID, err)
 		return out, nil
 	}
 	if sessionID == "" {
@@ -98,43 +106,16 @@ func (w *Worker) HandleSession(ctx context.Context, env marketplace.SessionEnvel
 	out.SessionID = sessionID
 	out.SessionRevision = snap.SessionRevision
 
+	if !external && trigger != marketplace.TriggerOnDemand {
+		return out, nil
+	}
+
 	if external {
 		if enabled, _ := w.db.IsExternalPluginReviewAllowed(ctx, orgID, tenant.PluginLore, snap.OwnerEmail, now); !enabled {
 			return out, nil
 		}
 	} else {
 		if enabled, _ := w.db.IsPluginEnabledForUser(ctx, orgID, tenant.PluginLore, snap.OwnerEmail, now); !enabled {
-			return out, nil
-		}
-
-		switch sub.EffectiveTriggerMode(now) {
-		case tenant.TriggerModeOnDemand:
-			if trigger != marketplace.TriggerOnDemand {
-				return out, nil
-			}
-		case tenant.TriggerModePushOrPR:
-			if trigger != marketplace.TriggerOnDemand {
-				if !lastlook.SessionEndsWithPushOrPR(snap) {
-					return out, nil
-				}
-			}
-		case tenant.TriggerModeAllSessions:
-		default: // smart_auto
-			if trigger != marketplace.TriggerOnDemand && trigger != marketplace.TriggerBackfill {
-				if snap.StepCount < 2 && snap.TotalTokens == 0 && snap.ScreenshotCount == 0 {
-					return out, nil
-				}
-			}
-		}
-	}
-
-	pAdmin := tenant.Principal{
-		OrgID:  orgID,
-		Email:  snap.OwnerEmail,
-		Scopes: map[string]bool{tenant.ScopeRead: true},
-	}
-	if existing, gerr := w.db.GetLoreSync(ctx, pAdmin, sessionID); gerr == nil {
-		if existing.Status == tenant.LoreStatusReady && existing.SessionRevision >= snap.SessionRevision && trigger != marketplace.TriggerOnDemand {
 			return out, nil
 		}
 	}
@@ -161,40 +142,7 @@ func (w *Worker) HandleSession(ctx context.Context, env marketplace.SessionEnvel
 	if w.cfg.OnNotify != nil {
 		w.cfg.OnNotify(orgID, "lore_processing", sessionID)
 	}
-	marketplace.RecordActivityHeartbeat(ctx, "lore_generate", orgID, sessionID)
-
-	existingDBPages, _ := w.db.ListOrgLoreRepoPagesForWorker(ctx, orgID, repoKey)
-	hints := make([]ExistingPageHint, 0, len(existingDBPages))
-	for _, ep := range existingDBPages {
-		h := ExistingPageHint{
-			Slug:     ep.Slug,
-			Category: ep.Category,
-			Title:    ep.Title,
-			Summary:  ep.Summary,
-		}
-		var prevPayload StoredPagePayload
-		if err := json.Unmarshal([]byte(ep.PageJSON), &prevPayload); err == nil {
-			h.Overview = clipRunes(prevPayload.Overview, 260)
-			if prevPayload.Onboarding != nil {
-				h.EntryPoints = prevPayload.Onboarding.EntryPoints
-				h.SetupAndRun = prevPayload.Onboarding.SetupAndRun
-				h.ConfigAndEnv = prevPayload.Onboarding.ConfigAndEnv
-			}
-			for _, dc := range prevPayload.Decisions {
-				if len(h.Decisions) >= 5 {
-					break
-				}
-				h.Decisions = append(h.Decisions, clipRunes(dc.Decision, 100))
-			}
-			for _, gp := range prevPayload.Gaps {
-				if len(h.OpenGaps) >= 5 {
-					break
-				}
-				h.OpenGaps = append(h.OpenGaps, clipRunes(gp.Title, 100))
-			}
-		}
-		hints = append(hints, h)
-	}
+	marketplace.RecordActivityHeartbeat(ctx, "adr_generate", orgID, sessionID)
 
 	snap.AnalysisDepth = depth
 	genTimeout := 90 * time.Second
@@ -202,7 +150,7 @@ func (w *Worker) HandleSession(ctx context.Context, env marketplace.SessionEnvel
 		genTimeout = 150 * time.Second
 	}
 	genCtx, cancel := context.WithTimeout(ctx, genTimeout)
-	res, err := w.gen.Generate(genCtx, snap, hints)
+	res, err := w.gen.GenerateAt(genCtx, snap, nil, now)
 	cancel()
 	if err != nil {
 		_ = w.db.UpsertLoreSync(ctx, tenant.LoreSync{
@@ -223,64 +171,17 @@ func (w *Worker) HandleSession(ctx context.Context, env marketplace.SessionEnvel
 		return out, err
 	}
 
-	pagesCreated, pagesUpdated := 0, 0
-	for i := range res.Structured.Pages {
-		pg := &res.Structured.Pages[i]
-		diag := pg.Diagram
-		if i == 0 && len(diag.Nodes) == 0 && strings.TrimSpace(diag.Mermaid) == "" {
-			diag = res.Structured.Diagram
-		}
-		var vp []lastlook.VisualProofItem
-		if i == 0 {
-			vp = res.Structured.VisualProof
-		}
-		payloadBytes, _ := json.Marshal(StoredPagePayload{
-			Overview:      pg.Overview,
-			Diagram:       diag,
-			Fixes:         pg.Fixes,
-			Decisions:     pg.Decisions,
-			Onboarding:    pg.Onboarding,
-			Gaps:          pg.Gaps,
-			Sections:      pg.Sections,
-			VisualProof:   vp,
-			Evidence:      res.Structured.Evidence,
-			LastSessionID: sessionID,
-			Runs:          res.Structured.Runs,
-		})
-		wasCreated, uerr := w.db.UpsertLorePage(ctx, tenant.LorePage{
-			OrgID:           orgID,
-			RepoKey:         repoKey,
-			Slug:            pg.Slug,
-			Category:        pg.Category,
-			Title:           pg.Title,
-			Summary:         pg.Summary,
-			ReadTime:        pg.ReadTime,
-			OwnerEmail:      snap.OwnerEmail,
-			Visibility:      snap.Visibility,
-			Discoverability: snap.Discoverability,
-			LastSessionID:   sessionID,
-			PageJSON:        string(payloadBytes),
-			Markdown:        pg.Markdown,
-		})
-		if uerr != nil {
-			return out, uerr
-		}
-		if wasCreated {
-			pg.Operation = "created"
-			pagesCreated++
-		} else {
-			pg.Operation = "updated"
-			pagesUpdated++
-		}
+	docTitle := strings.TrimSpace(snap.Title)
+	if res.Structured.ADR != nil && strings.TrimSpace(res.Structured.ADR.Title) != "" {
+		docTitle = strings.TrimSpace(res.Structured.ADR.Title)
 	}
-
 	syncJSON, _ := json.Marshal(res.Structured)
 	if err := w.db.UpsertLoreSync(ctx, tenant.LoreSync{
 		OrgID:           orgID,
 		SessionID:       sessionID,
 		SessionRevision: snap.SessionRevision,
 		Status:          tenant.LoreStatusReady,
-		Title:           snap.Title,
+		Title:           docTitle,
 		OwnerEmail:      snap.OwnerEmail,
 		Visibility:      snap.Visibility,
 		Discoverability: snap.Discoverability,
@@ -292,8 +193,8 @@ func (w *Worker) HandleSession(ctx context.Context, env marketplace.SessionEnvel
 		RunCount:        snap.RunCount,
 		StepCount:       snap.StepCount,
 		ScreenshotCount: snap.ScreenshotCount,
-		PagesCreated:    pagesCreated,
-		PagesUpdated:    pagesUpdated,
+		PagesCreated:    1,
+		PagesUpdated:    0,
 		Summary:         res.Structured.Summary,
 		SyncJSON:        string(syncJSON),
 		Markdown:        res.Markdown,

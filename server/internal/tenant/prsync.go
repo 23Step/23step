@@ -36,7 +36,7 @@ var allPRSyncPlugins = []PRSyncPluginSpec{
 	{ID: PluginAttest, Name: "Attest", Label: "23step Attest", ShortPrefix: "/t/", Trailer: "23step-Attest", EnterpriseOnly: true},
 	{ID: PluginShipLog, Name: "ShipLog", Label: "23step ShipLog", ShortPrefix: "/r/", Trailer: "23step-ShipLog", DefaultAuto: true},
 	{ID: PluginGuideCraft, Name: "GuideCraft", Label: "23step GuideCraft", ShortPrefix: "/g/", Trailer: "23step-GuideCraft"},
-	{ID: PluginLore, Name: "Lore", Label: "23step Lore", ShortPrefix: "/l/", Trailer: "23step-Lore"},
+	{ID: PluginLore, Name: "ADR", Label: "23step ADR", ShortPrefix: "/l/", Trailer: "23step-ADR"},
 	{ID: PluginTechRadar, Name: "TechRadar", Label: "23step TechRadar", ShortPrefix: "/n/", Trailer: "23step-TechRadar"},
 }
 

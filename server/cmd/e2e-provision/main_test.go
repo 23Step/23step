@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -37,7 +38,7 @@ func TestProvisionIdempotentKeysAndSessionCookie(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision pass 1: %v", err)
 	}
-	if !strings.HasPrefix(out1.OrgID, "org_") || !strings.HasPrefix(out1.WriteKey, "st_") || !strings.HasPrefix(out1.ReadKey, "st_") || !strings.HasPrefix(out1.RWUIKey, "st_") || out1.SessionCookie == "" {
+	if !strings.HasPrefix(out1.OrgID, "org_") || !strings.HasPrefix(out1.WriteKey, "st_") || !strings.HasPrefix(out1.ReadKey, "st_") || !strings.HasPrefix(out1.RWKey, "st_") || out1.SessionCookie == "" {
 		t.Fatalf("unexpected pass 1 output: %+v", out1)
 	}
 
@@ -72,6 +73,81 @@ func TestProvisionIdempotentKeysAndSessionCookie(t *testing.T) {
 	oldRes.Body.Close()
 	if oldRes.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected rotated-out key to return 401, got %d", oldRes.StatusCode)
+	}
+
+	// Verify provisioned RWKey (runs:read runs:write, no ui scope) supports every E2E step API call
+	// while remaining denied on private HTML viewer pages.
+	mustReq := func(method, path, token, body, accept string) (*http.Response, string) {
+		t.Helper()
+		rq, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			rq.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != "" {
+			rq.Header.Set("Content-Type", "application/json")
+		}
+		if accept != "" {
+			rq.Header.Set("Accept", accept)
+		}
+		cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		rp, err := cl.Do(rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rp.Body.Close()
+		var buf strings.Builder
+		b := make([]byte, 4096)
+		for {
+			n, rerr := rp.Body.Read(b)
+			if n > 0 {
+				buf.Write(b[:n])
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		return rp, buf.String()
+	}
+	cRes, cBody := mustReq(http.MethodPost, "/runs", out2.WriteKey, `{"screen_w":1280,"screen_h":720,"scale":1,"prompt":"provision e2e check"}`, "")
+	if cRes.StatusCode != http.StatusOK && cRes.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /runs = %d %s", cRes.StatusCode, cBody)
+	}
+	var created struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal([]byte(cBody), &created); err != nil || created.RunID == "" {
+		t.Fatalf("decode run_id: %v (%s)", err, cBody)
+	}
+	sRes, sBody := mustReq(http.MethodPost, "/runs/"+created.RunID+"/share", out2.WriteKey, `{}`, "")
+	if sRes.StatusCode != http.StatusOK && sRes.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /share = %d %s", sRes.StatusCode, sBody)
+	}
+	var shared struct {
+		ShareID string `json:"share_id"`
+	}
+	if err := json.Unmarshal([]byte(sBody), &shared); err != nil || shared.ShareID == "" {
+		t.Fatalf("decode share_id: %v (%s)", err, sBody)
+	}
+	if rp, rb := mustReq(http.MethodGet, "/s/"+shared.ShareID+".json", out2.RWKey, "", ""); rp.StatusCode != http.StatusOK {
+		t.Fatalf("RWKey GET /s/%s.json = %d %s", shared.ShareID, rp.StatusCode, rb)
+	}
+	if rp, rb := mustReq(http.MethodGet, "/s/"+shared.ShareID+".md", out2.RWKey, "", ""); rp.StatusCode != http.StatusOK {
+		t.Fatalf("RWKey GET /s/%s.md = %d %s", shared.ShareID, rp.StatusCode, rb)
+	}
+	if rp, rb := mustReq(http.MethodPost, "/s/"+shared.ShareID+"/comments", out2.RWKey, `{"text":"e2e note"}`, ""); rp.StatusCode != http.StatusOK {
+		t.Fatalf("RWKey POST /s/%s/comments = %d %s", shared.ShareID, rp.StatusCode, rb)
+	}
+	if rp, rb := mustReq(http.MethodPatch, "/s/"+shared.ShareID, out2.RWKey, `{"visibility":"org","discoverability":"org"}`, ""); rp.StatusCode != http.StatusOK {
+		t.Fatalf("RWKey PATCH /s/%s = %d %s", shared.ShareID, rp.StatusCode, rb)
+	}
+	if rp, _ := mustReq(http.MethodGet, "/s/"+shared.ShareID, out2.RWKey, "", "text/html"); rp.StatusCode == http.StatusOK {
+		t.Fatalf("RWKey unexpectedly opened HTML /s/%s", shared.ShareID)
+	}
+	if rp, rb := mustReq(http.MethodDelete, "/runs/"+created.RunID, out2.RWKey, "", ""); rp.StatusCode != http.StatusNoContent {
+		t.Fatalf("RWKey DELETE /runs/%s = %d %s", created.RunID, rp.StatusCode, rb)
 	}
 }
 
@@ -119,7 +195,7 @@ func TestProvisionLiveWidgetTopologyIdempotent(t *testing.T) {
 	}
 	for _, role := range []string{"owner", "squadmate", "teammate", "orgonly"} {
 		m, ok := out1.Members[role]
-		if !ok || m.Email == "" || !strings.HasPrefix(m.WriteKey, "st_") || !strings.HasPrefix(m.ReadKey, "st_") || !strings.HasPrefix(m.RWUIKey, "st_") || m.SessionCookie == "" {
+		if !ok || m.Email == "" || !strings.HasPrefix(m.WriteKey, "st_") || !strings.HasPrefix(m.ReadKey, "st_") || !strings.HasPrefix(m.RWKey, "st_") || m.SessionCookie == "" {
 			t.Fatalf("incomplete credentials for role %s: %+v", role, m)
 		}
 		// Each member's read key must open /app/live/snapshot with 200 OK.

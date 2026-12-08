@@ -83,27 +83,23 @@ func TestCreateKeyPagePrefillAndLoginRedirect(t *testing.T) {
 		t.Fatalf("plain /app/account prefill failed:\n%s", plainAcc.body)
 	}
 
-	// 5. UI token cookie visiting /app/keys/new gets 403 with a Continue with Google link that starts OAuth instead of looping.
+	// 5. Static API key Bearer request visiting /app/keys/new gets 403 with a Continue with Google link that starts OAuth instead of looping.
 	ctx := context.Background()
 	ownerP, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, uiInfo, err := srv.accounts.CreateKey(ctx, ownerP, "ui-only", []string{tenant.ScopeUI})
+	readKey, _, err := srv.accounts.CreateKey(ctx, ownerP, "read-only", []string{tenant.ScopeRead})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokCookie := &http.Cookie{
-		Name:  tokenSessionCookie,
-		Value: signTokenSession(srv.sessionKey(), uiInfo.ID, time.Now().Add(time.Hour)),
-	}
-	deniedNew := doCookie(t, appTS, http.MethodGet, "/app/keys/new?scopes=runs%3Awrite", "app.23step.com", "text/html", tokCookie)
+	deniedNew := doAccept(t, appTS, http.MethodGet, "/app/keys/new?scopes=runs%3Awrite", "app.23step.com", "text/html", "Bearer "+readKey)
 	if deniedNew.code != http.StatusForbidden || !strings.Contains(deniedNew.body, `/auth/start?next=%2Fapp%2Fkeys%2Fnew%3Fscopes%3Druns%253Awrite`) {
-		t.Fatalf("token cookie /app/keys/new = %d body=%s", deniedNew.code, deniedNew.body)
+		t.Fatalf("bearer key /app/keys/new = %d body=%s", deniedNew.code, deniedNew.body)
 	}
-	oauthStart := doCookie(t, appTS, http.MethodGet, "/auth/start?next=%2Fapp%2Fkeys%2Fnew%3Fscopes%3Druns%253Awrite", "app.23step.com", "text/html", tokCookie)
+	oauthStart := doAccept(t, appTS, http.MethodGet, "/auth/start?next=%2Fapp%2Fkeys%2Fnew%3Fscopes%3Druns%253Awrite", "app.23step.com", "text/html", "")
 	if oauthStart.code != http.StatusFound || !strings.HasPrefix(oauthStart.header.Get("Location"), "https://accounts.google.com/") {
-		t.Fatalf("token cookie /auth/start = %d loc=%q, want Google OAuth redirect", oauthStart.code, oauthStart.header.Get("Location"))
+		t.Fatalf("/auth/start = %d loc=%q, want Google OAuth redirect", oauthStart.code, oauthStart.header.Get("Location"))
 	}
 
 	// 6. HTML POST /app/keys renders reveal view with terminal save command for both write and read-only keys.
@@ -354,7 +350,7 @@ func TestAccountPageBrowserUXAndDates(t *testing.T) {
 	if _, _, err := srv.accounts.CreateKey(ctx, ownerP, "plugin-ci-bot", []string{tenant.ScopePluginsRead, tenant.ScopePluginsComment, tenant.ScopePluginsTasks}); err != nil {
 		t.Fatal(err)
 	}
-	_, viewerKey, err := srv.accounts.CreateKey(ctx, ownerP, "viewer-agent", []string{tenant.ScopeUI})
+	_, viewerKey, err := srv.accounts.CreateKey(ctx, ownerP, "viewer-agent", []string{tenant.ScopeRead})
 	if err != nil {
 		t.Fatal(err)
 	}

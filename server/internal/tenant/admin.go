@@ -173,7 +173,6 @@ func (d *DB) PrincipalForPerspective(ctx context.Context, email, orgID string) (
 		Scopes: map[string]bool{
 			ScopeRead:           true,
 			ScopeWrite:          true,
-			ScopeUI:             true,
 			ScopePluginsRead:    true,
 			ScopePluginsComment: true,
 			ScopePluginsTasks:   true,

@@ -370,7 +370,7 @@ func (d *DB) joinExistingIdentityOrg(ctx context.Context, orgID, email, provider
 		OrgID:   orgID,
 		Email:   email,
 		Session: true,
-		Scopes:  map[string]bool{ScopeRead: true, ScopeWrite: true, ScopeUI: true},
+		Scopes:  map[string]bool{ScopeRead: true, ScopeWrite: true},
 	}, nil
 }
 

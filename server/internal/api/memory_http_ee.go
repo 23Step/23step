@@ -78,7 +78,7 @@ func (s *Server) requireBrainPrincipal(w http.ResponseWriter, r *http.Request, j
 		s.writeGate(w, r, http.StatusUnauthorized, "Sign in to open Team Brain")
 		return tenant.Principal{}, false
 	}
-	if !p.Session && !p.Has(tenant.ScopeRead) && !p.Has(tenant.ScopeUI) {
+	if !p.Session && !p.Has(tenant.ScopeRead) {
 		writeErr(w, http.StatusForbidden, "missing scope")
 		return tenant.Principal{}, false
 	}
@@ -161,7 +161,7 @@ func (s *Server) apiMemoryReindex(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI) {
+	if !p.Session && !p.Has(tenant.ScopeWrite) {
 		writeErr(w, http.StatusForbidden, "missing write scope")
 		return
 	}

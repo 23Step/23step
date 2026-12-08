@@ -415,7 +415,7 @@ func (s *Server) getLaunchData(w http.ResponseWriter, r *http.Request) {
 	if s.checkDisabledSession(w, r) {
 		return
 	}
-	if !s.requireAny(w, r, tenant.ScopeRead, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeRead) {
 		return
 	}
 	p := s.caller(r)

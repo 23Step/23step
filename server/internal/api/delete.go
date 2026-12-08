@@ -31,7 +31,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 	if s.checkDisabledSession(w, r) {
 		return
 	}
-	if !s.requireAny(w, r, tenant.ScopeWrite, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeWrite) {
 		return
 	}
 	p := s.caller(r)
@@ -67,7 +67,7 @@ func (s *Server) deleteSteps(w http.ResponseWriter, r *http.Request) {
 		s.writeGate(w, r, http.StatusUnauthorized, "Sign in to delete a run")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeWrite) {
+	if !p.Session && !p.Has(tenant.ScopeWrite) {
 		writeErr(w, http.StatusForbidden, "missing scope")
 		return
 	}
@@ -134,7 +134,7 @@ func (s *Server) deleteSessions(w http.ResponseWriter, r *http.Request) {
 		s.writeGate(w, r, http.StatusUnauthorized, "Sign in to delete a session")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeWrite) {
+	if !p.Session && !p.Has(tenant.ScopeWrite) {
 		writeErr(w, http.StatusForbidden, "missing scope")
 		return
 	}

@@ -7,9 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"html/template"
-	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -153,15 +151,7 @@ func pluginShortLinkPath(p string) bool {
 }
 
 func (s *Server) hasBrowserSession(r *http.Request) bool {
-	if s.sessionEmail(r) != "" {
-		return true
-	}
-	if keyID := s.tokenSessionKeyID(r); keyID != "" && s.accounts != nil {
-		if _, err := s.accounts.ResolveKeyByID(r.Context(), keyID); err == nil {
-			return true
-		}
-	}
-	return false
+	return s.sessionEmail(r) != ""
 }
 
 func (s *Server) redirectBrowserHome(w http.ResponseWriter, r *http.Request) bool {
@@ -652,7 +642,6 @@ func (s *Server) oauthView(next, message string) map[string]any {
 		"GitHubHref":    template.URL("/auth/github/start?next=" + url.QueryEscape(next)),
 		"OIDCHref":      template.URL("/auth/oidc/start?next=" + url.QueryEscape(next)),
 		"LocalHref":     template.URL("/auth/local?next=" + url.QueryEscape(next)),
-		"TokenHref":     template.URL("/auth/token?next=" + url.QueryEscape(next)),
 		"HasGoogle":     hasGoogle,
 		"HasMicrosoft":  hasMicrosoft,
 		"HasGitHub":     hasGitHub,
@@ -668,160 +657,11 @@ func (s *Server) oauthView(next, message string) map[string]any {
 	}
 }
 
-func (s *Server) tokenSignInPage(w http.ResponseWriter, r *http.Request) {
-	if wantsJSON(r) || r.Header.Get("Authorization") != "" {
-		writeErr(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-	next, ok := safeNext(r.URL.Query().Get("next"))
-	if !ok {
-		s.writeTokenLogin(w, r, http.StatusBadRequest, "/app/dashboard", "That return link is not allowed.")
-		return
-	}
-	if !s.onAppHost(r) && strings.TrimSpace(s.appURL) != "" {
-		redirectTo(w, r, s.oauthRedirectURI()+"/auth/token?next="+url.QueryEscape(next))
-		return
-	}
-	s.writeTokenLogin(w, r, http.StatusOK, next, "")
-}
-
-func (s *Server) authToken(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") == "" && !sameSiteLogout(r) {
-		writeErr(w, http.StatusForbidden, "cross-site token sign-in is not allowed")
-		return
-	}
-	rawToken := ""
-	rawNext := r.URL.Query().Get("next")
-	if h := r.Header.Get("Authorization"); len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
-		rawToken = strings.TrimSpace(h[7:])
-	}
-	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
-	isJSON := strings.Contains(ct, "json")
-	isForm := strings.Contains(ct, "application/x-www-form-urlencoded")
-	if isJSON {
-		var body struct {
-			Token string `json:"token"`
-			Next  string `json:"next"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
-			writeErr(w, http.StatusBadRequest, "invalid json")
-			return
-		}
-		if rawToken == "" {
-			rawToken = strings.TrimSpace(body.Token)
-		}
-		if body.Next != "" {
-			rawNext = body.Next
-		}
-	} else if isForm || rawToken == "" {
-		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-		if err := r.ParseForm(); err == nil {
-			if rawToken == "" {
-				rawToken = strings.TrimSpace(r.PostFormValue("token"))
-			}
-			if v := r.PostFormValue("next"); v != "" {
-				rawNext = v
-			}
-		}
-	}
-	htmlResp := isForm && wantsHTML(r) && !wantsJSON(r)
-	next, ok := safeNext(rawNext)
-	if !ok {
-		if htmlResp {
-			s.writeTokenLogin(w, r, http.StatusBadRequest, "/app/dashboard", "That return link is not allowed.")
-			return
-		}
-		writeErr(w, http.StatusBadRequest, "invalid return path")
-		return
-	}
-	if rawToken == "" {
-		if htmlResp {
-			s.writeTokenLogin(w, r, http.StatusBadRequest, next, "Enter an API token with the ui scope.")
-			return
-		}
-		writeErr(w, http.StatusBadRequest, "token is required")
-		return
-	}
-	p, err := s.accounts.ResolveKey(r.Context(), rawToken)
-	if errors.Is(err, tenant.ErrAPIKeysDisabled) {
-		if htmlResp {
-			s.writeTokenLogin(w, r, http.StatusForbidden, next, "Static API keys are disabled by your organization admin. Sign in with Google or Microsoft instead.")
-			return
-		}
-		writeErr(w, http.StatusForbidden, "API keys are disabled by organization policy; sign in with OAuth instead")
-		return
-	}
-	if errors.Is(err, tenant.ErrNotFound) || p.Legacy || p.KeyID == "" {
-		if htmlResp {
-			s.writeTokenLogin(w, r, http.StatusUnauthorized, next, "Invalid, expired, or revoked API token.")
-			return
-		}
-		writeErr(w, http.StatusUnauthorized, "invalid api token")
-		return
-	}
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	if !p.Has(tenant.ScopeUI) {
-		if htmlResp {
-			s.writeTokenLogin(w, r, http.StatusForbidden, next, "This API token does not have the ui scope. Create a key with the ui scope in Account.")
-			return
-		}
-		writeErr(w, http.StatusForbidden, "api token requires ui scope")
-		return
-	}
-	email := strings.ToLower(strings.TrimSpace(p.Email))
-	if email == "" {
-		if org, oerr := s.accounts.Org(r.Context(), p.OrgID); oerr == nil {
-			email = strings.ToLower(strings.TrimSpace(org.OwnerEmail))
-		}
-	}
-	if email == "" || !s.accounts.IsMember(r.Context(), p.OrgID, email) {
-		if htmlResp {
-			s.writeTokenLogin(w, r, http.StatusUnauthorized, next, "Account is not enabled in this organization.")
-			return
-		}
-		writeErr(w, http.StatusUnauthorized, "invalid api token")
-		return
-	}
-	s.setTokenSession(w, r, p.KeyID)
-	if _, err := r.Cookie(oauthCookie); err == nil {
-		s.clearOAuthCookie(w, r)
-	}
-	if htmlResp {
-		http.Redirect(w, r, next, http.StatusSeeOther)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"email":  email,
-		"org_id": p.OrgID,
-		"key_id": p.KeyID,
-		"next":   next,
-	})
-}
-
-func (s *Server) writeTokenLogin(w http.ResponseWriter, r *http.Request, code int, next, message string) {
-	if _, ok := safeNext(next); !ok {
-		next = "/app/dashboard"
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", loginCSP())
-	w.WriteHeader(code)
-	view := s.oauthView(next, message)
-	view["Header"] = s.pageHeader(r, "")
-	_ = tokenLoginTmpl.Execute(w, view)
-}
-
 var oauthBootstrapTmpl = template.Must(template.New("oauth-boot").Parse(insertSmartlook(strings.Replace(oauthBootstrapHTML, "__APP_HEAD__", appHeadLinks, 1))))
 
 var authChooserTmpl = template.Must(template.New("auth-chooser").Parse(insertSmartlook(strings.Replace(authChooserHTML, "__APP_HEAD__", appHeadLinks, 1))))
 
 var oauthErrorTmpl = template.Must(template.New("oauth-err").Parse(insertSmartlook(strings.Replace(oauthErrorHTML, "__APP_HEAD__", appHeadLinks, 1))))
-
-var tokenLoginTmpl = template.Must(template.New("token-login").Parse(insertSmartlook(strings.Replace(tokenLoginHTML, "__APP_HEAD__", appHeadLinks, 1))))
 
 const oauthBootstrapHTML = `<!DOCTYPE html>
 <html lang="en">
@@ -848,15 +688,6 @@ __APP_HEAD__
       {{if .HasOIDC}}<p class="gate-primary"><a class="btn-microsoft" href="{{.OIDCHref}}"><span>Continue with {{.OIDCName}}</span></a></p>{{end}}
       {{if .HasLocal}}<p class="gate-primary"><a class="btn-microsoft" href="{{.LocalHref}}"><span>Sign in with Email &amp; Password</span></a></p>{{end}}
     </div>
-    <div class="ai-token-auth" data-agent-auth="api-token">
-      <a href="{{.TokenHref}}" tabindex="-1">Sign in with API token</a>
-      <form class="token-signin-form" method="post" action="/auth/token">
-        <input type="hidden" name="next" value="{{.Next}}">
-        <label for="api-token-chooser">Sign in with API token (ui scope)</label>
-        <input type="password" id="api-token-chooser" name="token" placeholder="st_... (with ui scope)" autocomplete="off" data-sl="mask" aria-label="API token" tabindex="-1" required>
-        <button type="submit" tabindex="-1">Sign in with token</button>
-      </form>
-    </div>
   </section>
   {{end}}
   <section class="card" id="working"{{if .HasMultiAuth}} hidden{{end}}>
@@ -867,9 +698,6 @@ __APP_HEAD__
     </div>
     <h1>Signing in</h1>
     <p class="muted gate-sub">Continue with Google to open your workspace.</p>
-    <div class="ai-token-auth" data-agent-auth="api-token">
-      <a href="{{.TokenHref}}" tabindex="-1">Sign in with API token</a>
-    </div>
   </section>
   <section class="card" id="err" hidden>
     <div class="gate-mark" aria-hidden="true"><img src="/app/mark.png" width="28" height="28" alt=""></div>
@@ -882,15 +710,6 @@ __APP_HEAD__
       {{if .HasMicrosoft}}<p class="gate-primary"><a class="btn-microsoft" href="{{.MicrosoftHref}}">{{.MicrosoftLogo}}<span>Continue with Microsoft</span></a></p>{{end}}
     </div>
     <p class="muted gate-help">Need help signing in? Email <a href="mailto:support@23step.com">support@23step.com</a>.</p>
-    <div class="ai-token-auth" data-agent-auth="api-token">
-      <a href="{{.TokenHref}}" tabindex="-1">Sign in with API token</a>
-      <form class="token-signin-form" method="post" action="/auth/token">
-        <input type="hidden" name="next" value="{{.Next}}">
-        <label for="api-token">Sign in with API token (ui scope)</label>
-        <input type="password" id="api-token" name="token" placeholder="st_... (with ui scope)" autocomplete="off" data-sl="mask" aria-label="API token" tabindex="-1" required>
-        <button type="submit" tabindex="-1">Sign in with token</button>
-      </form>
-    </div>
   </section>
 </main>
 <script>
@@ -978,15 +797,6 @@ __APP_HEAD__
       {{if .HasOIDC}}<p class="gate-primary"><a class="btn-microsoft" href="{{.OIDCHref}}"><span>Continue with {{.OIDCName}}</span></a></p>{{end}}
       {{if .HasLocal}}<p class="gate-primary"><a class="btn-microsoft" href="{{.LocalHref}}"><span>Sign in with Email &amp; Password</span></a></p>{{end}}
     </div>
-    <div class="ai-token-auth" data-agent-auth="api-token">
-      <a href="{{.TokenHref}}" tabindex="-1">Sign in with API token</a>
-      <form class="token-signin-form" method="post" action="/auth/token">
-        <input type="hidden" name="next" value="{{.Next}}">
-        <label for="api-token">Sign in with API token (ui scope)</label>
-        <input type="password" id="api-token" name="token" placeholder="st_... (with ui scope)" autocomplete="off" data-sl="mask" aria-label="API token" tabindex="-1" required>
-        <button type="submit" tabindex="-1">Sign in with token</button>
-      </form>
-    </div>
   </section>
 </main>
 </body>
@@ -1030,73 +840,6 @@ __APP_HEAD__
       {{end}}
     </div>
     <p class="muted gate-help">Need help signing in? Email <a href="mailto:support@23step.com">support@23step.com</a>.</p>
-    <div class="ai-token-auth" data-agent-auth="api-token">
-      <a href="{{.TokenHref}}" tabindex="-1">Sign in with API token</a>
-      <form class="token-signin-form" method="post" action="/auth/token">
-        <input type="hidden" name="next" value="{{.Next}}">
-        <label for="api-token">Sign in with API token (ui scope)</label>
-        <input type="password" id="api-token" name="token" placeholder="st_... (with ui scope)" autocomplete="off" data-sl="mask" aria-label="API token" tabindex="-1" required>
-        <button type="submit" tabindex="-1">Sign in with token</button>
-      </form>
-    </div>
-  </section>
-</main>
-</body>
-</html>
-`
-
-const tokenLoginHTML = `<!DOCTYPE html>
-<html lang="en">
-<head>
-__SMARTLOOK__
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">
-<title>Sign in · 23step</title>
-__APP_HEAD__
-</head>
-<body class="gate-page">
-{{.Header}}
-<main class="gate">
-  <section class="card">
-    <div class="gate-mark" aria-hidden="true"><img src="/app/mark.png" width="28" height="28" alt=""></div>
-    <h1>Sign in</h1>
-    {{if .HasMultiAuth}}
-    <p class="muted gate-sub">Continue with your work or personal account to open your workspace.</p>
-    <div class="gate-actions">
-      {{if .HasGoogle}}<p class="gate-primary"><a class="btn-google" href="{{.GoogleHref}}">{{.GoogleLogo}}<span>Continue with Google</span></a></p>{{end}}
-      {{if .HasGitHub}}<p class="gate-primary"><a class="btn-github" href="{{.GitHubHref}}">{{.GitHubLogo}}<span>Continue with GitHub</span></a></p>{{end}}
-      {{if .HasMicrosoft}}<p class="gate-primary"><a class="btn-microsoft" href="{{.MicrosoftHref}}">{{.MicrosoftLogo}}<span>Continue with Microsoft</span></a></p>{{end}}
-      {{if .HasOIDC}}<p class="gate-primary"><a class="btn-microsoft" href="{{.OIDCHref}}"><span>Continue with {{.OIDCName}}</span></a></p>{{end}}
-      {{if .HasLocal}}<p class="gate-primary"><a class="btn-microsoft" href="{{.LocalHref}}"><span>Sign in with Email &amp; Password</span></a></p>{{end}}
-    </div>
-    {{else if .HasGoogle}}
-    <p class="muted gate-sub">Continue with Google to open your workspace.</p>
-    <p class="gate-primary"><a class="btn-google" href="{{.GoogleHref}}">{{.GoogleLogo}}<span>Continue with Google</span></a></p>
-    {{else if .HasMicrosoft}}
-    <p class="muted gate-sub">Continue with Microsoft to open your workspace.</p>
-    <p class="gate-primary"><a class="btn-microsoft" href="{{.MicrosoftHref}}">{{.MicrosoftLogo}}<span>Continue with Microsoft</span></a></p>
-    {{else if .HasGitHub}}
-    <p class="muted gate-sub">Continue with GitHub to open your workspace.</p>
-    <p class="gate-primary"><a class="btn-github" href="{{.GitHubHref}}">{{.GitHubLogo}}<span>Continue with GitHub</span></a></p>
-    {{else if .HasOIDC}}
-    <p class="muted gate-sub">Continue with {{.OIDCName}} to open your workspace.</p>
-    <p class="gate-primary"><a class="btn-microsoft" href="{{.OIDCHref}}"><span>Continue with {{.OIDCName}}</span></a></p>
-    {{else if .HasLocal}}
-    <p class="muted gate-sub">Sign in with your local account to open your workspace.</p>
-    <p class="gate-primary"><a class="btn-microsoft" href="{{.LocalHref}}"><span>Sign in with Email &amp; Password</span></a></p>
-    {{else}}
-    <p class="muted gate-sub">Sign-in is not configured.</p>
-    {{end}}
-    <div class="ai-token-auth" data-agent-auth="api-token">
-      {{if .Message}}<p class="token-signin-err" role="alert">{{.Message}}</p>{{end}}
-      <form class="token-signin-form" method="post" action="/auth/token">
-        <input type="hidden" name="next" value="{{.Next}}">
-        <label for="api-token">Sign in with API token (ui scope)</label>
-        <input type="password" id="api-token" name="token" placeholder="st_... (with ui scope)" autocomplete="off" data-sl="mask" aria-label="API token" tabindex="-1" required>
-        <button type="submit" tabindex="-1">Sign in with token</button>
-      </form>
-    </div>
   </section>
 </main>
 </body>

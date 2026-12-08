@@ -191,7 +191,7 @@ func (d *DB) PrincipalForEmailInOrg(ctx context.Context, email, preferredOrgID s
 				Email:   email,
 				Session: true,
 				Scopes: map[string]bool{
-					ScopeRead: true, ScopeWrite: true, ScopeUI: true,
+					ScopeRead: true, ScopeWrite: true,
 					ScopePluginsRead: true, ScopePluginsComment: true, ScopePluginsTasks: true, ScopePluginsWrite: true,
 				},
 			}, nil

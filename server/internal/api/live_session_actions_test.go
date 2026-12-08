@@ -444,7 +444,7 @@ func TestLiveWidgetSessionActionsChrome(t *testing.T) {
 	}
 
 	// Teammate creates a team-visible running session -> owner sees it, but MUST NOT get Bg/× buttons on it.
-	mateKey, _, err := srv.accounts.CreateKey(context.Background(), tenant.Principal{OrgID: tenant.SeedOrgID, Email: testMember, Session: true, Scopes: map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true, tenant.ScopeUI: true}}, "mate-rw", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeUI})
+	mateKey, _, err := srv.accounts.CreateKey(context.Background(), tenant.Principal{OrgID: tenant.SeedOrgID, Email: testMember, Session: true, Scopes: map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true}}, "mate-rw", []string{tenant.ScopeRead, tenant.ScopeWrite})
 	if err != nil {
 		t.Fatal(err)
 	}

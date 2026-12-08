@@ -111,7 +111,7 @@ func TestTechRadarAccumulatesPromotesAndDetectsMigrations(t *testing.T) {
 		OrgID:   tenant.SeedOrgID,
 		Email:   "alice@23step.com",
 		Session: true,
-		Scopes:  map[string]bool{tenant.ScopeUI: true, tenant.ScopeRead: true},
+		Scopes:  map[string]bool{tenant.ScopeRead: true},
 	}
 	blips1, err := db.ListTechRadarBlips(ctx, pAlice, tenant.TechRadarFilter{View: "all"})
 	if err != nil {

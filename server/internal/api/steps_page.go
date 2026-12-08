@@ -42,7 +42,7 @@ func (s *Server) stepsPage(w http.ResponseWriter, r *http.Request) {
 		s.writeGate(w, r, http.StatusUnauthorized, "Sign in to see runs")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeRead) {
+	if !p.Session && !p.Has(tenant.ScopeRead) {
 		writeErr(w, http.StatusForbidden, "missing scope")
 		return
 	}
@@ -1070,7 +1070,7 @@ func (s *Server) openStep(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) {
+	if !p.Session {
 		writeErr(w, http.StatusForbidden, "missing scope")
 		return
 	}

@@ -86,7 +86,7 @@ func (s *Server) shouldAutoStartWizard(r *http.Request) bool {
 // saveOnboardingWizardState handles POST /app/onboarding/wizard to persist
 // completion, dismissal, or replay reset for the current user.
 func (s *Server) saveOnboardingWizardState(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAny(w, r, tenant.ScopeWrite, tenant.ScopeRead, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeWrite, tenant.ScopeRead) {
 		return
 	}
 	p := s.caller(r)

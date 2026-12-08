@@ -781,7 +781,7 @@ func mergeShowProgressBarInUIPrefs(existingRaw string, enabled bool) (webUIPrefs
 }
 
 func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAny(w, r, tenant.ScopeWrite, tenant.ScopeRead, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeWrite, tenant.ScopeRead) {
 		return
 	}
 	p := s.caller(r)
@@ -1158,7 +1158,7 @@ __APP_HEAD__</head><body>
 <div class="overlay-setting-row">
   <div class="overlay-setting-info">
     <span class="overlay-setting-title">Disable static API keys (enforce OAuth 2.1)</span>
-    <span class="overlay-setting-desc">Block creating new static <code>st_</code> API keys and immediately reject existing static <code>st_</code> keys across REST, OTLP, MCP, and token sign-in. Members must sign in with <code>23step login</code> (OAuth 2.1).</span>
+    <span class="overlay-setting-desc">Block creating new static <code>st_</code> API keys and immediately reject existing static <code>st_</code> keys across REST, OTLP, and MCP. Members must sign in with <code>23step login</code> (OAuth 2.1).</span>
   </div>
   <label class="overlay-switch">
     <input id="pref-api-keys-disabled" type="checkbox" name="api_keys_disabled" value="1"{{if .APIKeysDisabled}} checked{{end}} aria-label="Disable static API keys (enforce OAuth 2.1)">

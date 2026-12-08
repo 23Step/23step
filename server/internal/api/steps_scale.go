@@ -1792,7 +1792,7 @@ func (s *Server) collectLiveAgentsCoalesced(ctx context.Context, r *http.Request
 		return s.collectLiveAgentsUncached(ctx, p, appBase, useAccurateProgress)
 	}
 
-	useShare := p.Session || p.Has(tenant.ScopeUI)
+	useShare := p.Session
 	cacheKey := p.OrgID + "\x00" + strings.ToLower(strings.TrimSpace(p.Email)) + "\x00" + strconv.FormatBool(useShare) + "\x00" + strconv.FormatBool(useAccurateProgress) + "\x00" + appBase
 	if cached, ok := s.runCache.getLiveSnap(cacheKey, now); ok {
 		return cached, nil
@@ -2282,7 +2282,7 @@ func (s *Server) buildLiveAgentFromSummary(ctx context.Context, p tenant.Princip
 		frameCount = len(storedFrames)
 	}
 
-	shot := s.latestReadyShotFast(ctx, run.ID, run.ShareID, p.Session || p.Has(tenant.ScopeUI), storedFrames)
+	shot := s.latestReadyShotFast(ctx, run.ID, run.ShareID, p.Session, storedFrames)
 	stage, stageLabel, _, activity, activityFull := classifyLiveStageSummary(run, stepStatus, stepStatusDetail, sum, storedFrames, shot)
 	var hubEst liveRunEstimate
 	var hasHubEst bool

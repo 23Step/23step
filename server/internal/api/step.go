@@ -279,7 +279,7 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 		launchControl := ""
 		if s.accounts != nil {
 			pStep, hasPStep := s.optionalPrincipal(r)
-			if hasPStep && !pStep.Session && !pStep.Has(tenant.ScopeUI) && !pStep.Has(tenant.ScopeRead) {
+			if hasPStep && !pStep.Session && !pStep.Has(tenant.ScopeRead) {
 				hasPStep = false
 				pStep = tenant.Principal{}
 			}
@@ -351,8 +351,8 @@ func (s *Server) permitWithAccess(w http.ResponseWriter, r *http.Request, id str
 		return share, "", false, false, false
 	}
 	share = s.effectiveShare(r.Context(), share)
-	email, view, canWrite, canManage := s.accessEffective(r.Context(), r, share)
-	if !view || (write && !canWrite) {
+	email, view, canWrite, canManage := s.accessEffectiveForStep(r.Context(), r, share, !html)
+	if (write && !canWrite) || (!write && !view) {
 		s.denyStep(w, r, email, html && !write)
 		return share, email, false, false, false
 	}

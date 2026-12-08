@@ -99,7 +99,7 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if r.Header.Get("Authorization") == "" && browserHTML(r) {
 		p := s.caller(r)
-		if p.OrgID == "" || (!p.Session && !p.Has(tenant.ScopeUI)) {
+		if p.OrgID == "" || !p.Session {
 			if s.beginBrowserLogin(w, r, "/app/dashboard") {
 				return
 			}

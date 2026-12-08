@@ -542,7 +542,7 @@ func (s *Server) stepPluginsStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal, hasPrincipal := s.optionalPrincipal(r)
-	if hasPrincipal && !principal.Session && !principal.Has(tenant.ScopeUI) && !principal.Has(tenant.ScopeRead) {
+	if hasPrincipal && !principal.Session && !principal.Has(tenant.ScopeRead) {
 		hasPrincipal = false
 		principal = tenant.Principal{}
 	}
@@ -572,7 +572,7 @@ func (s *Server) stepPluginRequest(w http.ResponseWriter, r *http.Request) {
 	pluginID := billing.CanonicalPluginID(r.PathValue("plugin"))
 
 	p, ok := s.optionalPrincipal(r)
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		if !wantsJSON(r) && wantsHTML(r) {
 			next := "/s/" + url.PathEscape(shareID) + "?open_plugins=1"
 			if pluginID != "" {

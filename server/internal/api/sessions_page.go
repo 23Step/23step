@@ -560,7 +560,7 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		s.writeGate(w, r, http.StatusUnauthorized, "Sign in to see sessions")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeRead) {
+	if !p.Session && !p.Has(tenant.ScopeRead) {
 		writeErr(w, http.StatusForbidden, "missing scope")
 		return
 	}
@@ -754,7 +754,7 @@ func (s *Server) sessionDetailPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := s.optionalPrincipal(r)
-	if ok && !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeRead) {
+	if ok && !p.Session && !p.Has(tenant.ScopeRead) {
 		ok = false
 		p = tenant.Principal{}
 	}
@@ -1055,7 +1055,7 @@ func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}
-	if !ok || (!p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) || strings.TrimSpace(p.Email) == "" {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) || strings.TrimSpace(p.Email) == "" {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}

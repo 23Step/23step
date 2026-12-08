@@ -77,8 +77,8 @@ func (s *Server) buildPluginCollabView(ctx context.Context, r *http.Request, p t
 	}
 
 	inSameOrg := hasPrincipal && p.OrgID != "" && p.OrgID == hydrated.OrgID
-	canComment := hasPrincipal && (p.Session || p.Has(tenant.ScopeUI) || p.Has(tenant.ScopePluginsComment))
-	canToggle := inSameOrg && (p.Session || p.Has(tenant.ScopeUI) || p.Has(tenant.ScopePluginsTasks))
+	canComment := hasPrincipal && (p.Session || p.Has(tenant.ScopePluginsComment))
+	canToggle := inSameOrg && (p.Session || p.Has(tenant.ScopePluginsTasks))
 	canModerate := inSameOrg && p.Email != "" && s.accounts != nil && s.accounts.CanManageOrg(ctx, hydrated.OrgID, p.Email)
 	humanActor, _ := tenant.PluginActorLabel(p, false)
 	mcpActor, _ := tenant.PluginActorLabel(p, true)
@@ -240,7 +240,7 @@ func (s *Server) pluginCollabOverview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "sign in or plugin API key required")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopePluginsRead) && !p.Has(tenant.ScopeRead) {
+	if !p.Session && !p.Has(tenant.ScopePluginsRead) && !p.Has(tenant.ScopeRead) {
 		writeErr(w, http.StatusForbidden, "plugins:read scope is required")
 		return
 	}
@@ -290,7 +290,7 @@ func (s *Server) pluginDocTasksGET(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, hasP := s.optionalPrincipal(r)
-	if hasP && !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopePluginsRead) && !p.Has(tenant.ScopeRead) {
+	if hasP && !p.Session && !p.Has(tenant.ScopePluginsRead) && !p.Has(tenant.ScopeRead) {
 		writeErr(w, http.StatusForbidden, "plugins:read scope is required")
 		return
 	}
@@ -332,7 +332,7 @@ func (s *Server) pluginAnnotationsGET(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, hasP := s.optionalPrincipal(r)
-	if hasP && !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopePluginsRead) && !p.Has(tenant.ScopeRead) {
+	if hasP && !p.Session && !p.Has(tenant.ScopePluginsRead) && !p.Has(tenant.ScopeRead) {
 		writeErr(w, http.StatusForbidden, "plugins:read scope is required")
 		return
 	}
@@ -374,7 +374,7 @@ func (s *Server) pluginPostComment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "cross-site request blocked")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopePluginsComment) {
+	if !p.Session && !p.Has(tenant.ScopePluginsComment) {
 		writeErr(w, http.StatusForbidden, "plugins:comment scope is required")
 		return
 	}
@@ -425,7 +425,7 @@ func (s *Server) pluginPostComment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "target_id is required")
 		return
 	}
-	allowPublic := p.Session || p.Has(tenant.ScopeUI)
+	allowPublic := p.Session
 	doc, err := pluginops.ResolveDoc(r.Context(), s.accounts, p, pluginID, targetID, allowPublic)
 	if err != nil {
 		s.writeCollabLookupErr(w, err)
@@ -459,7 +459,7 @@ func (s *Server) pluginPostComment(w http.ResponseWriter, r *http.Request) {
 		Y:              body.Y,
 	}
 
-	viaMCP := !p.Session && !p.Has(tenant.ScopeUI)
+	viaMCP := !p.Session
 	saved, err := s.accounts.AddPluginCommentAnchored(r.Context(), doc.OrgID, p, doc.PluginID, doc.TargetID, taskID, body.Text, anchor, viaMCP)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -501,7 +501,7 @@ func (s *Server) pluginPutMediaAnnotations(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusForbidden, "cross-site request blocked")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopePluginsComment) {
+	if !p.Session && !p.Has(tenant.ScopePluginsComment) {
 		writeErr(w, http.StatusForbidden, "plugins:comment scope is required")
 		return
 	}
@@ -551,14 +551,14 @@ func (s *Server) pluginPutMediaAnnotations(w http.ResponseWriter, r *http.Reques
 		expectedVer = *body.Version
 	}
 
-	allowPublic := p.Session || p.Has(tenant.ScopeUI)
+	allowPublic := p.Session
 	doc, err := pluginops.ResolveDoc(r.Context(), s.accounts, p, pluginID, targetID, allowPublic)
 	if err != nil {
 		s.writeCollabLookupErr(w, err)
 		return
 	}
 
-	viaMCP := !p.Session && !p.Has(tenant.ScopeUI)
+	viaMCP := !p.Session
 	saved, err := s.accounts.SavePluginMediaAnnotation(
 		r.Context(), doc.OrgID, p, doc.PluginID, doc.TargetID,
 		mediaKey, body.MediaLabel, body.Strokes, expectedVer, viaMCP,
@@ -604,7 +604,7 @@ func (s *Server) pluginDeleteComment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "cross-site request blocked")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopePluginsComment) {
+	if !p.Session && !p.Has(tenant.ScopePluginsComment) {
 		writeErr(w, http.StatusForbidden, "plugins:comment scope is required")
 		return
 	}
@@ -614,7 +614,7 @@ func (s *Server) pluginDeleteComment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "target_id is required")
 		return
 	}
-	allowPublic := p.Session || p.Has(tenant.ScopeUI)
+	allowPublic := p.Session
 	doc, err := pluginops.ResolveDoc(r.Context(), s.accounts, p, pluginID, targetID, allowPublic)
 	if err != nil {
 		s.writeCollabLookupErr(w, err)
@@ -652,7 +652,7 @@ func (s *Server) pluginToggleTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "cross-site request blocked")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopePluginsTasks) {
+	if !p.Session && !p.Has(tenant.ScopePluginsTasks) {
 		writeErr(w, http.StatusForbidden, "plugins:tasks scope is required")
 		return
 	}
@@ -711,7 +711,7 @@ func (s *Server) pluginToggleTask(w http.ResponseWriter, r *http.Request) {
 		note = strings.TrimSpace(body.ResolutionNote)
 	}
 
-	viaMCP := !p.Session && !p.Has(tenant.ScopeUI)
+	viaMCP := !p.Session
 	state, err := s.accounts.SetPluginTaskState(r.Context(), doc.OrgID, p, doc.PluginID, doc.TargetID, matchedTaskID, doneVal, note, viaMCP)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())

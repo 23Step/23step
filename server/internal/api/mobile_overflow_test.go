@@ -268,7 +268,6 @@ func TestAppPagesMobileNoHorizontalOverflow(t *testing.T) {
 	}
 	targets := []target{
 		{"auth-start", "/auth/start", false},
-		{"auth-token", "/auth/token", false},
 		{"status-public", "/status", false},
 		{"status-authed", "/status", true},
 		{"demo-public", "/demo", false},

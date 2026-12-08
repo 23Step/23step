@@ -614,7 +614,7 @@ func (s *Server) callerNotificationPrefs(ctx context.Context, p tenant.Principal
 }
 
 func (s *Server) liveSnapshot(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAny(w, r, tenant.ScopeRead, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeRead) {
 		return
 	}
 	p := s.caller(r)
@@ -697,7 +697,7 @@ func (s *Server) liveSessionMutatePrincipal(w http.ResponseWriter, r *http.Reque
 	if s.checkDisabledSession(w, r) {
 		return tenant.Principal{}, false
 	}
-	if !s.requireAny(w, r, tenant.ScopeWrite, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeWrite) {
 		return tenant.Principal{}, false
 	}
 	p := s.caller(r)
@@ -1729,7 +1729,7 @@ func (s *Server) collectLivePluginsUncached(ctx context.Context, p tenant.Princi
 }
 
 func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAny(w, r, tenant.ScopeRead, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeRead) {
 		return
 	}
 	p := s.caller(r)
@@ -2141,7 +2141,7 @@ func (s *Server) buildLiveAgent(ctx context.Context, r *http.Request, p tenant.P
 		frameCount = len(storedFrames)
 	}
 
-	shot := s.latestReadyShot(ctx, run.ID, run.ShareID, p.Session || p.Has(tenant.ScopeUI), storedFrames)
+	shot := s.latestReadyShot(ctx, run.ID, run.ShareID, p.Session, storedFrames)
 	stage, stageLabel, _, activity, activityFull := classifyLiveStage(run, stepStatus, traces, cmds, storedFrames, shot)
 	logicalTools, editCnt, verifyCnt, lastVerPass, lastActFail, planProg, actSincePlan, aiSig, hasAISig, actSinceEst := summarizeTracesAndCommandsForProgress(traces, cmds)
 	var hubEst liveRunEstimate
@@ -2329,7 +2329,7 @@ func (s *Server) latestReadyShot(ctx context.Context, runID, shareID string, use
 }
 
 func (s *Server) getRunThumb(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAny(w, r, tenant.ScopeRead, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeRead) {
 		return
 	}
 	id := r.PathValue("id")
@@ -2360,7 +2360,7 @@ func (s *Server) getRunThumb(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getRunTile(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAny(w, r, tenant.ScopeRead, tenant.ScopeUI) {
+	if !s.requireAny(w, r, tenant.ScopeRead) {
 		return
 	}
 	id := r.PathValue("id")

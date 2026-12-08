@@ -45,7 +45,7 @@ func TestPRSyncFreeActivationAgentNotifierAndSettingsToggles(t *testing.T) {
 		OrgID:   pOwner.OrgID,
 		Email:   email,
 		Session: true,
-		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true, tenant.ScopeUI: true},
+		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true},
 	}, "agent-key", []string{tenant.ScopeRead, tenant.ScopeWrite})
 	if err != nil {
 		t.Fatalf("CreateKey: %v", err)
@@ -282,7 +282,7 @@ func TestLastLookDeterministicLinkSVGVerdictBadgeAndLazyQueue(t *testing.T) {
 		OrgID:   pOwner.OrgID,
 		Email:   email,
 		Session: true,
-		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true, tenant.ScopeUI: true},
+		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true},
 	}, "bob-key", []string{tenant.ScopeRead, tenant.ScopeWrite})
 	if err != nil {
 		t.Fatalf("CreateKey: %v", err)
@@ -495,7 +495,7 @@ func TestHookPRSyncSessionCacheIntentRefreshWebToggleAndAutoAttach(t *testing.T)
 		OrgID:   pOwner.OrgID,
 		Email:   email,
 		Session: true,
-		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true, tenant.ScopeUI: true},
+		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true},
 	}, "hook-prsync-key", []string{tenant.ScopeRead, tenant.ScopeWrite})
 	if err != nil {
 		t.Fatalf("CreateKey: %v", err)
@@ -716,7 +716,7 @@ func TestPRSyncAllPluginsLiveSVGBadgesLazyQueueAndSettings(t *testing.T) {
 		OrgID:   pOwner.OrgID,
 		Email:   email,
 		Session: true,
-		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true, tenant.ScopeUI: true},
+		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true},
 	}, "all-plugins-key", []string{tenant.ScopeRead, tenant.ScopeWrite})
 	if err != nil {
 		t.Fatalf("CreateKey: %v", err)

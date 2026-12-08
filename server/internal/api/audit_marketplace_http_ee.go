@@ -546,7 +546,7 @@ func (s *Server) resolveAuditDocumentForRead(w http.ResponseWriter, r *http.Requ
 
 	now := time.Now().UTC()
 	p, hasPrincipal = s.optionalPrincipal(r)
-	if hasPrincipal && !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeRead) {
+	if hasPrincipal && !p.Session && !p.Has(tenant.ScopeRead) {
 		hasPrincipal = false
 		p = tenant.Principal{}
 	}
@@ -946,7 +946,7 @@ func (s *Server) patchAuditDoc(w http.ResponseWriter, r *http.Request, pluginID 
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1026,7 +1026,7 @@ func (s *Server) checkPluginRequestAllowed(ctx context.Context, p tenant.Princip
 func (s *Server) auditRequestOnDemand(w http.ResponseWriter, r *http.Request, pluginID string) {
 	meta := metaForAuditPlugin(pluginID)
 	p, ok := s.optionalPrincipal(r)
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}
@@ -1149,7 +1149,7 @@ func (s *Server) auditGenerateNow(w http.ResponseWriter, r *http.Request, plugin
 	meta := metaForAuditPlugin(pluginID)
 	sessionID := strings.TrimSpace(r.PathValue("id"))
 	p, ok := s.optionalPrincipal(r)
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}

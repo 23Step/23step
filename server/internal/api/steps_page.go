@@ -441,7 +441,9 @@ func (s *Server) stepsPage(w http.ResponseWriter, r *http.Request) {
 		"Status": statusFilter, "Sort": sortBy, "SortDir": sortDir, "Layout": layout,
 		"SortDirTitle": sortDirTitle(sortBy, sortDir),
 		"HasScreenshots": hasScreenshots, "HasErrors": hasErrors,
-		"Runs": rows, "Next": next, "NextOffset": nextOffset, "TotalMatched": totalMatched,
+		"Runs": rows, "Next": next, "Cursor": cursor, "Offset": offset, "PrevOffset": max(0, offset-50), "NextOffset": nextOffset, "TotalMatched": totalMatched,
+		"RangeStart": func() int { if len(rows) == 0 { return 0 }; return offset + 1 }(),
+		"RangeEnd":   offset + len(rows),
 		"AnyOwned": anyOwned, "Empty": includeEmpty,
 		"Hits": hits, "Authors": authors, "Harnesses": harnesses, "Models": models, "Hostnames": hostnames,
 		"Filter": filter,
@@ -1923,6 +1925,6 @@ __APP_HEAD__</head><body>
 {{end}}
 </ul>
 {{end}}
-{{if .Next}}<div class="steps-pager"><a class="ghost btn" href="{{.Filter.WithCursor .Next}}">Next</a></div>{{else if gt .NextOffset 0}}<div class="steps-pager"><a class="ghost btn" href="{{.Filter.WithOffset .NextOffset}}">Next</a></div>{{end}}
+{{if or .Next .Cursor}}<nav class="steps-pager" aria-label="Runs pagination">{{if .Cursor}}<a class="ghost btn btn-sm" href="{{.Filter.WithCursor ""}}">← First page</a>{{end}}{{if .Next}}<a class="ghost btn btn-sm" href="{{.Filter.WithCursor .Next}}">Next →</a>{{end}}</nav>{{else if or (gt .NextOffset 0) (gt .Offset 0)}}<nav class="steps-pager" aria-label="Runs pagination">{{if gt .Offset 0}}<a class="ghost btn btn-sm" href="{{.Filter.WithOffset .PrevOffset}}">← Previous</a>{{else}}<span class="ghost btn btn-sm is-disabled" aria-disabled="true">← Previous</span>{{end}}{{if gt .TotalMatched 0}}<span class="steps-pager-meta">Showing {{.RangeStart}}–{{.RangeEnd}} of {{.TotalMatched}}</span>{{end}}{{if gt .NextOffset 0}}<a class="ghost btn btn-sm" href="{{.Filter.WithOffset .NextOffset}}">Next →</a>{{else}}<span class="ghost btn btn-sm is-disabled" aria-disabled="true">Next →</span>{{end}}</nav>{{end}}
 </main>
 `+stepsPreviewScript+`</body></html>`, "__APP_HEAD__", appHeadLinks, 1))))

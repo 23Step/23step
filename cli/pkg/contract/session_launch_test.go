@@ -363,3 +363,26 @@ func TestBuildLaunchResumeLink(t *testing.T) {
 		}
 	})
 }
+
+func TestParseLaunchStepRefAndMCPPromptStepPin(t *testing.T) {
+	if rid, step, ok := ParseLaunchStepRef("run_abc-123:14"); !ok || rid != "run_abc-123" || step != 14 {
+		t.Fatalf("expected valid step ref, got rid=%q step=%d ok=%v", rid, step, ok)
+	}
+	for _, bad := range []string{"", "run_abc", ":14", "run_abc:0", "run_abc:-3", "run_abc:100001", "run_abc:abc", "../bad:2", "run abc:2"} {
+		if rid, step, ok := ParseLaunchStepRef(bad); ok {
+			t.Fatalf("expected invalid step ref for %q, got rid=%q step=%d", bad, rid, step)
+		}
+	}
+	prompt := BuildMCPContextPrompt("Fix failing test", []SessionLaunchContextItem{{
+		Kind:    "run",
+		ID:      "run_abc-123",
+		Title:   "Parallel refresh test",
+		Harness: "claude",
+		Step:    14,
+	}})
+	for _, want := range []string{"- run_id: `run_abc-123` step: `14`", "`inspect_step(run_id=\"run_abc-123\", step=14)`", "Fix failing test"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("expected MCP prompt to contain %q, got:\n%s", want, prompt)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package contract
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -76,18 +77,46 @@ type UserHostSummary struct {
 	Workspaces       []string            `json:"workspaces,omitempty"`
 }
 
-// SessionLaunchContextItem is a single 23step session or run attached to a launch request.
+// SessionLaunchContextItem is a single 23step session, run, or pinned replay step attached to a launch request.
 type SessionLaunchContextItem struct {
 	Kind           string `json:"kind"` // "session" or "run"
 	ID             string `json:"id"`
 	SessionID      string `json:"session_id,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
+	ShareID        string `json:"share_id,omitempty"`
 	Title          string `json:"title,omitempty"`
 	Harness        string `json:"harness,omitempty"`
 	Hostname       string `json:"hostname,omitempty"`
 	Workspace      string `json:"workspace,omitempty"`
 	UpdatedAt      string `json:"updated_at,omitempty"`
 	RunCount       int    `json:"run_count,omitempty"`
+	ErrorCount     int    `json:"error_count,omitempty"`
+	Step           int    `json:"step,omitempty"`
+}
+
+// MaxLaunchStepNumber bounds pinned replay step references.
+const MaxLaunchStepNumber = 100000
+
+// ParseLaunchStepRef parses a "<run_id>:<step>" step-pin reference.
+func ParseLaunchStepRef(raw string) (string, int, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 280 || strings.ContainsAny(s, " \t\r\n") {
+		return "", 0, false
+	}
+	idx := strings.LastIndex(s, ":")
+	if idx <= 0 || idx >= len(s)-1 {
+		return "", 0, false
+	}
+	rid := strings.TrimSpace(s[:idx])
+	numStr := strings.TrimSpace(s[idx+1:])
+	if rid == "" || len(rid) > 256 || !IsSafeLaunchID(rid) {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(numStr)
+	if err != nil || n < 1 || n > MaxLaunchStepNumber {
+		return "", 0, false
+	}
+	return rid, n, true
 }
 
 // SessionLaunchPlan captures how a launch request will execute (new, resume, or mcp_context).
@@ -141,6 +170,7 @@ type CreateSessionLaunchRequest struct {
 	Prompt          string   `json:"prompt"`
 	ContextSessions []string `json:"context_sessions,omitempty"`
 	ContextRuns     []string `json:"context_runs,omitempty"`
+	ContextSteps    []string `json:"context_steps,omitempty"`
 	ForceNewWithMCP bool     `json:"force_new_with_mcp,omitempty"`
 }
 
@@ -598,6 +628,9 @@ func BuildMCPContextPrompt(userPrompt string, items []SessionLaunchContextItem) 
 			b.WriteString("- run_id: `")
 			b.WriteString(id)
 			b.WriteString("`")
+			if r.Step > 0 {
+				b.WriteString(fmt.Sprintf(" step: `%d`", r.Step))
+			}
 			var meta []string
 			if sid := sanitizeContextMeta(r.SessionID, 128); sid != "" {
 				meta = append(meta, "session_id: "+sid)
@@ -626,6 +659,11 @@ func BuildMCPContextPrompt(userPrompt string, items []SessionLaunchContextItem) 
 	}
 	if len(runs) > 0 {
 		b.WriteString("- `get_run_summary(run_id=\"...\")` to summarize each run\n")
+		for _, r := range runs {
+			if r.Step > 0 {
+				b.WriteString(fmt.Sprintf("- `inspect_step(run_id=%q, step=%d)` to inspect the pinned replay step\n", sanitizeContextMeta(r.ID, 128), r.Step))
+			}
+		}
 	}
 	b.WriteString("- `inspect_step(run_id=\"...\", step=N)` to inspect key steps or screenshots\n")
 	b.WriteString("- `search_run_logs(q=\"...\", session_id=\"...\" | run_id=\"...\")` to search tool logs and commands\n")

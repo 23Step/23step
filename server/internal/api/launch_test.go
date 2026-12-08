@@ -725,3 +725,281 @@ func TestCloudLaunchResumeLinksAndHydration(t *testing.T) {
 		}
 	})
 }
+
+func TestCloudLaunchPaginationShareHydrationStepPinAndDesignA(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   dir,
+		OwnerEmail: testOwner,
+		Team:       testMember,
+		ServeMCP:   "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+	ctx := context.Background()
+
+	aliceP, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobP, err := srv.accounts.PrincipalForEmail(ctx, testMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "alice-k", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobKey, _, err := srv.accounts.CreateKey(ctx, bobP, "bob-k", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seed := func(token, host, sid, conv, title string) string {
+		t.Helper()
+		b, _ := json.Marshal(contract.ReconcileRequest{
+			Hostname: host,
+			Sessions: []contract.ReconcileSession{{
+				Harness: "claude", SessionID: sid, ConversationID: conv, SessionTitle: title,
+				Workspace: "/Users/alice/app", Hostname: host, CreateMissingRuns: true,
+				Runs: []contract.ReconcileRun{{
+					Prompt: title, Model: "claude-sonnet-4-6", CreateIfMissing: true, Finalized: true,
+					Steps: []contract.ReconcileStep{{Key: "s1", Kind: "thought", Text: "step text " + title, Status: "ok"}},
+				}},
+			}},
+		})
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/runs/reconcile", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("seed %s status=%d body=%s", sid, resp.StatusCode, body)
+		}
+		runs, err := srv.accounts.AllSessionRunsForOrg(ctx, aliceP.OrgID, sid)
+		if err != nil || len(runs) == 0 {
+			t.Fatalf("missing seeded run for %s", sid)
+		}
+		return runs[0].ID
+	}
+
+	mintShare := func(token, runID, vis, disc string) string {
+		t.Helper()
+		payload := map[string]any{}
+		if vis != "" {
+			payload["visibility"] = vis
+		}
+		if disc != "" {
+			payload["discoverability"] = disc
+		}
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/runs/"+runID+"/share", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out contract.ShareResponse
+		if err := decodeJSON(t, resp, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.ShareID
+	}
+
+	var targetRunID, targetShareID string
+	for i := 0; i < 8; i++ {
+		title := fmt.Sprintf("Alpha sprint task %02d", i)
+		if i == 1 {
+			title = "OAuthRefreshMutexNeedle"
+		}
+		rid := seed(aliceKey, "alice-mbp", fmt.Sprintf("claude-agent-a-%02d", i), fmt.Sprintf("conv-a-%02d", i), title)
+		if i == 1 {
+			targetRunID = rid
+			targetShareID = mintShare(aliceKey, rid, "", "")
+		}
+	}
+	bobSharedRun := seed(bobKey, "bob-secret-host", "claude-agent-bob-sh", "conv-bob-sh", "Bob shared Entra fix")
+	bobSharedShare := mintShare(bobKey, bobSharedRun, contract.VisOrg, contract.DiscOrg)
+	if updated, err := srv.accounts.SetSessionAccess(ctx, bobP, "claude-agent-bob-sh", contract.VisOrg, contract.DiscOrg, true, true); err != nil {
+		t.Fatal(err)
+	} else if err := srv.syncUpdatedSessionShares(ctx, bobP, updated, true); err != nil {
+		t.Fatal(err)
+	}
+	bobPrivRun := seed(bobKey, "bob-secret-host", "claude-agent-bob-pr", "conv-bob-pr", "Bob private secret")
+	bobPrivShare := mintShare(bobKey, bobPrivRun, contract.VisPrivate, contract.DiscHidden)
+
+	getAlice := func(path, accept string) string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+		req.AddCookie(stepCookie(testOwner))
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", path, resp.StatusCode, body)
+		}
+		return body
+	}
+
+	// 1. Paginated /app/launch/data + shared facet isolation.
+	var ld1 struct {
+		Sessions        []launchContextItemView `json:"sessions"`
+		SessionsTotal   int                     `json:"sessions_total"`
+		SessionsHasMore bool                    `json:"sessions_has_more"`
+	}
+	_ = json.Unmarshal([]byte(getAlice("/app/launch/data?limit=5&sessions_page=1", "application/json")), &ld1)
+	if len(ld1.Sessions) != 5 || ld1.SessionsTotal != 9 || !ld1.SessionsHasMore {
+		t.Fatalf("expected 5 of 9 visible sessions (8 alice + 1 bob shared), got len=%d total=%d more=%v", len(ld1.Sessions), ld1.SessionsTotal, ld1.SessionsHasMore)
+	}
+	var ldShared struct {
+		Sessions      []launchContextItemView `json:"sessions"`
+		SessionsTotal int                     `json:"sessions_total"`
+	}
+	_ = json.Unmarshal([]byte(getAlice("/app/launch/data?filter=shared&limit=10", "application/json")), &ldShared)
+	if ldShared.SessionsTotal != 1 || ldShared.Sessions[0].ID != "claude-agent-bob-sh" || ldShared.Sessions[0].Hostname != "" {
+		t.Fatalf("expected only redacted bob shared session, got %+v", ldShared)
+	}
+
+	// 2. ?share= hydration resolves accessible shared run and drops private teammate run.
+	var ldShare struct {
+		Runs []launchContextItemView `json:"runs"`
+	}
+	_ = json.Unmarshal([]byte(getAlice("/app/launch/data?limit=2&share="+bobSharedShare+"&share="+bobPrivShare, "application/json")), &ldShare)
+	if len(ldShare.Runs) == 0 || ldShare.Runs[0].ID != bobSharedRun || ldShare.Runs[0].Hostname != "" {
+		t.Fatalf("expected redacted bob shared run hydrated first, got %+v", ldShare.Runs)
+	}
+	for _, r := range ldShare.Runs {
+		if r.ID == bobPrivRun {
+			t.Fatalf("private teammate run leaked via ?share= hydration")
+		}
+	}
+
+	// 3. POST /app/launch context_steps pin + private run denial.
+	postAlice := func(payload map[string]any) *http.Response {
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/app/launch", bytes.NewReader(b))
+		req.AddCookie(stepCookie(testOwner))
+		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	denyResp := postAlice(map[string]any{
+		"hostname": "alice-mbp", "harness": "claude", "prompt": "peek",
+		"context_steps": []string{bobPrivRun + ":1"},
+	})
+	_ = readBody(t, denyResp)
+	if denyResp.StatusCode != http.StatusNotFound && denyResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 404/403 pinning private teammate step, got %d", denyResp.StatusCode)
+	}
+	okResp := postAlice(map[string]any{
+		"hostname": "alice-mbp", "harness": "claude", "prompt": "Fix step 7",
+		"context_steps": []string{targetRunID + ":7"},
+	})
+	okBody := readBody(t, okResp)
+	if okResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for step pin launch, got %d body=%s", okResp.StatusCode, okBody)
+	}
+	if !strings.Contains(okBody, `inspect_step(run_id=\"`+targetRunID+`\", step=7)`) {
+		t.Fatalf("expected inspect_step call in launch job, got %s", okBody)
+	}
+
+	// 4. Cloud /app/sessions pagination (JSON + HTML).
+	var sp struct {
+		Count      int  `json:"count"`
+		Total      int  `json:"total"`
+		Page       int  `json:"page"`
+		TotalPages int  `json:"total_pages"`
+		HasPrev    bool `json:"has_prev"`
+		HasNext    bool `json:"has_next"`
+	}
+	_ = json.Unmarshal([]byte(getAlice("/app/sessions?view=mine&limit=5&page=2", "application/json")), &sp)
+	if sp.Count != 3 || sp.Total != 8 || sp.Page != 2 || sp.TotalPages != 2 || !sp.HasPrev || sp.HasNext {
+		t.Fatalf("unexpected cloud sessions pagination JSON: %+v", sp)
+	}
+	spHTML := getAlice("/app/sessions?view=mine&limit=5&page=1", "text/html")
+	for _, want := range []string{`Showing 1–5 of 8 · Page 1 of 2`, `href="/app/sessions?view=mine&amp;page=2"`} {
+		if !strings.Contains(spHTML, want) {
+			t.Errorf("cloud /app/sessions page 1 missing %q", want)
+		}
+	}
+
+	// 5. Real Chrome E2E: Design A @mentions, URL paste unfurl, Replay Share menu launch links, & bulk launch button.
+	t.Run("browser_e2e", func(t *testing.T) {
+		requireChrome(t)
+		port, ws, logBuf := launchChrome(t, append([]string{"--force-device-scale-factor=1"}, devToolsLoopbackArgs()...)...)
+		setChromeWindow(t, port, ws, 1366, 900)
+		cdpCall(t, ws, "Network.setCookie", map[string]any{
+			"name": sessionCookie, "value": stepCookie(testOwner).Value, "url": ts.URL,
+		})
+
+		// A. /app/launch @mention + step URL paste.
+		cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/launch"})
+		time.Sleep(250 * time.Millisecond)
+		ws = waitPage(t, port, logBuf)
+		waitJS(t, ws, `document.getElementById("launch-host-label").textContent === "alice-mbp"`)
+		evalJS(t, ws, `(() => {
+			const ta = document.getElementById("launch-prompt");
+			ta.focus();
+			ta.value = "Check @OAuthRefreshMutexNeedle";
+			ta.setSelectionRange(ta.value.length, ta.value.length);
+			ta.dispatchEvent(new Event("input", {bubbles:true}));
+		})()`)
+		waitJS(t, ws, `!document.getElementById("launch-mentions").hidden && document.getElementById("launch-mentions").textContent.includes("OAuthRefreshMutexNeedle")`)
+		evalJS(t, ws, `document.getElementById("launch-prompt").dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true}))`)
+		waitJS(t, ws, `document.getElementById("launch-selected-tray").textContent.includes("claude-agent-a-01")`)
+
+		// Paste replay step URL -> auto-unfurls into #7 pinned chip.
+		evalJS(t, ws, `(() => {
+			const ta = document.getElementById("launch-prompt");
+			const ev = new Event("paste", {bubbles:true, cancelable:true});
+			ev.clipboardData = { getData: () => location.origin + "/s/`+targetShareID+`?step=7" };
+			ta.dispatchEvent(ev);
+		})()`)
+		waitJS(t, ws, `document.getElementById("launch-selected-tray").textContent.includes("#7") && document.getElementById("launch-mcp-preview").textContent.includes("step=7")`)
+
+		// B. Replay viewer Share popover renders Continue in agent links.
+		cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + targetShareID})
+		time.Sleep(250 * time.Millisecond)
+		ws = waitPage(t, port, logBuf)
+		waitJS(t, ws, `!!document.getElementById("share-btn")`)
+		evalJS(t, ws, `document.getElementById("share-btn").click()`)
+		waitJS(t, ws, `(() => {
+			const box = document.querySelector("[data-share-pop-launch]");
+			return !!box && !box.hidden && box.textContent.includes("Resume session") && box.textContent.includes("Launch from Step #1 (MCP)");
+		})()`)
+
+		// C. /app/sessions bulk checkbox enables Launch with 2 selected link.
+		cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/sessions?view=mine&limit=5"})
+		time.Sleep(250 * time.Millisecond)
+		ws = waitPage(t, port, logBuf)
+		waitJS(t, ws, `document.querySelectorAll('input[type="checkbox"][form="bulk-delete"]').length === 5`)
+		evalJS(t, ws, `(() => {
+			const cbs = document.querySelectorAll('input[type="checkbox"][form="bulk-delete"]');
+			cbs[0].click(); cbs[1].click();
+		})()`)
+		waitJS(t, ws, `(() => {
+			const a = document.querySelector("[data-bulk-launch]");
+			return !!a && !a.hidden && a.textContent === "Launch with 2 selected" && a.getAttribute("href").includes("/app/launch?session=");
+		})()`)
+	})
+}

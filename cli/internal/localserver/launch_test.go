@@ -464,3 +464,153 @@ func TestLocalLaunchResumeLinksAndHydration(t *testing.T) {
 		t.Fatalf("expected synthetic run: hydrated into runs first, got %+v", payload.Runs[:min(2, len(payload.Runs))])
 	}
 }
+
+func TestLocalLaunchPaginationStepPinAndListPages(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := New(Config{DataDir: filepath.Join(dir, "data"), Version: "v0.4.13-local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.localHostname = "my-mac.local"
+	ctx := context.Background()
+
+	var targetRunID string
+	for i := 0; i < 35; i++ {
+		title := fmt.Sprintf("Task %02d", i)
+		if i == 3 {
+			title = "UniqueNeedleOAuthBug"
+		}
+		r, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+			SessionID:      fmt.Sprintf("claude-agent-pg-%02d", i),
+			ConversationID: fmt.Sprintf("pg-%02d", i),
+			Hostname:       "my-mac.local",
+			Workspace:      "/Users/dev/repo",
+			Prompt:         title,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := int64(10000 + i)
+		_, _ = srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'claude', created_unix = ?, updated_unix = ? WHERE id = ?`, ts, ts, r.ID)
+		if i == 3 {
+			targetRunID = r.ID
+		}
+	}
+
+	get := func(path, accept string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787"+path, nil)
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+		return rec
+	}
+
+	// 1. /app/launch/data pagination + server-side search across pages.
+	var p1 struct {
+		Sessions        []contract.SessionLaunchContextItem `json:"sessions"`
+		SessionsPage    int                                 `json:"sessions_page"`
+		SessionsTotal   int                                 `json:"sessions_total"`
+		SessionsHasMore bool                                `json:"sessions_has_more"`
+		Runs            []contract.SessionLaunchContextItem `json:"runs"`
+		RunsTotal       int                                 `json:"runs_total"`
+		RunsHasMore     bool                                `json:"runs_has_more"`
+	}
+	_ = json.Unmarshal(get("/app/launch/data?limit=10&sessions_page=1&runs_page=1", "application/json").Body.Bytes(), &p1)
+	if len(p1.Sessions) != 10 || p1.SessionsTotal != 35 || !p1.SessionsHasMore || len(p1.Runs) != 10 || p1.RunsTotal != 35 || !p1.RunsHasMore {
+		t.Fatalf("unexpected page 1 metadata: len(s)=%d total=%d more=%v len(r)=%d rtotal=%d", len(p1.Sessions), p1.SessionsTotal, p1.SessionsHasMore, len(p1.Runs), p1.RunsTotal)
+	}
+	var p4 struct {
+		Sessions        []contract.SessionLaunchContextItem `json:"sessions"`
+		SessionsHasMore bool                                `json:"sessions_has_more"`
+	}
+	_ = json.Unmarshal(get("/app/launch/data?limit=10&sessions_page=4", "application/json").Body.Bytes(), &p4)
+	if len(p4.Sessions) != 5 || p4.SessionsHasMore {
+		t.Fatalf("expected 5 items on page 4 with has_more=false, got len=%d more=%v", len(p4.Sessions), p4.SessionsHasMore)
+	}
+	var pSearch struct {
+		Sessions      []contract.SessionLaunchContextItem `json:"sessions"`
+		SessionsTotal int                                 `json:"sessions_total"`
+	}
+	_ = json.Unmarshal(get("/app/launch/data?q=UniqueNeedleOAuthBug&limit=10", "application/json").Body.Bytes(), &pSearch)
+	if pSearch.SessionsTotal != 1 || len(pSearch.Sessions) != 1 || pSearch.Sessions[0].ID != "claude-agent-pg-03" {
+		t.Fatalf("expected server search hit claude-agent-pg-03, got %+v", pSearch)
+	}
+
+	// 2. /app/launch step-pinning via context_steps + invalid ref rejection.
+	post := func(payload contract.CreateSessionLaunchRequest) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/app/launch", bytes.NewReader(b))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Origin", "http://127.0.0.1:8787")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	badRec := post(contract.CreateSessionLaunchRequest{
+		Hostname: "my-mac.local", Harness: "claude", Prompt: "Fix", ContextSteps: []string{targetRunID + ":0"},
+	})
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid step 0, got %d body=%s", badRec.Code, badRec.Body.String())
+	}
+	srv.launchLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	okRec := post(contract.CreateSessionLaunchRequest{
+		Hostname: "my-mac.local", Harness: "claude", Prompt: "Inspect race", ContextSteps: []string{targetRunID + ":14"},
+	})
+	if okRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for valid step pin, got %d body=%s", okRec.Code, okRec.Body.String())
+	}
+	var created struct {
+		Launch contract.SessionLaunchJob `json:"launch"`
+	}
+	_ = json.Unmarshal(okRec.Body.Bytes(), &created)
+	if created.Launch.Mode != contract.LaunchModeMCPContext || len(created.Launch.ContextItems) != 1 || created.Launch.ContextItems[0].Step != 14 {
+		t.Fatalf("expected pinned step 14 in mcp_context mode, got %+v", created.Launch)
+	}
+	if !strings.Contains(created.Launch.EffectivePrompt, fmt.Sprintf(`inspect_step(run_id=%q, step=14)`, targetRunID)) {
+		t.Fatalf("expected inspect_step call in effective prompt, got:\n%s", created.Launch.EffectivePrompt)
+	}
+
+	// 3. /app/sessions and /app/runs pagination (HTML + JSON).
+	var sessJSON struct {
+		Count      int  `json:"count"`
+		Total      int  `json:"total"`
+		Page       int  `json:"page"`
+		TotalPages int  `json:"total_pages"`
+		HasPrev    bool `json:"has_prev"`
+		HasNext    bool `json:"has_next"`
+	}
+	_ = json.Unmarshal(get("/app/sessions?limit=10&page=2", "application/json").Body.Bytes(), &sessJSON)
+	if sessJSON.Count != 10 || sessJSON.Total != 35 || sessJSON.Page != 2 || sessJSON.TotalPages != 4 || !sessJSON.HasPrev || !sessJSON.HasNext {
+		t.Fatalf("unexpected local sessions JSON pagination: %+v", sessJSON)
+	}
+	sessHTML := get("/app/sessions?limit=10&page=2", "text/html").Body.String()
+	for _, want := range []string{`class="steps-pager"`, `Showing 11–20 of 35 · Page 2 of 4`, `← Previous`, `Next →`} {
+		if !strings.Contains(sessHTML, want) {
+			t.Errorf("local /app/sessions page 2 missing %q", want)
+		}
+	}
+	var runsJSON struct {
+		Count      int  `json:"count"`
+		Total      int  `json:"total"`
+		Page       int  `json:"page"`
+		TotalPages int  `json:"total_pages"`
+		HasPrev    bool `json:"has_prev"`
+		HasNext    bool `json:"has_next"`
+	}
+	_ = json.Unmarshal(get("/app/runs?limit=10&page=4", "application/json").Body.Bytes(), &runsJSON)
+	if runsJSON.Count != 5 || runsJSON.Total != 35 || runsJSON.Page != 4 || runsJSON.TotalPages != 4 || !runsJSON.HasPrev || runsJSON.HasNext {
+		t.Fatalf("unexpected local runs JSON pagination: %+v", runsJSON)
+	}
+	runsHTML := get("/app/runs?limit=10&page=4", "text/html").Body.String()
+	if !strings.Contains(runsHTML, `Showing 31–35 of 35 · Page 4 of 4`) {
+		t.Errorf("local /app/runs page 4 missing pagination range")
+	}
+}

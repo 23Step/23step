@@ -87,12 +87,15 @@ type SessionLaunchContextItem struct {
 	ID             string `json:"id"`
 	SessionID      string `json:"session_id,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
+	ShareID        string `json:"share_id,omitempty"`
 	Title          string `json:"title,omitempty"`
 	Harness        string `json:"harness,omitempty"`
 	Hostname       string `json:"hostname,omitempty"`
 	Workspace      string `json:"workspace,omitempty"`
 	UpdatedAt      string `json:"updated_at,omitempty"`
 	RunCount       int    `json:"run_count,omitempty"`
+	ErrorCount     int    `json:"error_count,omitempty"`
+	Step           int    `json:"step,omitempty"`
 }
 
 // SessionLaunchPlan captures the resolved mode and effective prompt for a launch request.
@@ -500,6 +503,9 @@ func BuildMCPContextPrompt(userPrompt string, items []SessionLaunchContextItem) 
 			b.WriteString("- run_id: `")
 			b.WriteString(sanitizeLaunchMeta(r.ID, 128))
 			b.WriteString("`")
+			if r.Step > 0 {
+				b.WriteString(fmt.Sprintf(" step: `%d`", r.Step))
+			}
 			var meta []string
 			if sid := sanitizeLaunchMeta(r.SessionID, 128); sid != "" {
 				meta = append(meta, "session_id: "+sid)
@@ -528,6 +534,11 @@ func BuildMCPContextPrompt(userPrompt string, items []SessionLaunchContextItem) 
 	}
 	if len(runs) > 0 {
 		b.WriteString("- `get_run_summary(run_id=\"...\")` to summarize each run\n")
+		for _, r := range runs {
+			if r.Step > 0 {
+				b.WriteString(fmt.Sprintf("- `inspect_step(run_id=%q, step=%d)` to inspect the pinned replay step\n", sanitizeLaunchMeta(r.ID, 128), r.Step))
+			}
+		}
 	}
 	b.WriteString("- `inspect_step(run_id=\"...\", step=N)` to inspect key steps or screenshots\n")
 	b.WriteString("- `search_run_logs(q=\"...\", session_id=\"...\" | run_id=\"...\")` to search tool logs and commands\n")

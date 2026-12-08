@@ -5501,7 +5501,7 @@ func (d *DB) ListRuns(ctx context.Context, p Principal, source, cursor string, l
 
 func (d *DB) ListSteps(ctx context.Context, p Principal, f StepFilter) ([]RunMeta, error) {
 	maxLim := 50
-	if f.MaxLimit > maxLim && f.MaxLimit <= 500 {
+	if f.MaxLimit > maxLim && f.MaxLimit <= 2000 {
 		maxLim = f.MaxLimit
 	}
 	if f.Limit < 1 || f.Limit > maxLim {

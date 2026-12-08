@@ -185,19 +185,52 @@
     var bulkNoun = (bar && bar.getAttribute("data-bulk-noun")) || "run";
     var status = document.querySelector("[data-bulk-status]");
     var bulkBtn = bar ? bar.querySelector("button.bulk-btn") : null;
+    var bulkLaunchBtn = bar ? bar.querySelector("[data-bulk-launch]") : null;
+    if (bar && !bulkLaunchBtn && bulkBtn && document.querySelector('header.topbar a[href="/app/launch"]')) {
+      bulkLaunchBtn = document.createElement("a");
+      bulkLaunchBtn.className = "ghost btn btn-xs bulk-launch-btn";
+      bulkLaunchBtn.setAttribute("data-bulk-launch", "1");
+      bulkLaunchBtn.hidden = true;
+      bulkBtn.parentNode.insertBefore(bulkLaunchBtn, bulkBtn);
+    }
     var toggleAllBtn = document.getElementById("bulk-toggle-all");
     var headSelectAll = document.getElementById("list-select-all");
     var boxes = document.querySelectorAll('input[type="checkbox"][form="bulk-delete"]');
     function syncBulk() {
       var n = 0;
+      var selectedVals = [];
       for (var i = 0; i < boxes.length; i++) {
         var on = !!boxes[i].checked;
-        if (on) n++;
+        if (on) {
+          n++;
+          if (boxes[i].value) selectedVals.push(String(boxes[i].value));
+        }
         var item = boxes[i].closest ? boxes[i].closest("li.step-card, tr.step-row, li.session-card") : null;
         if (item) item.classList.toggle("is-selected", on);
       }
       if (bar) bar.setAttribute("data-selected", n > 0 ? "true" : "false");
       if (bulkBtn) bulkBtn.disabled = (n === 0);
+      if (bulkLaunchBtn) {
+        if (n === 0) {
+          bulkLaunchBtn.hidden = true;
+          bulkLaunchBtn.removeAttribute("href");
+        } else {
+          var lp = new URLSearchParams();
+          var maxItems = Math.min(selectedVals.length, 25);
+          for (var k = 0; k < maxItems; k++) {
+            var v = selectedVals[k];
+            if (bulkNoun === "session") {
+              if (v.indexOf("run:") === 0) lp.append("run", v.slice(4));
+              else lp.append("session", v);
+            } else {
+              lp.append("run", v);
+            }
+          }
+          bulkLaunchBtn.href = "/app/launch?" + lp.toString();
+          bulkLaunchBtn.textContent = n === 1 ? "Launch with 1 selected" : ("Launch with " + maxItems + " selected");
+          bulkLaunchBtn.hidden = false;
+        }
+      }
       if (toggleAllBtn) toggleAllBtn.textContent = (boxes.length > 0 && n === boxes.length) ? "Deselect all" : "Select all";
       if (headSelectAll) {
         headSelectAll.checked = boxes.length > 0 && n === boxes.length;

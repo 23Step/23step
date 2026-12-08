@@ -10,8 +10,8 @@ Human site: https://open.23step.com/
 - **Ask quick preferences before editing config** (unless the user already answered them):
   1. **Scope:** Install hooks **globally** across all projects on this machine (`--global`, recommended) or **in this repository only** (`--repo`, run from the git repo root)?
   2. **Local MCP server (optional):** Also connect the local `23step-local` MCP server (`http://127.0.0.1:8787/mcp`) via `23step mcp install` so the agent can inspect pasted local run/session links directly?
-  3. **23step Overlay desktop HUD (optional, macOS):** Also install the floating Electron HUD (`brew install --cask 23step/tap/23step-overlay`) pointed at `http://127.0.0.1:8787`?
-  4. **Optional turn flags (off by default):** Opt in to `--step-link` (post the local replay link at the end of responses) or `--progress-bar` (live widget progress bar)? Both are **off by default** because they use extra tokens and slow down turns.
+  3. **23step Overlay desktop HUD (optional, macOS & Linux):** Also install the floating Electron HUD (`brew install --cask 23step/tap/23step-overlay` on macOS, or `.deb`/`.rpm`/`.tar.gz` from GitHub Releases on Linux) pointed at `http://127.0.0.1:8787`?
+  4. **Optional turn flags:** Rough live progress bars (from step telemetry, zero extra tokens) are **on by default**. Opt in to `--progress-bar` (calibrated AI plan checklists & estimates; same as `"Use accurate progress bar"` in Settings) or `--step-link` (post the local replay link at the end of responses)? Both opt-in flags are **off by default** so turns stay token-lean.
 - **No `curl | sh`:** Install the `23step` CLI via Homebrew, PyPI (`pip` / `uv`), signed Linux APT/RPM repos, GitHub Releases, or `make build` from source. Hook scripts are embedded directly inside the signed `23step` binary.
 - **Verify before finishing:** Complete the **Check that it worked** section and report the result plus the local replay UI URL (`http://127.0.0.1:8787`).
 
@@ -22,6 +22,7 @@ Human site: https://open.23step.com/
 - [Codex](https://open.23step.com/getting-started/codex.md)
 - [Antigravity](https://open.23step.com/getting-started/antigravity.md)
 - [Gemini CLI](https://open.23step.com/getting-started/gemini-cli.md)
+- [GitHub Copilot CLI](https://open.23step.com/getting-started/copilot.md)
 
 ## 1. Install the `23step` CLI binary
 
@@ -104,10 +105,10 @@ Install hooks for the agent(s) the user runs (pass `--global` for all projects, 
 
 ```sh
 # All major coding agents at once (or pass specific targets):
-23step hooks install --global --local-server claude cursor codex gemini antigravity
+23step hooks install --global --local-server claude cursor codex gemini antigravity copilot
 ```
 
-Supported agent targets: `claude` (`claude-code`), `cursor`, `codex`, `antigravity`, `gemini` (`gemini-cli`), `cline`, `openrouter-sdk`, `grokbot`, or `all`.
+Supported agent targets: `claude` (`claude-code`), `cursor`, `codex`, `antigravity`, `gemini` (`gemini-cli`), `copilot` (`github-copilot`, `copilot-cli`), `cline`, `openrouter-sdk`, `grokbot`, or `all`.
 
 Verify `python3 --version` works in PATH — the embedded hook scripts use Python 3 stdlib only (zero pip packages).
 
@@ -116,21 +117,25 @@ Verify `python3 --version` works in PATH — the embedded hook scripts use Pytho
 If the user opted in to local cross-harness MCP context sharing, register `23step-local` (`http://127.0.0.1:8787/mcp`):
 
 ```sh
-23step mcp install --global --local claude cursor codex gemini antigravity
+23step mcp install --global --local claude cursor codex gemini antigravity copilot
 ```
 
 Pass `--repo` for workspace-only config, or `--stdio` if an MCP client only supports stdio transport (`23step mcp-proxy --local`).
 
-## 5. Install the 23step Overlay desktop HUD (optional)
+## 5. Install the 23step Overlay desktop HUD (optional, macOS & Linux)
 
-On macOS, if the user wants the always-on floating live HUD:
+If the user wants the always-on floating live HUD (with silent background auto-updates):
+
+macOS (Homebrew Cask):
 
 ```sh
 brew install --cask 23step/tap/23step-overlay
 open -a "23step Overlay"
 ```
 
-Open **23step Overlay Settings (`Cmd+,`)** and click **"Use local 23step serve (127.0.0.1:8787)"** (loopback connects with zero login).
+Linux: download `23step-overlay_<ver>_linux_<arch>.deb`, `.rpm`, or `.tar.gz` from https://github.com/23Step/23step/releases.
+
+Open **23step Overlay Settings (`Cmd+,` on macOS / `Ctrl+,` on Linux)** and click **"Use local 23step serve (127.0.0.1:8787)"** (loopback connects with zero login).
 
 ## 6. Direct Vertex AI / OpenTelemetry SDKs & headless browser clicks (optional)
 

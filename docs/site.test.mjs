@@ -71,7 +71,8 @@ test("open-site quickstart exposes AI setup prompt picker with valid local Markd
     ["codex", "getting-started/codex.md", "codex"],
     ["antigravity", "getting-started/antigravity.md", "antigravity"],
     ["gemini-cli", "getting-started/gemini-cli.md", "gemini"],
-    ["any", "getting-started.md", "claude cursor codex gemini antigravity"],
+    ["copilot", "getting-started/copilot.md", "copilot"],
+    ["any", "getting-started.md", "claude cursor codex gemini antigravity copilot"],
   ];
 
   const sitemap = fs.readFileSync(path.join(root, "sitemap.xml"), "utf8");

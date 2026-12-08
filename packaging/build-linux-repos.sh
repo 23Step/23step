@@ -142,22 +142,43 @@ fi
 # ---------------------------------------------------------------------------
 # 3. Upgrade staged open.23step.com APT instructions when GPG signing is active
 # ---------------------------------------------------------------------------
-if [[ "${GPG_SIGNED}" == "1" && -f "${SITE_DIR}/index.html" ]]; then
-  SITE_INDEX="${SITE_DIR}/index.html" BASE_URL="${BASE_URL}" python3 - <<'PY'
+if [[ "${GPG_SIGNED}" == "1" ]]; then
+  SITE_DIR="${SITE_DIR}" BASE_URL="${BASE_URL}" python3 - <<'PY'
 import os
 from pathlib import Path
 
-p = Path(os.environ["SITE_INDEX"])
+site_dir = Path(os.environ["SITE_DIR"])
 base = os.environ["BASE_URL"].rstrip("/")
-raw = p.read_text(encoding="utf-8")
-old = f'echo "deb [arch=$(dpkg --print-architecture) trusted=yes] {base}/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null'
-new = (
+
+index_path = site_dir / "index.html"
+if index_path.is_file():
+    raw = index_path.read_text(encoding="utf-8")
+    old_html = f'echo "deb [arch=$(dpkg --print-architecture) trusted=yes] {base}/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null'
+    new_html = (
+        "sudo install -m 0755 -d /usr/share/keyrings\n"
+        f"curl -fsSL {base}/23step.gpg | sudo tee /usr/share/keyrings/23step.gpg &gt;/dev/null\n"
+        f'echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/23step.gpg] {base}/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null'
+    )
+    if old_html in raw:
+        index_path.write_text(raw.replace(old_html, new_html, 1), encoding="utf-8")
+        print("Upgraded staged index.html APT snippet to GPG signed-by.")
+
+old_md = f'echo "deb [arch=$(dpkg --print-architecture) trusted=yes] {base}/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list >/dev/null'
+new_md = (
     "sudo install -m 0755 -d /usr/share/keyrings\n"
-    f"curl -fsSL {base}/23step.gpg | sudo tee /usr/share/keyrings/23step.gpg &gt;/dev/null\n"
-    f'echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/23step.gpg] {base}/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list &gt;/dev/null'
+    f"curl -fsSL {base}/23step.gpg | sudo tee /usr/share/keyrings/23step.gpg >/dev/null\n"
+    f'echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/23step.gpg] {base}/apt stable main" | sudo tee /etc/apt/sources.list.d/23step.list >/dev/null'
 )
-if old in raw:
-    p.write_text(raw.replace(old, new, 1), encoding="utf-8")
-    print("Upgraded staged index.html APT snippet to GPG signed-by.")
+md_paths = [site_dir / "getting-started.md"]
+gs_dir = site_dir / "getting-started"
+if gs_dir.is_dir():
+    md_paths.extend(sorted(gs_dir.glob("*.md")))
+for md_path in md_paths:
+    if not md_path.is_file():
+        continue
+    raw = md_path.read_text(encoding="utf-8")
+    if old_md in raw:
+        md_path.write_text(raw.replace(old_md, new_md), encoding="utf-8")
+        print(f"Upgraded staged {md_path.relative_to(site_dir)} APT snippet to GPG signed-by.")
 PY
 fi

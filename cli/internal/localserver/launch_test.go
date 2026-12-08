@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -333,5 +334,133 @@ func TestLocalLaunchEndToEnd(t *testing.T) {
 	_ = json.Unmarshal(wClaim2.Body.Bytes(), &c2)
 	if len(c2.Launches) != 0 {
 		t.Fatalf("expected second claim to be empty, got %+v", c2)
+	}
+}
+
+func TestLocalLaunchResumeLinksAndHydration(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := New(Config{DataDir: filepath.Join(dir, "data"), Version: "v0.4.12-local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.localHostname = "my-mac.local"
+	ctx := context.Background()
+
+	// Seed an older resumable session and older standalone run that will be pushed outside the top-120 picker window.
+	rOldSess, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+		SessionID:      "claude-agent-old-conv-1",
+		ConversationID: "old-conv-1",
+		Hostname:       "my-mac.local",
+		Workspace:      "/Users/dev/old-repo",
+		Prompt:         "Old Claude task",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'claude', created_unix = 1000, updated_unix = 1000 WHERE id = ?`, rOldSess.ID)
+
+	rSolo, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+		Hostname:  "my-mac.local",
+		Workspace: "/Users/dev/solo-repo",
+		Prompt:    "Standalone run without session",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'codex', created_unix = 1001, updated_unix = 1001 WHERE id = ?`, rSolo.ID)
+
+	rApp, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+		SessionID:      "gemini-agent-app-ui-9",
+		ConversationID: "app-ui-9",
+		Hostname:       "my-mac.local",
+		Workspace:      "/Users/dev/app-repo",
+		Prompt:         "App UI task",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'antigravity-app', created_unix = 5000, updated_unix = 5000 WHERE id = ?`, rApp.ID)
+
+	get := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787"+path, nil)
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+
+	wantSessHref := `href="/app/launch?host=my-mac.local&amp;session=claude-agent-old-conv-1"`
+	wantAppHref := `href="/app/launch?host=my-mac.local&amp;session=gemini-agent-app-ui-9"`
+	wantSoloHref := fmt.Sprintf(`href="/app/launch?host=my-mac.local&amp;run=%s"`, rSolo.ID)
+
+	// 1. Sessions list renders Resume in Launch for native CLI and Continue in Launch for app & synthetic run:.
+	sessHTML := get("/app/sessions")
+	for _, want := range []string{wantSessHref, wantAppHref, wantSoloHref, "Resume in Launch", "Continue in Launch"} {
+		if !strings.Contains(sessHTML, want) {
+			t.Errorf("/app/sessions missing %q", want)
+		}
+	}
+
+	// 2. Session detail renders hero Resume in Launch + run card Resume.
+	detailHTML := get("/app/sessions/claude-agent-old-conv-1")
+	if !strings.Contains(detailHTML, `id="session-launch-resume-btn"`) || !strings.Contains(detailHTML, wantSessHref) || !strings.Contains(detailHTML, ">Resume in Launch<") || !strings.Contains(detailHTML, ">Resume<") {
+		t.Errorf("/app/sessions/{id} missing expected launch links")
+	}
+
+	// 3. Runs page (both cards and compact list table layouts).
+	runsCardsHTML := get("/app/runs")
+	for _, want := range []string{wantSessHref, wantAppHref, wantSoloHref, "Resume in Launch", "Continue in Launch"} {
+		if !strings.Contains(runsCardsHTML, want) {
+			t.Errorf("/app/runs (cards) missing %q", want)
+		}
+	}
+	runsListHTML := get("/app/runs?layout=list")
+	for _, want := range []string{wantSessHref, wantSoloHref, ">Resume<", ">Launch<"} {
+		if !strings.Contains(runsListHTML, want) {
+			t.Errorf("/app/runs?layout=list missing %q", want)
+		}
+	}
+
+	// 4. Replay viewer renders #launch-resume-btn in topbar share controls.
+	replayHTML := get("/s/" + rOldSess.ID)
+	if !strings.Contains(replayHTML, `id="launch-resume-btn"`) || !strings.Contains(replayHTML, wantSessHref) || !strings.Contains(replayHTML, "Resume in Launch") {
+		t.Errorf("/s/{id} replay missing native resume launch link")
+	}
+	replaySoloHTML := get("/s/" + rSolo.ID)
+	if !strings.Contains(replaySoloHTML, `id="launch-resume-btn"`) || !strings.Contains(replaySoloHTML, wantSoloHref) || !strings.Contains(replaySoloHTML, "Continue in Launch") {
+		t.Errorf("/s/{id} solo replay missing continue launch link")
+	}
+
+	// 5. Push rOldSess and rSolo outside the top-120 /app/launch/data window and verify query hydration restores them.
+	for i := 0; i < 125; i++ {
+		ts := int64(2000 + i)
+		r, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+			SessionID: fmt.Sprintf("claude-agent-filler-%03d", i),
+			Hostname:  "my-mac.local",
+			Prompt:    fmt.Sprintf("Filler %d", i),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'claude', created_unix = ?, updated_unix = ? WHERE id = ?`, ts, ts, r.ID)
+	}
+
+	rawHydrated := get("/app/launch/data?session=claude-agent-old-conv-1&session=run:" + rSolo.ID + "&session=does-not-exist")
+	var payload struct {
+		Sessions []contract.SessionLaunchContextItem `json:"sessions"`
+		Runs     []contract.SessionLaunchContextItem `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(rawHydrated), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Sessions) == 0 || payload.Sessions[0].ID != "claude-agent-old-conv-1" || payload.Sessions[0].Workspace != "/Users/dev/old-repo" || payload.Sessions[0].ConversationID != "old-conv-1" {
+		t.Fatalf("expected old session hydrated first, got %+v", payload.Sessions[:min(2, len(payload.Sessions))])
+	}
+	if len(payload.Runs) == 0 || payload.Runs[0].ID != rSolo.ID || payload.Runs[0].Workspace != "/Users/dev/solo-repo" {
+		t.Fatalf("expected synthetic run: hydrated into runs first, got %+v", payload.Runs[:min(2, len(payload.Runs))])
 	}
 }

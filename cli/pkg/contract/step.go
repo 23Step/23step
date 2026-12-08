@@ -293,6 +293,7 @@ type StepDocument struct {
 	StepURL         string         `json:"step_url"`
 	RunID           string         `json:"run_id"`
 	RunName         string         `json:"run_name,omitempty"`
+	Harness         string         `json:"harness,omitempty"`
 	Hostname        string         `json:"hostname,omitempty"`
 	ConversationID  string         `json:"conversation_id,omitempty"`
 	SessionTitle    string         `json:"session_title,omitempty"`

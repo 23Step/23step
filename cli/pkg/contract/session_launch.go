@@ -2,6 +2,7 @@ package contract
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 )
@@ -834,4 +835,105 @@ func isBarePreviewToken(s string) bool {
 		}
 	}
 	return true
+}
+
+// LaunchResumeLink describes an /app/launch deep link for resuming a session
+// natively or continuing a session/run with 23step MCP context.
+type LaunchResumeLink struct {
+	Href         string `json:"href,omitempty"`
+	Label        string `json:"label,omitempty"`
+	CompactLabel string `json:"compact_label,omitempty"`
+	Title        string `json:"title,omitempty"`
+	NativeResume bool   `json:"native_resume,omitempty"`
+}
+
+func cleanLaunchRef(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 256 {
+		return ""
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	return s
+}
+
+// BuildLaunchResumeLink builds a safe /app/launch deep link for opening a session
+// or run in the Launch composer. When sessionID is a real conversation session
+// (not empty or synthetic "run:<id>"), it selects ?session=<id> so eligible
+// same-host CLI harnesses enter native CLI resume mode; otherwise it selects
+// ?run=<id>. The host query hint is included only when isMine is true so shared
+// teammate sessions never leak private machine hostnames.
+func BuildLaunchResumeLink(sessionID, conversationID, runID, harness, hostname string, isMine bool) LaunchResumeLink {
+	sid := cleanLaunchRef(sessionID)
+	rid := cleanLaunchRef(runID)
+	conv := cleanLaunchRef(conversationID)
+	if strings.HasPrefix(sid, "run:") {
+		extracted := cleanLaunchRef(strings.TrimPrefix(sid, "run:"))
+		if rid == "" {
+			rid = extracted
+		}
+		sid = ""
+	}
+	if sid == "" && rid == "" {
+		return LaunchResumeLink{}
+	}
+
+	q := url.Values{}
+	if sid != "" {
+		q.Set("session", sid)
+	} else {
+		q.Set("run", rid)
+	}
+	cleanHost := ""
+	if isMine {
+		cleanHost = CleanHostname(hostname)
+		if cleanHost != "" {
+			q.Set("host", cleanHost)
+		}
+	}
+	href := "/app/launch?" + q.Encode()
+
+	info := CanonicalLaunchHarness(harness)
+	resolvedConv := ExtractHarnessConversationID(conv, sid)
+	native := isMine &&
+		sid != "" &&
+		info.CLILaunchable &&
+		info.ResumeSupported &&
+		NormalizeHostname(cleanHost) != "" &&
+		IsSafeLaunchID(resolvedConv) &&
+		!isCloudOnlyConversationID(info.ID, resolvedConv)
+
+	if native {
+		return LaunchResumeLink{
+			Href:         href,
+			Label:        "Resume in Launch",
+			CompactLabel: "Resume",
+			Title:        fmt.Sprintf("Resume this %s session in Launch", labelOrID(info, harness)),
+			NativeResume: true,
+		}
+	}
+
+	title := "Open in Launch with this run as 23step MCP context"
+	switch {
+	case !isMine && sid != "":
+		title = "Open in Launch with this shared session as 23step MCP context"
+	case !isMine && rid != "":
+		title = "Open in Launch with this shared run as 23step MCP context"
+	case sid != "" && info.ID == "antigravity-app":
+		title = "Open in Launch to continue via agy CLI with 23step MCP context"
+	case sid != "" && info.ID == "claude-desktop":
+		title = "Open in Launch with this session as 23step MCP context (or open in Claude UI)"
+	case sid != "":
+		title = "Open in Launch with this session as 23step MCP context"
+	}
+	return LaunchResumeLink{
+		Href:         href,
+		Label:        "Continue in Launch",
+		CompactLabel: "Launch",
+		Title:        title,
+		NativeResume: false,
+	}
 }

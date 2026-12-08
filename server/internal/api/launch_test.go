@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -429,4 +430,298 @@ func TestLaunchTabHostHarnessIsolationResumeAndMCP(t *testing.T) {
 	if !foundOnlineCLI {
 		t.Fatalf("expected alice-mac online with persisted antigravity-cli after run delete, got %+v", after.Hosts)
 	}
+}
+
+func TestCloudLaunchResumeLinksAndHydration(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   dir,
+		OwnerEmail: testOwner,
+		Team:       testMember,
+		ServeMCP:   "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+	ctx := context.Background()
+
+	aliceP, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobP, err := srv.accounts.PrincipalForEmail(ctx, testMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "alice-key", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobKey, _, err := srv.accounts.CreateKey(ctx, bobP, "bob-key", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postBearer := func(token, path string, payload any) *http.Response {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	seedSession := func(token, host, harness, sessID, convID, title, ws, prompt string) tenant.RunMeta {
+		t.Helper()
+		resp := postBearer(token, "/runs/reconcile", contract.ReconcileRequest{
+			Hostname: host,
+			Sessions: []contract.ReconcileSession{{
+				Harness:           harness,
+				SessionID:         sessID,
+				ConversationID:    convID,
+				SessionTitle:      title,
+				Workspace:         ws,
+				Hostname:          host,
+				CreateMissingRuns: true,
+				Runs: []contract.ReconcileRun{{
+					Prompt:          prompt,
+					CreateIfMissing: true,
+					Finalized:       true,
+					Steps: []contract.ReconcileStep{{
+						Key:    "s1",
+						Kind:   "thought",
+						Text:   "step for " + title,
+						Status: "ok",
+					}},
+				}},
+			}},
+		})
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("seed %s failed: %d %s", sessID, resp.StatusCode, body)
+		}
+		runs, err := srv.accounts.AllSessionRunsForOrg(ctx, aliceP.OrgID, sessID)
+		if err != nil || len(runs) == 0 {
+			t.Fatalf("missing seeded run for %s", sessID)
+		}
+		return runs[0]
+	}
+
+	rAliceCLI := seedSession(aliceKey, "alice-linux", "claude-code", "claude-agent-lin-77", "lin-77", "Linux CI fix", "/home/alice/srv", "Fix flaky CI")
+	rAliceApp := seedSession(aliceKey, "alice-mac", "antigravity-app", "gemini-agent-app-88", "app-88", "App design chat", "/Users/alice/app", "Polish layout")
+	rBobShared := seedSession(bobKey, "bob-secret-host", "claude-code", "claude-agent-bob-shared-1", "bob-shared-1", "Bob shared session", "/Users/bob/secret-ws", "Shared work")
+	rBobPriv := seedSession(bobKey, "bob-secret-host", "codex", "codex-agent-bob-priv-1", "bob-priv-1", "Bob private session", "/Users/bob/priv-ws", "Private work")
+
+	// Standalone Alice run without session_id.
+	var soloResp contract.CreateRunResponse
+	soloHTTP := postBearer(aliceKey, "/runs", map[string]any{
+		"screen_w": 1280, "screen_h": 800, "scale": 1,
+		"hostname": "alice-linux", "workspace": "/home/alice/solo",
+		"harness": "codex", "prompt": "Standalone solo task",
+	})
+	if err := decodeJSON(t, soloHTTP, &soloResp); err != nil {
+		t.Fatal(err)
+	}
+	postBearer(aliceKey, "/runs/"+soloResp.RunID+"/commands", map[string]any{"command": "echo hi", "exit_code": 0}).Body.Close()
+	postBearer(aliceKey, "/runs/"+soloResp.RunID+"/finalize", map[string]any{"outcome": "completed"}).Body.Close()
+
+	// Mint shares first, then apply session-wide visibility/discoverability.
+	var shareCLI, shareSolo, shareBobShared contract.ShareResponse
+	if err := decodeJSON(t, postBearer(aliceKey, "/runs/"+rAliceCLI.ID+"/share", map[string]any{"visibility": contract.VisPublic}), &shareCLI); err != nil {
+		t.Fatal(err)
+	}
+	if err := decodeJSON(t, postBearer(aliceKey, "/runs/"+soloResp.RunID+"/share", map[string]any{}), &shareSolo); err != nil {
+		t.Fatal(err)
+	}
+	if err := decodeJSON(t, postBearer(bobKey, "/runs/"+rBobShared.ID+"/share", map[string]any{"visibility": contract.VisOrg, "discoverability": contract.DiscOrg}), &shareBobShared); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := srv.accounts.SetSessionAccess(ctx, aliceP, "claude-agent-lin-77", contract.VisPublic, contract.DiscHidden, true, true); err != nil {
+		t.Fatal(err)
+	} else if err := srv.syncUpdatedSessionShares(ctx, aliceP, updated, true); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := srv.accounts.SetSessionAccess(ctx, bobP, "claude-agent-bob-shared-1", contract.VisOrg, contract.DiscOrg, true, true); err != nil {
+		t.Fatal(err)
+	} else if err := srv.syncUpdatedSessionShares(ctx, bobP, updated, true); err != nil {
+		t.Fatal(err)
+	}
+
+	getPage := func(path, email string) string {
+		t.Helper()
+		resp := sessionReq(t, http.MethodGet, ts.URL+path, "", email)
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s (as %q) status=%d body=%s", path, email, resp.StatusCode, body)
+		}
+		return body
+	}
+
+	wantCLIHref := `href="/app/launch?host=alice-linux&amp;session=claude-agent-lin-77"`
+	wantAppHref := `href="/app/launch?host=alice-mac&amp;session=gemini-agent-app-88"`
+	wantSoloHref := fmt.Sprintf(`href="/app/launch?host=alice-linux&amp;run=%s"`, soloResp.RunID)
+	wantBobSharedHref := `href="/app/launch?session=claude-agent-bob-shared-1"`
+
+	// 1. Sessions list (Mine + Org shared).
+	mineSessHTML := getPage("/app/sessions?view=mine", testOwner)
+	for _, want := range []string{wantCLIHref, wantAppHref, wantSoloHref, "Resume in Launch", "Continue in Launch"} {
+		if !strings.Contains(mineSessHTML, want) {
+			t.Errorf("/app/sessions?view=mine missing %q", want)
+		}
+	}
+	orgSessHTML := getPage("/app/sessions?view=org", testOwner)
+	if !strings.Contains(orgSessHTML, wantBobSharedHref) {
+		t.Errorf("/app/sessions?view=org missing host-redacted shared session link %q", wantBobSharedHref)
+	}
+	if strings.Contains(orgSessHTML, "host=bob-secret-host") {
+		t.Errorf("/app/sessions?view=org leaked teammate hostname into launch URL")
+	}
+
+	// 2. Session detail (signed-in owner vs signed-in teammate vs signed-out public).
+	detailOwnHTML := getPage("/app/sessions/claude-agent-lin-77", testOwner)
+	if !strings.Contains(detailOwnHTML, `id="session-launch-resume-btn"`) || !strings.Contains(detailOwnHTML, wantCLIHref) || !strings.Contains(detailOwnHTML, ">Resume in Launch<") || !strings.Contains(detailOwnHTML, ">Resume<") {
+		t.Errorf("owner session detail missing expected launch links")
+	}
+	detailSharedHTML := getPage("/app/sessions/claude-agent-bob-shared-1", testOwner)
+	if !strings.Contains(detailSharedHTML, `id="session-launch-resume-btn"`) || !strings.Contains(detailSharedHTML, wantBobSharedHref) || strings.Contains(detailSharedHTML, "host=bob-secret-host") {
+		t.Errorf("shared session detail link mismatch or leaked host")
+	}
+	detailPubHTML := getPage("/app/sessions/claude-agent-lin-77", "")
+	if strings.Contains(detailPubHTML, "data-launch-resume") || strings.Contains(detailPubHTML, "/app/launch?") {
+		t.Errorf("signed-out public session detail must not show Launch button")
+	}
+
+	// 3. Runs page (cards + list, mine + org shared).
+	runsCards := getPage("/app/runs?view=mine", testOwner)
+	for _, want := range []string{wantCLIHref, wantAppHref, wantSoloHref, "Resume in Launch", "Continue in Launch"} {
+		if !strings.Contains(runsCards, want) {
+			t.Errorf("/app/runs (cards) missing %q", want)
+		}
+	}
+	runsList := getPage("/app/runs?view=mine&layout=list", testOwner)
+	for _, want := range []string{wantCLIHref, wantSoloHref, ">Resume<", ">Launch<"} {
+		if !strings.Contains(runsList, want) {
+			t.Errorf("/app/runs?layout=list missing %q", want)
+		}
+	}
+	runsOrg := getPage("/app/runs?view=org", testOwner)
+	if !strings.Contains(runsOrg, wantBobSharedHref) || strings.Contains(runsOrg, "host=bob-secret-host") {
+		t.Errorf("/app/runs?view=org missing host-redacted launch link or leaked host")
+	}
+
+	// 4. Replay viewer (/s/<shareID>): owned CLI, owned solo, teammate shared, signed-out public.
+	replayOwn := getPage("/s/"+shareCLI.ShareID, testOwner)
+	if !strings.Contains(replayOwn, `id="launch-resume-btn"`) || !strings.Contains(replayOwn, wantCLIHref) || !strings.Contains(replayOwn, "Resume in Launch") {
+		t.Errorf("owner replay missing native resume launch link")
+	}
+	if strings.Contains(replayOwn, "__LAUNCH_CONTROL__") {
+		t.Errorf("replay left raw __LAUNCH_CONTROL__ placeholder")
+	}
+	replaySolo := getPage("/s/"+shareSolo.ShareID, testOwner)
+	if !strings.Contains(replaySolo, `id="launch-resume-btn"`) || !strings.Contains(replaySolo, wantSoloHref) || !strings.Contains(replaySolo, "Continue in Launch") {
+		t.Errorf("solo replay missing continue launch link")
+	}
+	replayShared := getPage("/s/"+shareBobShared.ShareID, testOwner)
+	if !strings.Contains(replayShared, `id="launch-resume-btn"`) || !strings.Contains(replayShared, wantBobSharedHref) || strings.Contains(replayShared, "host=bob-secret-host") {
+		t.Errorf("shared replay missing host-redacted launch link or leaked host")
+	}
+	replayPub := getPage("/s/"+shareCLI.ShareID, "")
+	if strings.Contains(replayPub, "data-launch-resume") || strings.Contains(replayPub, "/app/launch?") || strings.Contains(replayPub, "__LAUNCH_CONTROL__") {
+		t.Errorf("signed-out public replay must not render Launch button")
+	}
+
+	// 5. Query hydration on /app/launch/data restores missing older items and never leaks Bob's private session/run.
+	// Use a direct call with empty base slices to simulate items beyond the 120-entry picker window.
+	_ = rAliceApp
+	hydSessions, hydRuns := srv.hydrateCloudLaunchContext(
+		ctx, aliceP, testOwner,
+		nil, nil,
+		[]string{"claude-agent-lin-77", "claude-agent-bob-shared-1", "codex-agent-bob-priv-1", "run:" + soloResp.RunID, "missing-sess"},
+		[]string{rBobPriv.ID},
+	)
+	if len(hydSessions) != 2 {
+		t.Fatalf("expected 2 hydrated sessions (alice own + bob shared), got %+v", hydSessions)
+	}
+	if hydSessions[0].ID != "claude-agent-lin-77" || !hydSessions[0].IsMine || hydSessions[0].Hostname != "alice-linux" || hydSessions[0].Workspace != "/home/alice/srv" || hydSessions[0].ConversationID != "lin-77" {
+		t.Fatalf("unexpected hydrated own session: %+v", hydSessions[0])
+	}
+	if hydSessions[1].ID != "claude-agent-bob-shared-1" || hydSessions[1].IsMine || hydSessions[1].Hostname != "" || hydSessions[1].Workspace != "" || hydSessions[1].ConversationID != "" || hydSessions[1].OwnerEmail != testMember {
+		t.Fatalf("unexpected hydrated shared session (redaction check): %+v", hydSessions[1])
+	}
+	if len(hydRuns) != 1 || hydRuns[0].ID != soloResp.RunID || !hydRuns[0].IsMine || hydRuns[0].Workspace != "/home/alice/solo" {
+		t.Fatalf("expected only alice's synthetic run: hydrated (no bob private run), got %+v", hydRuns)
+	}
+
+	// 6. Browser E2E: click Resume in Launch from Sessions, Runs, and Replay -> verify pre-selected Native CLI resume & prompt focus.
+	t.Run("browser_e2e", func(t *testing.T) {
+		requireChrome(t)
+		port, ws, logBuf := launchChrome(t, append([]string{"--force-device-scale-factor=1"}, devToolsLoopbackArgs()...)...)
+		setChromeWindow(t, port, ws, 1366, 900)
+		cdpCall(t, ws, "Network.setCookie", map[string]any{
+			"name": sessionCookie, "value": stepCookie(testOwner).Value, "url": ts.URL,
+		})
+
+		verifyResumeClick := func(sourcePath, selector string) {
+			t.Helper()
+			cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + sourcePath})
+			time.Sleep(250 * time.Millisecond)
+			ws = waitPage(t, port, logBuf)
+			waitJS(t, ws, `!!document.querySelector(`+fmt.Sprintf("%q", selector)+`)`)
+			evalJS(t, ws, `document.querySelector(`+fmt.Sprintf("%q", selector)+`).click(); "ok"`)
+			time.Sleep(300 * time.Millisecond)
+			ws = waitPage(t, port, logBuf)
+			waitJS(t, ws, `location.pathname === "/app/launch" && document.getElementById("launch-mode-badge") && document.getElementById("launch-mode-badge").textContent === "Native CLI resume"`)
+			stateJSON := evalJS(t, ws, `JSON.stringify({
+				host: document.getElementById("launch-host").value,
+				ws: document.getElementById("launch-workspace").value,
+				submit: document.getElementById("launch-submit").textContent,
+				cmd: document.getElementById("launch-cmd-preview").textContent,
+				tray: document.getElementById("launch-selected-tray").textContent,
+				focusedId: document.activeElement ? document.activeElement.id : ""
+			})`)
+			var st struct {
+				Host      string `json:"host"`
+				WS        string `json:"ws"`
+				Submit    string `json:"submit"`
+				Cmd       string `json:"cmd"`
+				Tray      string `json:"tray"`
+				FocusedID string `json:"focusedId"`
+			}
+			if err := json.Unmarshal([]byte(stateJSON), &st); err != nil {
+				t.Fatal(err)
+			}
+			if st.Host != "alice-linux" || st.WS != "/home/alice/srv" || st.Submit != "Resume session" || !strings.Contains(st.Cmd, "--resume lin-77") || !strings.Contains(st.Tray, "claude-agent-lin-77") || st.FocusedID != "launch-prompt" {
+				t.Fatalf("from %s: unexpected launch state: %+v", sourcePath, st)
+			}
+		}
+
+		verifyResumeClick("/app/sessions?view=mine", `li[data-session-id="claude-agent-lin-77"] a[data-launch-resume]`)
+		verifyResumeClick("/app/sessions/claude-agent-lin-77", `#session-launch-resume-btn`)
+		verifyResumeClick("/app/runs?view=mine", `li[data-run-id="`+rAliceCLI.ID+`"] a[data-launch-resume]`)
+		verifyResumeClick("/app/runs?view=mine&layout=list", `tr[data-run-id="`+rAliceCLI.ID+`"] a[data-launch-resume]`)
+		verifyResumeClick("/s/"+shareCLI.ShareID, `#launch-resume-btn`)
+
+		// Standalone run replay -> opens Launch on Runs tab in MCP context mode.
+		cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + shareSolo.ShareID})
+		time.Sleep(250 * time.Millisecond)
+		ws = waitPage(t, port, logBuf)
+		waitJS(t, ws, `!!document.getElementById("launch-resume-btn")`)
+		evalJS(t, ws, `document.getElementById("launch-resume-btn").click(); "ok"`)
+		time.Sleep(300 * time.Millisecond)
+		ws = waitPage(t, port, logBuf)
+		waitJS(t, ws, `location.pathname === "/app/launch" && document.getElementById("launch-mode-badge") && document.getElementById("launch-mode-badge").textContent === "New session + MCP context"`)
+		soloTab := evalJS(t, ws, `document.getElementById("launch-tab-runs").getAttribute("aria-selected")`)
+		if soloTab != "true" {
+			t.Fatalf("expected Runs tab active for standalone run launch, got aria-selected=%q", soloTab)
+		}
+	})
 }

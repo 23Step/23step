@@ -36,6 +36,7 @@ const cloudStepShareControls = `<div class="share-controls">
         <option value="org">Org</option>
       </select>
     </label>
+    __LAUNCH_CONTROL__
     <div class="link-group">
       <input id="steplink" readonly value="" aria-label="Run link">
       <button id="copy" class="ghost btn-sm" type="button">Copy run link</button>

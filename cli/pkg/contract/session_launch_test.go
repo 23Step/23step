@@ -278,3 +278,88 @@ func TestBuildCLILaunchSpec(t *testing.T) {
 		t.Fatalf("expected error for UNC workspace path")
 	}
 }
+
+func TestBuildLaunchResumeLink(t *testing.T) {
+	t.Run("owned resumable session", func(t *testing.T) {
+		got := BuildLaunchResumeLink("claude-agent-550e8400", "", "run_1", "claude-code", "Alice-Mac.local", true)
+		if !got.NativeResume || got.Label != "Resume in Launch" || got.CompactLabel != "Resume" {
+			t.Fatalf("unexpected native resume link: %+v", got)
+		}
+		if got.Href != "/app/launch?host=Alice-Mac.local&session=claude-agent-550e8400" {
+			t.Fatalf("unexpected href: %q", got.Href)
+		}
+		if !strings.Contains(got.Title, "Claude Code") {
+			t.Fatalf("expected harness label in title, got %q", got.Title)
+		}
+	})
+
+	t.Run("owned raw session with distinct conversation id", func(t *testing.T) {
+		got := BuildLaunchResumeLink("sess-raw-1", "conv-cli-99", "run_2", "antigravity-cli", "devbox", true)
+		if !got.NativeResume || got.Href != "/app/launch?host=devbox&session=sess-raw-1" {
+			t.Fatalf("unexpected raw session link: %+v", got)
+		}
+	})
+
+	t.Run("owned non-resumable antigravity app uses mcp continue", func(t *testing.T) {
+		got := BuildLaunchResumeLink("gemini-agent-conv-app-1", "conv-app-1", "run_3", "antigravity-app", "macbook", true)
+		if got.NativeResume || got.Label != "Continue in Launch" || got.CompactLabel != "Launch" {
+			t.Fatalf("unexpected antigravity-app link: %+v", got)
+		}
+		if got.Href != "/app/launch?host=macbook&session=gemini-agent-conv-app-1" {
+			t.Fatalf("unexpected href: %q", got.Href)
+		}
+		if !strings.Contains(got.Title, "agy CLI") {
+			t.Fatalf("unexpected title: %q", got.Title)
+		}
+	})
+
+	t.Run("cloud-only conversation id falls back to mcp continue", func(t *testing.T) {
+		got := BuildLaunchResumeLink("cursor-agent-bc-abc123", "", "run_4", "cursor", "macbook", true)
+		if got.NativeResume || got.Label != "Continue in Launch" {
+			t.Fatalf("unexpected cloud-only cursor link: %+v", got)
+		}
+	})
+
+	t.Run("missing host cannot natively resume", func(t *testing.T) {
+		got := BuildLaunchResumeLink("codex-agent-thr-1", "thr-1", "run_5", "codex", "", true)
+		if got.NativeResume || got.Href != "/app/launch?session=codex-agent-thr-1" {
+			t.Fatalf("unexpected hostless link: %+v", got)
+		}
+	})
+
+	t.Run("shared teammate session omits host", func(t *testing.T) {
+		got := BuildLaunchResumeLink("claude-agent-bob-1", "bob-1", "run_6", "claude", "bob-secret-laptop", false)
+		if got.NativeResume || got.Label != "Continue in Launch" {
+			t.Fatalf("expected non-native link for shared session: %+v", got)
+		}
+		if got.Href != "/app/launch?session=claude-agent-bob-1" || strings.Contains(got.Href, "bob-secret-laptop") {
+			t.Fatalf("shared session leaked host in href: %q", got.Href)
+		}
+		if !strings.Contains(got.Title, "shared session") {
+			t.Fatalf("unexpected shared title: %q", got.Title)
+		}
+	})
+
+	t.Run("synthetic run session normalizes to run param", func(t *testing.T) {
+		got := BuildLaunchResumeLink("run:abc12345", "", "", "claude", "macbook", true)
+		if got.NativeResume || got.Href != "/app/launch?host=macbook&run=abc12345" {
+			t.Fatalf("unexpected synthetic run link: %+v", got)
+		}
+	})
+
+	t.Run("standalone run without session uses run param", func(t *testing.T) {
+		got := BuildLaunchResumeLink("", "", "run_solo_1", "claude", "macbook", true)
+		if got.NativeResume || got.Href != "/app/launch?host=macbook&run=run_solo_1" {
+			t.Fatalf("unexpected standalone run link: %+v", got)
+		}
+	})
+
+	t.Run("empty or control char refs return zero value", func(t *testing.T) {
+		if got := BuildLaunchResumeLink("", "", "", "claude", "macbook", true); got.Href != "" {
+			t.Fatalf("expected empty link, got %+v", got)
+		}
+		if got := BuildLaunchResumeLink("bad\nid", "", "", "claude", "macbook", true); got.Href != "" {
+			t.Fatalf("expected empty link for newline id, got %+v", got)
+		}
+	})
+}

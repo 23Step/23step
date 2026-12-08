@@ -507,8 +507,8 @@ func TestLiveStepCapturePreservesScrollPosition(t *testing.T) {
 	time.Sleep(400 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!window.__step && window.__step.view === "context" && !document.getElementById("contextview").hidden && document.querySelectorAll("#contextlist .ctx-card").length === 16 && document.getElementById("stepstatus").getAttribute("data-step-status") === "running"`)
-	evalJS(t, ws, `document.getElementById("mode-text").click()`)
-	waitJS(t, ws, `window.__step.view === "raw" && !document.getElementById("textview").hidden && document.querySelectorAll("#textlist .text-entry").length === 16`)
+	evalJS(t, ws, `window.__step.show(0); document.getElementById("mode-text").click()`)
+	waitJS(t, ws, `window.__step.view === "raw" && window.__step.index === 0 && !document.getElementById("textview").hidden && document.querySelectorAll("#textlist .text-entry").length === 16`)
 	waitJS(t, ws, `(function(){
 		var imgs = document.querySelectorAll("#textlist img.text-shot");
 		if (imgs.length < 2) return false;

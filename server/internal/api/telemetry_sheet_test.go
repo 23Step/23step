@@ -1250,15 +1250,15 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 	if err := json.Unmarshal([]byte(step1FilterJSON), &s1); err != nil {
 		t.Fatal(err)
 	}
-	if s1.InitialIdx != 0 ||
+	if s1.InitialIdx != 7 ||
 		s1.DefaultActive != "thought,command" ||
-		s1.DefaultFC != "01 / 07" ||
+		s1.DefaultFC != "07 / 07" ||
 		s1.DefaultMarkers != "0,1,2,3,5,6,7" ||
-		s1.AfterThoughtIdx != 2 ||
+		s1.AfterThoughtIdx != 6 ||
 		!s1.TraceVisible ||
 		!s1.ImgHidden ||
 		!s1.CmdHidden ||
-		s1.FrameCountThought1 != "01 / 02" ||
+		s1.FrameCountThought1 != "02 / 02" ||
 		s1.ActiveMarkers != "2,6" ||
 		s1.AfterRight1 != 6 ||
 		s1.FrameCountThought2 != "02 / 02" ||
@@ -1334,7 +1334,7 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 		t.Fatalf("step 3 empty filtered stage mismatch: %+v", s3)
 	}
 
-	// 4. Navigate to Step 4: both "thought" and "command" are still active, opening on index 1 (skipping screenshot 0), then clear via "All" and verify Step 1 opens unfiltered!
+	// 4. Navigate to Step 4: both "thought" and "command" are still active, opening on the last allowed frame (index 2, skipping screenshot 0), then clear via "All" and verify Step 1 opens unfiltered at the last frame!
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share4.ShareID})
 	time.Sleep(400 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
@@ -1356,7 +1356,7 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 	if err := json.Unmarshal([]byte(step4State), &s4); err != nil {
 		t.Fatal(err)
 	}
-	if s4.Active != "thought,command" || s4.OpenIdx != 1 || s4.FC != "01 / 02" || s4.AfterAll != "all" {
+	if s4.Active != "thought,command" || s4.OpenIdx != 2 || s4.FC != "02 / 02" || s4.AfterAll != "all" {
 		t.Fatalf("step 4 global persistence / reset mismatch: %+v", s4)
 	}
 
@@ -1365,7 +1365,7 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__step && document.querySelectorAll('#contextkinds .kind-pill.is-on').length === 1)`)
 	resetState := evalJS(t, ws, `JSON.stringify({active: document.querySelector('#contextkinds .kind-pill.is-on').getAttribute('data-kind-filter'), idx: window.__step.index, fc: document.getElementById('framecount').textContent})`)
-	if resetState != `{"active":"all","idx":0,"fc":"01 / 08"}` {
+	if resetState != `{"active":"all","idx":7,"fc":"08 / 08"}` {
 		t.Fatalf("expected reset global filter on step 1, got %s", resetState)
 	}
 	time.Sleep(1000 * time.Millisecond)
@@ -1585,7 +1585,7 @@ func TestStepViewerErrorsFilterInChrome(t *testing.T) {
 		errCheck.CtxBanner ||
 		errCheck.CtxMeta != "3 errors" ||
 		errCheck.ModeSummary != "3 errors" ||
-		errCheck.OpenIdxAfterClick != 2 ||
+		errCheck.OpenIdxAfterClick != 6 ||
 		!errCheck.CtxHasToolErr ||
 		errCheck.CtxErrKinds != "all:All (3),command:Commands (1),tool_result:Tool results (1),assistant_response:Responses (1)" ||
 		errCheck.CtxActiveKind != "all" ||
@@ -1602,13 +1602,13 @@ func TestStepViewerErrorsFilterInChrome(t *testing.T) {
 		t.Fatalf("errors filter check mismatch: %+v", errCheck)
 	}
 
-	// 2. Deep-linking with ?errors=1 opens directly on first error (index 2) with Errors filter active.
+	// 2. Deep-linking with ?errors=1 opens directly on the last error (index 6) with Errors filter active.
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share.ShareID + "?errors=1"})
 	time.Sleep(400 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__step && window.__step.errorsOnly === true)`)
 	deepLinkState := evalJS(t, ws, `JSON.stringify({idx: window.__step.index, cards: document.querySelectorAll("#contextlist .ctx-card").length, btnOn: document.getElementById("ctx-errors-only").classList.contains("is-on")})`)
-	if deepLinkState != `{"idx":2,"cards":3,"btnOn":true}` {
+	if deepLinkState != `{"idx":6,"cards":3,"btnOn":true}` {
 		t.Fatalf("deep-link ?errors=1 mismatch: %s", deepLinkState)
 	}
 	time.Sleep(1000 * time.Millisecond)

@@ -61,7 +61,7 @@ func TestStepPlayerInChrome(t *testing.T) {
 	res.Body.Close()
 
 	sparse := createRun(t, ts, 200, 100, 1)
-	for i, trig := range []string{contract.TriggerKey, contract.TriggerClick} {
+	for i, trig := range []string{contract.TriggerKey, contract.TriggerClick, contract.TriggerKey} {
 		seq := i + 1
 		f := contract.Frame{
 			Seq: seq, Trigger: trig, Ts: time.Now().Add(time.Duration(i) * time.Second).UTC().Format(time.RFC3339Nano),
@@ -167,6 +167,8 @@ func TestStepPlayerInChrome(t *testing.T) {
 		t.Fatalf("layout at 390px %+v", box)
 	}
 	cdpCall(t, ws, "Emulation.clearDeviceMetricsOverride", map[string]any{})
+	waitJS(t, ws, `window.__step && window.__step.opening === 1 && window.__step.index === 1 && window.__step.live === true && document.getElementById('play') && document.getElementById('play').textContent === 'Live'`)
+	evalJS(t, ws, `window.__step.show(0);`)
 	waitJS(t, ws, `document.getElementById('play') && document.getElementById('play').disabled === false && document.getElementById('play').textContent === 'Play'`)
 	evalJS(t, ws, `document.getElementById('speed').value='4'; document.getElementById('play').click();`)
 	deadline := time.Now().Add(3 * time.Second)
@@ -337,7 +339,7 @@ func TestStepPlayerInChrome(t *testing.T) {
 	evalJS(t, ws, `location.href = `+strconv.Quote(ts.URL+"/s/"+sparseShare.ShareID))
 	time.Sleep(300 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `window.__step && window.__step.opening === 1 && window.__step.index === 1`)
+	waitJS(t, ws, `window.__step && window.__step.opening === 2 && window.__step.index === 2`)
 	evalJS(t, ws, `window.__step.show(0)`)
 	waitJS(t, ws, `window.__step.index === 0`)
 }

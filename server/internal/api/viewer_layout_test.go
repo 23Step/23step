@@ -67,7 +67,7 @@ func TestViewerLayoutScreenshots(t *testing.T) {
 		cdpCall(t, ws, "Emulation.setDeviceMetricsOverride", map[string]any{
 			"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600,
 		})
-		waitJS(t, ws, `document.getElementById("play") && document.getElementById("play").textContent === "Play" && document.getElementById("play").disabled === false && window.__step && window.__step.playing === false && window.__step.view === "context" && !document.getElementById("contextview").hidden && document.querySelectorAll("#contextlist .ctx-card").length === 4`)
+		waitJS(t, ws, `document.getElementById("play") && document.getElementById("play").textContent === "Live" && document.getElementById("play").disabled === false && window.__step && window.__step.index === 3 && window.__step.live === true && window.__step.playing === false && window.__step.view === "context" && !document.getElementById("contextview").hidden && document.querySelectorAll("#contextlist .ctx-card").length === 4`)
 		checkNoOverlap := func(modeLabel, lowerSel string) {
 			t.Helper()
 			overlap := evalJS(t, ws, `JSON.stringify((function () {

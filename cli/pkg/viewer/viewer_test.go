@@ -76,6 +76,8 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		"isSearchFilterActive",
 		"momentMatchesStageFilter",
 		"firstPlayableIndex",
+		"lastAllowedOpeningIndex",
+		"resolveOpeningTarget",
 		"computeSearchMatches",
 		"reconcileActiveIndexAfterFilterChange",
 	} {

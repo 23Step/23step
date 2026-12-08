@@ -178,6 +178,8 @@ func assertForkStop(t *testing.T, ts *httptest.Server, shareID string) {
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + shareID})
 	time.Sleep(400 * time.Millisecond)
 	waitJS(t, ws, `!!window.__step && document.getElementById("play") && document.getElementById("play").disabled === false`)
+	evalJS(t, ws, `window.__step.show(0)`)
+	waitJS(t, ws, `window.__step.index === 0 && document.getElementById("play").disabled === false && document.getElementById("play").textContent === "Play"`)
 	evalJS(t, ws, `window.__step.play()`)
 	waitJS(t, ws, `!!document.querySelector("#journey text.lane-label") && !!document.querySelector("#journey .edge") && !!document.querySelector("#journey .node.now")`)
 	waitJS(t, ws, `!!document.querySelector("#forks button.lane-card .name") && !!document.querySelector("#forks button.lane-card .count") && !!document.querySelector("#forks button.lane-card img")`)

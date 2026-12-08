@@ -1525,6 +1525,7 @@ __APP_HEAD__</head><body>
         <option value="/app/sessions">Open /app/sessions</option>
         <option value="/app/runs">Open /app/runs</option>
         <option value="/app/settings">Open /app/settings</option>
+        <option value="/app/organization">Open /app/organization</option>
         <option value="/app/account">Open /app/account</option>
         <option value="/app/billing">Open /app/billing</option>
       </select>

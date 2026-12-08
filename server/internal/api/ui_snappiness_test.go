@@ -343,7 +343,7 @@ func TestSoftNavAndLiveStepDeltaBrowser(t *testing.T) {
 	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/sessions"]').click(); "ok"`)
 	waitJS(t, ws, `location.pathname === "/app/sessions" && window.__step23SoftNav.stats().swaps >= 3`)
 
-	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/settings"]').click(); "ok"`)
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/settings"]').click(); "ok"`)
 	waitJS(t, ws, `location.pathname === "/app/settings" && !!document.getElementById("live-overlay-settings") && document.getElementById("live-overlay-settings").getAttribute("data-dock-bound") === "1"`)
 	evalJS(t, ws, `document.querySelector('#live-overlay-settings [data-test="start"]').click(); "ok"`)
 	waitJS(t, ws, `document.getElementById("preview-caption").textContent.indexOf("Start blink") >= 0`)
@@ -532,12 +532,12 @@ func TestLiveWidgetNoRefreshAcrossAllPagesBrowser(t *testing.T) {
 		}
 	}
 
-	// 1. Click Marketplace in topbar -> soft-navigates to /app/marketplace (catalog view) without reload!
-	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/marketplace"]').click(); "ok"`)
+	// 1. Click Marketplace in profile menu -> soft-navigates to /app/marketplace (catalog view) without reload!
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/marketplace"]').click(); "ok"`)
 	waitJS(t, ws, `location.pathname === "/app/marketplace" && !!document.getElementById("plugin-lastlook")`)
 	assertDockIntact("Marketplace catalog navigation")
-	if cur := evalJS(t, ws, `document.querySelector('.site-nav a[aria-current="page"]').getAttribute("href")`); cur != "/app/marketplace" {
-		t.Fatalf("expected Marketplace nav active, got %q", cur)
+	if cur := evalJS(t, ws, `document.querySelector('#account-menu a[aria-current="page"]').getAttribute("href")`); cur != "/app/marketplace" {
+		t.Fatalf("expected Marketplace menu item active, got %q", cur)
 	}
 
 	// Open #plugin-lastlook detail panel via hash and press history.back() -> stays in-place without re-fetching!
@@ -551,10 +551,14 @@ func TestLiveWidgetNoRefreshAcrossAllPagesBrowser(t *testing.T) {
 	}
 	assertDockIntact("Marketplace hash detail back")
 
-	// 2. Click Account in profile menu -> soft-navigates to /app/account, then Billing (/app/billing), then /app/keys/new and back!
+	// 2. Click Account in profile menu -> soft-navigates to /app/account, Organization (/app/organization), Billing (/app/billing), then /app/keys/new and back!
 	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/account"]').click(); "ok"`)
 	waitJS(t, ws, `location.pathname === "/app/account" && !!document.querySelector('form[action="/app/keys"]')`)
 	assertDockIntact("Account navigation")
+
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/organization"]').click(); "ok"`)
+	waitJS(t, ws, `location.pathname === "/app/organization" && !!document.getElementById("org-section") && !!document.getElementById("your-organizations") && document.querySelector('#account-menu a[href="/app/organization"]').getAttribute("aria-current") === "page"`)
+	assertDockIntact("Organization navigation")
 
 	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/billing"]').click(); "ok"`)
 	waitJS(t, ws, `location.pathname === "/app/billing" && !!document.querySelector('form[action="/billing/checkout"]') && document.querySelector('#account-menu a[href="/app/billing"]').getAttribute("aria-current") === "page"`)
@@ -602,9 +606,9 @@ func TestLiveWidgetNoRefreshAcrossAllPagesBrowser(t *testing.T) {
 	waitJS(t, ws, `location.pathname === "/app/settings" && location.hash === "#live-overlay-settings" && !!document.getElementById("live-overlay-settings") && document.getElementById("live-overlay-settings").getAttribute("data-dock-bound") === "1"`)
 	assertDockIntact("Live widget settings gear navigation")
 
-	// 8. Click Admin in topbar -> soft-navigates to /app/admin and submits GET filter form without reload!
-	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/admin"]').click(); "ok"`)
-	waitJS(t, ws, `location.pathname === "/app/admin"`)
+	// 8. Click Admin in profile menu -> soft-navigates to /app/admin and submits GET filter form without reload!
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/admin"]').click(); "ok"`)
+	waitJS(t, ws, `location.pathname === "/app/admin" && document.querySelector('#account-menu a[href="/app/admin"]').getAttribute("aria-current") === "page"`)
 	assertDockIntact("Admin page navigation")
 
 	evalJS(t, ws, `window.__step23SoftNav.navigate("/app/admin?tab=audit"); "ok"`)
@@ -819,7 +823,7 @@ func TestPageLoadingAnimationBetweenNavigationsBrowser(t *testing.T) {
 	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/runs"]').click(); "ok"`)
 	waitJS(t, ws, `document.getElementById("step23-page-loader-pill").getAttribute("data-visible") === "true" && document.querySelector("[data-page-loader-label]").textContent === "Loading Runs…"`)
 
-	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/settings"]').click(); "ok"`)
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/settings"]').click(); "ok"`)
 	waitJS(t, ws, `document.getElementById("step23-page-loader").getAttribute("data-state") === "loading" && document.getElementById("step23-page-loader-pill").getAttribute("data-visible") === "true" && document.querySelector("[data-page-loader-label]").textContent === "Loading Settings…"`)
 
 	close(releaseSettings)
@@ -840,7 +844,7 @@ func TestPageLoadingAnimationBetweenNavigationsBrowser(t *testing.T) {
 	waitJS(t, ws, `document.getElementById("step23-page-loader").getAttribute("data-state") === "idle"`)
 
 	// 4. In-page hash navigation on Marketplace does not activate the page loading pill.
-	evalJS(t, ws, `document.querySelector('.site-nav a[href="/app/marketplace"]').click(); "ok"`)
+	evalJS(t, ws, `document.querySelector('#account-menu a[href="/app/marketplace"]').click(); "ok"`)
 	waitJS(t, ws, `location.pathname === "/app/marketplace" && !!document.getElementById("plugin-lastlook") && document.getElementById("step23-page-loader").getAttribute("data-state") === "idle"`)
 	evalJS(t, ws, `document.querySelector('[data-open-plugin-detail="lastlook"]').click(); "ok"`)
 	waitJS(t, ws, `location.hash === "#plugin-lastlook"`)

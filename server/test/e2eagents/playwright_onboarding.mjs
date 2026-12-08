@@ -120,8 +120,9 @@ try {
     { path: "/app/runs", nav: "Runs" },
     { path: "/app/brain", nav: "Brain" },
     { path: "/app/plugins", nav: "Plugins" },
-    { path: "/app/marketplace", nav: "Marketplace" },
-    { path: "/app/settings", nav: "Settings" },
+    { path: "/app/organization", menu: "Organization" },
+    { path: "/app/marketplace", menu: "Marketplace" },
+    { path: "/app/settings", menu: "Settings" },
     { path: "/app/billing", menu: "Billing" },
   ];
 

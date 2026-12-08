@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -18,18 +19,23 @@ func TestNavOnEveryPage(t *testing.T) {
 	ts := newTestServer(t)
 	_, shareID := seedStep(t, ts)
 
-	signedIn := []struct{ path, current string }{
-		{"/app/account", "account"},
-		{"/app/billing", "billing"},
-		{"/app/sessions", "sessions"},
-		{"/app/runs", "runs"},
-		{"/app/steps", "runs"},
-		{"/app/plugins", "plugins"},
-		{"/app/marketplace", "marketplace"},
-		{"/app/marketplace/catalog", "marketplace"},
-		{"/app/dashboard", "dashboard"},
-		{"/app/settings", "settings"},
-		{"/s/" + shareID, ""},
+	signedIn := []struct {
+		path    string
+		current string
+		inMenu  bool
+	}{
+		{"/app/account", "account", true},
+		{"/app/organization", "organization", true},
+		{"/app/billing", "billing", true},
+		{"/app/marketplace", "marketplace", true},
+		{"/app/marketplace/catalog", "marketplace", true},
+		{"/app/settings", "settings", true},
+		{"/app/sessions", "sessions", false},
+		{"/app/runs", "runs", false},
+		{"/app/steps", "runs", false},
+		{"/app/plugins", "plugins", false},
+		{"/app/dashboard", "dashboard", false},
+		{"/s/" + shareID, "", false},
 	}
 	for _, page := range signedIn {
 		res := sessionReq(t, http.MethodGet, ts.URL+page.path, "", testOwner)
@@ -38,21 +44,34 @@ func TestNavOnEveryPage(t *testing.T) {
 			t.Fatalf("%s %d %s", page.path, res.StatusCode, body)
 		}
 		assertNav(t, page.path, body, true)
-		if page.current == "sessions" || page.current == "runs" || page.current == "plugins" || page.current == "marketplace" || page.current == "dashboard" || page.current == "settings" {
+		if page.current != "" {
 			href := "/app/" + page.current
-			if !strings.Contains(body, `href="`+href+`" aria-current="page"`) {
-				t.Fatalf("%s did not highlight %s", page.path, href)
+			if page.inMenu {
+				menuStart := strings.Index(body, `id="account-menu"`)
+				if menuStart < 0 || !strings.Contains(body[menuStart:], `role="menuitem" href="`+href+`" aria-current="page"`) {
+					t.Fatalf("%s did not highlight %s in account menu", page.path, href)
+				}
+				navStart := strings.Index(body, `<nav class="site-nav"`)
+				navEnd := strings.Index(body[navStart:], `</nav>`)
+				if strings.Contains(body[navStart:navStart+navEnd], `aria-current="page"`) {
+					t.Fatalf("%s unexpectedly highlighted a primary site-nav link", page.path)
+				}
+			} else {
+				navStart := strings.Index(body, `<nav class="site-nav"`)
+				navEnd := strings.Index(body[navStart:], `</nav>`)
+				if !strings.Contains(body[navStart:navStart+navEnd], `href="`+href+`" aria-current="page"`) {
+					t.Fatalf("%s did not highlight %s in primary site-nav", page.path, href)
+				}
 			}
 		}
-		if page.current == "account" {
-			if !strings.Contains(body, `href="/app/account" aria-current="page"`) {
-				t.Fatalf("account page did not mark the Account item current: %s", body)
-			}
+		if page.path == "/app/account" && strings.Contains(body, `id="your-organizations"`) {
+			t.Fatalf("/app/account should no longer render #your-organizations")
 		}
-		if page.current == "billing" {
-			if !strings.Contains(body, `href="/app/billing" aria-current="page"`) {
-				t.Fatalf("billing page did not mark the Billing item current: %s", body)
-			}
+		if page.path == "/app/settings" && (strings.Contains(body, `id="org-section"`) || strings.Contains(body, `id="confirm-remove-user-dialog"`)) {
+			t.Fatalf("/app/settings should no longer render #org-section or remove-user dialog")
+		}
+		if page.path == "/app/organization" && (!strings.Contains(body, `id="your-organizations"`) || !strings.Contains(body, `id="org-section"`)) {
+			t.Fatalf("/app/organization missing #your-organizations or #org-section")
 		}
 		if strings.Contains(body, "lh3.googleusercontent.com") || strings.Contains(body, `src="https://`) {
 			t.Fatalf("%s embedded a remote avatar url", page.path)
@@ -213,12 +232,16 @@ func assertNav(t *testing.T, name, body string, signedIn bool) {
 	if strings.Contains(body, `<span>23step</span>`) {
 		t.Fatalf("%s unexpectedly renders 23step text next to logo", name)
 	}
-	orderedHrefs := []string{`href="/app/dashboard"`, `href="/app/sessions"`, `href="/app/runs"`, `href="/app/plugins"`, `href="/app/marketplace"`, `href="/app/settings"`}
+	orderedHrefs := []string{`href="/app/dashboard"`, `href="/app/sessions"`, `href="/app/runs"`, `href="/app/launch"`, `href="/app/brain"`, `href="/app/plugins"`}
 	navStart := strings.Index(body, `<nav class="site-nav"`)
 	if navStart < 0 {
 		t.Fatalf("%s missing primary site-nav", name)
 	}
-	navBody := body[navStart:]
+	navEnd := strings.Index(body[navStart:], `</nav>`)
+	if navEnd < 0 {
+		t.Fatalf("%s unclosed primary site-nav", name)
+	}
+	navBody := body[navStart : navStart+navEnd]
 	prevPos := -1
 	for _, href := range orderedHrefs {
 		pos := strings.Index(navBody, href)
@@ -229,6 +252,11 @@ func assertNav(t *testing.T, name, body string, signedIn bool) {
 			t.Fatalf("%s navbar order wrong for %s in %s", name, href, navBody)
 		}
 		prevPos = pos
+	}
+	for _, movedHref := range []string{`href="/app/organization"`, `href="/app/marketplace"`, `href="/app/settings"`, `href="/app/admin"`} {
+		if strings.Contains(navBody, movedHref) {
+			t.Fatalf("%s primary site-nav unexpectedly contains moved link %s", name, movedHref)
+		}
 	}
 	if strings.Contains(body, "&lt;header") || strings.Contains(body, "&lt;nav") {
 		t.Fatalf("%s escaped the header", name)
@@ -241,8 +269,14 @@ func assertNav(t *testing.T, name, body string, signedIn bool) {
 			`role="menu"`,
 			`href="/app/account"`,
 			`>Account</a>`,
+			`href="/app/organization"`,
+			`>Organization</a>`,
 			`href="/app/billing"`,
 			`>Billing</a>`,
+			`href="/app/marketplace"`,
+			`>Marketplace</a>`,
+			`href="/app/settings"`,
+			`>Settings</a>`,
 			`method="post" action="/auth/logout"`,
 			`>Log out</button>`,
 			`src="/app/avatar"`,
@@ -259,6 +293,58 @@ func assertNav(t *testing.T, name, body string, signedIn bool) {
 	}
 	if strings.Contains(body, `action="/auth/logout"`) || strings.Contains(body, navScript) {
 		t.Fatalf("%s showed a signed-in menu", name)
+	}
+}
+
+func TestAdminNavOnlyInProfileMenuAndOrganizationPost(t *testing.T) {
+	srv, err := New(Config{
+		Token: testToken, MediaKey: testMediaKey, Storage: "local", LocalDir: t.TempDir(),
+		OwnerEmail: "staff@23step.com", Team: testMember,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	adminRes := sessionReq(t, http.MethodGet, ts.URL+"/app/admin", "", "staff@23step.com")
+	adminBody := readBody(t, adminRes)
+	if adminRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET /app/admin = %d %s", adminRes.StatusCode, adminBody)
+	}
+	assertNav(t, "/app/admin", adminBody, true)
+	menuStart := strings.Index(adminBody, `id="account-menu"`)
+	if menuStart < 0 || !strings.Contains(adminBody[menuStart:], `role="menuitem" href="/app/admin" aria-current="page">Admin</a>`) {
+		t.Fatalf("admin page missing active Admin link inside #account-menu")
+	}
+
+	csrf := srv.csrfToken("staff@23step.com")
+	formRes := postFormCookies(t, ts, "/app/organization", url.Values{
+		"csrf":      {csrf},
+		"action":    {"team_create"},
+		"team_name": {"Core"},
+	}, "text/html", stepCookie("staff@23step.com"))
+	readBody(t, formRes)
+	if formRes.StatusCode != http.StatusSeeOther || formRes.Header.Get("Location") != "/app/organization" {
+		t.Fatalf("POST /app/organization form = %d loc=%q", formRes.StatusCode, formRes.Header.Get("Location"))
+	}
+
+	orgRes := sessionReq(t, http.MethodGet, ts.URL+"/app/organization", "", "staff@23step.com")
+	orgBody := readBody(t, orgRes)
+	if orgRes.StatusCode != http.StatusOK || !strings.Contains(orgBody, "Core") {
+		t.Fatalf("GET /app/organization after team_create missing Core: %d", orgRes.StatusCode)
+	}
+
+	// Non-admin member cannot mutate via POST /app/organization.
+	forbidRes := postFormCookies(t, ts, "/app/organization", url.Values{
+		"csrf":      {srv.csrfToken(testMember)},
+		"action":    {"team_create"},
+		"team_name": {"Rogue"},
+	}, "application/json", stepCookie(testMember))
+	readBody(t, forbidRes)
+	if forbidRes.StatusCode != http.StatusForbidden {
+		t.Fatalf("member POST /app/organization = %d, want 403", forbidRes.StatusCode)
 	}
 }
 

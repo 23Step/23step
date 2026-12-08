@@ -240,7 +240,8 @@ Every live 1st-party plugin is 1-click enable and draws from your plan's shared 
 		Content: `Accounts, Authentication & Teams:
 - Sign in at https://app.23step.com/app using Google Sign-In or Microsoft Entra ID (SSO with Okta/Entra ID/Google Workspace is also available on Enterprise).
 - API keys & OAuth sessions (https://app.23step.com/app/account): Full static API keys (` + "`st_...`" + `) are displayed once at creation and stored as SHA-256 hashes. Revoke any API key or OAuth session immediately from Account.
-- Organization Settings (https://app.23step.com/app/settings): Configure default visibility, email PII redaction, static API key policy, live overlay/progress bar preferences, CodeStamp/PR badge defaults, and teams/squads (Team & Enterprise plans).
+- Organization (https://app.23step.com/app/organization): Switch or create workspaces, manage members, domain auto-enable, shareable invite links, teams, and squads from the profile menu.
+- Settings (https://app.23step.com/app/settings): Configure retention, default visibility, email PII redaction, static API key policy, live overlay/progress bar preferences, and CodeStamp/PR badge defaults.
 - Deleting runs & sessions: Delete individual runs or full sessions from https://app.23step.com/app/runs or https://app.23step.com/app/sessions.`,
 	},
 	{

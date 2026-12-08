@@ -302,10 +302,10 @@ func TestMicrosoftEntraIDEndToEndPKCEAndJWKS(t *testing.T) {
 		t.Fatalf("ms oauth cookie not cleared: %#v", clearedMS)
 	}
 
-	// Settings page reflects the Microsoft Entra ID verified org banner.
-	settings := doCookie(t, ts, http.MethodGet, "/app/settings", "app.23step.com", "text/html", aliceSess)
-	if settings.code != http.StatusOK || !strings.Contains(settings.body, "@contoso.com") || !strings.Contains(settings.body, "Microsoft Entra ID") {
-		t.Fatalf("alice settings page unexpected: %d\n%s", settings.code, settings.body)
+	// Organization page reflects the Microsoft Entra ID verified org banner.
+	orgPage := doCookie(t, ts, http.MethodGet, "/app/organization", "app.23step.com", "text/html", aliceSess)
+	if orgPage.code != http.StatusOK || !strings.Contains(orgPage.body, "@contoso.com") || !strings.Contains(orgPage.body, "Microsoft Entra ID") {
+		t.Fatalf("alice organization page unexpected: %d\n%s", orgPage.code, orgPage.body)
 	}
 
 	// 3. Second Contoso Entra ID coworker is held pending (disabled) while auto-enable is off.
@@ -367,9 +367,9 @@ func TestMicrosoftEntraIDEndToEndPKCEAndJWKS(t *testing.T) {
 	if err != nil || carolP.OrgID != aliceP.OrgID {
 		t.Fatalf("carol google org = %+v (want %s), err=%v", carolP, aliceP.OrgID, err)
 	}
-	settingsBoth := doCookie(t, ts, http.MethodGet, "/app/settings", "app.23step.com", "text/html", aliceSess)
-	if !strings.Contains(settingsBoth.body, "Google Workspace") || !strings.Contains(settingsBoth.body, "Microsoft Entra ID") {
-		t.Fatalf("expected both Google Workspace and Microsoft Entra ID in settings banner:\n%s", settingsBoth.body)
+	orgBoth := doCookie(t, ts, http.MethodGet, "/app/organization", "app.23step.com", "text/html", aliceSess)
+	if !strings.Contains(orgBoth.body, "Google Workspace") || !strings.Contains(orgBoth.body, "Microsoft Entra ID") {
+		t.Fatalf("expected both Google Workspace and Microsoft Entra ID in organization banner:\n%s", orgBoth.body)
 	}
 
 	// 5. Personal Microsoft account (consumer tenant, no xms_edov) creates an isolated personal org.

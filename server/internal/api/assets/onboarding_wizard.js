@@ -749,7 +749,7 @@
       badges: ["CodeStamp #1 \u00b7 Free", "1-click enable"],
       matchPath: function (p) { return p === "/app/marketplace" || p === "/app/marketplace/catalog"; },
       resolveRoute: function () { return "/app/marketplace"; },
-      targets: ['[data-plugin-tile="codestamp"]', ".mp-hero", '.site-nav a[href="/app/marketplace"]']
+      targets: ['[data-plugin-tile="codestamp"]', ".mp-hero", ".avatar-btn"]
     },
     {
       id: "settings",
@@ -761,7 +761,7 @@
       badges: ["Retention & Privacy"],
       matchPath: function (p) { return p === "/app/settings"; },
       resolveRoute: function () { return "/app/settings"; },
-      targets: ["main section.card", '.site-nav a[href="/app/settings"]']
+      targets: ["main section.card", ".avatar-btn"]
     }
   ];
 
@@ -865,6 +865,9 @@
     clearNavHighlight();
     if (!step || !step.navHref) return;
     var link = document.querySelector('.site-nav a[href="' + step.navHref + '"]');
+    if (!link && document.querySelector('#account-menu a[href="' + step.navHref + '"]')) {
+      link = document.querySelector(".avatar-btn");
+    }
     if (link) {
       link.classList.add("is-wizard-tab");
       currentNavHighlight = link;

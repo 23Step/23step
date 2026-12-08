@@ -1366,7 +1366,7 @@
       }).then(function (data) {
         clearSoftCache();
         closeCreateDialog();
-        location.assign((data && data.redirect) || "/app/settings");
+        location.assign((data && data.redirect) || "/app/organization");
       }).catch(function (err) {
         if (submitBtn) {
           submitBtn.disabled = false;

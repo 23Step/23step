@@ -124,7 +124,7 @@ func cleanReturnPath(u *url.URL) bool {
 		}
 	}
 	switch {
-	case u.Path == "/app" || u.Path == "/demo" || u.Path == "/status" || u.Path == "/app/account" || u.Path == "/app/billing" || u.Path == "/app/billing/enterprise" || u.Path == "/app/keys/new" || u.Path == "/app/sessions" || u.Path == "/app/runs" || u.Path == "/app/steps" || u.Path == "/app/launch" || u.Path == "/app/dashboard" || u.Path == "/app/brain" || u.Path == "/app/settings" || u.Path == "/app/onboarding" || u.Path == "/app/admin" || u.Path == "/app/marketplace" || u.Path == "/app/plugins" || u.Path == "/oauth/authorize" || u.Path == "/oauth/device":
+	case u.Path == "/app" || u.Path == "/demo" || u.Path == "/status" || u.Path == "/app/account" || u.Path == "/app/organization" || u.Path == "/app/billing" || u.Path == "/app/billing/enterprise" || u.Path == "/app/keys/new" || u.Path == "/app/sessions" || u.Path == "/app/runs" || u.Path == "/app/steps" || u.Path == "/app/launch" || u.Path == "/app/dashboard" || u.Path == "/app/brain" || u.Path == "/app/settings" || u.Path == "/app/onboarding" || u.Path == "/app/admin" || u.Path == "/app/marketplace" || u.Path == "/app/plugins" || u.Path == "/oauth/authorize" || u.Path == "/oauth/device":
 		return true
 	case strings.HasPrefix(u.Path, "/app/marketplace/"):
 		return strings.TrimPrefix(u.Path, "/app/marketplace/") != ""

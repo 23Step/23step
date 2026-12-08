@@ -1028,9 +1028,9 @@ func (s *Server) writeDisabledMemberGate(w http.ResponseWriter, r *http.Request,
 	}
 	contact := ""
 	if strings.TrimSpace(dis.OwnerEmail) != "" {
-		contact = ` Ask your organization admin (<strong>` + html.EscapeString(dis.OwnerEmail) + `</strong>) to toggle your account <strong>On</strong> in Organization Settings.`
+		contact = ` Ask your organization admin (<strong>` + html.EscapeString(dis.OwnerEmail) + `</strong>) to toggle your account <strong>On</strong> in Organization.`
 	} else {
-		contact = ` Ask an organization admin to toggle your account <strong>On</strong> in Organization Settings.`
+		contact = ` Ask an organization admin to toggle your account <strong>On</strong> in Organization.`
 	}
 	checkHref := r.URL.Path
 	if checkHref == "" || !strings.HasPrefix(checkHref, "/") {

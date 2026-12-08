@@ -499,7 +499,7 @@ const orgAccessScript = `<script>
   function bindOrgAccess(panel) {
     if (panel.getAttribute("data-bound") === "1") return;
     panel.setAttribute("data-bound", "1");
-    var url = panel.getAttribute("data-action-url") || "/app/settings";
+    var url = panel.getAttribute("data-action-url") || "/app/organization";
     var csrf = panel.getAttribute("data-csrf") || "";
     var hasDomain = panel.getAttribute("data-has-domain") === "1";
 

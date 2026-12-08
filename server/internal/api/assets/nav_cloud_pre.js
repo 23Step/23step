@@ -70,7 +70,7 @@
       skilled: { name: "Skilled", icon: "\ud83d\udee0", unit: "skill", verb: "Distilling" }
     },
     isExtraSoftNavPath: function (p) {
-      if (p === "/app/dashboard" || p === "/app/brain" || p === "/app/settings" || p === "/app/account" || p === "/app/billing" || p === "/app/keys/new" || p === "/app/admin") return true;
+      if (p === "/app/dashboard" || p === "/app/brain" || p === "/app/settings" || p === "/app/account" || p === "/app/organization" || p === "/app/billing" || p === "/app/keys/new" || p === "/app/admin") return true;
       return isMarketplaceSoftNavPath(p);
     },
     isExtraRedirectPath: function (p) {
@@ -82,10 +82,7 @@
     activeNavHref: function (p) {
       if (p === "/app/dashboard" || p === "/app") return "/app/dashboard";
       if (p === "/app/brain") return "/app/brain";
-      if (p === "/app/marketplace" || p === "/app/marketplace/catalog") return "/app/marketplace";
       if (isPluginWorkspaceSoftNavPath(p)) return "/app/plugins";
-      if (p === "/app/settings" || p === "/app/onboarding") return "/app/settings";
-      if (p === "/app/admin") return "/app/admin";
       return "";
     },
     pageLoadLabel: function (p) {
@@ -110,6 +107,7 @@
       if (p.indexOf("/app/marketplace/") === 0) return "Loading Plugin\u2026";
       if (p === "/app/settings" || p === "/app/onboarding") return "Loading Settings\u2026";
       if (p === "/app/account") return "Loading Account\u2026";
+      if (p === "/app/organization") return "Loading Organization\u2026";
       if (p === "/app/billing") return "Loading Billing\u2026";
       if (p === "/app/keys/new") return "Loading API Keys\u2026";
       if (p === "/app/admin") return "Loading Admin\u2026";

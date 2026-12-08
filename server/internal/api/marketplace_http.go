@@ -6677,7 +6677,7 @@ __APP_HEAD__</head><body>
     {{end}}
   </div>
   {{else if or .CanManageOrg .IsTeamAdmin}}
-  <p class="muted" style="margin-top:8px">No squads have been created yet. Create teams and squads in <a href="/app/settings">Settings</a> to manage per-squad LastLook access.</p>
+  <p class="muted" style="margin-top:8px">No squads have been created yet. Create teams and squads in <a href="/app/organization">Organization</a> to manage per-squad LastLook access.</p>
   {{end}}
 </section>
 </main>

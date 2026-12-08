@@ -650,8 +650,8 @@ func TestMarketplaceLastLookBrowserE2E(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!document.querySelector('[data-plugin-tile="lastlook"]') && !!document.getElementById('how-credits-work')`)
-	if cur := evalJS(t, ws, `document.querySelector('.site-nav a[aria-current="page"]').textContent`); cur != "Marketplace" {
-		t.Fatalf("expected Marketplace active in nav, got %q", cur)
+	if cur := evalJS(t, ws, `document.querySelector('#account-menu a[aria-current="page"]').textContent`); cur != "Marketplace" {
+		t.Fatalf("expected Marketplace active in profile menu, got %q", cur)
 	}
 	if uniform := evalJS(t, ws, `(function(){
 		var cards = document.querySelectorAll('[data-plugin-tile]');

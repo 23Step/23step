@@ -383,7 +383,7 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 	clickNext := func(wantStepID, wantPath, wantNav string) {
 		t.Helper()
 		evalJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
-		waitJS(t, ws, `window.__step23Wizard && window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "`+wantStepID+`" && window.location.pathname === "`+wantPath+`" && document.querySelector('.site-nav a[aria-current="page"]').textContent === "`+wantNav+`" && window.__step23Wizard.state().targetFound === true`)
+		waitJS(t, ws, `window.__step23Wizard && window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "`+wantStepID+`" && window.location.pathname === "`+wantPath+`" && (document.querySelector('.site-nav a[aria-current="page"], #account-menu a[aria-current="page"]') || {}).textContent === "`+wantNav+`" && window.__step23Wizard.state().targetFound === true`)
 		time.Sleep(260 * time.Millisecond)
 	}
 

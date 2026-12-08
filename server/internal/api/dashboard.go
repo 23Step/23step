@@ -870,10 +870,10 @@ func (s *Server) buildDashboardDocument(ctx context.Context, r *http.Request, p 
 		teamRunsHref = "/app/runs?view=team"
 	default:
 		teamCompareTitle = "No teams designated"
-		teamCompareSub = "Create teams in Settings to group members"
-		teamCompareEmpty = "Designate teams & squads in Settings"
+		teamCompareSub = "Create teams in Organization to group members"
+		teamCompareEmpty = "Designate teams & squads in Organization"
 		teamCompareHref = dashboardHref("team", rng.Key, "", "")
-		teamRunsHref = "/app/settings"
+		teamRunsHref = "/app/organization"
 	}
 	teamCompareRollup := buildUsageRollup(teamCompareRuns, teamCompareMemCount, rng, now)
 
@@ -2965,11 +2965,11 @@ __APP_HEAD__</head><body>
       <h2>Team &amp; Squad Usage</h2>
       <p class="muted">Aggregated sessions, runs, steps, and tokens across designated organization teams and their squads ({{.RangeLabel}})</p>
     </div>
-    <a class="ghost btn btn-xs" href="/app/settings">Manage teams</a>
+    <a class="ghost btn btn-xs" href="/app/organization">Manage teams</a>
   </div>
   {{if not .Teams}}
   <div class="dash-empty-inline">
-    <p class="muted">No teams have been designated in this organization yet. Designate teams and squads in <a href="/app/settings">Settings</a> to track per-team and per-squad usage alongside org and individual metrics.</p>
+    <p class="muted">No teams have been designated in this organization yet. Designate teams and squads in <a href="/app/organization">Organization</a> to track per-team and per-squad usage alongside org and individual metrics.</p>
   </div>
   {{else}}
   <div class="usage-table-wrap">

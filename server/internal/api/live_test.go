@@ -343,13 +343,15 @@ func TestLiveAgentOverlayInChrome(t *testing.T) {
 		if (!pop || pop.hidden) return false;
 		var pr = pop.getBoundingClientRect();
 		if (pr.top < 50 || pr.bottom > window.innerHeight) return false;
+		var sessCard = pop.querySelector("[data-session-card]");
 		var tok = document.querySelector("[data-pop-tokens]").textContent;
 		var think = document.querySelector("[data-pop-thinking]").textContent;
 		var stage = document.querySelector("[data-pop-stage]").textContent;
+		var pct = (document.querySelector("[data-pop-pct]") || {}).textContent || "";
 		var popBar = document.querySelector("[data-dot-popover] [data-pop-track]");
 		var popSrc = document.querySelector("[data-dot-popover] [data-pop-prog-source]");
 		var href = document.querySelector("[data-pop-open]").getAttribute("href") || "";
-		return tok === "18.4k tokens" && think.indexOf("High") >= 0 && !!popBar && popBar.getBoundingClientRect().height >= 4 && stage.indexOf("%") >= 0 && popSrc && popSrc.getAttribute("data-source") === "telemetry" && popSrc.textContent === "Rough est" && href.indexOf("/s/") === 0;
+		return !!sessCard && tok === "18.4k tokens" && think.indexOf("High") >= 0 && !!popBar && popBar.getBoundingClientRect().height >= 4 && !!stage && pct.indexOf("%") >= 0 && popSrc && popSrc.getAttribute("data-source") === "telemetry" && popSrc.textContent === "Rough est" && href.indexOf("/s/") === 0;
 	})()`)
 	saveShot(t, ws, "live-dock-2-dot-popover.png")
 
@@ -2233,3 +2235,272 @@ func TestLiveSnapshotInflightDoesNotPoisonCacheAcrossInvalidate(t *testing.T) {
 		t.Fatalf("stale generation putLivePlugins poisoned livePlugins cache after invalidateOrgLive")
 	}
 }
+
+func TestLiveWidgetHoverPopoverExpandableSessionView(t *testing.T) {
+	t.Parallel()
+	requireChrome(t)
+	ts := newTestServer(t)
+
+	// Seed a multi-turn active session ("Hover checkout session") with 2 completed prompts
+	// and 2 concurrent running prompts so both expandable completed runs and hovered-row highlighting are verified.
+	done1Res := authed(t, ts, http.MethodPost, "/runs", `{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"session_id":"sess-hover",
+		"session_title":"Hover checkout session",
+		"prompt":"Add euro and yen exchange rates to checkout pricing"
+	}`)
+	var done1 contract.CreateRunResponse
+	if err := decodeJSON(t, done1Res, &done1); err != nil {
+		t.Fatal(err)
+	}
+	authed(t, ts, http.MethodPost, "/runs/"+done1.RunID+"/finalize", `{"outcome":"completed"}`).Body.Close()
+
+	done2Res := authed(t, ts, http.MethodPost, "/runs", `{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"session_id":"sess-hover",
+		"session_title":"Hover checkout session",
+		"previous_step":"`+done1.RunID+`",
+		"prompt":"Wire tax rounding rules for zero-decimal currencies"
+	}`)
+	var done2 contract.CreateRunResponse
+	if err := decodeJSON(t, done2Res, &done2); err != nil {
+		t.Fatal(err)
+	}
+	authed(t, ts, http.MethodPost, "/runs/"+done2.RunID+"/finalize", `{"outcome":"completed"}`).Body.Close()
+
+	run1Res := authed(t, ts, http.MethodPost, "/runs", `{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"session_id":"sess-hover",
+		"session_title":"Hover checkout session",
+		"previous_step":"`+done2.RunID+`",
+		"prompt":"Update checkout receipt rendering and snapshot tests"
+	}`)
+	var run1 contract.CreateRunResponse
+	if err := decodeJSON(t, run1Res, &run1); err != nil {
+		t.Fatal(err)
+	}
+	readBody(t, authed(t, ts, http.MethodPost, "/runs/"+run1.RunID+"/commands", `{"command":"go test ./internal/checkout/...","shell":"zsh"}`))
+
+	run2Res := authed(t, ts, http.MethodPost, "/runs", `{
+		"screen_w":1280,"screen_h":720,"scale":1,
+		"session_id":"sess-hover",
+		"session_title":"Hover checkout session",
+		"previous_step":"`+done2.RunID+`",
+		"prompt":"Verify refund webhook totals in staging"
+	}`)
+	var run2 contract.CreateRunResponse
+	if err := decodeJSON(t, run2Res, &run2); err != nil {
+		t.Fatal(err)
+	}
+
+	port, ws, logBuf := launchChrome(t, "--force-device-scale-factor=1", "--remote-debugging-address=127.0.0.1")
+	cdpCall(t, ws, "Network.setCookie", map[string]any{
+		"name": sessionCookie, "value": stepCookie(testOwner).Value, "url": ts.URL,
+	})
+	setChromeWindow(t, port, ws, 1280, 860)
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/steps"})
+	time.Sleep(450 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!(window.__agentDock && document.querySelector('[data-rail-dots] [data-run-id="`+run1.RunID+`"]') && document.querySelector('[data-rail-dots] [data-run-id="`+run2.RunID+`"]'))`)
+
+	// Dismiss any startup flash popup so screenshots show the hover popover clearly.
+	evalJS(t, ws, `var sc = document.querySelector("[data-shot-pop]:not([hidden]) [data-shot-close]"); if (sc) sc.click(); "ok"`)
+
+	// 1. Web Live Widget: hover run2 dot while collapsed -> renders full session card with "2 done",
+	//    highlights hovered run2 row among the 2 concurrent running runs, and keeps completed runs collapsed.
+	evalJS(t, ws, `window.__agentDock.hoverDot("`+run2.RunID+`"); "ok"`)
+	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && !!document.querySelector('[data-dot-popover] [data-session-card="sess-hover"]')`)
+	webCollapsed := evalJS(t, ws, `(function(){
+		var pop = document.querySelector("[data-dot-popover]");
+		var card = pop.querySelector('[data-session-card="sess-hover"]');
+		var list = pop.querySelector("[data-pop-session-list]");
+		var r = pop.getBoundingClientRect();
+		return JSON.stringify({
+			title: (card.querySelector(".agent-session-title") || {}).textContent || "",
+			doneBadge: (card.querySelector("[data-session-done-count]") || {}).textContent || "",
+			expanded: card.getAttribute("data-session-expanded"),
+			runningCount: card.querySelectorAll('[data-session-running-list="sess-hover"] [data-agent-row]').length,
+			doneCount: card.querySelectorAll('[data-session-done-list="sess-hover"] [data-agent-row]').length,
+			hoveredRowID: (card.querySelector(".agent-item.is-popover-hovered") || {}).getAttribute ? card.querySelector(".agent-item.is-popover-hovered").getAttribute("data-agent-row") : "",
+			hoveredCount: card.querySelectorAll(".agent-item.is-popover-hovered").length,
+			sessHref: (card.querySelector(".agent-session-link") || {}).getAttribute("href") || "",
+			inBounds: r.top >= 50 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= window.innerWidth,
+			overflowX: list.scrollWidth > list.clientWidth + 1
+		});
+	})()`)
+	wantWebCollapsed := `{"title":"Hover checkout session","doneBadge":"2 done","expanded":"false","runningCount":2,"doneCount":0,"hoveredRowID":"` + run2.RunID + `","hoveredCount":1,"sessHref":"/app/sessions/sess-hover","inBounds":true,"overflowX":false}`
+	if webCollapsed != wantWebCollapsed {
+		t.Fatalf("unexpected web collapsed hover session card:\ngot:  %s\nwant: %s", webCollapsed, wantWebCollapsed)
+	}
+	saveShot(t, ws, "hover-session-web-collapsed.png")
+
+	// 2. Click session toggle inside web hover popover -> expands completed runs newest-first in place!
+	evalJS(t, ws, `document.querySelector('[data-dot-popover] [data-session-toggle="sess-hover"]').click(); "ok"`)
+	waitJS(t, ws, `document.querySelectorAll('[data-dot-popover] [data-session-done-list="sess-hover"] [data-agent-row]').length === 2`)
+	webExpanded := evalJS(t, ws, `(function(){
+		var pop = document.querySelector("[data-dot-popover]");
+		var card = pop.querySelector('[data-session-card="sess-hover"]');
+		var toggle = card.querySelector('[data-session-toggle="sess-hover"]');
+		var list = pop.querySelector("[data-pop-session-list]");
+		var r = pop.getBoundingClientRect();
+		return JSON.stringify({
+			hidden: pop.hidden,
+			expanded: card.getAttribute("data-session-expanded"),
+			ariaExpanded: toggle.getAttribute("aria-expanded"),
+			donePrompts: Array.prototype.map.call(card.querySelectorAll('[data-session-done-list="sess-hover"] .agent-item-title'), function(el){ return el.textContent; }),
+			inBounds: r.top >= 50 && r.bottom <= window.innerHeight && r.left >= 0 && r.right <= window.innerWidth,
+			overflowX: list.scrollWidth > list.clientWidth + 1
+		});
+	})()`)
+	wantWebExpanded := `{"hidden":false,"expanded":"true","ariaExpanded":"true","donePrompts":["Wire tax rounding rules for zero-decimal currencies","Add euro and yen exchange rates to checkout pricing"],"inBounds":true,"overflowX":false}`
+	if webExpanded != wantWebExpanded {
+		t.Fatalf("unexpected web expanded hover session card:\ngot:  %s\nwant: %s", webExpanded, wantWebExpanded)
+	}
+	saveShot(t, ws, "hover-session-web-expanded.png")
+
+	// Live SSE update while expanded must keep the hover popover open and session expanded.
+	readBody(t, authed(t, ts, http.MethodPost, "/runs/"+run2.RunID+"/commands", `{"command":"npm run verify:webhooks","shell":"zsh"}`))
+	waitJS(t, ws, `(function(){
+		var pop = document.querySelector("[data-dot-popover]");
+		var act = pop && pop.querySelector('[data-agent-row="`+run2.RunID+`"] .agent-item-activity');
+		var doneRows = pop ? pop.querySelectorAll('[data-session-done-list="sess-hover"] [data-agent-row]').length : 0;
+		return pop && !pop.hidden && act && act.textContent.indexOf("verify:webhooks") >= 0 && doneRows === 2;
+	})()`)
+
+	// Toggle closed inside popover, then open full drawer -> popover hides & clears DOM so no duplicate cards remain.
+	evalJS(t, ws, `document.querySelector('[data-dot-popover] [data-session-toggle="sess-hover"]').click(); "ok"`)
+	waitJS(t, ws, `document.querySelectorAll('[data-dot-popover] [data-session-done-list="sess-hover"] [data-agent-row]').length === 0`)
+	evalJS(t, ws, `document.querySelector("[data-dock-toggle]").click(); "ok"`)
+	waitJS(t, ws, `document.querySelector("[data-dot-popover]").hidden && document.querySelector("[data-pop-session-list]").children.length === 0`)
+
+	// 3. Desktop Live Widget: verify active multi-turn session, lingering completed multi-turn session,
+	//    plugin session card expansion, live payload persistence, and Escape cleanup.
+	desktopDir, err := filepath.Abs("../../../desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const desktopMockBridge = `
+		window.__desktopOpenUrls = [];
+		window.__payloadListeners = [];
+		window.step23Desktop = {
+			getSettings: function() { return Promise.resolve({ state: "live", apiUrl: "https://api.23step.com", appUrl: "https://app.23step.com", hasToken: true, preferences: { hideOverlay: false, showLogo: true, notifyPrivate: true, notifyBackground: false, notifyPlugins: true, notifySquads: true, notifyTeams: true, stagePulseEnabled: true, stagePulseDurationSec: 2.3, blurRadiusPx: 6, startFlashEnabled: true, doneFlashEnabled: true, flashCount: 3, flashSpeedMs: 560, shotBlinkEnabled: true, shotPopupEnabled: false, shotPopupSec: 4.8 } }); },
+			updateSettings: function() { return Promise.resolve({}); },
+			resetBlinkSettings: function() { return Promise.resolve({}); },
+			saveConnection: function() { return Promise.resolve({}); },
+			openSettingsWindow: function() {},
+			previewEffect: function() {},
+			openExternal: function(u) { window.__desktopOpenUrls.push(u); },
+			setInteractive: function() {},
+			setLayoutState: function() {},
+			onPayload: function(fn) { window.__payloadListeners.push(fn); },
+			onSettingsUpdated: function() {},
+			onPreviewEffect: function() {},
+			onConnectionState: function() {},
+			onToggleExpand: function() {}
+		};
+	`
+	staticFS := http.FileServer(http.Dir(desktopDir))
+	desktopSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mock-bridge.js" {
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = w.Write([]byte(desktopMockBridge))
+			return
+		}
+		if r.URL.Path == "/index.html" {
+			raw, rerr := os.ReadFile(filepath.Join(desktopDir, "index.html"))
+			if rerr != nil {
+				http.NotFound(w, r)
+				return
+			}
+			html := strings.Replace(string(raw), "</head>", `<script src="./mock-bridge.js"></script></head>`, 1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(html))
+			return
+		}
+		staticFS.ServeHTTP(w, r)
+	}))
+	t.Cleanup(desktopSrv.Close)
+
+	setChromeWindow(t, port, ws, 480, 820)
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": desktopSrv.URL + "/index.html"})
+	time.Sleep(450 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!window.__desktopOverlay`)
+
+	evalJS(t, ws, `(function(){
+		var now = Date.now();
+		var initialSnap = {
+			reason: "snapshot",
+			agents: [
+				{ run_id: "d-old-1", session_id: "sess-hover", session_title: "Hover checkout session", session_open_url: "https://app.23step.com/app/sessions/sess-hover", label: "First completed prompt", prompt: "First completed prompt", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", token_summary: "3.1k tokens", total_tokens: 3100, duration_label: "14s", duration_ms: 14000, created_unix_ms: now - 60000 },
+				{ run_id: "d-old-2", session_id: "sess-hover", session_title: "Hover checkout session", session_open_url: "https://app.23step.com/app/sessions/sess-hover", previous_run_id: "d-old-1", label: "Second completed prompt", prompt: "Second completed prompt", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", token_summary: "4.2k tokens", total_tokens: 4200, duration_label: "19s", duration_ms: 19000, created_unix_ms: now - 30000 },
+				{ run_id: "d-run-1", session_id: "sess-hover", session_title: "Hover checkout session", session_open_url: "https://app.23step.com/app/sessions/sess-hover", previous_run_id: "d-old-2", label: "Active billing fix", prompt: "Active billing fix", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "editing", stage_label: "Editing files", thinking_level: "high", thinking_label: "High", activity: "Editing internal/checkout/tax.go", progress_pct: 58, progress_source: "telemetry", token_summary: "9.4k tokens", duration_label: "22s", created_unix_ms: now - 10000 },
+				{ run_id: "d-run-2", session_id: "sess-hover", session_title: "Hover checkout session", session_open_url: "https://app.23step.com/app/sessions/sess-hover", previous_run_id: "d-old-2", label: "Parallel test runner", prompt: "Parallel test runner", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "command", stage_label: "Running command", thinking_level: "medium", thinking_label: "Medium", activity: "go test ./...", progress_pct: 34, progress_source: "telemetry", token_summary: "2.8k tokens", duration_label: "9s", created_unix_ms: now - 5000 },
+				{ run_id: "d-fin-1", session_id: "sess-done-hover", session_title: "Finished SQL audit", session_open_url: "https://app.23step.com/app/sessions/sess-done-hover", label: "Inspect query plan", prompt: "Inspect query plan", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", token_summary: "1.5k tokens", total_tokens: 1500, duration_label: "8s", duration_ms: 8000, created_unix_ms: now - 40000 },
+				{ run_id: "d-fin-2", session_id: "sess-done-hover", session_title: "Finished SQL audit", session_open_url: "https://app.23step.com/app/sessions/sess-done-hover", previous_run_id: "d-fin-1", label: "Add composite index", prompt: "Add composite index", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "editing", stage_label: "Editing files", token_summary: "2.5k tokens", total_tokens: 2500, duration_label: "12s", duration_ms: 12000, created_unix_ms: now - 2000 }
+			],
+			plugins: [
+				{ id: "p-done-1", plugin_id: "aegis", plugin_name: "Aegis", session_id: "sess-plug-hover", session_title: "Security review session", session_open_url: "https://app.23step.com/app/sessions/sess-plug-hover", visibility: "private", is_mine: true, status: "ready", status_label: "Passed", verdict: "clean", created_unix_ms: now - 25000 },
+				{ id: "p-run-1", plugin_id: "lastlook", plugin_name: "LastLook", session_id: "sess-plug-hover", session_title: "Security review session", session_open_url: "https://app.23step.com/app/sessions/sess-plug-hover", visibility: "private", is_mine: true, status: "processing", status_label: "Analyzing diff", progress_pct: 45, created_unix_ms: now - 4000 }
+			]
+		};
+		window.__payloadListeners.forEach(function(fn){ fn(initialSnap); });
+		// Transition d-fin-2 from running to completed so Finished SQL audit lingers on the minimized rail.
+		window.__testHoverPayload = {
+			reason: "run_completed",
+			run_id: "d-fin-2",
+			agents: initialSnap.agents.map(function(a){
+				if (a.run_id !== "d-fin-2") return a;
+				return Object.assign({}, a, { running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed" });
+			}),
+			plugins: initialSnap.plugins
+		};
+		window.__payloadListeners.forEach(function(fn){ fn(window.__testHoverPayload); });
+		return "ok";
+	})()`)
+	waitJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="d-run-1"]') && !!document.querySelector('[data-rail-dots] [data-run-id="d-fin-2"]') && !!document.querySelector('[data-rail-dots] [data-run-id^="plugin:"]')`)
+
+	// Active multi-turn session on Desktop.
+	evalJS(t, ws, `window.__desktopOverlay.hoverDot("d-run-1"); "ok"`)
+	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && document.querySelector('[data-dot-popover] [data-session-card="sess-hover"] [data-session-done-count]').textContent === "2 done" && document.querySelector('[data-dot-popover] .agent-item.is-popover-hovered').getAttribute("data-agent-row") === "d-run-1"`)
+	saveShot(t, ws, "hover-session-desktop-collapsed.png")
+
+	evalJS(t, ws, `document.querySelector('[data-dot-popover] [data-session-toggle="sess-hover"]').click(); "ok"`)
+	waitJS(t, ws, `document.querySelectorAll('[data-dot-popover] [data-session-done-list="sess-hover"] [data-agent-row]').length === 2`)
+	// Re-deliver payload -> expanded session state persists in Desktop popover.
+	evalJS(t, ws, `window.__payloadListeners.forEach(function(fn){ fn(window.__testHoverPayload); }); "ok"`)
+	waitJS(t, ws, `(function(){
+		var pop = document.querySelector("[data-dot-popover]");
+		var r = pop.getBoundingClientRect();
+		var list = pop.querySelector("[data-pop-session-list]");
+		var prompts = Array.prototype.map.call(pop.querySelectorAll('[data-session-done-list="sess-hover"] .agent-item-title'), function(el){ return el.textContent; });
+		return !pop.hidden && JSON.stringify(prompts) === '["Second completed prompt","First completed prompt"]' &&
+			r.top >= 12 && r.bottom <= window.innerHeight - 12 && list.scrollWidth <= list.clientWidth + 1;
+	})()`)
+	saveShot(t, ws, "hover-session-desktop-expanded.png")
+
+	// Clicking Session → inside the popover opens the session URL externally.
+	evalJS(t, ws, `document.querySelector('[data-dot-popover] .agent-session-link').click(); "ok"`)
+	if got := evalJS(t, ws, `window.__desktopOpenUrls[0] || ""`); got != "https://app.23step.com/app/sessions/sess-hover" {
+		t.Fatalf("expected desktop popover Session → to open session URL, got %q", got)
+	}
+
+	// Lingering completed multi-turn session on Desktop: collapsed ("2 runs") -> click toggle -> expands both runs.
+	evalJS(t, ws, `window.__desktopOverlay.hoverDot("d-fin-2"); "ok"`)
+	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && document.querySelector('[data-dot-popover] [data-session-card="sess-done-hover"] [data-session-done-count]').textContent === "2 runs" && document.querySelectorAll('[data-dot-popover] [data-session-done-list="sess-done-hover"] [data-agent-row]').length === 0`)
+	evalJS(t, ws, `document.querySelector('[data-dot-popover] [data-session-toggle="sess-done-hover"]').click(); "ok"`)
+	waitJS(t, ws, `document.querySelectorAll('[data-dot-popover] [data-session-done-list="sess-done-hover"] [data-agent-row]').length === 2`)
+	saveShot(t, ws, "hover-session-desktop-done-expanded.png")
+
+	// Plugin session dot on Desktop: shows expandable plugin session card ("1 done") -> click toggle -> expands completed plugin row.
+	plugRailID := evalJS(t, ws, `document.querySelector('[data-rail-dots] [data-run-id^="plugin:"]').getAttribute("data-run-id")`)
+	evalJS(t, ws, `window.__desktopOverlay.hoverDot(`+strconv.Quote(plugRailID)+`); "ok"`)
+	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && document.querySelector('[data-dot-popover] [data-plugin-session-card="sess-plug-hover"] [data-session-done-count]').textContent === "1 done"`)
+	evalJS(t, ws, `document.querySelector('[data-dot-popover] [data-session-toggle="sess-plug-hover"]').click(); "ok"`)
+	waitJS(t, ws, `document.querySelectorAll('[data-dot-popover] [data-session-done-list="sess-plug-hover"] [data-plugin-row]').length === 1`)
+
+	// Escape hides popover and clears its rendered session card DOM.
+	evalJS(t, ws, `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); "ok"`)
+	waitJS(t, ws, `document.querySelector("[data-dot-popover]").hidden && document.querySelector("[data-pop-session-list]").children.length === 0`)
+}
+

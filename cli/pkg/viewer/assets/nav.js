@@ -1268,33 +1268,7 @@
 
   dock.innerHTML =
     '<div class="agent-dot-popover" data-dot-popover hidden>' +
-      '<div class="agent-pop-top">' +
-        '<span class="agent-dot" data-pop-dot></span>' +
-        '<strong class="agent-pop-title" data-pop-title></strong>' +
-        '<button type="button" class="agent-text-expand-btn" data-pop-title-expand data-expand-btn="pop-title" aria-expanded="false" aria-label="Expand prompt" hidden>' +
-          '<svg class="agent-text-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25L8 10.25 12 6.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-        '</button>' +
-      '</div>' +
-      '<div class="agent-pop-stage-row">' +
-        '<span class="agent-pop-stage" data-pop-stage></span>' +
-        '<span class="agent-thinking-pill" data-pop-thinking></span>' +
-      '</div>' +
-      '<div class="agent-activity-row agent-pop-activity-row" data-pop-activity-row hidden>' +
-        '<p class="agent-pop-activity" data-pop-activity hidden></p>' +
-        '<button type="button" class="agent-text-expand-btn" data-pop-activity-expand data-expand-btn="pop-activity" aria-expanded="false" aria-label="Expand activity" hidden>' +
-          '<svg class="agent-text-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25L8 10.25 12 6.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-        '</button>' +
-      '</div>' +
-      '<div class="agent-pop-meta">' +
-        '<span data-pop-duration>0s</span>' +
-        '<span class="dot-sep" aria-hidden="true">\u00b7</span>' +
-        '<span class="agent-token-badge" data-pop-tokens>0 tokens</span>' +
-      '</div>' +
-      '<div class="agent-pop-actions">' +
-        '<a class="agent-open-btn" data-pop-open href="/app/runs">Open run \u2192</a>' +
-        '<a class="agent-harness-btn" data-pop-harness hidden></a>' +
-        '<button type="button" class="agent-harness-copy-btn" data-pop-harness-cli hidden aria-label="Copy resume command">\u29c9</button>' +
-      '</div>' +
+      '<ul class="agent-list agent-dot-popover-list" data-pop-session-list></ul>' +
     '</div>' +
     '<div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>' +
     '<div class="agent-dock-stack" data-dock-stack>' +
@@ -1464,43 +1438,11 @@
   var shotTokens = dock.querySelector("[data-shot-tokens]");
 
   var dotPopover = dock.querySelector("[data-dot-popover]");
-  var popTop = dock.querySelector(".agent-pop-top");
-  var popDot = dock.querySelector("[data-pop-dot]");
-  var popTitle = dock.querySelector("[data-pop-title]");
-  var popTitleExpand = dock.querySelector("[data-pop-title-expand]");
-  var popStageRow = dock.querySelector(".agent-pop-stage-row");
-  var popStage = dock.querySelector("[data-pop-stage]");
-  var popThinking = dock.querySelector("[data-pop-thinking]");
-  var popTrack = document.createElement("div");
-  popTrack.className = "agent-progress-track agent-progress-sm";
-  popTrack.setAttribute("data-pop-track", "");
-  var popBar = document.createElement("div");
-  popBar.className = "agent-progress-fill is-running";
-  popBar.setAttribute("data-pop-bar", "");
-  popTrack.appendChild(popBar);
-  var popProgMeta = document.createElement("div");
-  popProgMeta.className = "agent-progress-meta agent-pop-progress-meta";
-  popProgMeta.setAttribute("data-pop-prog-meta", "");
-  var popProgSource = document.createElement("span");
-  popProgSource.className = "agent-progress-source";
-  popProgSource.setAttribute("data-pop-prog-source", "");
-  var popProgLabel = document.createElement("span");
-  popProgLabel.className = "agent-progress-label";
-  popProgLabel.setAttribute("data-pop-prog-label", "");
-  popProgMeta.appendChild(popProgSource);
-  popProgMeta.appendChild(popProgLabel);
-  var popActivityRow = dock.querySelector("[data-pop-activity-row]");
-  var popActivity = dock.querySelector("[data-pop-activity]");
-  var popActivityExpand = dock.querySelector("[data-pop-activity-expand]");
+  var popSessionList = dock.querySelector("[data-pop-session-list]");
 
   function isAccurateProgressEnabled() {
     return prefs.showProgressBar === true;
   }
-  var popDuration = dock.querySelector("[data-pop-duration]");
-  var popTokens = dock.querySelector("[data-pop-tokens]");
-  var popOpen = dock.querySelector("[data-pop-open]");
-  var popHarness = dock.querySelector("[data-pop-harness]");
-  var popHarnessCli = dock.querySelector("[data-pop-harness-cli]");
   var promptTooltip = dock.querySelector("[data-prompt-tooltip]");
   bindWebHarnessAnchorClick(shotHarness, function () {
     if (flashRunID) acknowledgeWaitingFlash(flashRunID);
@@ -1514,21 +1456,6 @@
       if (cmd) {
         copyHarnessCliText(cmd);
         flashHarnessCopied(shotHarnessCli, "\u29c9", "\u2713");
-      }
-    });
-  }
-  bindWebHarnessAnchorClick(popHarness, function () {
-    if (activeHoverRunID) acknowledgeWaitingFlash(activeHoverRunID);
-  });
-  if (popHarnessCli) {
-    popHarnessCli.addEventListener("click", function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (activeHoverRunID) acknowledgeWaitingFlash(activeHoverRunID);
-      var cmd = popHarnessCli.getAttribute("data-harness-cli") || "";
-      if (cmd) {
-        copyHarnessCliText(cmd);
-        flashHarnessCopied(popHarnessCli, "\u29c9", "\u2713");
       }
     });
   }
@@ -2510,75 +2437,85 @@
       applyDotClasses(rDot, ag, anim, now);
     }
     var isPlug = safeSel.indexOf("plugin:") === 0;
+    var roots = [panel];
+    if (dotPopover && !dotPopover.hidden) roots.push(dotPopover);
     if (isPlug) {
       var pKey = safeSel.slice("plugin:".length);
       var pObj = pluginsDoneByID[pKey] || pluginsRunningByID[pKey];
       var pFlash = isPluginDoneFlashActive(pObj, anim, now);
-      var pRow = panel.querySelector('[data-plugin-row="' + pKey + '"]');
-      if (pRow) {
-        pRow.classList.toggle("is-flash-blue", pFlash);
-        var pDot = pRow.querySelector(".agent-dot");
-        if (pDot && pObj && pObj.status !== "failed" && !isPluginRunning(pObj)) {
-          pDot.classList.toggle("is-flash-blue", pFlash);
-          pDot.classList.toggle("is-done", !pFlash);
-          syncDotIcon(pDot);
+      var pSessKey = pObj && pObj.session_id ? String(pObj.session_id).replace(/"/g, "") : "";
+      for (var pri = 0; pri < roots.length; pri++) {
+        var pRoot = roots[pri];
+        if (!pRoot) continue;
+        var pRow = pRoot.querySelector('[data-plugin-row="' + pKey + '"]');
+        if (pRow) {
+          pRow.classList.toggle("is-flash-blue", pFlash);
+          var pDot = pRow.querySelector(".agent-dot");
+          if (pDot && pObj && pObj.status !== "failed" && !isPluginRunning(pObj)) {
+            pDot.classList.toggle("is-flash-blue", pFlash);
+            pDot.classList.toggle("is-done", !pFlash);
+            syncDotIcon(pDot);
+          }
         }
-      }
-      if (pObj && pObj.session_id) {
-        var pSess = panel.querySelector('[data-plugin-session-card="' + String(sessionStateKey(pObj.session_id)).replace(/"/g, "") + '"]');
-        if (pSess) {
-          pSess.classList.remove("is-flash-blue");
-          var pHeadDot = pSess.querySelector(".agent-session-head .agent-dot");
-          if (pHeadDot && pHeadDot.classList.contains("is-flash-blue")) {
-            pHeadDot.classList.remove("is-flash-blue");
-            pHeadDot.classList.add("is-done");
-            syncDotIcon(pHeadDot);
+        if (pSessKey) {
+          var pSess = pRoot.querySelector('[data-plugin-session-card="' + pSessKey + '"]');
+          if (pSess && !pFlash) {
+            pSess.classList.remove("is-flash-blue");
+            if (pRoot === dotPopover) dotPopover.classList.remove("is-flash-blue");
+            var pHeadDot = pSess.querySelector(".agent-session-head .agent-dot");
+            if (pHeadDot && pHeadDot.classList.contains("is-flash-blue")) {
+              pHeadDot.classList.remove("is-flash-blue");
+              pHeadDot.classList.add("is-done");
+              syncDotIcon(pHeadDot);
+            }
           }
         }
       }
     } else {
       var dFlash = isDoneFlashActive(ag, anim, now);
-      var rowEl = panel.querySelector('[data-agent-row="' + safeSel + '"]');
-      if (rowEl) {
-        rowEl.classList.toggle("is-flash-blue", dFlash);
-        var rowDot = rowEl.querySelector(".agent-dot");
-        if (rowDot && ag) {
-          applyDotClasses(rowDot, ag, anim, now);
-        }
-      }
       var targetSessKey = "";
+      var allRunsMap = {};
       if (ag) {
-        var allRunsMap = {};
         for (var ak in agentsByID) { if (Object.prototype.hasOwnProperty.call(agentsByID, ak)) allRunsMap[ak] = agentsByID[ak]; }
         for (var dk in doneByID) { if (Object.prototype.hasOwnProperty.call(doneByID, dk)) allRunsMap[dk] = doneByID[dk]; }
         targetSessKey = effectiveSessionKey(ag, allRunsMap);
       }
-      var sessEl = rowEl ? rowEl.closest("[data-session-card]") : (targetSessKey ? panel.querySelector('[data-session-card="' + String(targetSessKey).replace(/"/g, "") + '"]') : null);
-      if (sessEl && !dFlash) {
-        var anySessBlue = !!sessEl.querySelector(".agent-item.is-flash-blue");
-        if (!anySessBlue && targetSessKey) {
-          for (var sdi = 0; sdi < doneOrder.length; sdi++) {
-            var sdID = doneOrder[sdi];
-            var sdAg = doneByID[sdID];
-            if (sdAg && effectiveSessionKey(sdAg, allRunsMap) === targetSessKey && isDoneFlashActive(sdAg, animByID[sdID], now)) {
-              anySessBlue = true;
-              break;
+      for (var ari = 0; ari < roots.length; ari++) {
+        var aRoot = roots[ari];
+        if (!aRoot) continue;
+        var rowEl = aRoot.querySelector('[data-agent-row="' + safeSel + '"]');
+        if (rowEl) {
+          rowEl.classList.toggle("is-flash-blue", dFlash);
+          var rowDot = rowEl.querySelector(".agent-dot");
+          if (rowDot && ag) {
+            applyDotClasses(rowDot, ag, anim, now);
+          }
+        }
+        var sessEl = rowEl ? rowEl.closest("[data-session-card]") : (targetSessKey ? aRoot.querySelector('[data-session-card="' + String(targetSessKey).replace(/"/g, "") + '"]') : null);
+        if (sessEl && !dFlash) {
+          var anySessBlue = !!sessEl.querySelector(".agent-item.is-flash-blue");
+          if (!anySessBlue && targetSessKey) {
+            for (var sdi = 0; sdi < doneOrder.length; sdi++) {
+              var sdID = doneOrder[sdi];
+              var sdAg = doneByID[sdID];
+              if (sdAg && effectiveSessionKey(sdAg, allRunsMap) === targetSessKey && isDoneFlashActive(sdAg, animByID[sdID], now)) {
+                anySessBlue = true;
+                break;
+              }
+            }
+          }
+          if (!anySessBlue) {
+            sessEl.classList.remove("is-flash-blue");
+            if (aRoot === dotPopover) dotPopover.classList.remove("is-flash-blue");
+            var hd = sessEl.querySelector(".agent-session-head .agent-dot");
+            if (hd && hd.classList.contains("is-flash-blue")) {
+              hd.classList.remove("is-flash-blue");
+              hd.classList.add("is-done");
+              syncDotIcon(hd);
             }
           }
         }
-        if (!anySessBlue) {
-          sessEl.classList.remove("is-flash-blue");
-          var hd = sessEl.querySelector(".agent-session-head .agent-dot");
-          if (hd && hd.classList.contains("is-flash-blue")) {
-            hd.classList.remove("is-flash-blue");
-            hd.classList.add("is-done");
-            syncDotIcon(hd);
-          }
-        }
       }
-    }
-    if (!dotPopover.hidden && activeHoverRunID === runID && ag) {
-      renderDotPopoverContent(ag);
     }
     if (!shotPop.hidden && flashRunID === runID && shotPop.getAttribute("data-flash-kind") === "done" && ag && !isAgentError(ag)) {
       var popDoneFlash = isDoneFlashActive(ag, anim, now);
@@ -2643,20 +2580,27 @@
       applyDotClasses(rDot, ag, anim, now);
     }
     syncDockRailWaitingFlash(now);
-    var rowEl = panel.querySelector('[data-agent-row="' + safeSel + '"]');
-    if (rowEl) {
-      rowEl.classList.toggle("is-flash-red", isWaitingSurfaceFlashActive(ag, anim));
-      var rowDot = rowEl.querySelector(".agent-dot");
-      if (rowDot && ag) {
-        applyDotClasses(rowDot, ag, anim, now);
+    var roots = [panel];
+    if (dotPopover && !dotPopover.hidden) roots.push(dotPopover);
+    for (var ri = 0; ri < roots.length; ri++) {
+      var root = roots[ri];
+      if (!root) continue;
+      var rowEl = root.querySelector('[data-agent-row="' + safeSel + '"]');
+      if (rowEl) {
+        rowEl.classList.toggle("is-flash-red", isWaitingSurfaceFlashActive(ag, anim));
+        var rowDot = rowEl.querySelector(".agent-dot");
+        if (rowDot && ag) {
+          applyDotClasses(rowDot, ag, anim, now);
+        }
+        var sessEl = rowEl.closest("[data-session-card]");
+        if (sessEl) {
+          var sessFlashRed = !!sessEl.querySelector(".agent-item.is-flash-red");
+          sessEl.classList.toggle("is-flash-red", sessFlashRed);
+          if (root === dotPopover) {
+            dotPopover.classList.toggle("is-flash-red", sessFlashRed);
+          }
+        }
       }
-      var sessEl = rowEl.closest("[data-session-card]");
-      if (sessEl) {
-        sessEl.classList.toggle("is-flash-red", !!sessEl.querySelector(".agent-item.is-flash-red"));
-      }
-    }
-    if (!dotPopover.hidden && activeHoverRunID === runID && ag) {
-      renderDotPopoverContent(ag);
     }
     if (!shotPop.hidden && flashRunID === runID && shotPop.getAttribute("data-flash-kind") === "question") {
       var waitFlash = isWaitingFlashActive(ag, anim);
@@ -2924,8 +2868,7 @@
   }
 
   function clearDotPopoverExpanded() {
-    clearExpandedKeysWithPrefix("pop-title:");
-    clearExpandedKeysWithPrefix("pop-activity:");
+    clearExpandedKeysWithPrefix("pop:");
   }
 
   function scheduleShotPopHide(kind) {
@@ -3681,101 +3624,201 @@
     return agentsByID[runID] || doneByID[runID] || null;
   }
 
-  function renderDotPopoverContent(agent) {
-    if (!agent) return;
-    var anim = ensureAnim(agent.run_id);
-    var now = Date.now();
-    var waitingPop = isAgentWaitingForUser(agent);
-    var errPop = isAgentError(agent);
-    var waitFlashPop = isWaitingFlashActive(agent, anim);
-    var waitSurfaceFlashPop = isWaitingSurfaceFlashActive(agent, anim);
-    var popPct = computeLiveProgressPct(agent, anim, now);
-    var popDotColor = resolveAgentDotColor(agent, anim, now, popPct);
-    popDot.className = "agent-dot";
-    if (waitFlashPop) popDot.classList.add("is-waiting", "is-flash-red");
-    else if (waitingPop) popDot.classList.add("is-waiting");
-    else if (errPop) popDot.classList.add("is-error");
-    else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) popDot.classList.add("is-flash-yellow");
-    else if (isDoneFlashActive(agent, anim, now)) popDot.classList.add("is-flash-blue");
-    else if (agent.finalized) popDot.classList.add("is-done");
-    setDotStyle(popDot, popDotColor, popPct);
-    dotPopover.classList.toggle("is-flash-red", waitSurfaceFlashPop);
-
-    var popShortTitle = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
-    var popPromptTxt = agentPromptTooltipText(agent);
-    if (popPromptTxt) popTitle.setAttribute("data-full-prompt", popPromptTxt);
-    else popTitle.removeAttribute("data-full-prompt");
-    configureExpandableText(popTitle, popTitleExpand, popTop, {
-      key: "pop-title:" + agent.run_id,
-      collapsedText: popShortTitle,
-      fullText: popPromptTxt || popShortTitle,
-      noun: "prompt",
-      slot: "pop-title",
-      isCommand: false
-    });
-    popThinking.textContent = "Thinking: " + (agent.thinking_label || "Medium");
-    popThinking.setAttribute("data-level", agent.thinking_level || "medium");
-
-    var livePct = popPct;
-    var roundedPct = Math.round(livePct);
-    popStage.textContent = (agent.stage_label || "Running") + " \u00b7 " + String(roundedPct) + "%";
-    if (!popTrack.parentNode && popStageRow && popStageRow.parentNode) {
-      popStageRow.parentNode.insertBefore(popTrack, popStageRow.nextSibling);
+  function isTooltipInPopover() {
+    if (tipAnchorEl && dotPopover && dotPopover.contains(tipAnchorEl)) return true;
+    var rid = String(tipRunID || "");
+    if (dotPopover && !dotPopover.hidden && panel && panel.hidden && tipSlot === "action-tip" && rid.indexOf("bg:") === 0) {
+      return true;
     }
-    popBar.style.width = livePct.toFixed(1) + "%";
-    popBar.style.setProperty("--bar-color", popDotColor);
-    popBar.classList.toggle("is-running", !!agent.running && !agent.finalized && !waitingPop);
-    popBar.classList.toggle("is-waiting", waitingPop);
-    syncProgressTicks(popTrack, agent.plan_total);
-    popTrack.title = agent.progress_detail || "";
+    return false;
+  }
 
-    var popLbl = formatLiveProgressLabel(agent, now);
-    if (agent.running && !agent.finalized && (popLbl || agent.progress_source)) {
-      var srcKey = agent.progress_source || "telemetry";
-      popProgSource.textContent = progressSourceBadgeText(srcKey);
-      popProgSource.setAttribute("data-source", srcKey);
-      popProgLabel.textContent = popLbl;
-      popProgMeta.title = agent.progress_detail || "";
-      popProgMeta.hidden = false;
-      if (!popProgMeta.parentNode && popTrack.parentNode) {
-        popTrack.parentNode.insertBefore(popProgMeta, popTrack.nextSibling);
+  function resolvePopoverSession(runID, agent) {
+    var allByID = buildAllKnownAgentsMap();
+    if (typeof runID === "string" && runID.indexOf("plugin:") === 0) {
+      var pKey = runID.slice("plugin:".length);
+      var pItem = pluginsRunningByID[pKey] || pluginsDoneByID[pKey];
+      if (!pItem) return null;
+      var pTab = pluginTabFor(pItem);
+      var pRunning = [];
+      var pDone = [];
+      var sawPlug = false;
+      for (var pri = 0; pri < pluginsRunningOrder.length; pri++) {
+        var prID = pluginsRunningOrder[pri];
+        var rp = pluginsRunningByID[prID];
+        if (!rp || pluginTabFor(rp) !== pTab) continue;
+        if (prID === pKey) sawPlug = true;
+        pRunning.push(rp);
       }
-    } else if (popProgMeta.parentNode) {
-      popProgMeta.parentNode.removeChild(popProgMeta);
+      for (var pdi = 0; pdi < pluginsDoneOrder.length; pdi++) {
+        var pdID = pluginsDoneOrder[pdi];
+        var dp = pluginsDoneByID[pdID];
+        if (!dp || pluginTabFor(dp) !== pTab) continue;
+        if (pdID === pKey) sawPlug = true;
+        pDone.push(dp);
+      }
+      if (!sawPlug) {
+        if (isPluginRunning(pItem)) pRunning.push(pItem);
+        else pDone.push(pItem);
+      }
+      var pGrouped = groupPluginsIntoSessions(pRunning, pDone, allByID);
+      var pAllGroups = pGrouped.runningGroups.concat(pGrouped.doneGroups);
+      for (var pgi = 0; pgi < pAllGroups.length; pgi++) {
+        if (pAllGroups[pgi].key === pItem.session_id) {
+          return { kind: "plugin", tab: pTab, group: pAllGroups[pgi], pluginKey: pKey };
+        }
+      }
+      return null;
     }
+    if (!agent) return null;
+    if (agent.run_id && !allByID[agent.run_id]) allByID[agent.run_id] = agent;
+    var tab = agentTabFor(agent);
+    var tabRunning = [];
+    var tabDone = [];
+    var sawTarget = false;
+    if (previewAgent && tab === "live") {
+      if (previewAgent.run_id === agent.run_id) sawTarget = true;
+      if (previewAgent.running) tabRunning.push(previewAgent);
+      else if (previewAgent.finalized) tabDone.push(previewAgent);
+    }
+    for (var ri = 0; ri < runningOrder.length; ri++) {
+      var rID = runningOrder[ri];
+      var ra = agentsByID[rID];
+      if (!ra || agentTabFor(ra) !== tab) continue;
+      if (rID === agent.run_id) sawTarget = true;
+      tabRunning.push(ra);
+    }
+    for (var di = 0; di < doneOrder.length; di++) {
+      var dID = doneOrder[di];
+      var da = doneByID[dID];
+      if (!da || agentTabFor(da) !== tab) continue;
+      if (dID === agent.run_id) sawTarget = true;
+      tabDone.push(da);
+    }
+    if (!sawTarget) {
+      if (agent.running && !agent.finalized) tabRunning.push(agent);
+      else tabDone.push(agent);
+    }
+    var grouped = groupTabRunsIntoSessions(tabRunning, tabDone, allByID);
+    var targetKey = effectiveSessionKey(agent, allByID);
+    var allGroups = grouped.runningGroups.concat(grouped.doneGroups);
+    for (var gi = 0; gi < allGroups.length; gi++) {
+      if (allGroups[gi].key === targetKey) {
+        return { kind: "agent", tab: tab, group: allGroups[gi] };
+      }
+    }
+    return null;
+  }
 
-    if (agent.activity) {
-      if (popActivityRow) popActivityRow.hidden = false;
-      popActivity.hidden = false;
-      configureExpandableText(popActivity, popActivityExpand, popActivityRow, {
-        key: "pop-activity:" + agent.run_id,
-        collapsedText: agent.activity,
-        fullText: activityExpandText(agent) || agent.activity,
-        noun: activityExpandNoun(agent),
-        slot: "pop-activity",
-        isCommand: agent.stage === "command"
-      });
+  function tagPopoverCompatAttrs(sessLi, runID, resolved) {
+    if (!sessLi || !resolved) return;
+    function tag(el, attr) {
+      if (el) el.setAttribute(attr, "");
+    }
+    var isPlugin = resolved.kind === "plugin";
+    var safeTarget = String(isPlugin ? resolved.pluginKey : (runID || "")).replace(/"/g, "");
+    var hoveredRow = safeTarget
+      ? sessLi.querySelector(isPlugin ? ('[data-plugin-row="' + safeTarget + '"]') : ('[data-agent-row="' + safeTarget + '"]'))
+      : null;
+    var sessHarnessEl = sessLi.querySelector(".agent-session-actions [data-harness-link]");
+    var sessHarnessCliEl = sessLi.querySelector(".agent-session-actions .agent-harness-copy-btn");
+
+    if (hoveredRow) {
+      if (sessLi.querySelectorAll(".agent-item").length > 1) {
+        hoveredRow.classList.add("is-popover-hovered");
+        hoveredRow.setAttribute("data-pop-active-row", "true");
+      }
+      tag(hoveredRow.querySelector(".agent-dot"), "data-pop-dot");
+      tag(hoveredRow.querySelector(".agent-item-title"), "data-pop-title");
+      tag(hoveredRow.querySelector('[data-expand-btn="item-title"]'), "data-pop-title-expand");
+      tag(hoveredRow.querySelector(".agent-stage-text"), "data-pop-stage");
+      tag(hoveredRow.querySelector(".agent-pct"), "data-pop-pct");
+      tag(hoveredRow.querySelector(".agent-thinking-pill"), "data-pop-thinking");
+      tag(hoveredRow.querySelector(".agent-progress-track"), "data-pop-track");
+      tag(hoveredRow.querySelector(".agent-progress-fill"), "data-pop-bar");
+      tag(hoveredRow.querySelector(".agent-progress-meta"), "data-pop-prog-meta");
+      tag(hoveredRow.querySelector(".agent-progress-source"), "data-pop-prog-source");
+      tag(hoveredRow.querySelector(".agent-progress-label"), "data-pop-prog-label");
+      tag(hoveredRow.querySelector(".agent-item-activity"), "data-pop-activity");
+      tag(hoveredRow.querySelector('[data-expand-btn="item-activity"]'), "data-pop-activity-expand");
+      tag(hoveredRow.querySelector("[data-agent-dur]"), "data-pop-duration");
+      tag(hoveredRow.querySelector("[data-agent-tokens]"), "data-pop-tokens");
+      tag(
+        hoveredRow.querySelector(".agent-step-link") ||
+          hoveredRow.querySelector(".agent-open-btn") ||
+          sessLi.querySelector(".agent-session-link"),
+        "data-pop-open"
+      );
+      tag(hoveredRow.querySelector("[data-harness-link]") || sessHarnessEl, "data-pop-harness");
+      tag(hoveredRow.querySelector(".agent-harness-copy-btn") || sessHarnessCliEl, "data-pop-harness-cli");
     } else {
-      popActivity.hidden = true;
-      if (popActivityExpand) popActivityExpand.hidden = true;
-      if (popActivityRow) {
-        popActivityRow.classList.remove("is-text-expanded");
-        popActivityRow.hidden = true;
-      }
+      tag(sessLi.querySelector(".agent-session-head .agent-dot"), "data-pop-dot");
+      tag(sessLi.querySelector(".agent-session-title"), "data-pop-title");
+      tag(sessLi.querySelector('.agent-session-head > [data-expand-btn="session-title"]'), "data-pop-title-expand");
+      var footStatus = sessLi.querySelector(".agent-session-foot > span:first-child");
+      tag(footStatus, "data-pop-stage");
+      tag(footStatus, "data-pop-duration");
+      tag(sessLi.querySelector("[data-session-tokens]"), "data-pop-tokens");
+      tag(sessLi.querySelector(".agent-session-link"), "data-pop-open");
+      tag(sessHarnessEl, "data-pop-harness");
+      tag(sessHarnessCliEl, "data-pop-harness-cli");
     }
+  }
 
-    var durText = agent.duration_label || "0s";
-    if (agent.running && agent.live_start_ms > 0) {
-      durText = formatLiveDuration(Math.max(agent.duration_ms || 0, now - agent.live_start_ms), true);
+  function clearDotPopoverDOM() {
+    var pTip = document.getElementById("plugin-btn-tooltip");
+    if (pTip && !pTip.hidden && dotPopover.querySelector('[aria-describedby="plugin-btn-tooltip"]')) {
+      pTip.hidden = true;
     }
-    popDuration.textContent = durText;
-    popTokens.textContent = agent.token_summary || "0 tokens";
-    popTokens.title = agent.token_detail || "";
-    popOpen.href = safeHref(agent.run_url || agent.step_url);
-    popOpen.hidden = !!agent.is_preview;
-    var popAction = resolveWebHarnessAction(agent);
-    applyWebHarnessAnchor(popHarness, popAction, true);
-    applyWebHarnessCliCopyBtn(popHarnessCli, popAction);
+    if (popSessionList) {
+      popSessionList.textContent = "";
+      popSessionList.scrollTop = 0;
+    }
+    dotPopover.removeAttribute("data-pop-session-key");
+    dotPopover.classList.remove("is-waiting", "is-flash-red", "is-flash-blue", "is-flash-yellow");
+  }
+
+  function renderDotPopoverContent(agent) {
+    if (!agent || !popSessionList) return;
+    var runID = activeHoverRunID || agent.run_id;
+    var resolved = resolvePopoverSession(runID, agent);
+    if (!resolved) {
+      clearDotPopoverDOM();
+      return;
+    }
+    var now = Date.now();
+    var sessKeyAttr = resolved.tab + ":" + resolved.group.key;
+    var prevKeyAttr = dotPopover.getAttribute("data-pop-session-key") || "";
+    var prevScrollTop = prevKeyAttr === sessKeyAttr ? popSessionList.scrollTop : 0;
+
+    var popOpts = {
+      tab: resolved.tab,
+      keyPrefix: "pop:",
+      inPopover: true,
+      onTextExpandToggle: function () {
+        if (!dotPopover.hidden && activeAnchorEl) positionDotPopover(activeAnchorEl);
+      }
+    };
+    var sessLi = resolved.kind === "plugin"
+      ? renderPluginSessionGroup(resolved.group, now, popOpts)
+      : renderSessionGroup(resolved.group, now, popOpts);
+
+    tagPopoverCompatAttrs(sessLi, runID, resolved);
+
+    dotPopover.setAttribute("data-pop-session-key", sessKeyAttr);
+    dotPopover.classList.toggle("is-waiting", sessLi.classList.contains("is-waiting"));
+    dotPopover.classList.toggle("is-flash-red", sessLi.classList.contains("is-flash-red"));
+    dotPopover.classList.toggle("is-flash-blue", sessLi.classList.contains("is-flash-blue"));
+    dotPopover.classList.toggle("is-flash-yellow", sessLi.classList.contains("is-flash-yellow"));
+
+    popSessionList.textContent = "";
+    popSessionList.appendChild(sessLi);
+    if (prevScrollTop > 0) popSessionList.scrollTop = prevScrollTop;
+
+    if (!dotPopover.hidden) {
+      syncExpandButtons(dotPopover);
+      if (activeAnchorEl) positionDotPopover(activeAnchorEl);
+    }
   }
 
   function showDotPopover(runID, anchor) {
@@ -3787,6 +3830,7 @@
     }
     if (activeHoverRunID && activeHoverRunID !== runID) {
       clearDotPopoverExpanded();
+      if (popSessionList) popSessionList.scrollTop = 0;
     }
     activeHoverRunID = runID;
     activeAnchorEl = anchor || activeAnchorEl;
@@ -3801,21 +3845,21 @@
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = null;
     }
-    if (immediate) {
+    function doHide() {
+      if (isTooltipInPopover()) {
+        hidePromptTooltip(true);
+      }
       clearDotPopoverExpanded();
       activeHoverRunID = "";
       activeAnchorEl = null;
-      dotPopover.classList.remove("is-flash-red");
+      clearDotPopoverDOM();
       dotPopover.hidden = true;
+    }
+    if (immediate) {
+      doHide();
       return;
     }
-    hoverCloseTimer = setTimeout(function () {
-      clearDotPopoverExpanded();
-      activeHoverRunID = "";
-      activeAnchorEl = null;
-      dotPopover.classList.remove("is-flash-red");
-      dotPopover.hidden = true;
-    }, 200);
+    hoverCloseTimer = setTimeout(doHide, 200);
   }
 
   dotPopover.addEventListener("click", function () {
@@ -4026,24 +4070,6 @@
       });
     });
   }
-  if (popTitleExpand) {
-    popTitleExpand.addEventListener("click", function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      toggleExpandableText(popTitle, function () {
-        if (!dotPopover.hidden && activeAnchorEl) positionDotPopover(activeAnchorEl);
-      });
-    });
-  }
-  if (popActivityExpand) {
-    popActivityExpand.addEventListener("click", function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      toggleExpandableText(popActivity, function () {
-        if (!dotPopover.hidden && activeAnchorEl) positionDotPopover(activeAnchorEl);
-      });
-    });
-  }
 
   if (typeof ResizeObserver === "function" && panel) {
     try {
@@ -4110,11 +4136,16 @@
   }
 
   function findSessionBgBtnAnchor(sessionKey) {
-    if (panel.hidden || !sessionKey) return null;
-    var btns = panel.querySelectorAll("[data-session-bg-btn]");
-    for (var i = 0; i < btns.length; i++) {
-      if (btns[i].getAttribute("data-session-bg-btn") === sessionKey && !btns[i].hidden) {
-        return btns[i];
+    if (!sessionKey) return null;
+    var roots = [];
+    if (panel && !panel.hidden) roots.push(panel);
+    if (dotPopover && !dotPopover.hidden) roots.push(dotPopover);
+    for (var ri = 0; ri < roots.length; ri++) {
+      var btns = roots[ri].querySelectorAll("[data-session-bg-btn]");
+      for (var i = 0; i < btns.length; i++) {
+        if (btns[i].getAttribute("data-session-bg-btn") === sessionKey && !btns[i].hidden) {
+          return btns[i];
+        }
       }
     }
     return null;
@@ -4194,7 +4225,7 @@
     if (tipSlot === "action-tip") {
       if (tipAnchorEl && tipAnchorEl.isConnected && !tipAnchorEl.hidden) {
         nextAnchor = tipAnchorEl;
-      } else if (!panel.hidden && String(tipRunID).indexOf("bg:") === 0) {
+      } else if (String(tipRunID).indexOf("bg:") === 0) {
         nextAnchor = findSessionBgBtnAnchor(String(tipRunID).slice(3));
       }
       if (!nextAnchor) {
@@ -4206,10 +4237,13 @@
       hidePromptTooltip(true);
       return;
     }
-    if (tipSlot === "action-tip" && panelBody) {
-      var pbRect = panelBody.getBoundingClientRect();
+    var scrollHost = (dotPopover && dotPopover.contains(nextAnchor))
+      ? popSessionList
+      : ((panelBody && panelBody.contains(nextAnchor)) ? panelBody : null);
+    if (tipSlot === "action-tip" && scrollHost) {
+      var shRect = scrollHost.getBoundingClientRect();
       var aRect = nextAnchor.getBoundingClientRect();
-      if (aRect.bottom <= pbRect.top || aRect.top >= pbRect.bottom) {
+      if (shRect.height > 0 && (aRect.bottom <= shRect.top || aRect.top >= shRect.bottom)) {
         hidePromptTooltip(true);
         return;
       }
@@ -4253,9 +4287,15 @@
       clearTimeout(tipCloseTimer);
       tipCloseTimer = null;
     }
+    if (isTooltipInPopover() && hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = null;
+    }
   });
   promptTooltip.addEventListener("mouseleave", function () {
+    var wasInPopover = isTooltipInPopover();
     hidePromptTooltip(false);
+    if (wasInPopover) hideDotPopover(false);
   });
 
   // Fallback dismissal when a live DOM re-render replaces tipAnchorEl underneath a stationary cursor:
@@ -4268,8 +4308,9 @@
     hidePromptTooltip(false);
   }, { passive: true });
 
-  if (panelBody) {
-    panelBody.addEventListener("pointerdown", function (ev) {
+  function attachPointerHoldGuard(container) {
+    if (!container) return;
+    container.addEventListener("pointerdown", function (ev) {
       if (ev.button !== 0) return;
       if (panelPointerFlushTimer) {
         clearTimeout(panelPointerFlushTimer);
@@ -4286,14 +4327,21 @@
         }
       }, 1200);
     }, true);
+  }
+
+  if (panelBody || dotPopover) {
+    attachPointerHoldGuard(panelBody);
+    attachPointerHoldGuard(dotPopover);
     window.addEventListener("pointerup", schedulePanelPointerRelease, true);
     window.addEventListener("pointercancel", schedulePanelPointerRelease, true);
     window.addEventListener("blur", schedulePanelPointerRelease);
-    panelBody.addEventListener("scroll", function () {
+    var onScrollSyncTip = function () {
       if (!promptTooltip.hidden && tipSlot === "action-tip") {
         syncOpenPromptTooltip();
       }
-    }, { passive: true });
+    };
+    if (panelBody) panelBody.addEventListener("scroll", onScrollSyncTip, { passive: true });
+    if (popSessionList) popSessionList.addEventListener("scroll", onScrollSyncTip, { passive: true });
   }
 
   function persistDone() {
@@ -5753,7 +5801,9 @@
     });
   }
 
-  function renderAgentRow(agent, isRunning, now, sessionHarnessSig) {
+  function renderAgentRow(agent, isRunning, now, sessionHarnessSig, opts) {
+    var textKeyPrefix = (opts && opts.keyPrefix) || "";
+    var onTextExpandToggle = (opts && opts.onTextExpandToggle) || null;
     var anim = ensureAnim(agent.run_id);
     var quiet = isAgentQuiet(agent);
     var waitingForUser = isAgentWaitingForUser(agent);
@@ -5802,9 +5852,9 @@
       titleEl.href = safeHref(agent.run_url || agent.step_url);
     }
     if (fullPrompt) titleEl.setAttribute("data-full-prompt", fullPrompt);
-    var titleExpandBtn = createTextExpandButton(titleEl, "item-title", rowTitleNoun);
+    var titleExpandBtn = createTextExpandButton(titleEl, "item-title", rowTitleNoun, onTextExpandToggle);
     configureExpandableText(titleEl, titleExpandBtn, top, {
-      key: "item-title:" + agent.run_id,
+      key: textKeyPrefix + "item-title:" + agent.run_id,
       collapsedText: rowLabel,
       fullText: fullPrompt || rowLabel,
       noun: rowTitleNoun,
@@ -5889,9 +5939,9 @@
         var act = document.createElement("p");
         act.className = "agent-item-activity";
         var actNoun = activityExpandNoun(agent);
-        var actExpandBtn = createTextExpandButton(act, "item-activity", actNoun);
+        var actExpandBtn = createTextExpandButton(act, "item-activity", actNoun, onTextExpandToggle);
         configureExpandableText(act, actExpandBtn, actRow, {
-          key: "item-activity:" + agent.run_id,
+          key: textKeyPrefix + "item-activity:" + agent.run_id,
           collapsedText: agent.activity,
           fullText: activityExpandText(agent) || agent.activity,
           noun: actNoun,
@@ -5944,6 +5994,7 @@
 
     var tokSpan = document.createElement("span");
     tokSpan.className = "agent-item-tokens";
+    tokSpan.setAttribute("data-agent-tokens", "");
     tokSpan.textContent = agent.token_summary || "0 tokens";
     tokSpan.title = agent.token_detail || "";
     rightMeta.appendChild(tokSpan);
@@ -5979,10 +6030,13 @@
     return li;
   }
 
-  function renderSessionGroup(group, now) {
+  function renderSessionGroup(group, now, opts) {
+    var stateTab = (opts && opts.tab) || activeTab;
+    var textKeyPrefix = (opts && opts.keyPrefix) || "";
+    var onTextExpandToggle = (opts && opts.onTextExpandToggle) || null;
     var isRunningSess = group.runningRuns.length > 0;
     var hasDone = group.doneRuns.length > 0;
-    var sessExpanded = hasDone && isSessionExpanded(group.key);
+    var sessExpanded = hasDone && isSessionExpanded(group.key, stateTab);
 
     var flashYellow = false;
     var flashRed = false;
@@ -6029,9 +6083,9 @@
     titleSpan.className = "agent-session-title";
     var sessTooltip = String(group.tooltip || group.title || "").trim();
     if (sessTooltip) titleSpan.setAttribute("data-full-prompt", sessTooltip);
-    var sessTitleExpandBtn = createTextExpandButton(titleSpan, "session-title", "session title");
+    var sessTitleExpandBtn = createTextExpandButton(titleSpan, "session-title", "session title", onTextExpandToggle);
     configureExpandableText(titleSpan, sessTitleExpandBtn, head, {
-      key: "session-title:" + sessionStateKey(group.key),
+      key: textKeyPrefix + "session-title:" + sessionStateKey(group.key, stateTab),
       collapsedText: group.title,
       fullText: sessTooltip || group.title,
       noun: "session title",
@@ -6067,11 +6121,11 @@
       }
       toggle.appendChild(countBadge);
 
-      (function (boundKey) {
+      (function (boundKey, boundTab) {
         toggle.addEventListener("click", function () {
-          toggleSessionExpandedState(boundKey);
+          toggleSessionExpandedState(boundKey, boundTab);
         });
-      })(group.key);
+      })(group.key, stateTab);
       head.appendChild(toggle);
     } else if (group.isPreview) {
       var lblSpan = document.createElement("span");
@@ -6230,6 +6284,7 @@
 
       var sTokSpan = document.createElement("span");
       sTokSpan.className = "agent-item-tokens";
+      sTokSpan.setAttribute("data-session-tokens", "");
       sTokSpan.textContent = tokText;
       sMeta.appendChild(sTokSpan);
 
@@ -6246,7 +6301,7 @@
       runUl.className = "agent-session-runs";
       runUl.setAttribute("data-session-running-list", group.key);
       for (var ri = 0; ri < group.runningRuns.length; ri++) {
-        runUl.appendChild(renderAgentRow(group.runningRuns[ri], true, now, sessHarnessSig));
+        runUl.appendChild(renderAgentRow(group.runningRuns[ri], true, now, sessHarnessSig, opts));
       }
       sessLi.appendChild(runUl);
     }
@@ -6265,7 +6320,7 @@
       doneUl.className = "agent-session-runs agent-session-done-list";
       doneUl.setAttribute("data-session-done-list", group.key);
       for (var dIdx = 0; dIdx < group.doneRuns.length; dIdx++) {
-        doneUl.appendChild(renderAgentRow(group.doneRuns[dIdx], false, now, sessHarnessSig));
+        doneUl.appendChild(renderAgentRow(group.doneRuns[dIdx], false, now, sessHarnessSig, opts));
       }
       doneWrap.appendChild(doneUl);
       sessLi.appendChild(doneWrap);
@@ -6446,10 +6501,13 @@
     return li;
   }
 
-  function renderPluginSessionGroup(group, now) {
+  function renderPluginSessionGroup(group, now, opts) {
+    var stateTab = (opts && opts.tab) || activeTab;
+    var textKeyPrefix = (opts && opts.keyPrefix) || "";
+    var onTextExpandToggle = (opts && opts.onTextExpandToggle) || null;
     var isRunningSess = group.runningPlugins.length > 0;
     var hasDone = group.donePlugins.length > 0;
-    var sessExpanded = hasDone && isSessionExpanded(group.key);
+    var sessExpanded = hasDone && isSessionExpanded(group.key, stateTab);
 
     var flashYellow = false;
     var flashBlue = false;
@@ -6485,9 +6543,9 @@
     titleSpan.className = "agent-session-title";
     var sessTooltip = String(group.tooltip || group.title || "").trim();
     if (sessTooltip) titleSpan.setAttribute("data-full-prompt", sessTooltip);
-    var sessTitleExpandBtn = createTextExpandButton(titleSpan, "session-title", "session title");
+    var sessTitleExpandBtn = createTextExpandButton(titleSpan, "session-title", "session title", onTextExpandToggle);
     configureExpandableText(titleSpan, sessTitleExpandBtn, head, {
-      key: "session-title:" + sessionStateKey(group.key),
+      key: textKeyPrefix + "session-title:" + sessionStateKey(group.key, stateTab),
       collapsedText: group.title,
       fullText: sessTooltip || group.title,
       noun: "session title",
@@ -6522,9 +6580,11 @@
         : (group.donePlugins.length === 1 ? "1 plugin" : (group.donePlugins.length + " plugins"));
       toggle.appendChild(countBadge);
 
-      toggle.addEventListener("click", function () {
-        toggleSessionExpandedState(group.key);
-      });
+      (function (boundKey, boundTab) {
+        toggle.addEventListener("click", function () {
+          toggleSessionExpandedState(boundKey, boundTab);
+        });
+      })(group.key, stateTab);
       head.appendChild(toggle);
     } else {
       var lblLink = document.createElement("a");
@@ -6986,44 +7046,29 @@
         if (openPopKind && openPopKind !== "question") {
           setDotStyle(shotDot, (openPopKind === "start" && !isAgentWaitingForUser(ra) && !isAgentError(ra) && !ra.finalized) ? "#facc15" : tickDotColor, tickPct);
         }
-        if (expanded) {
-          var rowDotEl = panel.querySelector('[data-agent-row="' + safeSel + '"] .agent-dot');
+        var tickAgentRowInContainer = function (root) {
+          if (!root) return;
+          var rowDotEl = root.querySelector('[data-agent-row="' + safeSel + '"] .agent-dot');
           if (rowDotEl) setDotStyle(rowDotEl, tickDotColor, tickPct);
           if (ra.live_start_ms > 0) {
-            var el = panel.querySelector('[data-agent-dur="' + safeSel + '"]');
+            var el = root.querySelector('[data-agent-dur="' + safeSel + '"]');
             if (el) el.textContent = formatLiveDuration(Math.max(ra.duration_ms || 0, now - ra.live_start_ms), true);
           }
           var tickRound = Math.round(tickPct);
-          var fillEl = panel.querySelector('[data-agent-bar-fill="' + safeSel + '"]');
+          var fillEl = root.querySelector('[data-agent-bar-fill="' + safeSel + '"]');
           if (fillEl) {
             fillEl.style.width = tickPct.toFixed(1) + "%";
             fillEl.style.setProperty("--bar-color", tickDotColor);
           }
-          var trackEl = panel.querySelector('[data-agent-bar-track="' + safeSel + '"]');
+          var trackEl = root.querySelector('[data-agent-bar-track="' + safeSel + '"]');
           if (trackEl) trackEl.setAttribute("aria-valuenow", String(tickRound));
-          var pctEl = panel.querySelector('[data-agent-pct="' + safeSel + '"]');
+          var pctEl = root.querySelector('[data-agent-pct="' + safeSel + '"]');
           if (pctEl) pctEl.textContent = String(tickRound) + "%";
-          var lblEl = panel.querySelector('[data-agent-prog-label="' + safeSel + '"]');
+          var lblEl = root.querySelector('[data-agent-prog-label="' + safeSel + '"]');
           if (lblEl) lblEl.textContent = formatLiveProgressLabel(ra, now);
-        }
-      }
-    }
-    if (!dotPopover.hidden && activeHoverRunID) {
-      var ha = lookupAgent(activeHoverRunID);
-      if (ha && ha.running) {
-        var hAnim = ensureAnim(ha.run_id);
-        var hPct = computeLiveProgressPct(ha, hAnim, now);
-        var hDotColor = resolveAgentDotColor(ha, hAnim, now, hPct);
-        setDotStyle(popDot, hDotColor, hPct);
-        if (ha.live_start_ms > 0) {
-          popDuration.textContent = formatLiveDuration(Math.max(ha.duration_ms || 0, now - ha.live_start_ms), true);
-        }
-        popStage.textContent = (ha.stage_label || "Running") + " \u00b7 " + String(Math.round(hPct)) + "%";
-        popBar.style.width = hPct.toFixed(1) + "%";
-        popBar.style.setProperty("--bar-color", hDotColor);
-        if (popProgLabel && popProgMeta.parentNode) {
-          popProgLabel.textContent = formatLiveProgressLabel(ha, now);
-        }
+        };
+        if (expanded) tickAgentRowInContainer(panel);
+        if (!dotPopover.hidden) tickAgentRowInContainer(dotPopover);
       }
     }
   }, 450);

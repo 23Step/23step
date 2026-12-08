@@ -95,8 +95,9 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(indexHtml, /data-upsell-selfhost/);
   assert.match(indexHtml, /data-upsell-settings/);
   assert.match(indexHtml, /data-prompt-tooltip/);
-  assert.match(indexHtml, /data-pop-title-expand/);
-  assert.match(indexHtml, /data-pop-activity-expand/);
+  assert.match(indexHtml, /data-pop-session-list/);
+  assert.doesNotMatch(indexHtml, /data-pop-title-expand/, "static index.html uses dynamic session cards in dot popover");
+  assert.doesNotMatch(indexHtml, /data-pop-activity-expand/, "static index.html uses dynamic session cards in dot popover");
   assert.match(indexHtml, /data-shot-title-expand/);
   assert.match(indexHtml, /data-shot-caption-expand/);
   assert.match(indexHtml, /data-notif-toggle/);
@@ -363,8 +364,12 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /waiting_for_user/);
   assert.match(mainSrc, /waiting for user/);
   assert.match(indexHtml, /data-shot-harness/);
-  assert.match(indexHtml, /data-pop-harness/);
-  assert.match(indexHtml, /data-pop-harness-cli/);
+  assert.match(rendererSrc, /resolvePopoverSession\(/);
+  assert.match(rendererSrc, /tagPopoverCompatAttrs\(/);
+  assert.match(rendererSrc, /data-pop-harness/);
+  assert.match(rendererSrc, /data-pop-harness-cli/);
+  assert.match(rendererSrc, /data-pop-title-expand/);
+  assert.match(rendererSrc, /data-pop-activity-expand/);
   assert.match(mainSrc, /ipcMain\.handle\("open-harness"/);
   assert.match(mainSrc, /buildDesktopHarnessCandidates/);
   assert.match(mainSrc, /resolveDesktopAgentHarnessCli/);
@@ -375,6 +380,8 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(rendererSrc, /triggerHarnessAction\(/);
   assert.match(rendererSrc, /applyHarnessCliCopyBtn\(/);
   const stylesCss = fs.readFileSync(path.join(DESKTOP_DIR, "styles.css"), "utf8");
+  assert.match(stylesCss, /\.agent-dot-popover-list/);
+  assert.match(stylesCss, /\.agent-dot-popover-list \.agent-item\.is-popover-hovered/);
   assert.match(stylesCss, /button\.agent-harness-copy-btn/);
   assert.match(stylesCss, /\.agent-tip-cmd/);
   assert.match(stylesCss, /\.agent-rail-grip/);

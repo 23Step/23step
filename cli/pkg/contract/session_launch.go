@@ -3,6 +3,7 @@ package contract
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -73,6 +74,7 @@ type UserHostSummary struct {
 	DaemonOnline     bool                `json:"daemon_online"`
 	DaemonLastSeenAt string              `json:"daemon_last_seen_at,omitempty"`
 	DaemonCLIVersion string              `json:"daemon_cli_version,omitempty"`
+	DaemonMachineID  string              `json:"daemon_machine_id,omitempty"`
 	Harnesses        []HostHarnessRecord `json:"harnesses"`
 	Workspaces       []string            `json:"workspaces,omitempty"`
 }
@@ -153,6 +155,8 @@ type SessionLaunchJob struct {
 	OutputTail           string                     `json:"output_tail,omitempty"`
 	Error                string                     `json:"error,omitempty"`
 	ClaimedByHost        string                     `json:"claimed_by_host,omitempty"`
+	TargetMachineID      string                     `json:"target_machine_id,omitempty"`
+	ClaimedByMachineID   string                     `json:"claimed_by_machine_id,omitempty"`
 	CreatedAt            string                     `json:"created_at"`
 	ClaimedAt            string                     `json:"claimed_at,omitempty"`
 	StartedAt            string                     `json:"started_at,omitempty"`
@@ -163,6 +167,7 @@ type SessionLaunchJob struct {
 // CreateSessionLaunchRequest is posted by the Launch UI to enqueue a new session.
 type CreateSessionLaunchRequest struct {
 	Hostname        string   `json:"hostname"`
+	MachineID       string   `json:"machine_id,omitempty"`
 	Harness         string   `json:"harness"`
 	Workspace       string   `json:"workspace,omitempty"`
 	Model           string   `json:"model,omitempty"`
@@ -177,6 +182,7 @@ type CreateSessionLaunchRequest struct {
 // ClaimSessionLaunchesRequest is posted by the local 23step reconcile daemon.
 type ClaimSessionLaunchesRequest struct {
 	Hostname   string `json:"hostname"`
+	MachineID  string `json:"machine_id,omitempty"`
 	Limit      int    `json:"limit,omitempty"`
 	CLIVersion string `json:"cli_version,omitempty"`
 }
@@ -405,14 +411,168 @@ func NormalizePermissionMode(raw string) (string, bool) {
 	}
 }
 
-// AllowedLaunchBinaries returns true only for the vetted headless agent CLI binaries.
+var allowedLaunchBinaries = []string{
+	"agy",
+	"claude",
+	"codex",
+	"cursor-agent",
+	"gemini",
+	"opencode",
+}
+
+// AllowedLaunchBinaries returns a fresh slice of the exact hardcoded CLI binary names
+// the 23step daemon is permitted to spawn (no shell, no paths, no arbitrary commands).
+func AllowedLaunchBinaries() []string {
+	out := make([]string, len(allowedLaunchBinaries))
+	copy(out, allowedLaunchBinaries)
+	return out
+}
+
+// IsAllowedLaunchBinary returns true only for the vetted headless agent CLI binaries.
 func IsAllowedLaunchBinary(bin string) bool {
-	switch strings.TrimSpace(bin) {
-	case "agy", "claude", "codex", "cursor-agent", "gemini", "opencode":
-		return true
-	default:
+	b := strings.TrimSpace(bin)
+	for _, allowed := range allowedLaunchBinaries {
+		if b == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeWorkspaceLexical(raw string) (norm string, caseFold bool, ok bool) {
+	cleaned := CleanLocalWorkspacePath(raw)
+	if cleaned == "" {
+		return "", false, false
+	}
+	// Reject explicit parent-directory traversal segments.
+	for _, seg := range strings.Split(strings.ReplaceAll(cleaned, "\\", "/"), "/") {
+		if seg == ".." {
+			return "", false, false
+		}
+	}
+	if strings.HasPrefix(cleaned, "/") {
+		p := path.Clean(cleaned)
+		if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
+			return "", false, false
+		}
+		return p, false, true
+	}
+	if len(cleaned) >= 3 && cleaned[1] == ':' && cleaned[2] == '/' {
+		drive := strings.ToUpper(cleaned[:2])
+		rest := path.Clean("/" + cleaned[3:])
+		return drive + rest, true, true
+	}
+	return "", false, false
+}
+
+// IsWorkspaceWithinRoot reports whether workspace equals root or is a clean subdirectory
+// beneath root (rejecting traversal segments and sibling prefix tricks like /repo-evil).
+func IsWorkspaceWithinRoot(workspace, root string) bool {
+	ws, wsFold, ok := normalizeWorkspaceLexical(workspace)
+	if !ok {
 		return false
 	}
+	rt, rtFold, ok := normalizeWorkspaceLexical(root)
+	if !ok || wsFold != rtFold {
+		return false
+	}
+	// Never treat the filesystem root ("/" or "C:/") as a permissive allowlist entry.
+	if rt == "/" || (len(rt) == 3 && rt[1] == ':' && rt[2] == '/') {
+		return false
+	}
+	if wsFold {
+		ws = strings.ToLower(ws)
+		rt = strings.ToLower(rt)
+	}
+	if ws == rt {
+		return true
+	}
+	return strings.HasPrefix(ws, rt+"/")
+}
+
+// IsWorkspaceAllowed reports whether workspace matches (equals or sits within) at least
+// one non-root path in allowedRoots.
+func IsWorkspaceAllowed(workspace string, allowedRoots []string) bool {
+	for _, root := range allowedRoots {
+		if IsWorkspaceWithinRoot(workspace, root) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSensitiveWorkspacePath reports whether workspace points to a filesystem root,
+// sensitive OS directory, or well-known credential/configuration directory.
+func IsSensitiveWorkspacePath(workspace, homeDir string) bool {
+	ws, fold, ok := normalizeWorkspaceLexical(workspace)
+	if !ok {
+		return true
+	}
+	if ws == "/" || (len(ws) == 3 && ws[1] == ':' && ws[2] == '/') {
+		return true
+	}
+	if !fold {
+		for _, blocked := range []string{"/etc", "/proc", "/sys", "/dev", "/boot", "/sbin", "/usr/sbin", "/private/etc"} {
+			if ws == blocked || strings.HasPrefix(ws, blocked+"/") {
+				return true
+			}
+		}
+	} else {
+		low := strings.ToLower(ws)
+		for _, blocked := range []string{"c:/windows", "c:/programdata"} {
+			if low == blocked || strings.HasPrefix(low, blocked+"/") {
+				return true
+			}
+		}
+	}
+	if home, hFold, hOK := normalizeWorkspaceLexical(homeDir); hOK && hFold == fold {
+		for _, rel := range []string{
+			".ssh",
+			".gnupg",
+			".aws",
+			".azure",
+			".kube",
+			".docker",
+			".config/23step",
+			".config/gcloud",
+			".config/gh",
+		} {
+			cand := strings.TrimRight(home, "/") + "/" + rel
+			if IsWorkspaceWithinRoot(ws, cand) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ValidateLaunchPermissionMode enforces that permMode is genuinely supported by
+// rawHarness (for new vs resume sessions) so flags are never silently ignored or
+// escalated (e.g. auto-edit -> --full-auto).
+func ValidateLaunchPermissionMode(rawHarness, permMode string, isResume bool) error {
+	info := CanonicalLaunchHarness(rawHarness)
+	mode, ok := NormalizePermissionMode(permMode)
+	if !ok {
+		return fmt.Errorf("unsupported permission mode %q", strings.TrimSpace(permMode))
+	}
+	switch info.ID {
+	case "codex":
+		if mode == LaunchPermAutoEdit {
+			return fmt.Errorf("Codex CLI does not support a separate auto-edit mode without --full-auto; use default, plan (read-only, new sessions), or full-auto (requires --allow-full-auto)")
+		}
+		if isResume && mode == LaunchPermPlan {
+			return fmt.Errorf("Codex CLI resume does not support read-only plan mode; use default or full-auto (requires --allow-full-auto)")
+		}
+	case "cursor":
+		if mode == LaunchPermPlan || mode == LaunchPermAutoEdit {
+			return fmt.Errorf("Cursor CLI (cursor-agent) does not support %s permission mode; use default or full-auto (requires --allow-full-auto)", mode)
+		}
+	case "opencode":
+		if mode != LaunchPermDefault {
+			return fmt.Errorf("OpenCode CLI (opencode run) does not support per-launch %s permission flags; use default and configure permissions in opencode.json", mode)
+		}
+	}
+	return nil
 }
 
 func isCloudOnlyConversationID(harnessID, convID string) bool {
@@ -688,6 +848,9 @@ func BuildCLILaunchSpec(rawHarness, workspace, model, permMode, resumeConvID, ef
 	if !ok {
 		return "", nil, "", fmt.Errorf("unsupported permission mode %q", strings.TrimSpace(permMode))
 	}
+	if err := ValidateLaunchPermissionMode(info.ID, mode, strings.TrimSpace(resumeConvID) != ""); err != nil {
+		return "", nil, "", err
+	}
 
 	model = strings.TrimSpace(model)
 	if !IsValidLaunchModel(model) {
@@ -760,23 +923,18 @@ func BuildCLILaunchSpec(rawHarness, workspace, model, permMode, resumeConvID, ef
 	case "codex":
 		if resumeConvID != "" {
 			args = append(args, "exec", "resume")
-			switch mode {
-			case LaunchPermAutoEdit:
-				args = append(args, "--full-auto")
-			case LaunchPermFullAuto:
+			if mode == LaunchPermFullAuto {
 				args = append(args, "--dangerously-bypass-approvals-and-sandbox")
 			}
 			if model != "" {
 				args = append(args, "-m", model)
 			}
-			args = append(args, resumeConvID, prompt)
+			args = append(args, "--", resumeConvID, prompt)
 		} else {
 			args = append(args, "exec")
 			switch mode {
 			case LaunchPermPlan:
 				args = append(args, "-s", "read-only")
-			case LaunchPermAutoEdit:
-				args = append(args, "--full-auto")
 			case LaunchPermFullAuto:
 				args = append(args, "--dangerously-bypass-approvals-and-sandbox")
 			}
@@ -800,7 +958,7 @@ func BuildCLILaunchSpec(rawHarness, workspace, model, permMode, resumeConvID, ef
 		if resumeConvID != "" {
 			args = append(args, "--resume", resumeConvID)
 		}
-		args = append(args, prompt)
+		args = append(args, "--", prompt)
 
 	case "gemini-cli":
 		switch mode {
@@ -827,7 +985,7 @@ func BuildCLILaunchSpec(rawHarness, workspace, model, permMode, resumeConvID, ef
 		if resumeConvID != "" {
 			args = append(args, "--session", resumeConvID)
 		}
-		args = append(args, prompt)
+		args = append(args, "--", prompt)
 
 	default:
 		return "", nil, "", fmt.Errorf("harness %q cannot be launched via CLI", info.ID)

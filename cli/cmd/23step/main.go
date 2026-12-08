@@ -104,7 +104,8 @@ Usage:
   23step status
   23step note [--state-dir PATH] TEXT
   23step feedback [--state-dir PATH] [--peek] [--json]
-  23step reconcile [--api URL] [--token-file PATH] [--watch] [--interval 15s] [--idle-exit 15m] [--lookback 20m] [--no-launches] [--allow-full-auto] [--json]
+  23step reconcile [--api URL] [--token-file PATH] [--watch] [--interval 15s] [--idle-exit 15m] [--lookback 20m] [--enable-launches] [--no-launches] [--allowed-workspaces DIRS] [--allow-full-auto] [--json]
+                   (remote launches are OFF by default; pass --enable-launches with a sessions:launch token. Only agy, claude, codex, cursor-agent, gemini, and opencode can ever be spawned — no shell.)
   23step login [--dev] [--api URL] [--scopes "runs:write runs:read"] [--name NAME] [--api-key] [--key-file PATH] [--no-browser] [--status] [--json]
   23step logout [--dev] [--api URL] [--json]
   23step auth <token|status|logout> [--dev] [--api URL]
@@ -404,7 +405,9 @@ func reconcileCmd(args []string) int {
 	interval := fs.Duration("interval", reconcile.DefaultInterval, "polling interval when --watch is set")
 	idleExit := fs.Duration("idle-exit", 0, "optional duration after which --watch exits when idle; 0 stays running")
 	lookback := fs.Duration("lookback", reconcile.DefaultLookback, "initial lookback window when no state file exists")
-	noLaunches := fs.Bool("no-launches", false, "do not poll or spawn queued remote session launch jobs")
+	enableLaunches := fs.Bool("enable-launches", launcher.EnvEnableLaunches(), "opt in to polling and spawning queued remote session launch jobs (only agy, claude, codex, cursor-agent, gemini, opencode; requires sessions:launch scope)")
+	noLaunches := fs.Bool("no-launches", false, "disable remote session launch polling (overrides --enable-launches / STEP23_ENABLE_LAUNCHES)")
+	allowedWorkspaces := fs.String("allowed-workspaces", os.Getenv("STEP23_LAUNCH_ALLOWED_WORKSPACES"), "optional path-list of allowed root directories for daemon-launched workspaces")
 	allowFullAuto := fs.Bool("allow-full-auto", launcher.EnvAllowFullAuto(), "allow daemon-launched sessions to run in full-auto permission mode")
 	asJSON := fs.Bool("json", false, "print RunOnce stats as JSON")
 	fs.SetOutput(os.Stderr)
@@ -426,10 +429,12 @@ func reconcileCmd(args []string) int {
 		StateDir:        *stateDir,
 		Interval:        *interval,
 		IdleExit:        *idleExit,
-		Lookback:        *lookback,
-		DisableLaunches: *noLaunches,
-		AllowFullAuto:   *allowFullAuto,
-		CLIVersion:      selfupdate.Current("23step").Version,
+		Lookback:          *lookback,
+		EnableLaunches:    *enableLaunches && !*noLaunches,
+		DisableLaunches:   *noLaunches,
+		AllowFullAuto:     *allowFullAuto,
+		AllowedWorkspaces: launcher.ParseAllowedWorkspaces(*allowedWorkspaces),
+		CLIVersion:        selfupdate.Current("23step").Version,
 	}
 	if *watch {
 		go startPeriodicAutoUpdateLoop(ctx, 30*time.Minute)

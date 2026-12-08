@@ -28,6 +28,7 @@ const (
 	SeedEmail           = "konradjanica@23step.com"
 	ScopeRead           = "runs:read"
 	ScopeWrite          = "runs:write"
+	ScopeLaunch         = "sessions:launch"
 	ScopePluginsRead    = "plugins:read"
 	ScopePluginsComment = "plugins:comment"
 	ScopePluginsTasks   = "plugins:tasks"
@@ -40,7 +41,7 @@ const (
 	// SchemaVersion is the applied DDL generation. The migrate job skips a
 	// version that is already recorded, so a repeat run does not take
 	// ACCESS EXCLUSIVE locks. Services only check this; they never migrate.
-	SchemaVersion = 63
+	SchemaVersion = 64
 	// RetentionDefault is the period applied until an owner chooses another.
 	// NULL retention_days means keep forever. RetentionMin, RetentionMax, and
 	// RetentionMaxEnterprise bound finite periods per plan tier.
@@ -77,6 +78,7 @@ var (
 	ErrForbidden         = errors.New("forbidden")
 	ErrConflict          = errors.New("version conflict")
 	ErrAPIKeysDisabled   = errors.New("api keys are disabled by organization policy")
+	ErrLaunchesDisabled  = errors.New("remote session launches are disabled by organization policy")
 	ErrOrgLimit          = errors.New("organization limit reached")
 	ErrInviteExpired     = errors.New("invite link has expired")
 	ErrInviteRevoked     = errors.New("invite link has been revoked")
@@ -173,6 +175,7 @@ type Org struct {
 	EnterpriseRunsPerMonth int
 	EnterpriseAICredits    int
 	APIKeysDisabled        bool
+	LaunchesDisabled       bool
 }
 
 // EffectiveDefaultVisibility returns the org's default visibility for new runs.
@@ -991,7 +994,13 @@ func (d *DB) migrate(ctx context.Context) error {
 		v = 62
 	}
 	if v < 63 {
-		return d.applyV63(ctx, conn)
+		if err := d.applyV63(ctx, conn); err != nil {
+			return err
+		}
+		v = 63
+	}
+	if v < 64 {
+		return d.applyV64(ctx, conn)
 	}
 	return nil
 }
@@ -3486,6 +3495,36 @@ func (d *DB) applyV63(ctx context.Context, conn *sql.Conn) error {
 	return tx.Commit()
 }
 
+// applyV64 adds org-level remote session launch disablement (orgs.launches_disabled)
+// and per-machine daemon ID columns on user_host_daemons and session_launch_requests.
+func (d *DB) applyV64(ctx context.Context, conn *sql.Conn) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(230230)`); err != nil {
+		return err
+	}
+	v, err := appliedVersion(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if v >= 64 {
+		return tx.Commit()
+	}
+	if v < 63 {
+		return fmt.Errorf("schema version %d is below 63", v)
+	}
+	if _, err := tx.ExecContext(ctx, postgresV64); err != nil {
+		return err
+	}
+	if err := recordVersion(ctx, tx, 64); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func sqliteTableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
 	var name string
 	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name)
@@ -3674,6 +3713,10 @@ func (d *DB) ensureSQLiteColumns(ctx context.Context) error {
 		{"orgs", "enterprise_runs_per_month", `ALTER TABLE orgs ADD COLUMN enterprise_runs_per_month INTEGER NOT NULL DEFAULT 0`},
 		{"orgs", "enterprise_ai_credits", `ALTER TABLE orgs ADD COLUMN enterprise_ai_credits INTEGER NOT NULL DEFAULT 0`},
 		{"orgs", "api_keys_disabled", `ALTER TABLE orgs ADD COLUMN api_keys_disabled INTEGER NOT NULL DEFAULT 0`},
+		{"orgs", "launches_disabled", `ALTER TABLE orgs ADD COLUMN launches_disabled INTEGER NOT NULL DEFAULT 0`},
+		{"user_host_daemons", "machine_id", `ALTER TABLE user_host_daemons ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`},
+		{"session_launch_requests", "target_machine_id", `ALTER TABLE session_launch_requests ADD COLUMN target_machine_id TEXT NOT NULL DEFAULT ''`},
+		{"session_launch_requests", "claimed_by_machine_id", `ALTER TABLE session_launch_requests ADD COLUMN claimed_by_machine_id TEXT NOT NULL DEFAULT ''`},
 		{"oauth_codes", "label", `ALTER TABLE oauth_codes ADD COLUMN label TEXT NOT NULL DEFAULT ''`},
 		{"oauth_tokens", "label", `ALTER TABLE oauth_tokens ADD COLUMN label TEXT NOT NULL DEFAULT ''`},
 		{"runs", "media_purged_at", `ALTER TABLE runs ADD COLUMN media_purged_at TEXT NOT NULL DEFAULT ''`},
@@ -4449,7 +4492,7 @@ func (d *DB) PrincipalForEmail(ctx context.Context, email string) (Principal, er
 		Email:   email,
 		Session: true,
 		Scopes: map[string]bool{
-			ScopeRead: true, ScopeWrite: true,
+			ScopeRead: true, ScopeWrite: true, ScopeLaunch: true,
 			ScopePluginsRead: true, ScopePluginsComment: true, ScopePluginsTasks: true, ScopePluginsWrite: true,
 		},
 	}, nil
@@ -4646,7 +4689,7 @@ func ValidKeyScopes(raw []string) ([]string, bool) {
 	for _, entry := range raw {
 		for _, tok := range strings.Fields(entry) {
 			switch tok {
-			case ScopeRead, ScopeWrite,
+			case ScopeRead, ScopeWrite, ScopeLaunch,
 				ScopePluginsRead, ScopePluginsComment, ScopePluginsTasks, ScopePluginsWrite,
 				LegacyScopeRead, LegacyScopeWrite:
 				if !seen[tok] {
@@ -6195,9 +6238,9 @@ func (d *DB) Org(ctx context.Context, id string) (Org, error) {
 	var o Org
 	err := d.queryOrg(ctx, id, func(qx sqlExec) error {
 		var days sql.NullInt64
-		var confirmed, autoEnable, onboarded, redactPII, apiKeysDisabled int
-		err := qx.QueryRowContext(ctx, d.rebind(`SELECT id, name, owner_email, plan, plan_status, stripe_customer, stripe_sub, retention_days, retention_confirmed, retention_downgraded_at, default_visibility, primary_domain, auto_enable_domain, onboarding_completed, redact_pii, ai_credits_month, ai_credits_used, ai_credits_extra, auto_lastlook_count, enterprise_seats, enterprise_runs_per_month, enterprise_ai_credits, api_keys_disabled FROM orgs WHERE id = ?`), id).
-			Scan(&o.ID, &o.Name, &o.OwnerEmail, &o.Plan, &o.PlanStatus, &o.StripeCustomer, &o.StripeSub, &days, &confirmed, &o.DowngradedAt, &o.DefaultVisibility, &o.PrimaryDomain, &autoEnable, &onboarded, &redactPII, &o.AICreditsMonth, &o.AICreditsUsed, &o.AICreditsExtra, &o.AutoLastLookCount, &o.EnterpriseSeats, &o.EnterpriseRunsPerMonth, &o.EnterpriseAICredits, &apiKeysDisabled)
+		var confirmed, autoEnable, onboarded, redactPII, apiKeysDisabled, launchesDisabled int
+		err := qx.QueryRowContext(ctx, d.rebind(`SELECT id, name, owner_email, plan, plan_status, stripe_customer, stripe_sub, retention_days, retention_confirmed, retention_downgraded_at, default_visibility, primary_domain, auto_enable_domain, onboarding_completed, redact_pii, ai_credits_month, ai_credits_used, ai_credits_extra, auto_lastlook_count, enterprise_seats, enterprise_runs_per_month, enterprise_ai_credits, api_keys_disabled, launches_disabled FROM orgs WHERE id = ?`), id).
+			Scan(&o.ID, &o.Name, &o.OwnerEmail, &o.Plan, &o.PlanStatus, &o.StripeCustomer, &o.StripeSub, &days, &confirmed, &o.DowngradedAt, &o.DefaultVisibility, &o.PrimaryDomain, &autoEnable, &onboarded, &redactPII, &o.AICreditsMonth, &o.AICreditsUsed, &o.AICreditsExtra, &o.AutoLastLookCount, &o.EnterpriseSeats, &o.EnterpriseRunsPerMonth, &o.EnterpriseAICredits, &apiKeysDisabled, &launchesDisabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -6214,6 +6257,7 @@ func (d *DB) Org(ctx context.Context, id string) (Org, error) {
 		o.RedactPII = redactPII != 0
 		o.RedactPIISet = true
 		o.APIKeysDisabled = apiKeysDisabled != 0
+		o.LaunchesDisabled = launchesDisabled != 0
 		return nil
 	})
 	return o, err
@@ -6244,6 +6288,30 @@ func (d *DB) SetAPIKeysDisabled(ctx context.Context, p Principal, disabled bool)
 		outcome = "disabled"
 	}
 	return d.Audit(ctx, p, "set_api_keys_disabled", "", outcome, 0)
+}
+
+// OrgLaunchesDisabled reports whether remote session launches are disabled for orgID.
+func (d *DB) OrgLaunchesDisabled(ctx context.Context, orgID string) bool {
+	if d == nil || strings.TrimSpace(orgID) == "" {
+		return false
+	}
+	o, err := d.Org(ctx, orgID)
+	if err != nil {
+		return false
+	}
+	return o.LaunchesDisabled
+}
+
+// SetLaunchesDisabled toggles whether remote CLI session launches are disabled for the organization.
+func (d *DB) SetLaunchesDisabled(ctx context.Context, p Principal, disabled bool) error {
+	if err := d.execOrg(ctx, p.OrgID, `UPDATE orgs SET launches_disabled = ? WHERE id = ?`, boolInt(disabled), p.OrgID); err != nil {
+		return err
+	}
+	outcome := "allowed"
+	if disabled {
+		outcome = "disabled"
+	}
+	return d.Audit(ctx, p, "set_launches_disabled", "", outcome, 0)
 }
 
 // OrgRedactPII reports whether PII redaction is enabled for orgID (true by default).

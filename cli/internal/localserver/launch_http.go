@@ -3,6 +3,7 @@ package localserver
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -217,6 +218,7 @@ func (s *Server) buildLocalLaunchData(ctx context.Context, opts localLaunchQuery
 		"ok":                true,
 		"local_mode":        true,
 		"local_host":        localHost,
+		"allowed_binaries":  contract.AllowedLaunchBinaries(),
 		"hosts":             hosts,
 		"sessions":          pagedSess,
 		"sessions_page":     sPage,
@@ -388,8 +390,25 @@ func buildContextItemsFromLocalRuns(runs []RunRecord) (sessions []contract.Sessi
 	return sessions, runItems
 }
 
+func (s *Server) checkLocalLaunchCSRF(w http.ResponseWriter, r *http.Request) bool {
+	if strings.TrimSpace(s.cfg.Token) != "" {
+		// Caller already presented a valid Authorization: Bearer token via checkAuth.
+		return true
+	}
+	got := strings.TrimSpace(r.Header.Get("X-Step23-CSRF"))
+	if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.launchCSRF)) != 1 {
+		writeJSONErr(w, http.StatusForbidden, "missing or invalid local launch CSRF token")
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleLaunchData(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
+		return
+	}
+	if strings.TrimSpace(s.cfg.Token) == "" && isLoopbackRemoteAddr(r.RemoteAddr) && !isLoopbackHostHeader(r.Host) {
+		writeJSONErr(w, http.StatusForbidden, "non-loopback Host header rejected")
 		return
 	}
 	q := r.URL.Query()
@@ -422,6 +441,9 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 	}
 	if !isSameOriginLocalRequest(r) {
 		writeJSONErr(w, http.StatusForbidden, "cross-origin session launch request rejected")
+		return
+	}
+	if !s.checkLocalLaunchCSRF(w, r) {
 		return
 	}
 	var req contract.CreateSessionLaunchRequest
@@ -504,11 +526,24 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reqMachineID := strings.TrimSpace(req.MachineID)
+	if reqMachineID != "" && !contract.IsSafeLaunchID(reqMachineID) {
+		writeJSONErr(w, http.StatusBadRequest, "invalid machine_id")
+		return
+	}
 	ws := strings.TrimSpace(req.Workspace)
 	if ws != "" {
 		cleanWS := contract.CleanLocalWorkspacePath(ws)
 		if cleanWS == "" {
 			writeJSONErr(w, http.StatusBadRequest, "workspace must be an absolute local directory path")
+			return
+		}
+		if contract.IsSensitiveWorkspacePath(cleanWS, s.launchHomeDir) {
+			writeJSONErr(w, http.StatusForbidden, "workspace points to a blocked root, system, or credential directory")
+			return
+		}
+		if len(matchedHost.Workspaces) > 0 && !contract.IsWorkspaceAllowed(cleanWS, matchedHost.Workspaces) {
+			writeJSONErr(w, http.StatusForbidden, "workspace must match or sit within a workspace previously recorded on this host")
 			return
 		}
 		ws = cleanWS
@@ -538,9 +573,14 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	targetMachineID := reqMachineID
+	if targetMachineID == "" {
+		targetMachineID = strings.TrimSpace(matchedHost.DaemonMachineID)
+	}
 	job, err := s.store.CreateSessionLaunch(r.Context(), contract.SessionLaunchJob{
 		HostKey:              matchedHost.HostKey,
 		Hostname:             matchedHost.Hostname,
+		TargetMachineID:      targetMachineID,
 		Harness:              execInfo.ID,
 		HarnessLabel:         execInfo.Label,
 		Workspace:            ws,
@@ -565,11 +605,17 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 	if localHostKey != "" && matchedHost.HostKey == localHostKey {
 		if claimed, ok, cerr := s.store.ClaimSessionLaunchByID(r.Context(), job.ID, localHost); cerr == nil && ok {
 			jobID := claimed.ID
+			allowedWS := launcher.EnvAllowedWorkspaces()
+			if len(allowedWS) == 0 && len(matchedHost.Workspaces) > 0 && claimed.Workspace != "" {
+				allowedWS = matchedHost.Workspaces
+			}
 			_, _ = launcher.StartDetached(claimed, launcher.Options{
-				AllowFullAuto: launcher.EnvAllowFullAuto(),
-				HomeDir:       s.launchHomeDir,
-				LogDir:        s.launchLogDir,
-				LookPath:      s.launchLookPath,
+				AllowFullAuto:       launcher.EnvAllowFullAuto(),
+				AllowedWorkspaces:   allowedWS,
+				DisablePIIRedaction: !s.cfg.RedactPII,
+				HomeDir:             s.launchHomeDir,
+				LogDir:              s.launchLogDir,
+				LookPath:            s.launchLookPath,
 				OnStatus: func(upd contract.UpdateSessionLaunchStatusRequest) {
 					statusCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 					defer cancel()
@@ -749,6 +795,9 @@ func (s *Server) handleCancelLaunch(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusForbidden, "cross-origin cancel launch request rejected")
 		return
 	}
+	if !s.checkLocalLaunchCSRF(w, r) {
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if !contract.IsSafeLaunchID(id) {
 		writeJSONErr(w, http.StatusBadRequest, "invalid launch id")
@@ -775,6 +824,16 @@ func (s *Server) handleClaimSessionLaunches(w http.ResponseWriter, r *http.Reque
 	if !s.checkAuth(w, r) {
 		return
 	}
+	if strings.TrimSpace(s.cfg.Token) == "" {
+		if !isLoopbackRemoteAddr(r.RemoteAddr) {
+			writeJSONErr(w, http.StatusForbidden, "session launch claim is only available from loopback without a bearer token")
+			return
+		}
+		if !isSameOriginLocalRequest(r) {
+			writeJSONErr(w, http.StatusForbidden, "cross-origin or non-loopback-Host claim request rejected")
+			return
+		}
+	}
 	var req contract.ClaimSessionLaunchesRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, "invalid json")
@@ -784,11 +843,16 @@ func (s *Server) handleClaimSessionLaunches(w http.ResponseWriter, r *http.Reque
 		writeJSONErr(w, http.StatusBadRequest, "hostname is required")
 		return
 	}
-	if err := s.store.TouchHostDaemon(r.Context(), req.Hostname, req.CLIVersion); err != nil {
+	machineID := strings.TrimSpace(req.MachineID)
+	if machineID != "" && !contract.IsSafeLaunchID(machineID) {
+		writeJSONErr(w, http.StatusBadRequest, "invalid machine_id")
+		return
+	}
+	if err := s.store.TouchHostDaemon(r.Context(), req.Hostname, req.CLIVersion, machineID); err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	claimed, err := s.store.ClaimSessionLaunches(r.Context(), req.Hostname, req.Limit)
+	claimed, err := s.store.ClaimSessionLaunches(r.Context(), req.Hostname, req.Limit, machineID)
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -800,6 +864,16 @@ func (s *Server) handleClaimSessionLaunches(w http.ResponseWriter, r *http.Reque
 func (s *Server) handleUpdateSessionLaunchStatus(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
+	}
+	if strings.TrimSpace(s.cfg.Token) == "" {
+		if !isLoopbackRemoteAddr(r.RemoteAddr) {
+			writeJSONErr(w, http.StatusForbidden, "session launch status is only available from loopback without a bearer token")
+			return
+		}
+		if !isSameOriginLocalRequest(r) {
+			writeJSONErr(w, http.StatusForbidden, "cross-origin or non-loopback-Host status request rejected")
+			return
+		}
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if !contract.IsSafeLaunchID(id) {
@@ -825,8 +899,9 @@ func (s *Server) handleUpdateSessionLaunchStatus(w http.ResponseWriter, r *http.
 }
 
 type localLaunchPageData struct {
-	Header  template.HTML
-	BaseURL string
+	Header    template.HTML
+	BaseURL   string
+	CSRFToken string
 }
 
 var localLaunchPageTmpl = template.Must(template.New("local_launch").Parse(
@@ -837,10 +912,15 @@ func (s *Server) handleLaunchPage(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
 	}
+	if strings.TrimSpace(s.cfg.Token) == "" && isLoopbackRemoteAddr(r.RemoteAddr) && !isLoopbackHostHeader(r.Host) {
+		http.Error(w, "non-loopback Host header rejected", http.StatusForbidden)
+		return
+	}
 	var buf bytes.Buffer
 	if err := localLaunchPageTmpl.Execute(&buf, localLaunchPageData{
-		Header:  s.localPageHeader(r.Context(), "launch"),
-		BaseURL: s.baseURL(r),
+		Header:    s.localPageHeader(r.Context(), "launch"),
+		BaseURL:   s.baseURL(r),
+		CSRFToken: s.launchCSRF,
 	}); err != nil {
 		http.Error(w, "render launch: "+err.Error(), http.StatusInternalServerError)
 		return

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -79,7 +80,7 @@ func (s *Store) upsertHostHarnessLocked(ctx context.Context, hostname, rawHarnes
 }
 
 // TouchHostDaemon records a daemon heartbeat for hostname.
-func (s *Store) TouchHostDaemon(ctx context.Context, hostname, cliVersion string) error {
+func (s *Store) TouchHostDaemon(ctx context.Context, hostname, cliVersion string, machineID ...string) error {
 	hostClean := contract.CleanHostname(hostname)
 	hostKey := contract.NormalizeHostname(hostClean)
 	if hostKey == "" {
@@ -89,18 +90,26 @@ func (s *Store) TouchHostDaemon(ctx context.Context, hostname, cliVersion string
 	if len(ver) > 80 {
 		ver = ver[:80]
 	}
+	mid := ""
+	if len(machineID) > 0 {
+		cand := strings.TrimSpace(machineID[0])
+		if contract.IsSafeLaunchID(cand) {
+			mid = cand
+		}
+	}
 	now := time.Now().UTC()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO host_daemons (host_key, hostname, cli_version, last_seen_at, last_seen_unix)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO host_daemons (host_key, hostname, machine_id, cli_version, last_seen_at, last_seen_unix)
+		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(host_key) DO UPDATE SET
 			hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE host_daemons.hostname END,
+			machine_id = CASE WHEN excluded.machine_id != '' THEN excluded.machine_id ELSE host_daemons.machine_id END,
 			cli_version = CASE WHEN excluded.cli_version != '' THEN excluded.cli_version ELSE host_daemons.cli_version END,
 			last_seen_at = excluded.last_seen_at,
 			last_seen_unix = excluded.last_seen_unix`,
-		hostKey, hostClean, ver, now.Format(time.RFC3339Nano), now.Unix(),
+		hostKey, hostClean, mid, ver, now.Format(time.RFC3339Nano), now.Unix(),
 	)
 	return err
 }
@@ -325,12 +334,12 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 
 	// 3. Daemon heartbeat rows.
 	nowUnix := time.Now().UTC().Unix()
-	dRows, err := s.db.QueryContext(ctx, `SELECT host_key, cli_version, last_seen_at, last_seen_unix FROM host_daemons`)
+	dRows, err := s.db.QueryContext(ctx, `SELECT host_key, machine_id, cli_version, last_seen_at, last_seen_unix FROM host_daemons`)
 	if err == nil {
 		for dRows.Next() {
-			var hk, ver, lastAt string
+			var hk, mid, ver, lastAt string
 			var lastUnix int64
-			if err := dRows.Scan(&hk, &ver, &lastAt, &lastUnix); err != nil {
+			if err := dRows.Scan(&hk, &mid, &ver, &lastAt, &lastUnix); err != nil {
 				break
 			}
 			key := contract.NormalizeHostname(hk)
@@ -338,6 +347,7 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 				sec := toUnixSeconds(lastUnix)
 				h.summary.DaemonLastSeenAt = lastAt
 				h.summary.DaemonCLIVersion = ver
+				h.summary.DaemonMachineID = strings.TrimSpace(mid)
 				h.summary.DaemonOnline = sec > 0 && nowUnix-sec <= contract.DaemonOnlineWindowSeconds
 			}
 		}
@@ -443,6 +453,11 @@ func (s *Store) CreateSessionLaunch(ctx context.Context, job contract.SessionLau
 		}
 	}
 
+	if tm := strings.TrimSpace(job.TargetMachineID); tm != "" && !contract.IsSafeLaunchID(tm) {
+		return contract.SessionLaunchJob{}, fmt.Errorf("invalid target_machine_id")
+	} else {
+		job.TargetMachineID = tm
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
@@ -450,11 +465,11 @@ func (s *Store) CreateSessionLaunch(ctx context.Context, job contract.SessionLau
 			id, host_key, hostname, harness, workspace, model, permission_mode,
 			prompt, effective_prompt, mode, mode_reason, resume_session_id, resume_conversation_id,
 			context_items_json, command_preview, status, pid, log_path, output_tail, error,
-			claimed_by_host, created_at, created_unix, claimed_at, started_at, finished_at, updated_at, updated_unix
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','','',?,?, '','','',?,?)`,
+			claimed_by_host, target_machine_id, claimed_by_machine_id, created_at, created_unix, claimed_at, started_at, finished_at, updated_at, updated_unix
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','','',?,'',?,?, '','','',?,?)`,
 		job.ID, job.HostKey, job.Hostname, job.Harness, job.Workspace, job.Model, job.PermissionMode,
 		job.Prompt, job.EffectivePrompt, job.Mode, job.ModeReason, job.ResumeSessionID, job.ResumeConversationID,
-		ctxJSON, job.CommandPreview, job.Status, nowISO, nowUnix, nowISO, nowUnix,
+		ctxJSON, job.CommandPreview, job.Status, job.TargetMachineID, nowISO, nowUnix, nowISO, nowUnix,
 	)
 	if err != nil {
 		return contract.SessionLaunchJob{}, err
@@ -466,7 +481,7 @@ const localLaunchSelectCols = `
 	id, host_key, hostname, harness, workspace, model, permission_mode,
 	prompt, effective_prompt, mode, mode_reason, resume_session_id, resume_conversation_id,
 	context_items_json, command_preview, status, pid, log_path, output_tail, error,
-	claimed_by_host, created_at, claimed_at, started_at, finished_at, updated_at`
+	claimed_by_host, target_machine_id, claimed_by_machine_id, created_at, claimed_at, started_at, finished_at, updated_at`
 
 func scanLocalLaunch(scan func(dest ...any) error) (contract.SessionLaunchJob, error) {
 	var j contract.SessionLaunchJob
@@ -475,7 +490,7 @@ func scanLocalLaunch(scan func(dest ...any) error) (contract.SessionLaunchJob, e
 		&j.ID, &j.HostKey, &j.Hostname, &j.Harness, &j.Workspace, &j.Model, &j.PermissionMode,
 		&j.Prompt, &j.EffectivePrompt, &j.Mode, &j.ModeReason, &j.ResumeSessionID, &j.ResumeConversationID,
 		&ctxJSON, &j.CommandPreview, &j.Status, &j.PID, &j.LogPath, &j.OutputTail, &j.Error,
-		&j.ClaimedByHost, &j.CreatedAt, &j.ClaimedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt,
+		&j.ClaimedByHost, &j.TargetMachineID, &j.ClaimedByMachineID, &j.CreatedAt, &j.ClaimedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt,
 	); err != nil {
 		return contract.SessionLaunchJob{}, err
 	}
@@ -521,11 +536,19 @@ func (s *Store) GetSessionLaunch(ctx context.Context, id string) (contract.Sessi
 }
 
 // ClaimSessionLaunches atomically transitions up to limit pending jobs for hostname to claimed.
-func (s *Store) ClaimSessionLaunches(ctx context.Context, hostname string, limit int) ([]contract.SessionLaunchJob, error) {
+// Jobs pinned to a target_machine_id can only be claimed by a daemon presenting that exact machineID.
+func (s *Store) ClaimSessionLaunches(ctx context.Context, hostname string, limit int, machineID ...string) ([]contract.SessionLaunchJob, error) {
 	hostClean := contract.CleanHostname(hostname)
 	hostKey := contract.NormalizeHostname(hostClean)
 	if hostKey == "" {
 		return nil, fmt.Errorf("hostname is required")
+	}
+	mid := ""
+	if len(machineID) > 0 {
+		cand := strings.TrimSpace(machineID[0])
+		if contract.IsSafeLaunchID(cand) {
+			mid = cand
+		}
 	}
 	if limit <= 0 {
 		limit = 4
@@ -541,9 +564,9 @@ func (s *Store) ClaimSessionLaunches(ctx context.Context, hostname string, limit
 	defer s.mu.Unlock()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id FROM session_launch_requests
-		WHERE host_key = ? AND status = ?
+		WHERE host_key = ? AND status = ? AND (target_machine_id = '' OR target_machine_id = ?)
 		ORDER BY created_unix ASC, rowid ASC
-		LIMIT ?`, hostKey, contract.LaunchStatusPending, limit)
+		LIMIT ?`, hostKey, contract.LaunchStatusPending, mid, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -560,9 +583,9 @@ func (s *Store) ClaimSessionLaunches(ctx context.Context, hostname string, limit
 	for _, id := range ids {
 		res, err := s.db.ExecContext(ctx, `
 			UPDATE session_launch_requests
-			SET status = ?, claimed_by_host = ?, claimed_at = ?, updated_at = ?, updated_unix = ?
-			WHERE id = ? AND status = ?`,
-			contract.LaunchStatusClaimed, hostClean, nowISO, nowISO, nowUnix, id, contract.LaunchStatusPending,
+			SET status = ?, claimed_by_host = ?, claimed_by_machine_id = ?, claimed_at = ?, updated_at = ?, updated_unix = ?
+			WHERE id = ? AND status = ? AND (target_machine_id = '' OR target_machine_id = ?)`,
+			contract.LaunchStatusClaimed, hostClean, mid, nowISO, nowISO, nowUnix, id, contract.LaunchStatusPending, mid,
 		)
 		if err != nil {
 			continue
@@ -615,19 +638,40 @@ func (s *Store) UpdateSessionLaunchStatus(ctx context.Context, id string, upd co
 	now := time.Now().UTC()
 	nowISO := now.Format(time.RFC3339Nano)
 	nowUnix := now.Unix()
-	tail := upd.OutputTail
+	tail := strings.TrimSpace(upd.OutputTail)
+	if tail != "" {
+		tail, _, _ = contract.RedactTracePII(tail, true)
+		tail = strings.TrimSpace(tail)
+	}
 	if len(tail) > 4096 {
 		tail = tail[len(tail)-4096:]
 	}
 	errMsg := strings.TrimSpace(upd.Error)
+	if errMsg != "" {
+		errMsg, _, _ = contract.RedactTracePII(errMsg, true)
+		errMsg = strings.TrimSpace(errMsg)
+	}
 	if len(errMsg) > 1024 {
 		errMsg = errMsg[:1024]
 	}
 	logPath := strings.TrimSpace(upd.LogPath)
+	if logPath != "" {
+		normLog := strings.ReplaceAll(logPath, "\\", "/")
+		base := path.Base(normLog)
+		if base == "." || base == "/" {
+			logPath = ""
+		} else {
+			logPath = base
+		}
+	}
 	if len(logPath) > 512 {
 		logPath = logPath[:512]
 	}
 	preview := strings.TrimSpace(upd.CommandPreview)
+	if preview != "" {
+		preview, _, _ = contract.RedactTracePII(preview, true)
+		preview = strings.TrimSpace(preview)
+	}
 	if len(preview) > 1024 {
 		preview = preview[:1024]
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -77,6 +78,7 @@ type UserHostSummary struct {
 	DaemonOnline     bool                `json:"daemon_online"`
 	DaemonLastSeenAt string              `json:"daemon_last_seen_at,omitempty"`
 	DaemonCLIVersion string              `json:"daemon_cli_version,omitempty"`
+	DaemonMachineID  string              `json:"daemon_machine_id,omitempty"`
 	Harnesses        []HostHarnessRecord `json:"harnesses"`
 	Workspaces       []string            `json:"workspaces,omitempty"`
 }
@@ -132,6 +134,8 @@ type SessionLaunchJob struct {
 	OutputTail           string                     `json:"output_tail,omitempty"`
 	Error                string                     `json:"error,omitempty"`
 	ClaimedByHost        string                     `json:"claimed_by_host,omitempty"`
+	TargetMachineID      string                     `json:"target_machine_id,omitempty"`
+	ClaimedByMachineID   string                     `json:"claimed_by_machine_id,omitempty"`
 	CreatedAt            string                     `json:"created_at"`
 	ClaimedAt            string                     `json:"claimed_at,omitempty"`
 	StartedAt            string                     `json:"started_at,omitempty"`
@@ -550,171 +554,11 @@ func BuildMCPContextPrompt(userPrompt string, items []SessionLaunchContextItem) 
 
 // BuildCLILaunchPreview validates CLI arguments and formats a safe display preview matching the daemon launcher.
 func BuildCLILaunchPreview(rawHarness, workspace, model, permMode, resumeConvID, effectivePrompt string) (string, error) {
-	info := CanonicalLaunchHarness(rawHarness)
-	if !info.CLILaunchable || info.Binary == "" {
-		if info.Hint != "" {
-			return "", fmt.Errorf("%s", info.Hint)
-		}
-		return "", fmt.Errorf("harness %q cannot be launched via CLI", strings.TrimSpace(rawHarness))
+	_, _, preview, err := contract.BuildCLILaunchSpec(rawHarness, workspace, model, permMode, resumeConvID, effectivePrompt)
+	if err != nil {
+		return "", err
 	}
-	mode, ok := NormalizePermissionMode(permMode)
-	if !ok {
-		return "", fmt.Errorf("unsupported permission mode %q", strings.TrimSpace(permMode))
-	}
-	model = strings.TrimSpace(model)
-	if !IsValidLaunchModel(model) {
-		return "", fmt.Errorf("invalid model %q", model)
-	}
-	resumeConvID = strings.TrimSpace(resumeConvID)
-	if resumeConvID != "" && !IsSafeLaunchID(resumeConvID) {
-		return "", fmt.Errorf("invalid conversation id %q", resumeConvID)
-	}
-	prompt := strings.TrimSpace(effectivePrompt)
-	if prompt == "" {
-		return "", fmt.Errorf("prompt is required")
-	}
-	if strings.ContainsRune(prompt, '\x00') {
-		return "", fmt.Errorf("prompt contains null byte")
-	}
-	ws := ""
-	if strings.TrimSpace(workspace) != "" {
-		ws = contract.CleanLocalWorkspacePath(workspace)
-		if ws == "" {
-			return "", fmt.Errorf("invalid workspace path")
-		}
-	}
-	var args []string
-	switch info.ID {
-	case "antigravity-cli", "antigravity-app":
-		if info.ID == "antigravity-app" && resumeConvID != "" {
-			return "", fmt.Errorf("Antigravity App sessions cannot be resumed natively with agy; start a new session with MCP context instead")
-		}
-		switch mode {
-		case LaunchPermPlan:
-			args = append(args, "--mode", "plan")
-		case LaunchPermAutoEdit:
-			args = append(args, "--mode", "accept-edits")
-		case LaunchPermFullAuto:
-			args = append(args, "--dangerously-skip-permissions")
-		}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if resumeConvID != "" {
-			args = append(args, "--conversation", resumeConvID)
-		}
-		args = append(args, "-p", prompt)
-	case "claude":
-		args = append(args, "-p")
-		switch mode {
-		case LaunchPermPlan:
-			args = append(args, "--permission-mode", "plan")
-		case LaunchPermAutoEdit:
-			args = append(args, "--permission-mode", "acceptEdits")
-		case LaunchPermFullAuto:
-			args = append(args, "--dangerously-skip-permissions")
-		}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if resumeConvID != "" {
-			args = append(args, "--resume", resumeConvID)
-		}
-		args = append(args, "--", prompt)
-	case "codex":
-		if resumeConvID != "" {
-			args = append(args, "exec", "resume")
-			switch mode {
-			case LaunchPermAutoEdit:
-				args = append(args, "--full-auto")
-			case LaunchPermFullAuto:
-				args = append(args, "--dangerously-bypass-approvals-and-sandbox")
-			}
-			if model != "" {
-				args = append(args, "-m", model)
-			}
-			args = append(args, resumeConvID, prompt)
-		} else {
-			args = append(args, "exec")
-			switch mode {
-			case LaunchPermPlan:
-				args = append(args, "-s", "read-only")
-			case LaunchPermAutoEdit:
-				args = append(args, "--full-auto")
-			case LaunchPermFullAuto:
-				args = append(args, "--dangerously-bypass-approvals-and-sandbox")
-			}
-			if model != "" {
-				args = append(args, "-m", model)
-			}
-			args = append(args, "--", prompt)
-		}
-	case "cursor":
-		args = append(args, "-p", "--output-format", "stream-json")
-		if ws != "" {
-			args = append(args, "--workspace", ws)
-		}
-		if mode == LaunchPermFullAuto {
-			args = append(args, "--force")
-		}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if resumeConvID != "" {
-			args = append(args, "--resume", resumeConvID)
-		}
-		args = append(args, prompt)
-	case "gemini-cli":
-		switch mode {
-		case LaunchPermPlan:
-			args = append(args, "--approval-mode", "plan")
-		case LaunchPermAutoEdit:
-			args = append(args, "--approval-mode", "auto_edit")
-		case LaunchPermFullAuto:
-			args = append(args, "--yolo")
-		}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if resumeConvID != "" {
-			args = append(args, "--resume", resumeConvID)
-		}
-		args = append(args, "-p", prompt)
-	case "opencode":
-		args = append(args, "run")
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if resumeConvID != "" {
-			args = append(args, "--session", resumeConvID)
-		}
-		args = append(args, prompt)
-	}
-	parts := make([]string, 0, len(args)+1)
-	parts = append(parts, info.Binary)
-	for _, a := range args {
-		disp := a
-		if utf8.RuneCountInString(disp) > 140 || strings.ContainsAny(disp, "\r\n\t") {
-			disp = sanitizeLaunchMeta(disp, 140)
-		}
-		bare := disp != ""
-		for _, r := range disp {
-			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' || r == '/' || r == ':') {
-				bare = false
-				break
-			}
-		}
-		if bare {
-			parts = append(parts, disp)
-		} else {
-			parts = append(parts, "'"+strings.ReplaceAll(disp, "'", `'\''`)+"'")
-		}
-	}
-	cmd := strings.Join(parts, " ")
-	if ws != "" {
-		cmd = "cd '" + strings.ReplaceAll(ws, "'", `'\''`) + "' && " + cmd
-	}
-	return cmd, nil
+	return preview, nil
 }
 
 func newLaunchRequestID() (string, error) {
@@ -818,7 +662,7 @@ func (d *DB) RecordUserHostHarness(ctx context.Context, orgID, ownerEmail, hostn
 }
 
 // TouchUserHostDaemon records a daemon heartbeat strictly scoped to (p.OrgID, lower(ownerEmail), hostKey).
-func (d *DB) TouchUserHostDaemon(ctx context.Context, p Principal, ownerEmail, hostname, cliVersion string) error {
+func (d *DB) TouchUserHostDaemon(ctx context.Context, p Principal, ownerEmail, hostname, cliVersion string, machineID ...string) error {
 	owner := strings.ToLower(strings.TrimSpace(ownerEmail))
 	hostClean := contract.CleanHostname(hostname)
 	hostKey := NormalizeLaunchHostname(hostClean)
@@ -829,17 +673,25 @@ func (d *DB) TouchUserHostDaemon(ctx context.Context, p Principal, ownerEmail, h
 	if len(ver) > 80 {
 		ver = ver[:80]
 	}
+	mid := ""
+	if len(machineID) > 0 {
+		cand := strings.TrimSpace(machineID[0])
+		if IsSafeLaunchID(cand) {
+			mid = cand
+		}
+	}
 	now := time.Now().UTC()
 	return d.withFlags(ctx, p.OrgID, nil, func(qx sqlExec) error {
 		_, err := qx.ExecContext(ctx, d.rebind(`
-			INSERT INTO user_host_daemons (org_id, owner_email, host_key, hostname, cli_version, last_seen_at, last_seen_unix)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO user_host_daemons (org_id, owner_email, host_key, hostname, machine_id, cli_version, last_seen_at, last_seen_unix)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(org_id, owner_email, host_key) DO UPDATE SET
 				hostname = CASE WHEN excluded.hostname <> '' THEN excluded.hostname ELSE user_host_daemons.hostname END,
+				machine_id = CASE WHEN excluded.machine_id <> '' THEN excluded.machine_id ELSE user_host_daemons.machine_id END,
 				cli_version = CASE WHEN excluded.cli_version <> '' THEN excluded.cli_version ELSE user_host_daemons.cli_version END,
 				last_seen_at = excluded.last_seen_at,
 				last_seen_unix = excluded.last_seen_unix`),
-			p.OrgID, owner, hostKey, hostClean, ver, now.Format(time.RFC3339Nano), now.Unix(),
+			p.OrgID, owner, hostKey, hostClean, mid, ver, now.Format(time.RFC3339Nano), now.Unix(),
 		)
 		return err
 	})
@@ -1080,16 +932,16 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 		// 3. Daemon heartbeat rows (never adds hosts the user hasn't run from).
 		nowUnix := time.Now().UTC().Unix()
 		dRows, err := qx.QueryContext(ctx, d.rebind(`
-			SELECT host_key, cli_version, last_seen_at, last_seen_unix
+			SELECT host_key, machine_id, cli_version, last_seen_at, last_seen_unix
 			FROM user_host_daemons
 			WHERE org_id = ? AND lower(owner_email) = ?`), p.OrgID, owner)
 		if err != nil {
 			return err
 		}
 		for dRows.Next() {
-			var hk, ver, lastAt string
+			var hk, mid, ver, lastAt string
 			var lastUnix int64
-			if err := dRows.Scan(&hk, &ver, &lastAt, &lastUnix); err != nil {
+			if err := dRows.Scan(&hk, &mid, &ver, &lastAt, &lastUnix); err != nil {
 				_ = dRows.Close()
 				return err
 			}
@@ -1097,6 +949,7 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 				sec := normalizeUnixSec(lastUnix)
 				h.summary.DaemonLastSeenAt = lastAt
 				h.summary.DaemonCLIVersion = ver
+				h.summary.DaemonMachineID = strings.TrimSpace(mid)
 				h.summary.DaemonOnline = sec > 0 && nowUnix-sec <= DaemonOnlineWindowSeconds
 			}
 		}
@@ -1173,7 +1026,7 @@ const tenantLaunchSelectCols = `
 	id, owner_email, host_key, hostname, harness, workspace, model, permission_mode,
 	prompt, effective_prompt, mode, mode_reason, resume_session_id, resume_conversation_id,
 	context_items_json, command_preview, status, pid, log_path, output_tail, error,
-	claimed_by_host, created_at, claimed_at, started_at, finished_at, updated_at`
+	claimed_by_host, target_machine_id, claimed_by_machine_id, created_at, claimed_at, started_at, finished_at, updated_at`
 
 func scanTenantLaunch(scan func(dest ...any) error) (SessionLaunchJob, error) {
 	var j SessionLaunchJob
@@ -1182,7 +1035,7 @@ func scanTenantLaunch(scan func(dest ...any) error) (SessionLaunchJob, error) {
 		&j.ID, &j.OwnerEmail, &j.HostKey, &j.Hostname, &j.Harness, &j.Workspace, &j.Model, &j.PermissionMode,
 		&j.Prompt, &j.EffectivePrompt, &j.Mode, &j.ModeReason, &j.ResumeSessionID, &j.ResumeConversationID,
 		&ctxJSON, &j.CommandPreview, &j.Status, &j.PID, &j.LogPath, &j.OutputTail, &j.Error,
-		&j.ClaimedByHost, &j.CreatedAt, &j.ClaimedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt,
+		&j.ClaimedByHost, &j.TargetMachineID, &j.ClaimedByMachineID, &j.CreatedAt, &j.ClaimedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt,
 	); err != nil {
 		return SessionLaunchJob{}, err
 	}
@@ -1198,6 +1051,18 @@ func (d *DB) CreateSessionLaunch(ctx context.Context, p Principal, ownerEmail st
 	owner := strings.ToLower(strings.TrimSpace(ownerEmail))
 	if p.OrgID == "" || owner == "" {
 		return SessionLaunchJob{}, ErrForbidden
+	}
+	if d.OrgLaunchesDisabled(ctx, p.OrgID) {
+		return SessionLaunchJob{}, ErrLaunchesDisabled
+	}
+	if tm := strings.TrimSpace(job.TargetMachineID); tm != "" && !IsSafeLaunchID(tm) {
+		return SessionLaunchJob{}, fmt.Errorf("invalid target_machine_id")
+	} else {
+		job.TargetMachineID = tm
+	}
+	if job.CommandPreview != "" {
+		redPrev, _, _ := contract.RedactTracePII(job.CommandPreview, d.OrgRedactPII(ctx, p.OrgID))
+		job.CommandPreview = strings.TrimSpace(redPrev)
 	}
 	if job.ID == "" {
 		id, err := newLaunchRequestID()
@@ -1229,11 +1094,11 @@ func (d *DB) CreateSessionLaunch(ctx context.Context, p Principal, ownerEmail st
 				id, org_id, owner_email, host_key, hostname, harness, workspace, model, permission_mode,
 				prompt, effective_prompt, mode, mode_reason, resume_session_id, resume_conversation_id,
 				context_items_json, command_preview, status, pid, log_path, output_tail, error,
-				claimed_by_host, created_at, created_unix, claimed_at, started_at, finished_at, updated_at, updated_unix
-			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','','',?,?, '','','',?,?)`),
+				claimed_by_host, target_machine_id, claimed_by_machine_id, created_at, created_unix, claimed_at, started_at, finished_at, updated_at, updated_unix
+			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','','',?,'',?,?, '','','',?,?)`),
 			job.ID, p.OrgID, owner, job.HostKey, job.Hostname, job.Harness, job.Workspace, job.Model, job.PermissionMode,
 			job.Prompt, job.EffectivePrompt, job.Mode, job.ModeReason, job.ResumeSessionID, job.ResumeConversationID,
-			ctxJSON, job.CommandPreview, job.Status, nowISO, nowUnix, nowISO, nowUnix,
+			ctxJSON, job.CommandPreview, job.Status, job.TargetMachineID, nowISO, nowUnix, nowISO, nowUnix,
 		)
 		return err
 	})
@@ -1277,13 +1142,24 @@ func (d *DB) ListSessionLaunches(ctx context.Context, p Principal, ownerEmail st
 }
 
 // ClaimSessionLaunches atomically transitions up to limit (max 4) pending jobs belonging to
-// (p.OrgID, lower(ownerEmail), hostKey) into the 'claimed' state.
-func (d *DB) ClaimSessionLaunches(ctx context.Context, p Principal, ownerEmail, hostname string, limit int) ([]SessionLaunchJob, error) {
+// (p.OrgID, lower(ownerEmail), hostKey) into the 'claimed' state. When a job pins target_machine_id,
+// only a daemon presenting that exact machineID can claim it.
+func (d *DB) ClaimSessionLaunches(ctx context.Context, p Principal, ownerEmail, hostname string, limit int, machineID ...string) ([]SessionLaunchJob, error) {
 	owner := strings.ToLower(strings.TrimSpace(ownerEmail))
 	hostClean := contract.CleanHostname(hostname)
 	hostKey := NormalizeLaunchHostname(hostClean)
 	if p.OrgID == "" || owner == "" || hostKey == "" {
 		return []SessionLaunchJob{}, nil
+	}
+	if d.OrgLaunchesDisabled(ctx, p.OrgID) {
+		return nil, ErrLaunchesDisabled
+	}
+	mid := ""
+	if len(machineID) > 0 {
+		cand := strings.TrimSpace(machineID[0])
+		if IsSafeLaunchID(cand) {
+			mid = cand
+		}
 	}
 	if limit <= 0 {
 		limit = 4
@@ -1301,8 +1177,9 @@ func (d *DB) ClaimSessionLaunches(ctx context.Context, p Principal, ownerEmail, 
 			SELECT id
 			FROM session_launch_requests
 			WHERE org_id = ? AND lower(owner_email) = ? AND host_key = ? AND status = ?
+			  AND (target_machine_id = '' OR target_machine_id = ?)
 			ORDER BY created_unix ASC, id ASC
-			LIMIT ?`), p.OrgID, owner, hostKey, LaunchStatusPending, limit)
+			LIMIT ?`), p.OrgID, owner, hostKey, LaunchStatusPending, mid, limit)
 		if err != nil {
 			return err
 		}
@@ -1318,9 +1195,10 @@ func (d *DB) ClaimSessionLaunches(ctx context.Context, p Principal, ownerEmail, 
 		for _, id := range ids {
 			res, err := qx.ExecContext(ctx, d.rebind(`
 				UPDATE session_launch_requests
-				SET status = ?, claimed_by_host = ?, claimed_at = ?, updated_at = ?, updated_unix = ?
-				WHERE id = ? AND org_id = ? AND lower(owner_email) = ? AND status = ?`),
-				LaunchStatusClaimed, hostClean, nowISO, nowISO, nowUnix, id, p.OrgID, owner, LaunchStatusPending,
+				SET status = ?, claimed_by_host = ?, claimed_by_machine_id = ?, claimed_at = ?, updated_at = ?, updated_unix = ?
+				WHERE id = ? AND org_id = ? AND lower(owner_email) = ? AND status = ?
+				  AND (target_machine_id = '' OR target_machine_id = ?)`),
+				LaunchStatusClaimed, hostClean, mid, nowISO, nowISO, nowUnix, id, p.OrgID, owner, LaunchStatusPending, mid,
 			)
 			if err != nil {
 				return err
@@ -1358,19 +1236,41 @@ func (d *DB) UpdateSessionLaunchStatus(ctx context.Context, p Principal, ownerEm
 	nowISO := now.Format(time.RFC3339Nano)
 	nowUnix := now.Unix()
 
-	tail := upd.OutputTail
+	redactPII := d.OrgRedactPII(ctx, p.OrgID)
+	tail := strings.TrimSpace(upd.OutputTail)
+	if tail != "" {
+		tail, _, _ = contract.RedactTracePII(tail, redactPII)
+		tail = strings.TrimSpace(tail)
+	}
 	if len(tail) > 4096 {
 		tail = tail[len(tail)-4096:]
 	}
 	errMsg := strings.TrimSpace(upd.Error)
+	if errMsg != "" {
+		errMsg, _, _ = contract.RedactTracePII(errMsg, redactPII)
+		errMsg = strings.TrimSpace(errMsg)
+	}
 	if len(errMsg) > 1024 {
 		errMsg = errMsg[:1024]
 	}
 	logPath := strings.TrimSpace(upd.LogPath)
+	if logPath != "" {
+		normLog := strings.ReplaceAll(logPath, "\\", "/")
+		base := path.Base(normLog)
+		if base == "." || base == "/" {
+			logPath = ""
+		} else {
+			logPath = base
+		}
+	}
 	if len(logPath) > 512 {
 		logPath = logPath[:512]
 	}
 	preview := strings.TrimSpace(upd.CommandPreview)
+	if preview != "" {
+		preview, _, _ = contract.RedactTracePII(preview, redactPII)
+		preview = strings.TrimSpace(preview)
+	}
 	if len(preview) > 1024 {
 		preview = preview[:1024]
 	}

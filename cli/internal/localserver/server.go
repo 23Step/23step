@@ -3,7 +3,9 @@ package localserver
 import (
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +56,7 @@ type Server struct {
 	launchHomeDir  string
 	launchLogDir   string
 	launchLookPath func(string) (string, error)
+	launchCSRF     string
 }
 
 // New opens the local store and builds the HTTP server handler.
@@ -69,16 +72,25 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	var csrfBuf [32]byte
+	if _, err := rand.Read(csrfBuf[:]); err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("generate launch csrf token: %w", err)
+	}
 	s := &Server{
 		store:        store,
 		cfg:          cfg,
 		hub:          newLiveHub(),
 		mux:          http.NewServeMux(),
 		staleTimeout: ResolveStaleRunTimeout(cfg.StaleRunTimeout, resolveLocalStaleEnv()),
+		launchCSRF:   hex.EncodeToString(csrfBuf[:]),
 	}
 	s.routes()
 	return s, nil
 }
+
+// LaunchCSRFToken returns the per-process CSRF token required on keyless local launch POSTs.
+func (s *Server) LaunchCSRFToken() string { return s.launchCSRF }
 
 // Store returns the underlying local store.
 func (s *Server) Store() *Store { return s.store }

@@ -1026,6 +1026,7 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 			if org, err := s.accounts.Org(r.Context(), p.OrgID); err == nil {
 				out["org_name"] = org.Name
 				out["api_keys_disabled"] = org.APIKeysDisabled
+				out["launches_disabled"] = org.LaunchesDisabled
 			}
 			if len(p.Scopes) > 0 {
 				var scs []string
@@ -1048,10 +1049,12 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 			email := strings.ToLower(strings.TrimSpace(p.Email))
 			var orgName string
 			var apiKeysDisabled bool
+			var launchesDisabled bool
 			if s.accounts != nil {
 				if org, oerr := s.accounts.Org(r.Context(), p.OrgID); oerr == nil {
 					orgName = org.Name
 					apiKeysDisabled = org.APIKeysDisabled
+					launchesDisabled = org.LaunchesDisabled
 					if email == "" {
 						email = strings.ToLower(strings.TrimSpace(org.OwnerEmail))
 					}
@@ -1072,6 +1075,7 @@ func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {
 				"org_name":          orgName,
 				"scopes":            scs,
 				"api_keys_disabled": apiKeysDisabled,
+				"launches_disabled": launchesDisabled,
 			})
 			return
 		}

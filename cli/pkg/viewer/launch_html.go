@@ -86,6 +86,17 @@ __APP_HEAD__
 .launch-hint{margin:0 14px 10px;padding:9px 11px;border-radius:10px;font-size:.77rem;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.34);color:#fde68a;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;overflow-wrap:anywhere}
 .launch-hint.info{background:rgba(59,130,246,.1);border-color:rgba(59,130,246,.34);color:#bfdbfe}
 .launch-hint-body{flex:1;min-width:0;line-height:1.42}
+.launch-policy-banner{margin:0 0 12px;padding:11px 14px;border-radius:12px;font-size:.81rem;line-height:1.45;background:rgba(239,68,68,.11);border:1px solid rgba(239,68,68,.38);color:#fecaca;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.launch-policy-banner[hidden]{display:none}
+.launch-policy-banner a{color:#fff;text-decoration:underline;font-weight:600}
+.launch-policy-banner.is-info{background:rgba(59,130,246,.1);border-color:rgba(59,130,246,.36);color:#dbeafe}
+.launch-allowlist-note{margin:8px 0 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.025);font-size:.73rem;line-height:1.48;color:var(--mute,#9ca3af);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.launch-allowlist-note strong{color:var(--ink-soft,#d1d5db);font-weight:600}
+.launch-allowlist-note code{font-family:var(--mono,monospace);font-size:.7rem;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);color:#e5e7eb}
+.launch-pop-foot{margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.08);font-size:.69rem;line-height:1.38;color:var(--mute,#9ca3af)}
+.launch-pop-foot code{font-family:var(--mono,monospace);font-size:.67rem;color:#d1d5db}
+.launch-perm-note{margin:5px 0 0;font-size:.69rem;line-height:1.38;color:var(--mute,#9ca3af)}
+.launch-daemon-sub{margin-top:4px;font-size:.72rem;opacity:.88;line-height:1.4}
 
 .launch-toolbar{padding:10px 12px;border-top:1px solid var(--line-soft,rgba(255,255,255,.08));background:rgba(0,0,0,.22);border-radius:0 0 16px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .launch-toolbar-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
@@ -243,8 +254,16 @@ __APP_HEAD__
       </div>
     </div>
 
+    <div id="launch-disabled-banner" class="launch-policy-banner" role="alert" hidden>
+      <div id="launch-disabled-msg"></div>
+      <a id="launch-disabled-link" href="/app/settings#settings-launch-policy" hidden>Manage policy in Settings</a>
+    </div>
+
     <div id="launch-daemon-tip" class="launch-daemon-tip" hidden>
-      <div><strong>Daemon offline.</strong> Queued launches wait until started: <code id="launch-daemon-cmd"></code></div>
+      <div>
+        <div><strong>Daemon offline (or launches not enabled).</strong> Remote launch is opt-in per host: <code id="launch-daemon-cmd"></code></div>
+        <div id="launch-daemon-scope-note" class="launch-daemon-sub"></div>
+      </div>
       <button type="button" class="ghost btn btn-xs" id="launch-copy-daemon">Copy</button>
     </div>
 
@@ -300,6 +319,7 @@ __APP_HEAD__
             <div class="launch-popover" id="launch-pop-harness" role="dialog" aria-label="Select harness" hidden>
               <div class="launch-pop-label"><span>Harness on host</span></div>
               <div id="launch-harnesses" class="launch-harnesses"></div>
+              <div class="launch-pop-foot">Hardcoded allowlist only (no shell): <code>agy</code>, <code>claude</code>, <code>codex</code>, <code>cursor-agent</code>, <code>gemini</code>, <code>opencode</code>.</div>
             </div>
           </div>
 
@@ -334,6 +354,7 @@ __APP_HEAD__
                   <option value="auto-edit">Auto-edit</option>
                   <option value="full-auto">Full auto (needs --allow-full-auto)</option>
                 </select>
+                <p id="launch-perm-note" class="launch-perm-note" hidden></p>
               </div>
             </div>
           </div>
@@ -361,6 +382,13 @@ __APP_HEAD__
       <div id="launch-cmd-body" class="launch-cmd-body" hidden>
         <pre id="launch-cmd-preview" class="launch-cmd">Select a host and CLI harness to preview the daemon command.</pre>
       </div>
+    </div>
+
+    <div class="launch-allowlist-note" id="launch-allowlist-note">
+      <strong>Allowed binaries only:</strong>
+      <span>The daemon launches directly via <code>exec</code> (never through a shell) and can <strong>only</strong> run</span>
+      <code>agy</code> <code>claude</code> <code>codex</code> <code>cursor-agent</code> <code>gemini</code> <code>opencode</code>
+      <span>— arbitrary commands cannot run. Workspaces are restricted to recorded host directories (and optional <code>--allowed-workspaces</code>); <code>full-auto</code> requires <code>--allow-full-auto</code>; log tails are redacted before upload.</span>
     </div>
 
     <section id="launch-quick" class="launch-quick" aria-label="Continue a recent session" hidden>
@@ -425,12 +453,16 @@ __APP_HEAD__
 <script>
 (function(){
   const API_BASE = {{.BaseURL}};
+  const LAUNCH_CSRF = {{.CSRFToken}};
   const PAGE_SIZE = 25;
   const MAX_CLAUDE_UI_URL_LEN = 6000;
   const qs = new URLSearchParams(window.location.search);
 
   const state = {
     localMode: false,
+    launchesDisabled: false,
+    canManageOrg: false,
+    perspectiveReadOnly: false,
     hosts: [],
     sessions: [],
     runs: [],
@@ -802,14 +834,12 @@ __APP_HEAD__
     } else if (info.id === 'codex') {
       if (plan.convId) {
         args.push('exec', 'resume');
-        if (perm === 'auto-edit') args.push('--full-auto');
-        else if (perm === 'full-auto') args.push('--dangerously-bypass-approvals-and-sandbox');
+        if (perm === 'full-auto') args.push('--dangerously-bypass-approvals-and-sandbox');
         if (model) args.push('-m', model);
-        args.push(plan.convId, p);
+        args.push('--', plan.convId, p);
       } else {
         args.push('exec');
         if (perm === 'plan') args.push('-s', 'read-only');
-        else if (perm === 'auto-edit') args.push('--full-auto');
         else if (perm === 'full-auto') args.push('--dangerously-bypass-approvals-and-sandbox');
         if (model) args.push('-m', model);
         args.push('--', p);
@@ -820,7 +850,7 @@ __APP_HEAD__
       if (perm === 'full-auto') args.push('--force');
       if (model) args.push('--model', model);
       if (plan.convId) args.push('--resume', plan.convId);
-      args.push(p);
+      args.push('--', p);
     } else if (info.id === 'gemini-cli') {
       if (perm === 'plan') args.push('--approval-mode', 'plan');
       else if (perm === 'auto-edit') args.push('--approval-mode', 'auto_edit');
@@ -832,7 +862,7 @@ __APP_HEAD__
       args.push('run');
       if (model) args.push('--model', model);
       if (plan.convId) args.push('--session', plan.convId);
-      args.push(p);
+      args.push('--', p);
     }
     const cmd = info.bin + ' ' + args.map(quoteArg).join(' ');
     return ws ? 'cd ' + quoteArg(ws) + ' && ' + cmd : cmd;
@@ -985,9 +1015,15 @@ __APP_HEAD__
     if (hObj.last_seen_at) meta.appendChild(el('span', '', '· Last run ' + fmtTime(hObj.last_seen_at)));
 
     const tip = $('launch-daemon-tip');
-    if (!hObj.daemon_online) {
+    if (!hObj.daemon_online && !state.launchesDisabled) {
       const apiFlag = API_BASE && !API_BASE.includes('app.23step.com') && !API_BASE.includes('api.23step.com') ? ' --api ' + API_BASE : '';
-      $('launch-daemon-cmd').textContent = '23step reconcile --watch --idle-exit 0' + apiFlag;
+      $('launch-daemon-cmd').textContent = '23step reconcile --watch --enable-launches --idle-exit 0' + apiFlag;
+      const scopeNote = $('launch-daemon-scope-note');
+      if (scopeNote) {
+        scopeNote.textContent = state.localMode
+          ? 'Optional: add --allowed-workspaces /path/to/repos to restrict local directories.'
+          : 'Requires a token with sessions:launch scope: 23step login --scopes "runs:write runs:read sessions:launch"' + apiFlag + ' (optional: --allowed-workspaces /path/to/repos).';
+      }
       tip.hidden = false;
     } else {
       tip.hidden = true;
@@ -1304,6 +1340,43 @@ __APP_HEAD__
     }
     renderSelectedTray(plan);
 
+    const har = currentHarness();
+    const host = currentHost();
+    const permSel = $('launch-perm');
+    const permNote = $('launch-perm-note');
+    const hid = har ? canonHarness(har.harness).id : '';
+    const isRes = !!(plan.convId);
+    const unsupportedPerms = new Set();
+    let permHintText = '';
+    if (hid === 'codex') {
+      unsupportedPerms.add('auto-edit');
+      if (isRes) {
+        unsupportedPerms.add('plan');
+        permHintText = 'Codex resume supports default or full-auto only (auto-edit and read-only plan are unavailable).';
+      } else {
+        permHintText = 'Codex does not have a separate auto-edit flag without --full-auto; choose default, plan (read-only), or full-auto.';
+      }
+    } else if (hid === 'cursor') {
+      unsupportedPerms.add('plan');
+      unsupportedPerms.add('auto-edit');
+      permHintText = 'Cursor CLI supports default or full-auto (--force) only.';
+    } else if (hid === 'opencode') {
+      unsupportedPerms.add('plan');
+      unsupportedPerms.add('auto-edit');
+      unsupportedPerms.add('full-auto');
+      permHintText = 'OpenCode CLI uses permissions from opencode.json; only default mode is accepted.';
+    }
+    for (const opt of permSel.options) {
+      opt.disabled = unsupportedPerms.has(opt.value);
+    }
+    if (unsupportedPerms.has(permSel.value)) {
+      permSel.value = 'default';
+    }
+    if (permNote) {
+      permNote.textContent = permHintText;
+      permNote.hidden = !permHintText;
+    }
+
     const cmd = buildCommandPreview(plan);
     $('launch-cmd-preview').textContent = cmd;
     $('launch-cmd-inline').textContent = cmd;
@@ -1314,7 +1387,7 @@ __APP_HEAD__
     const curWS = $('launch-workspace').value.trim();
     $('launch-ws-label').textContent = shortPath(curWS);
     const model = $('launch-model').value.trim();
-    const perm = $('launch-perm').value;
+    const perm = permSel.value;
     const permNames = {default:'', plan:'Plan', 'auto-edit':'Auto-edit', 'full-auto':'Full auto'};
     const optParts = [];
     if (permNames[perm]) optParts.push(permNames[perm]);
@@ -1322,13 +1395,30 @@ __APP_HEAD__
     $('launch-opt-label').textContent = optParts.length ? optParts.join(' · ') : 'Options';
     $('launch-opt-trigger').classList.toggle('is-tuned', optParts.length > 0);
 
-    const har = currentHarness();
-    const host = currentHost();
+    const banner = $('launch-disabled-banner');
+    const bannerMsg = $('launch-disabled-msg');
+    const bannerLink = $('launch-disabled-link');
+    if (state.launchesDisabled) {
+      banner.className = 'launch-policy-banner';
+      bannerMsg.textContent = 'Remote session launches are disabled by your organization administrator. Existing history remains visible below and pending jobs can still be canceled.';
+      bannerLink.hidden = !state.canManageOrg;
+      banner.hidden = false;
+    } else if (state.perspectiveReadOnly) {
+      banner.className = 'launch-policy-banner is-info';
+      bannerMsg.textContent = 'Perspective mode is read-only for Launch. You cannot start or cancel sessions on another user’s machine.';
+      bannerLink.hidden = true;
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+
+    const blockedByPolicy = state.launchesDisabled || state.perspectiveReadOnly;
+    $('launch-prompt').disabled = blockedByPolicy;
     const btn = $('launch-submit');
     const uiBtn = $('launch-open-ui');
     const uiUrl = har ? (har.ui_launch_url || canonHarness(har.harness).uiUrl) : '';
     const cliMissing = !!(har && har.cli_launchable && har.cli_available === false);
-    btn.disabled = !host || !har || !har.cli_launchable;
+    btn.disabled = blockedByPolicy || !host || !har || !har.cli_launchable;
     if (har && har.harness === 'antigravity-app') btn.textContent = 'Launch via agy CLI';
     else btn.textContent = plan.mode === 'resume' ? 'Resume session' : 'Launch session';
 
@@ -1652,6 +1742,9 @@ __APP_HEAD__
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const data = await resp.json();
       state.localMode = !!data.local_mode;
+      state.launchesDisabled = !!data.launches_disabled;
+      state.canManageOrg = !!data.can_manage_org;
+      state.perspectiveReadOnly = !!data.perspective_read_only;
       state.hosts = data.hosts || [];
       state.sessions = data.sessions || [];
       state.runs = data.runs || [];
@@ -1696,6 +1789,8 @@ __APP_HEAD__
 
   async function submitLaunch() {
     setFeedback('', false);
+    if (state.launchesDisabled) { setFeedback('Remote session launches are disabled by organization policy.', true); return; }
+    if (state.perspectiveReadOnly) { setFeedback('Session launch is disabled while viewing another user’s perspective.', true); return; }
     const host = currentHost();
     const har = currentHarness();
     const prompt = $('launch-prompt').value.trim();
@@ -1705,11 +1800,14 @@ __APP_HEAD__
     const btn = $('launch-submit');
     btn.disabled = true;
     try {
+      const headers = {'Content-Type':'application/json', 'Accept':'application/json'};
+      if (LAUNCH_CSRF) headers['X-Step23-CSRF'] = LAUNCH_CSRF;
       const resp = await fetch('/app/launch', {
         method: 'POST',
-        headers: {'Content-Type':'application/json', 'Accept':'application/json'},
+        headers,
         body: JSON.stringify({
           hostname: host.hostname,
+          machine_id: host.daemon_machine_id || '',
           harness: har.harness,
           workspace: $('launch-workspace').value.trim(),
           model: $('launch-model').value.trim(),
@@ -1735,7 +1833,9 @@ __APP_HEAD__
   }
   async function cancelJob(id) {
     try {
-      const resp = await fetch('/app/launch/' + encodeURIComponent(id) + '/cancel', {method:'POST', headers:{'Accept':'application/json'}});
+      const headers = {'Accept':'application/json'};
+      if (LAUNCH_CSRF) headers['X-Step23-CSRF'] = LAUNCH_CSRF;
+      const resp = await fetch('/app/launch/' + encodeURIComponent(id) + '/cancel', {method:'POST', headers});
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.error || ('HTTP ' + resp.status));
       await loadData(true);

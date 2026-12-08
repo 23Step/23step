@@ -45,8 +45,12 @@ type Options struct {
 	IdleExit            time.Duration
 	Lookback            time.Duration
 	OpenRefreshInterval time.Duration
+	EnableLaunches      bool
 	DisableLaunches     bool
 	AllowFullAuto       bool
+	AllowedWorkspaces   []string
+	MachineID           string
+	DisablePIIRedaction bool
 	CLIVersion          string
 
 	// Explicit path overrides (primarily for hermetic tests).
@@ -318,8 +322,9 @@ func runOnceLocked(ctx context.Context, opt Options, stateDir, epHash string) (S
 	}
 
 	// 1b. Heartbeat this host daemon and claim/spawn any pending CLI session launches.
-	if !opt.DisableLaunches && (!opt.Hermetic || opt.EnableLaunchesInHermetic) && host != "" {
-		processPendingLaunches(ctx, cl, host, opt, &stats)
+	// Remote launches are strictly opt-in (EnableLaunches=true and DisableLaunches=false).
+	if opt.EnableLaunches && !opt.DisableLaunches && (!opt.Hermetic || opt.EnableLaunchesInHermetic) && host != "" {
+		processPendingLaunches(ctx, cl, host, stateDir, opt, &stats)
 	}
 
 	// 2. Also inspect local hook `s23-<uid>-conv-*.json` files in /tmp (or HookTempDir)

@@ -405,6 +405,7 @@ CREATE INDEX IF NOT EXISTS idx_host_harnesses_last ON host_harnesses(last_seen_u
 CREATE TABLE IF NOT EXISTS host_daemons (
 	host_key TEXT PRIMARY KEY,
 	hostname TEXT NOT NULL,
+	machine_id TEXT NOT NULL DEFAULT '',
 	cli_version TEXT NOT NULL DEFAULT '',
 	last_seen_at TEXT NOT NULL DEFAULT '',
 	last_seen_unix INTEGER NOT NULL DEFAULT 0
@@ -432,6 +433,8 @@ CREATE TABLE IF NOT EXISTS session_launch_requests (
 	output_tail TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
 	claimed_by_host TEXT NOT NULL DEFAULT '',
+	target_machine_id TEXT NOT NULL DEFAULT '',
+	claimed_by_machine_id TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	created_unix INTEGER NOT NULL,
 	claimed_at TEXT NOT NULL DEFAULT '',
@@ -443,8 +446,19 @@ CREATE TABLE IF NOT EXISTS session_launch_requests (
 CREATE INDEX IF NOT EXISTS idx_launch_req_claim ON session_launch_requests(host_key, status, created_unix ASC);
 CREATE INDEX IF NOT EXISTS idx_launch_req_created ON session_launch_requests(created_unix DESC);
 `
-	_, err := db.Exec(ddl)
-	return err
+	if _, err := db.Exec(ddl); err != nil {
+		return err
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE host_daemons ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_launch_requests ADD COLUMN target_machine_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_launch_requests ADD COLUMN claimed_by_machine_id TEXT NOT NULL DEFAULT ''`,
+	} {
+		if _, err := db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) safePath(rel string) (string, error) {

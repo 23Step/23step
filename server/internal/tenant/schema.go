@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS orgs (
   enterprise_seats INTEGER NOT NULL DEFAULT 0,
   enterprise_runs_per_month INTEGER NOT NULL DEFAULT 0,
   enterprise_ai_credits INTEGER NOT NULL DEFAULT 0,
-  api_keys_disabled INTEGER NOT NULL DEFAULT 0
+  api_keys_disabled INTEGER NOT NULL DEFAULT 0,
+  launches_disabled INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS members (
   org_id TEXT NOT NULL,
@@ -1205,6 +1206,7 @@ CREATE TABLE IF NOT EXISTS user_host_daemons (
   owner_email TEXT NOT NULL,
   host_key TEXT NOT NULL,
   hostname TEXT NOT NULL,
+  machine_id TEXT NOT NULL DEFAULT '',
   cli_version TEXT NOT NULL DEFAULT '',
   last_seen_at TEXT NOT NULL DEFAULT '',
   last_seen_unix BIGINT NOT NULL DEFAULT 0,
@@ -1235,6 +1237,8 @@ CREATE TABLE IF NOT EXISTS session_launch_requests (
   output_tail TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
   claimed_by_host TEXT NOT NULL DEFAULT '',
+  target_machine_id TEXT NOT NULL DEFAULT '',
+  claimed_by_machine_id TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   created_unix BIGINT NOT NULL DEFAULT 0,
   claimed_at TEXT NOT NULL DEFAULT '',
@@ -4140,4 +4144,13 @@ CREATE POLICY admin_all ON session_launch_requests FOR ALL
 `
 
 var v63Tables = []string{"user_host_harnesses", "user_host_daemons", "session_launch_requests"}
+
+// postgresV64 adds org-level remote session launch disablement (orgs.launches_disabled)
+// and per-machine daemon identity binding for session launch jobs.
+const postgresV64 = `
+ALTER TABLE orgs ADD COLUMN IF NOT EXISTS launches_disabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE user_host_daemons ADD COLUMN IF NOT EXISTS machine_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE session_launch_requests ADD COLUMN IF NOT EXISTS target_machine_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE session_launch_requests ADD COLUMN IF NOT EXISTS claimed_by_machine_id TEXT NOT NULL DEFAULT '';
+`
 

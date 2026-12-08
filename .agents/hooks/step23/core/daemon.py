@@ -211,8 +211,11 @@ def maybe_spawn_reconciler_daemon(api_base: str, key: str) -> None:
             child_env["STEP23_TOKEN"] = key
         elif key and (key == LOCAL_NOAUTH_KEY or key.startswith("sto_")):
             child_env.pop("STEP23_TOKEN", None)
+        enable_launches = os.environ.get("STEP23_ENABLE_LAUNCHES", "").strip().lower() in ("1", "true", "yes", "on")
+        cmd = [bin_path, "reconcile", "--api", api_base, "--watch", "--idle-exit", "15m"]
+        cmd.append("--enable-launches" if enable_launches else "--no-launches")
         subprocess.Popen(
-            [bin_path, "reconcile", "--api", api_base, "--watch", "--idle-exit", "15m"],
+            cmd,
             env=child_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

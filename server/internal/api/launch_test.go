@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,11 +48,11 @@ func TestLaunchTabHostHarnessIsolationResumeAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aliceKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "alice-daemon", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	aliceKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "alice-daemon", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeLaunch})
 	if err != nil {
 		t.Fatal(err)
 	}
-	bobKey, _, err := srv.accounts.CreateKey(ctx, bobP, "bob-daemon", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	bobKey, _, err := srv.accounts.CreateKey(ctx, bobP, "bob-daemon", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeLaunch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1002,4 +1003,287 @@ func TestCloudLaunchPaginationShareHydrationStepPinAndDesignA(t *testing.T) {
 			return !!a && !a.hidden && a.textContent === "Launch with 2 selected" && a.getAttribute("href").includes("/app/launch?session=");
 		})()`)
 	})
+}
+
+func TestCloudLaunchSecurityAndOrgAdminDisable(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   dir,
+		OwnerEmail: testOwner,
+		Team:       testMember,
+		ServeMCP:   "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+	ctx := context.Background()
+
+	aliceP, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobP, err := srv.accounts.PrincipalForEmail(ctx, testMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Plain telemetry key (runs:read + runs:write, NO sessions:launch).
+	telemetryKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "telemetry-only", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dedicated launch key (includes sessions:launch).
+	launchKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "daemon-launch", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeLaunch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Unowned/empty-email key (must NEVER fall back to org.OwnerEmail).
+	emptyEmailP := tenant.Principal{
+		UserID:  "service",
+		OrgID:   aliceP.OrgID,
+		Email:   "",
+		Session: true,
+		Scopes:  map[string]bool{tenant.ScopeRead: true, tenant.ScopeWrite: true, tenant.ScopeLaunch: true},
+	}
+	unownedKey, _, err := srv.accounts.CreateKey(ctx, emptyEmailP, "legacy-unowned", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeLaunch})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doJSON := func(method, path string, payload any, token string, cookies ...*http.Cookie) (int, string) {
+		t.Helper()
+		var body io.Reader
+		if payload != nil {
+			b, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, ts.URL+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Origin", ts.URL)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, readBody(t, resp)
+	}
+
+	// Seed one host & workspace for Alice using the plain telemetry key (must still work).
+	code, body := doJSON(http.MethodPost, "/runs/reconcile", contract.ReconcileRequest{
+		Hostname: "alice-laptop",
+		Sessions: []contract.ReconcileSession{{
+			Harness:           "claude",
+			SessionID:         "claude-agent-sec-01",
+			ConversationID:    "sec-01",
+			SessionTitle:      "Security audit",
+			Workspace:         "/Users/alice/work/app",
+			Hostname:          "alice-laptop",
+			CreateMissingRuns: true,
+			Runs: []contract.ReconcileRun{{
+				Prompt: "audit", Model: "claude-sonnet-4-6", CreateIfMissing: true, Finalized: true,
+			}},
+		}},
+	}, telemetryKey)
+	if code != http.StatusOK {
+		t.Fatalf("seed reconcile got %d: %s", code, body)
+	}
+
+	// 1. Telemetry-only runs:write token MUST be rejected (403) on launch create & claim.
+	if c, b := doJSON(http.MethodPost, "/app/launch", createLaunchBody{
+		Hostname: "alice-laptop", Harness: "claude", Workspace: "/Users/alice/work/app", Prompt: "hi",
+	}, telemetryKey); c != http.StatusForbidden || !strings.Contains(b, "sessions:launch") {
+		t.Fatalf("telemetry-only POST /app/launch got %d: %s", c, b)
+	}
+	if c, b := doJSON(http.MethodPost, "/sessions/launches/claim", claimLaunchesBody{
+		Hostname: "alice-laptop", MachineID: "m_alice000111222333",
+	}, telemetryKey); c != http.StatusForbidden || !strings.Contains(b, "sessions:launch") {
+		t.Fatalf("telemetry-only claim got %d: %s", c, b)
+	}
+
+	// 2. Empty-email key MUST NOT fall back to org.OwnerEmail on data, create, or claim.
+	if c, _ := doJSON(http.MethodGet, "/app/launch/data", nil, unownedKey); c != http.StatusForbidden {
+		t.Fatalf("unowned key GET /app/launch/data got %d, want 403", c)
+	}
+	if c, _ := doJSON(http.MethodPost, "/app/launch", createLaunchBody{
+		Hostname: "alice-laptop", Harness: "claude", Workspace: "/Users/alice/work/app", Prompt: "hi",
+	}, unownedKey); c != http.StatusForbidden {
+		t.Fatalf("unowned key POST /app/launch got %d, want 403", c)
+	}
+	if c, _ := doJSON(http.MethodPost, "/sessions/launches/claim", claimLaunchesBody{
+		Hostname: "alice-laptop",
+	}, unownedKey); c != http.StatusForbidden {
+		t.Fatalf("unowned key claim got %d, want 403", c)
+	}
+
+	// 3. Platform-admin perspective impersonation MUST be blocked (403) on POST /app/launch
+	//    and flagged as perspective_read_only in GET /app/launch/data.
+	adminEmail := "admin@23step.com"
+	adminSess := &http.Cookie{Name: sessionCookie, Value: signSession(srv.sessionKey(), adminEmail, time.Now().Add(time.Hour))}
+	perspCk := &http.Cookie{Name: perspectiveCookie, Value: signPerspective(srv.sessionKey(), adminEmail, testOwner, aliceP.OrgID, time.Now().Add(time.Hour))}
+	cPerspData, bPerspData := doJSON(http.MethodGet, "/app/launch/data", nil, "", adminSess, perspCk)
+	if cPerspData != http.StatusOK || !strings.Contains(bPerspData, `"perspective_read_only":true`) {
+		t.Fatalf("perspective GET /app/launch/data got %d: %s", cPerspData, bPerspData)
+	}
+	if c, b := doJSON(http.MethodPost, "/app/launch", createLaunchBody{
+		Hostname: "alice-laptop", Harness: "claude", Workspace: "/Users/alice/work/app", Prompt: "impersonated",
+	}, "", adminSess, perspCk); c != http.StatusForbidden || !strings.Contains(b, "perspective") {
+		t.Fatalf("perspective POST /app/launch got %d: %s", c, b)
+	}
+
+	// 4. Workspace outside recorded host workspaces (and "/" root) rejected with 403.
+	for _, badWS := range []string{"/", "/etc", "/Users/alice/other-repo", "/Users/alice/work/app-evil"} {
+		if c, b := doJSON(http.MethodPost, "/app/launch", createLaunchBody{
+			Hostname: "alice-laptop", Harness: "claude", Workspace: badWS, Prompt: "hi",
+		}, launchKey); c != http.StatusForbidden {
+			t.Fatalf("bad workspace %q got %d, want 403 (%s)", badWS, c, b)
+		}
+	}
+
+	// 5. Machine-ID binding prevents colliding-hostname daemon from claiming another device's job.
+	if c, b := doJSON(http.MethodPost, "/sessions/launches/claim", claimLaunchesBody{
+		Hostname: "alice-laptop", MachineID: "m_device_a_123456", CLIVersion: "v0.4.14",
+	}, launchKey); c != http.StatusOK {
+		t.Fatalf("heartbeat claim got %d: %s", c, b)
+	}
+	cCreate, bCreate := doJSON(http.MethodPost, "/app/launch", createLaunchBody{
+		Hostname: "alice-laptop", Harness: "claude", Workspace: "/Users/alice/work/app/sub", Prompt: "run on A",
+	}, launchKey)
+	if cCreate != http.StatusCreated {
+		t.Fatalf("POST /app/launch subdir got %d: %s", cCreate, bCreate)
+	}
+	var created1 struct {
+		Launch tenant.SessionLaunchJob `json:"launch"`
+	}
+	_ = json.Unmarshal([]byte(bCreate), &created1)
+	if created1.Launch.TargetMachineID != "m_device_a_123456" {
+		t.Fatalf("expected auto-pinned target_machine_id m_device_a_123456, got %q", created1.Launch.TargetMachineID)
+	}
+	// Wrong machine ID and empty machine ID must NOT claim device A's job.
+	for _, otherID := range []string{"m_device_b_999999", ""} {
+		c, b := doJSON(http.MethodPost, "/sessions/launches/claim", claimLaunchesBody{
+			Hostname: "alice-laptop", MachineID: otherID,
+		}, launchKey)
+		if c != http.StatusOK || !strings.Contains(b, `"launches":[]`) {
+			t.Fatalf("machine %q unexpectedly claimed job: %d %s", otherID, c, b)
+		}
+	}
+	// Telemetry-only key cannot cancel or update status either.
+	if c, _ := doJSON(http.MethodPost, "/app/launch/"+created1.Launch.ID+"/cancel", nil, telemetryKey); c != http.StatusForbidden {
+		t.Fatalf("telemetry-only cancel got %d, want 403", c)
+	}
+	// Device A claims successfully.
+	cClaimA, bClaimA := doJSON(http.MethodPost, "/sessions/launches/claim", claimLaunchesBody{
+		Hostname: "alice-laptop", MachineID: "m_device_a_123456",
+	}, launchKey)
+	if cClaimA != http.StatusOK || !strings.Contains(bClaimA, created1.Launch.ID) {
+		t.Fatalf("device A claim got %d: %s", cClaimA, bClaimA)
+	}
+	if c, _ := doJSON(http.MethodPost, "/sessions/launches/"+created1.Launch.ID+"/status", tenant.UpdateSessionLaunchStatusInput{
+		Status: tenant.LaunchStatusCompleted,
+	}, telemetryKey); c != http.StatusForbidden {
+		t.Fatalf("telemetry-only status update got %d, want 403", c)
+	}
+
+	// Queue a second pending job before admin disables Launch so we can verify pending cancel still works.
+	cCreate2, bCreate2 := doJSON(http.MethodPost, "/app/launch", createLaunchBody{
+		Hostname: "alice-laptop", Harness: "claude", Workspace: "/Users/alice/work/app", Prompt: "pending job",
+	}, launchKey)
+	if cCreate2 != http.StatusCreated {
+		t.Fatalf("second launch got %d: %s", cCreate2, bCreate2)
+	}
+	var created2 struct {
+		Launch tenant.SessionLaunchJob `json:"launch"`
+	}
+	_ = json.Unmarshal([]byte(bCreate2), &created2)
+
+	// 6. Org admin disables Launch via POST /app/settings; non-admin Bob gets 403 (with valid CSRF so RBAC is tested).
+	aliceSess := &http.Cookie{Name: sessionCookie, Value: signSession(srv.sessionKey(), testOwner, time.Now().Add(time.Hour))}
+	bobSess := &http.Cookie{Name: sessionCookie, Value: signSession(srv.sessionKey(), bobP.Email, time.Now().Add(time.Hour))}
+	aliceCSRF := srv.csrfToken(testOwner)
+	bobCSRF := srv.csrfToken(bobP.Email)
+	if c, b := doJSON(http.MethodPost, "/app/settings", map[string]any{"launches_disabled": true, "csrf": bobCSRF}, "", bobSess); c != http.StatusForbidden || strings.Contains(b, "csrf") {
+		t.Fatalf("non-admin disabling launches got %d (%s), want RBAC 403", c, b)
+	}
+	if c, b := doJSON(http.MethodPost, "/app/settings", map[string]any{"launches_disabled": true, "csrf": aliceCSRF}, "", aliceSess); c != http.StatusOK || !strings.Contains(b, `"launches_disabled":true`) {
+		t.Fatalf("admin disabling launches got %d: %s", c, b)
+	}
+
+	// Settings HTML card, /app/launch HTML, GET /app/launch/data, and /auth/me reflect policy & 6 allowed binaries.
+	cData, bData := doJSON(http.MethodGet, "/app/launch/data", nil, "", aliceSess)
+	if cData != http.StatusOK || !strings.Contains(bData, `"launches_disabled":true`) || !strings.Contains(bData, `"cursor-agent"`) {
+		t.Fatalf("launch data while disabled got %d: %s", cData, bData)
+	}
+	cMe, bMe := doJSON(http.MethodGet, "/auth/me", nil, "", aliceSess)
+	if cMe != http.StatusOK || !strings.Contains(bMe, `"launches_disabled":true`) {
+		t.Fatalf("/auth/me while disabled got %d: %s", cMe, bMe)
+	}
+	cSet, bSet := doJSON(http.MethodGet, "/app/settings", nil, "", aliceSess)
+	if cSet != http.StatusOK || !strings.Contains(bSet, `id="pref-launches-disabled"`) || !strings.Contains(bSet, `id="settings-launch-policy"`) {
+		t.Fatalf("/app/settings missing launch policy toggle: status=%d", cSet)
+	}
+	for _, bin := range []string{"agy", "claude", "codex", "cursor-agent", "gemini", "opencode"} {
+		if !strings.Contains(bSet, "<code>"+bin+"</code>") {
+			t.Errorf("/app/settings missing allowed binary %q", bin)
+		}
+	}
+	// New creates & daemon claims are blocked (403).
+	if c, b := doJSON(http.MethodPost, "/app/launch", createLaunchBody{
+		Hostname: "alice-laptop", Harness: "claude", Workspace: "/Users/alice/work/app", Prompt: "blocked",
+	}, "", aliceSess); c != http.StatusForbidden || !strings.Contains(b, "disabled") {
+		t.Fatalf("browser POST /app/launch while disabled got %d: %s", c, b)
+	}
+	if c, b := doJSON(http.MethodPost, "/sessions/launches/claim", claimLaunchesBody{
+		Hostname: "alice-laptop", MachineID: "m_device_a_123456",
+	}, launchKey); c != http.StatusForbidden || !strings.Contains(b, "disabled") {
+		t.Fatalf("daemon claim while disabled got %d: %s", c, b)
+	}
+	// Canceling an already-pending job and finishing an already-claimed job STILL succeed,
+	// and output_tail secrets are redacted + log_path stripped to basename server-side.
+	if c, b := doJSON(http.MethodPost, "/app/launch/"+created2.Launch.ID+"/cancel", nil, "", aliceSess); c != http.StatusOK {
+		t.Fatalf("cancel pending while disabled got %d: %s", c, b)
+	}
+	secret := "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"
+	cSt, bSt := doJSON(http.MethodPost, "/sessions/launches/"+created1.Launch.ID+"/status", tenant.UpdateSessionLaunchStatusInput{
+		Status:     tenant.LaunchStatusCompleted,
+		LogPath:    "/Users/alice/.local/share/23step/launches/" + created1.Launch.ID + ".log",
+		OutputTail: "leak=" + secret,
+	}, launchKey)
+	if cSt != http.StatusOK {
+		t.Fatalf("status update while disabled got %d: %s", cSt, bSt)
+	}
+	if strings.Contains(bSt, secret) {
+		t.Fatalf("expected secret redacted in stored output_tail: %s", bSt)
+	}
+	if strings.Contains(bSt, "/Users/alice/.local/share") || !strings.Contains(bSt, created1.Launch.ID+".log") {
+		t.Fatalf("expected basename-only log_path in stored job: %s", bSt)
+	}
+
+	// Re-enabling restores launching.
+	if c, b := doJSON(http.MethodPost, "/app/settings", map[string]any{"launches_disabled": false, "csrf": aliceCSRF}, "", aliceSess); c != http.StatusOK || !strings.Contains(b, `"launches_disabled":false`) {
+		t.Fatalf("admin re-enabling launches got %d: %s", c, b)
+	}
+	if c, b := doJSON(http.MethodPost, "/app/launch", createLaunchBody{
+		Hostname: "alice-laptop", Harness: "claude", Workspace: "/Users/alice/work/app", Prompt: "allowed again",
+	}, "", aliceSess); c != http.StatusCreated {
+		t.Fatalf("POST /app/launch after re-enable got %d: %s", c, b)
+	}
 }

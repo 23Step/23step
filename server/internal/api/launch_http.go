@@ -27,6 +27,7 @@ type launchContextItemView struct {
 
 type createLaunchBody struct {
 	Hostname        string   `json:"hostname"`
+	MachineID       string   `json:"machine_id,omitempty"`
 	Harness         string   `json:"harness"`
 	Workspace       string   `json:"workspace,omitempty"`
 	Model           string   `json:"model,omitempty"`
@@ -40,8 +41,79 @@ type createLaunchBody struct {
 
 type claimLaunchesBody struct {
 	Hostname   string `json:"hostname"`
+	MachineID  string `json:"machine_id,omitempty"`
 	Limit      int    `json:"limit,omitempty"`
 	CLIVersion string `json:"cli_version,omitempty"`
+}
+
+// launchMutatePrincipal authenticates POST /app/launch and cancel requests.
+// Unlike generic live-session updates, remote launch mutations:
+//   - are always rejected during platform-admin perspective impersonation,
+//   - require either an interactive same-site browser session or the explicit `sessions:launch` scope,
+//   - never fall back to org.OwnerEmail when a token lacks a bound member email.
+func (s *Server) launchMutatePrincipal(w http.ResponseWriter, r *http.Request) (tenant.Principal, string, bool) {
+	if s.checkDisabledSession(w, r) {
+		return tenant.Principal{}, "", false
+	}
+	if _, _, inPersp := s.activePerspective(r); inPersp {
+		writeErr(w, http.StatusForbidden, "session launch actions are disabled while viewing another user's perspective")
+		return tenant.Principal{}, "", false
+	}
+	p, ok := s.optionalPrincipal(r)
+	if !ok || p.OrgID == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return tenant.Principal{}, "", false
+	}
+	if p.UploadRun != "" {
+		writeErr(w, http.StatusForbidden, "upload token cannot launch sessions")
+		return tenant.Principal{}, "", false
+	}
+	if p.Session {
+		if !sameSiteLogout(r) {
+			writeErr(w, http.StatusForbidden, "cross-site session launch is not allowed")
+			return tenant.Principal{}, "", false
+		}
+	} else if !p.Has(tenant.ScopeLaunch) {
+		writeErr(w, http.StatusForbidden, "missing required scope sessions:launch")
+		return tenant.Principal{}, "", false
+	}
+	ownerEmail := strings.ToLower(strings.TrimSpace(p.Email))
+	if ownerEmail == "" {
+		writeErr(w, http.StatusForbidden, "token must be bound to an individual member email to launch sessions")
+		return tenant.Principal{}, "", false
+	}
+	return p, ownerEmail, true
+}
+
+// launchDaemonPrincipal authenticates daemon claim/status requests.
+// Requires the dedicated `sessions:launch` scope and a member-bound email (never falling back to org.OwnerEmail).
+func (s *Server) launchDaemonPrincipal(w http.ResponseWriter, r *http.Request) (tenant.Principal, string, bool) {
+	if s.checkDisabledSession(w, r) {
+		return tenant.Principal{}, "", false
+	}
+	if _, _, inPersp := s.activePerspective(r); inPersp {
+		writeErr(w, http.StatusForbidden, "session launch daemon endpoints are disabled in perspective mode")
+		return tenant.Principal{}, "", false
+	}
+	p, ok := s.optionalPrincipal(r)
+	if !ok || p.OrgID == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return tenant.Principal{}, "", false
+	}
+	if p.UploadRun != "" {
+		writeErr(w, http.StatusForbidden, "upload token is limited to its run")
+		return tenant.Principal{}, "", false
+	}
+	if !p.Has(tenant.ScopeLaunch) {
+		writeErr(w, http.StatusForbidden, "missing required scope sessions:launch")
+		return tenant.Principal{}, "", false
+	}
+	ownerEmail := strings.ToLower(strings.TrimSpace(p.Email))
+	if ownerEmail == "" {
+		writeErr(w, http.StatusForbidden, "token must be bound to an individual member email for remote launches")
+		return tenant.Principal{}, "", false
+	}
+	return p, ownerEmail, true
 }
 
 func (s *Server) launchAPIHintURL(r *http.Request) string {
@@ -400,8 +472,9 @@ func (s *Server) launchPage(w http.ResponseWriter, r *http.Request) {
 	}
 	var buf bytes.Buffer
 	if err := cloudLaunchPageTmpl.Execute(&buf, struct {
-		Header  template.HTML
-		BaseURL string
+		Header    template.HTML
+		BaseURL   string
+		CSRFToken string
 	}{
 		Header:  s.pageHeader(r, "launch"),
 		BaseURL: s.launchAPIHintURL(r),
@@ -429,11 +502,14 @@ func (s *Server) getLaunchData(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	ownerEmail := s.reconcileOwnerEmail(r.Context(), p)
+	ownerEmail := strings.ToLower(strings.TrimSpace(p.Email))
 	if ownerEmail == "" {
 		writeErr(w, http.StatusForbidden, "account email required to list hosts")
 		return
 	}
+	_, _, inPersp := s.activePerspective(r)
+	launchesDisabled := s.accounts.OrgLaunchesDisabled(r.Context(), p.OrgID)
+	canManageOrg := !inPersp && s.accounts.CanManageOrg(r.Context(), p.OrgID, ownerEmail)
 	hosts, err := s.accounts.ListUserHostsWithHarnesses(r.Context(), p, ownerEmail)
 	if err != nil {
 		s.fail(w, err)
@@ -473,19 +549,23 @@ func (s *Server) getLaunchData(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":                true,
-		"hosts":             hosts,
-		"sessions":          pagedSess,
-		"sessions_page":     sPage,
-		"sessions_limit":    limit,
-		"sessions_total":    sTotal,
-		"sessions_has_more": sHasMore,
-		"runs":              pagedRuns,
-		"runs_page":         rPage,
-		"runs_limit":        limit,
-		"runs_total":        rTotal,
-		"runs_has_more":     rHasMore,
-		"launches":          launches,
+		"ok":                    true,
+		"launches_disabled":     launchesDisabled,
+		"can_manage_org":        canManageOrg,
+		"perspective_read_only": inPersp,
+		"allowed_binaries":      contract.AllowedLaunchBinaries(),
+		"hosts":                 hosts,
+		"sessions":              pagedSess,
+		"sessions_page":         sPage,
+		"sessions_limit":        limit,
+		"sessions_total":        sTotal,
+		"sessions_has_more":     sHasMore,
+		"runs":                  pagedRuns,
+		"runs_page":             rPage,
+		"runs_limit":            limit,
+		"runs_total":            rTotal,
+		"runs_has_more":         rHasMore,
+		"launches":              launches,
 	})
 }
 
@@ -642,13 +722,12 @@ func promoteCloudLaunchViews(items []launchContextItemView, wantIDs []string) []
 }
 
 func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.liveSessionMutatePrincipal(w, r)
+	p, ownerEmail, ok := s.launchMutatePrincipal(w, r)
 	if !ok {
 		return
 	}
-	ownerEmail := strings.ToLower(strings.TrimSpace(p.Email))
-	if ownerEmail == "" {
-		writeErr(w, http.StatusForbidden, "account email required to launch sessions")
+	if s.accounts.OrgLaunchesDisabled(r.Context(), p.OrgID) {
+		writeErr(w, http.StatusForbidden, tenant.ErrLaunchesDisabled.Error())
 		return
 	}
 	var req createLaunchBody
@@ -730,11 +809,24 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reqMachineID := strings.TrimSpace(req.MachineID)
+	if reqMachineID != "" && !tenant.IsSafeLaunchID(reqMachineID) {
+		writeErr(w, http.StatusBadRequest, "invalid machine_id")
+		return
+	}
 	ws := strings.TrimSpace(req.Workspace)
 	if ws != "" {
 		cleanWS := contract.CleanLocalWorkspacePath(ws)
 		if cleanWS == "" {
 			writeErr(w, http.StatusBadRequest, "workspace must be an absolute local directory path")
+			return
+		}
+		if contract.IsSensitiveWorkspacePath(cleanWS, "") {
+			writeErr(w, http.StatusForbidden, "workspace points to a blocked root or system directory")
+			return
+		}
+		if len(matchedHost.Workspaces) > 0 && !contract.IsWorkspaceAllowed(cleanWS, matchedHost.Workspaces) {
+			writeErr(w, http.StatusForbidden, "workspace must match or sit within a workspace previously recorded on this host")
 			return
 		}
 		ws = cleanWS
@@ -780,9 +872,14 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	targetMachineID := reqMachineID
+	if targetMachineID == "" {
+		targetMachineID = strings.TrimSpace(matchedHost.DaemonMachineID)
+	}
 	job, err := s.accounts.CreateSessionLaunch(r.Context(), p, ownerEmail, tenant.SessionLaunchJob{
 		HostKey:              matchedHost.HostKey,
 		Hostname:             matchedHost.Hostname,
+		TargetMachineID:      targetMachineID,
 		Harness:              execInfo.ID,
 		HarnessLabel:         execInfo.Label,
 		Workspace:            ws,
@@ -797,6 +894,10 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		ContextItems:         ctxItems,
 		CommandPreview:       preview,
 	})
+	if errors.Is(err, tenant.ErrLaunchesDisabled) {
+		writeErr(w, http.StatusForbidden, tenant.ErrLaunchesDisabled.Error())
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -980,13 +1081,8 @@ func (s *Server) resolveCloudLaunchContextItems(ctx context.Context, p tenant.Pr
 }
 
 func (s *Server) postCancelLaunch(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.liveSessionMutatePrincipal(w, r)
+	p, ownerEmail, ok := s.launchMutatePrincipal(w, r)
 	if !ok {
-		return
-	}
-	ownerEmail := strings.ToLower(strings.TrimSpace(p.Email))
-	if ownerEmail == "" {
-		writeErr(w, http.StatusForbidden, "account email required")
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
@@ -1016,12 +1112,12 @@ func (s *Server) postCancelLaunch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) postClaimSessionLaunches(w http.ResponseWriter, r *http.Request) {
-	if !s.require(w, r, tenant.ScopeWrite) {
+	caller, ownerEmail, ok := s.launchDaemonPrincipal(w, r)
+	if !ok {
 		return
 	}
-	caller := s.caller(r)
-	if caller.UploadRun != "" {
-		writeErr(w, http.StatusForbidden, "upload token is limited to its run")
+	if s.accounts.OrgLaunchesDisabled(r.Context(), caller.OrgID) {
+		writeErr(w, http.StatusForbidden, tenant.ErrLaunchesDisabled.Error())
 		return
 	}
 	var req claimLaunchesBody
@@ -1033,16 +1129,20 @@ func (s *Server) postClaimSessionLaunches(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "hostname is required")
 		return
 	}
-	ownerEmail := s.reconcileOwnerEmail(r.Context(), caller)
-	if ownerEmail == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "launches": []tenant.SessionLaunchJob{}})
+	machineID := strings.TrimSpace(req.MachineID)
+	if machineID != "" && !tenant.IsSafeLaunchID(machineID) {
+		writeErr(w, http.StatusBadRequest, "invalid machine_id")
 		return
 	}
-	if err := s.accounts.TouchUserHostDaemon(r.Context(), caller, ownerEmail, req.Hostname, req.CLIVersion); err != nil {
+	if err := s.accounts.TouchUserHostDaemon(r.Context(), caller, ownerEmail, req.Hostname, req.CLIVersion, machineID); err != nil {
 		s.fail(w, err)
 		return
 	}
-	claimed, err := s.accounts.ClaimSessionLaunches(r.Context(), caller, ownerEmail, req.Hostname, req.Limit)
+	claimed, err := s.accounts.ClaimSessionLaunches(r.Context(), caller, ownerEmail, req.Hostname, req.Limit, machineID)
+	if errors.Is(err, tenant.ErrLaunchesDisabled) {
+		writeErr(w, http.StatusForbidden, tenant.ErrLaunchesDisabled.Error())
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -1052,17 +1152,8 @@ func (s *Server) postClaimSessionLaunches(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) postSessionLaunchStatus(w http.ResponseWriter, r *http.Request) {
-	if !s.require(w, r, tenant.ScopeWrite) {
-		return
-	}
-	caller := s.caller(r)
-	if caller.UploadRun != "" {
-		writeErr(w, http.StatusForbidden, "upload token is limited to its run")
-		return
-	}
-	ownerEmail := s.reconcileOwnerEmail(r.Context(), caller)
-	if ownerEmail == "" {
-		writeErr(w, http.StatusForbidden, "account email required")
+	caller, ownerEmail, ok := s.launchDaemonPrincipal(w, r)
+	if !ok {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))

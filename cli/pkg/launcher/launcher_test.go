@@ -225,9 +225,23 @@ func TestResolveBinaryFallbackAndEnvClean(t *testing.T) {
 		"ANTIGRAVITY_CONVERSATION_ID=abc",
 		"AGY_REQUIRE_AUTHENTICATED_UI_BOOTSTRAP=1",
 		"STEP23_RUN_ID=r1",
+		"STEP23_TOKEN=st_secret_123",
+		"STEP23_LOCAL_TOKEN=local_secret",
+		"STEP23_ENABLE_LAUNCHES=1",
+		"STEP23_LAUNCH_ALLOW_FULL_AUTO=1",
+		"STEP23_LAUNCH_ALLOWED_WORKSPACES=/tmp",
 	})
 	if len(cleaned) != 1 || cleaned[0] != "KEEP_ME=1" {
 		t.Fatalf("unexpected cleaned env: %v", cleaned)
+	}
+
+	for _, w := range []string{`C:\npm\claude.cmd`, `C:\npm\codex.BAT`, `C:\tool\agy.ps1`} {
+		if !isUnsafeWindowsWrapper(w) {
+			t.Fatalf("expected %q to be flagged as unsafe Windows wrapper", w)
+		}
+	}
+	if isUnsafeWindowsWrapper(`C:\Program Files\claude\claude.exe`) {
+		t.Fatalf("native .exe flagged as unsafe wrapper")
 	}
 
 	withPath := prependPathDir([]string{"PATH=/usr/bin:/bin"}, localBin)
@@ -237,5 +251,85 @@ func TestResolveBinaryFallbackAndEnvClean(t *testing.T) {
 	dedup := prependPathDir(withPath, localBin)
 	if dedup[0] != withPath[0] {
 		t.Fatalf("expected idempotent prependPathDir, got %v", dedup)
+	}
+}
+
+func TestStartDetachedSecurityGuardsAndRedaction(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture requires POSIX")
+	}
+	home := t.TempDir()
+	allowed := filepath.Join(home, "allowed")
+	outside := filepath.Join(home, "outside")
+	sshDir := filepath.Join(home, ".ssh")
+	logDir := filepath.Join(home, "logs")
+	for _, d := range []string{allowed, outside, sshDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symEscape := filepath.Join(allowed, "escape")
+	if err := os.Symlink(outside, symEscape); err != nil {
+		t.Fatal(err)
+	}
+
+	mockBin := filepath.Join(home, "mock-claude")
+	secretToken := "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"
+	script := "#!/bin/sh\necho \"TOKEN=" + secretToken + "\"\necho \"STEP23_TOK=$STEP23_TOKEN\"\nexit 0\n"
+	if err := os.WriteFile(mockBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STEP23_TOKEN", "st_should_not_leak")
+	look := func(string) (string, error) { return mockBin, nil }
+
+	// Reject sensitive ~/.ssh workspace even with no explicit allowlist.
+	if _, err := StartDetached(contract.SessionLaunchJob{
+		ID: "launch_sec_ssh", Harness: "claude", Workspace: sshDir, PermissionMode: "default", Mode: "new", EffectivePrompt: "hi",
+	}, Options{HomeDir: home, LogDir: logDir, LookPath: look}); err == nil {
+		t.Fatalf("expected ~/.ssh workspace rejection")
+	}
+
+	// Reject workspace outside AllowedWorkspaces and symlink escape pointing outside.
+	for _, bad := range []string{outside, symEscape} {
+		if _, err := StartDetached(contract.SessionLaunchJob{
+			ID: "launch_sec_ws", Harness: "claude", Workspace: bad, PermissionMode: "default", Mode: "new", EffectivePrompt: "hi",
+		}, Options{HomeDir: home, LogDir: logDir, AllowedWorkspaces: []string{allowed}, LookPath: look}); err == nil {
+			t.Fatalf("expected workspace allowlist rejection for %q", bad)
+		}
+	}
+
+	// Succeed inside allowed workspace, verify OutputTail redacts secret and LogPath is basename-only.
+	var mu sync.Mutex
+	var updates []contract.UpdateSessionLaunchStatusRequest
+	h, err := StartDetached(contract.SessionLaunchJob{
+		ID: "launch_sec_ok", Harness: "claude", Workspace: allowed, PermissionMode: "default", Mode: "new", EffectivePrompt: "hi",
+	}, Options{
+		HomeDir:           home,
+		LogDir:            logDir,
+		AllowedWorkspaces: []string{allowed},
+		LookPath:          look,
+		OnStatus: func(u contract.UpdateSessionLaunchStatusRequest) {
+			mu.Lock()
+			updates = append(updates, u)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartDetached allowed workspace failed: %v", err)
+	}
+	<-h.Done
+	mu.Lock()
+	defer mu.Unlock()
+	if len(updates) != 2 {
+		t.Fatalf("expected 2 status updates, got %d", len(updates))
+	}
+	if updates[0].LogPath != "launch_sec_ok.log" || updates[1].LogPath != "launch_sec_ok.log" {
+		t.Fatalf("expected basename-only LogPath in status callback, got %q / %q", updates[0].LogPath, updates[1].LogPath)
+	}
+	if strings.Contains(updates[1].OutputTail, secretToken) {
+		t.Fatalf("expected secret token redacted from OutputTail, got %q", updates[1].OutputTail)
+	}
+	if strings.Contains(updates[1].OutputTail, "st_should_not_leak") {
+		t.Fatalf("expected STEP23_TOKEN scrubbed from child env, got %q", updates[1].OutputTail)
 	}
 }

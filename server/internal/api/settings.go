@@ -230,6 +230,20 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.hasLaunchesDisabled {
+		if err := s.accounts.SetLaunchesDisabled(r.Context(), p, req.launchesDisabled); err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.notifyLive(p.OrgID, "settings_changed", "")
+		if jsonClient {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "launches_disabled": req.launchesDisabled})
+			return
+		}
+		http.Redirect(w, r, "/app/settings", http.StatusSeeOther)
+		return
+	}
+
 	orgNow, err := s.accounts.Org(r.Context(), p.OrgID)
 	if err != nil {
 		s.fail(w, err)
@@ -534,7 +548,8 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, p tenant
 		"HasPRSyncSub": hasPRSyncSub, "PRSyncOrgEnabled": prSyncOrgEnabled, "PRSyncPersonalEnabled": prSyncPersonalEnabled,
 		"DefaultVisibility": defVis, "DefaultVisibilityLabel": defaultVisLabel(defVis),
 		"RedactPII": org.EffectiveRedactPII(),
-		"APIKeysDisabled": org.APIKeysDisabled,
+		"APIKeysDisabled":  org.APIKeysDisabled,
+		"LaunchesDisabled": org.LaunchesDisabled,
 		"NotifySquads": notif.NotifySquads, "NotifyTeams": notif.NotifyTeams, "NotifyBackground": notif.NotifyBackground, "NotifyPlugins": notif.NotifyPlugins,
 		"UIPrefsJSON": uiPrefsJSON,
 		"LiveOverlayCard": liveOverlayCard,
@@ -862,6 +877,8 @@ type settingsRequest struct {
 	hasRedactPII         bool
 	apiKeysDisabled      bool
 	hasAPIKeysDisabled   bool
+	launchesDisabled     bool
+	hasLaunchesDisabled  bool
 	hasNotifications     bool
 	notifySquads         *bool
 	notifyTeams          *bool
@@ -896,6 +913,7 @@ func readSettingsRequest(r *http.Request) (settingsRequest, error) {
 			DefaultVisibility *string         `json:"default_visibility"`
 			RedactPII         *bool           `json:"redact_pii"`
 			APIKeysDisabled   *bool           `json:"api_keys_disabled"`
+			LaunchesDisabled  *bool           `json:"launches_disabled"`
 			NotifySquads      *bool           `json:"notify_squads"`
 			NotifyTeams       *bool           `json:"notify_teams"`
 			NotifyBackground  *bool           `json:"notify_background"`
@@ -935,6 +953,10 @@ func readSettingsRequest(r *http.Request) (settingsRequest, error) {
 		if body.APIKeysDisabled != nil {
 			out.apiKeysDisabled = *body.APIKeysDisabled
 			out.hasAPIKeysDisabled = true
+		}
+		if body.LaunchesDisabled != nil {
+			out.launchesDisabled = *body.LaunchesDisabled
+			out.hasLaunchesDisabled = true
 		}
 		if body.NotifySquads != nil || body.NotifyTeams != nil || body.NotifyBackground != nil || body.NotifyPlugins != nil {
 			out.hasNotifications = true
@@ -997,6 +1019,16 @@ func readSettingsRequest(r *http.Request) (settingsRequest, error) {
 		out.hasAPIKeysDisabled = true
 		v := strings.TrimSpace(r.PostForm.Get("api_keys_disabled"))
 		out.apiKeysDisabled = v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "on")
+	}
+	if out.action == "launch_policy" {
+		out.action = ""
+		out.hasLaunchesDisabled = true
+		v := strings.TrimSpace(r.PostForm.Get("launches_disabled"))
+		out.launchesDisabled = v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "on")
+	} else if _, ok := r.PostForm["launches_disabled"]; ok {
+		out.hasLaunchesDisabled = true
+		v := strings.TrimSpace(r.PostForm.Get("launches_disabled"))
+		out.launchesDisabled = v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "on")
 	}
 	if _, ok := r.PostForm["default_visibility"]; ok {
 		out.defaultVisibility = r.PostForm.Get("default_visibility")
@@ -1169,6 +1201,29 @@ __APP_HEAD__</head><body>
 </form>
 {{else}}
 <p>Only an org admin can change this. Static API keys are currently {{if .APIKeysDisabled}}<strong>disabled (OAuth 2.1 enforced)</strong>{{else}}allowed (optional fallback alongside <code>23step login</code>){{end}} for this organization.</p>
+{{end}}
+</section>
+
+<section class="card" id="settings-launch-policy"><h2>Remote Session Launch</h2>
+<p class="muted">Remote Launch is <strong>opt-in per machine</strong> (daemons require <code>--enable-launches</code> and a token with the <code>sessions:launch</code> scope). When enabled, the local daemon only executes a hardcoded allowlist of six CLI binaries directly without a shell: <code>agy</code>, <code>claude</code>, <code>codex</code>, <code>cursor-agent</code>, <code>gemini</code>, and <code>opencode</code>. Arbitrary commands cannot be run.</p>
+{{if .CanManageOrg}}
+<form method="POST" action="/app/settings" class="stack-sm">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="action" value="launch_policy">
+<div class="overlay-setting-row">
+  <div class="overlay-setting-info">
+    <span class="overlay-setting-title">Disable remote session launches</span>
+    <span class="overlay-setting-desc">Immediately block queuing new remote launches from <code>/app/launch</code> and prevent daemons in this organization from claiming pending jobs. Telemetry recording and replay stay unaffected.</span>
+  </div>
+  <label class="overlay-switch">
+    <input id="pref-launches-disabled" type="checkbox" name="launches_disabled" value="1"{{if .LaunchesDisabled}} checked{{end}} aria-label="Disable remote session launches">
+    <span class="overlay-switch-track"></span>
+  </label>
+</div>
+<p class="row"><button type="submit">Save launch policy</button></p>
+</form>
+{{else}}
+<p>Only an org admin can change this. Remote session launches are currently {{if .LaunchesDisabled}}<strong>disabled</strong>{{else}}allowed (opt-in per daemon via <code>--enable-launches</code>){{end}} for this organization.</p>
 {{end}}
 </section>
 

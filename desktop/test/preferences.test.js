@@ -212,6 +212,13 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.ok(/\bchecked\b/i.test(openAtLoginMatch[0]), "#pref-open-at-login must be checked (on) by default");
   assert.match(settingsHtml, /Reopen after restart/);
 
+  const remoteLaunchMatch = settingsHtml.match(/<input[^>]*id="pref-enable-remote-launches"[^>]*>/);
+  assert.ok(remoteLaunchMatch, "settings.html must include #pref-enable-remote-launches");
+  assert.ok(!/\bchecked\b/i.test(remoteLaunchMatch[0]), "#pref-enable-remote-launches must be unchecked (opt-in off) by default");
+  for (const bin of ["agy", "claude", "codex", "cursor-agent", "gemini", "opencode"]) {
+    assert.ok(settingsHtml.includes(`<code>${bin}</code>`), `settings.html must explicitly list allowed binary ${bin}`);
+  }
+
   const dockLockMatch = settingsHtml.match(/<input[^>]*id="pref-dock-locked"[^>]*>/);
   assert.ok(dockLockMatch, "settings.html must include #pref-dock-locked");
   assert.ok(!/\bchecked\b/i.test(dockLockMatch[0]), "#pref-dock-locked must be unchecked (unlocked) by default");
@@ -224,6 +231,7 @@ test("desktop overlay JS files parse cleanly and default background notification
     "mode-notify-screenshots",
     "btn-reset-notifs",
     "pref-open-at-login",
+    "pref-enable-remote-launches",
     "open-at-login-desc",
     "btn-open-login-items",
     "pref-show-logo",

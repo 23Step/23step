@@ -77,6 +77,7 @@ var staticOAuthClients = map[string]tenant.OAuthClient{
 		ClientName:       "Google Antigravity",
 		RegistrationKind: "static",
 		RedirectURIs: []string{
+			"https://antigravity.google/oauth-callback",
 			"https://antigravity.google/oauth/callback",
 			"https://antigravity.google.com/oauth/callback",
 			"http://127.0.0.1/callback",
@@ -88,6 +89,7 @@ var staticOAuthClients = map[string]tenant.OAuthClient{
 		ClientName:       "Google Antigravity",
 		RegistrationKind: "static",
 		RedirectURIs: []string{
+			"https://antigravity.google/oauth-callback",
 			"https://antigravity.google/oauth/callback",
 			"https://antigravity.google.com/oauth/callback",
 		},

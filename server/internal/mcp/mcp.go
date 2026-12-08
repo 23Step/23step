@@ -198,7 +198,7 @@ func (s *Server) protectedResourceMetadataURL(r *http.Request) string {
 	base := s.resourceOrigin(r) + "/.well-known/oauth-protected-resource"
 	if r != nil && r.URL != nil {
 		p := strings.TrimRight(strings.TrimSpace(r.URL.Path), "/")
-		if p == "/mcp/plugins" || strings.HasPrefix(p, "/mcp/plugins/") {
+		if p == "/mcp" || p == "/mcp/plugins" || strings.HasPrefix(p, "/mcp/plugins/") {
 			return base + p
 		}
 	}

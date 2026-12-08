@@ -120,7 +120,7 @@ func TestMCPIsolationScopeAndByteCap(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	res := call(t, ts.URL+"/mcp", "", "tools/list", nil)
-	if res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.Header.Get("WWW-Authenticate"), `Bearer realm="mcp"`) || !strings.Contains(res.Header.Get("WWW-Authenticate"), `resource_metadata="https://mcp.23step.com/.well-known/oauth-protected-resource"`) {
+	if res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.Header.Get("WWW-Authenticate"), `Bearer realm="mcp"`) || !strings.Contains(res.Header.Get("WWW-Authenticate"), `resource_metadata="https://mcp.23step.com/.well-known/oauth-protected-resource/mcp"`) {
 		t.Fatalf("unauth %d %s", res.StatusCode, res.Header.Get("WWW-Authenticate"))
 	}
 	q := call(t, ts.URL+"/mcp?token="+readKey, readKey, "tools/list", nil)

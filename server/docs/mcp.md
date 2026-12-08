@@ -11,7 +11,7 @@
 A missing or invalid credential on `/mcp` (or `/mcp/plugins*`) returns `401` with an RFC 9728 Protected Resource Metadata challenge:
 
 ```
-WWW-Authenticate: Bearer realm="mcp", resource_metadata="https://mcp.23step.com/.well-known/oauth-protected-resource"
+WWW-Authenticate: Bearer realm="mcp", resource_metadata="https://mcp.23step.com/.well-known/oauth-protected-resource/mcp"
 ```
 
 Insufficient scopes return `403` with `error="insufficient_scope"` and the required `scope` parameter for step-up authorization.

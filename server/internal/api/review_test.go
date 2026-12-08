@@ -292,7 +292,7 @@ func TestCrossOrgUploadAndEmptyBearer(t *testing.T) {
 	}
 	mcpGot.Body.Close()
 	wwwAuth := mcpGot.Header.Get("WWW-Authenticate")
-	if mcpGot.StatusCode != http.StatusUnauthorized || !strings.Contains(wwwAuth, `Bearer realm="mcp"`) || !strings.Contains(wwwAuth, `resource_metadata="`+mcpTS.URL+`/.well-known/oauth-protected-resource"`) {
+	if mcpGot.StatusCode != http.StatusUnauthorized || !strings.Contains(wwwAuth, `Bearer realm="mcp"`) || !strings.Contains(wwwAuth, `resource_metadata="`+mcpTS.URL+`/.well-known/oauth-protected-resource/mcp"`) {
 		t.Fatalf("empty bearer /mcp %d %q", mcpGot.StatusCode, wwwAuth)
 	}
 }

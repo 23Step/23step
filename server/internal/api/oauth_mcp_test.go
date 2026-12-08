@@ -56,15 +56,21 @@ func TestMCPOAuth21FullFlowDCRAndRefreshReuse(t *testing.T) {
 		t.Fatalf("unauth POST /mcp status = %d, want 401", unauthResp.StatusCode)
 	}
 	wwwAuth := unauthResp.Header.Get("WWW-Authenticate")
-	if !strings.Contains(wwwAuth, `resource_metadata="`+ts.URL+`/.well-known/oauth-protected-resource"`) {
+	if !strings.Contains(wwwAuth, `resource_metadata="`+ts.URL+`/.well-known/oauth-protected-resource/mcp"`) {
 		t.Fatalf("unexpected WWW-Authenticate: %q", wwwAuth)
 	}
 
 	// 2. Protected Resource Metadata (RFC 9728) at root and /mcp suffix.
-	for _, p := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
-		resp, err := http.Get(ts.URL + p)
+	for _, tc := range []struct {
+		path         string
+		wantResource string
+	}{
+		{"/.well-known/oauth-protected-resource", ts.URL},
+		{"/.well-known/oauth-protected-resource/mcp", ts.URL + "/mcp"},
+	} {
+		resp, err := http.Get(ts.URL + tc.path)
 		if err != nil {
-			t.Fatalf("GET %s: %v", p, err)
+			t.Fatalf("GET %s: %v", tc.path, err)
 		}
 		var prm struct {
 			Resource             string   `json:"resource"`
@@ -73,14 +79,34 @@ func TestMCPOAuth21FullFlowDCRAndRefreshReuse(t *testing.T) {
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&prm); err != nil {
 			resp.Body.Close()
-			t.Fatalf("decode %s: %v", p, err)
+			t.Fatalf("decode %s: %v", tc.path, err)
 		}
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s status = %d", p, resp.StatusCode)
+			t.Fatalf("GET %s status = %d", tc.path, resp.StatusCode)
+		}
+		if prm.Resource != tc.wantResource {
+			t.Fatalf("GET %s resource = %q, want %q", tc.path, prm.Resource, tc.wantResource)
 		}
 		if len(prm.AuthorizationServers) != 1 || prm.AuthorizationServers[0] != ts.URL {
-			t.Fatalf("GET %s authorization_servers = %v, want [%s]", p, prm.AuthorizationServers, ts.URL)
+			t.Fatalf("GET %s authorization_servers = %v, want [%s]", tc.path, prm.AuthorizationServers, ts.URL)
+		}
+	}
+
+	// Verify static Antigravity clients allow both local (/oauth-callback) and Remote Agents (/oauth/callback) URIs.
+	for _, clientID := range []string{"antigravity", "23step-antigravity"} {
+		c, err := srv.resolveOAuthClient(context.Background(), clientID)
+		if err != nil {
+			t.Fatalf("resolveOAuthClient(%q): %v", clientID, err)
+		}
+		for _, uri := range []string{
+			"https://antigravity.google/oauth-callback",
+			"https://antigravity.google/oauth/callback",
+			"https://antigravity.google.com/oauth/callback",
+		} {
+			if !clientAllowsRedirectURI(c, uri) {
+				t.Fatalf("static client %q rejected redirect URI %q", clientID, uri)
+			}
 		}
 	}
 
@@ -96,7 +122,7 @@ func TestMCPOAuth21FullFlowDCRAndRefreshReuse(t *testing.T) {
 		t.Fatalf("unexpected AS metadata: %+v", asMeta)
 	}
 
-	// 4. Constrained DCR: reject evil external redirect URI, allow loopback + Antigravity callback.
+	// 4. Constrained DCR: reject evil external redirect URI, allow loopback + Antigravity callbacks.
 	badDCR, _ := http.Post(ts.URL+"/oauth/register", "application/json", strings.NewReader(`{"client_name":"Evil","redirect_uris":["https://evil.example/cb"]}`))
 	badDCR.Body.Close()
 	if badDCR.StatusCode != http.StatusBadRequest {
@@ -105,7 +131,7 @@ func TestMCPOAuth21FullFlowDCRAndRefreshReuse(t *testing.T) {
 
 	dcrResp, err := http.Post(ts.URL+"/oauth/register", "application/json", strings.NewReader(`{
 		"client_name": "Antigravity Test",
-		"redirect_uris": ["http://127.0.0.1:43123/callback", "https://antigravity.google/oauth/callback"]
+		"redirect_uris": ["http://127.0.0.1:43123/callback", "https://antigravity.google/oauth-callback", "https://antigravity.google.com/oauth/callback"]
 	}`))
 	if err != nil {
 		t.Fatalf("DCR: %v", err)
@@ -357,9 +383,9 @@ func TestMCPOAuth21PathScopedPluginResourcesAndChallenges(t *testing.T) {
 		wantPRM   string
 		wantScope string
 	}{
-		{"/mcp", "", ts.URL + "/.well-known/oauth-protected-resource", "runs:read plugins:read"},
-		{"/mcp", "Bearer", ts.URL + "/.well-known/oauth-protected-resource", "runs:read plugins:read"},
-		{"/mcp", "Bearer   ", ts.URL + "/.well-known/oauth-protected-resource", "runs:read plugins:read"},
+		{"/mcp", "", ts.URL + "/.well-known/oauth-protected-resource/mcp", "runs:read plugins:read"},
+		{"/mcp", "Bearer", ts.URL + "/.well-known/oauth-protected-resource/mcp", "runs:read plugins:read"},
+		{"/mcp", "Bearer   ", ts.URL + "/.well-known/oauth-protected-resource/mcp", "runs:read plugins:read"},
 		{"/mcp/plugins", "", ts.URL + "/.well-known/oauth-protected-resource/mcp/plugins", "plugins:read plugins:comment plugins:tasks"},
 		{"/mcp/plugins", "Bearer ", ts.URL + "/.well-known/oauth-protected-resource/mcp/plugins", "plugins:read plugins:comment plugins:tasks"},
 		{"/mcp/plugins/lastlook", "", ts.URL + "/.well-known/oauth-protected-resource/mcp/plugins/lastlook", "plugins:read plugins:comment plugins:tasks"},

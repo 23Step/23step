@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld("step23Desktop", {
   copyUpgradeCommand: () => ipcRenderer.invoke("copy-upgrade-command"),
   openSettingsWindow: (tab) =>
     ipcRenderer.invoke("open-settings-window", typeof tab === "string" ? tab : ""),
+  openLoginItemsSettings: () => ipcRenderer.invoke("open-login-items-settings"),
   previewEffect: (kind) => ipcRenderer.invoke("preview-effect", kind),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
   openHarness: (target) => ipcRenderer.invoke("open-harness", target),

@@ -8,6 +8,9 @@
   const connLabel = document.getElementById("conn-label");
 
   const hideOverlayEl = document.getElementById("pref-hide-overlay");
+  const openAtLoginEl = document.getElementById("pref-open-at-login");
+  const openAtLoginDescEl = document.getElementById("open-at-login-desc");
+  const openLoginItemsBtn = document.getElementById("btn-open-login-items");
   const showLogoEl = document.getElementById("pref-show-logo");
   const showProgressEl = document.getElementById("pref-show-progress");
   const panelWidthEl = document.getElementById("pref-panel-width");
@@ -92,6 +95,7 @@
   let currentDisplays = [];
   let currentActiveDisplayId = "";
   let currentDisplayDisconnected = false;
+  let currentLoginItemSupported = true;
 
   function sanitizeDockDisplayId(raw) {
     if (raw === null || raw === undefined) return "";
@@ -562,6 +566,7 @@
 
     const p = snap.preferences || {};
     hideOverlayEl.checked = !!p.hideOverlay;
+    renderLoginItemStatus(snap.loginItemStatus, p.openAtLogin !== false);
     showLogoEl.checked = p.showLogo !== false;
     if (showProgressEl) showProgressEl.checked = !!p.showProgressBar;
     if (panelWidthEl) {
@@ -650,6 +655,57 @@
     }
   }
 
+  function renderLoginItemStatus(status, prefEnabled) {
+    if (!openAtLoginEl) return;
+    const supported = !status || status.supported !== false;
+    currentLoginItemSupported = supported;
+    openAtLoginEl.disabled = !supported;
+    openAtLoginEl.checked = supported ? !!prefEnabled : false;
+    if (openAtLoginDescEl) {
+      openAtLoginDescEl.classList.remove("is-warn", "is-err");
+      if (!supported) {
+        const reason = status && status.reason ? String(status.reason) : "";
+        if (reason === "env_disabled") {
+          openAtLoginDescEl.textContent = "Disabled by STEP23_NO_LOGIN_ITEM=1.";
+        } else if (reason === "custom_user_data") {
+          openAtLoginDescEl.textContent =
+            "Disabled when launched with a custom --user-data-dir profile.";
+        } else if (reason === "unpackaged") {
+          openAtLoginDescEl.textContent =
+            "Available in packaged 23step Overlay installs (disabled when running from source).";
+        } else if (reason === "missing_exec_path") {
+          openAtLoginDescEl.textContent =
+            "Unavailable because the overlay executable path could not be resolved.";
+        } else {
+          openAtLoginDescEl.textContent =
+            "Automatic reopen after restart is not supported on this platform.";
+        }
+      } else if (status && status.error) {
+        openAtLoginDescEl.textContent = String(status.error);
+        openAtLoginDescEl.classList.add("is-err");
+      } else if (status && status.status === "requires-approval") {
+        openAtLoginDescEl.textContent =
+          "Pending approval in macOS System Settings → General → Login Items.";
+        openAtLoginDescEl.classList.add("is-warn");
+      } else if (status && status.platform === "linux") {
+        openAtLoginDescEl.textContent =
+          "Automatically reopen 23step Overlay when you log in after restarting (managed via ~/.config/autostart/23step-overlay.desktop).";
+      } else {
+        openAtLoginDescEl.textContent =
+          "Automatically reopen 23step Overlay when you log in after restarting your computer.";
+      }
+    }
+    if (openLoginItemsBtn) {
+      const showBtn = !!(
+        supported &&
+        status &&
+        status.canOpenSystemSettings &&
+        (status.status === "requires-approval" || status.error)
+      );
+      openLoginItemsBtn.hidden = !showBtn;
+    }
+  }
+
   function renderSkippedUpdate(skippedVer) {
     const clean = String(skippedVer || "").trim();
     if (!updSkippedRow) return;
@@ -716,7 +772,7 @@
   }
 
   function collectPreferencesFromInputs() {
-    return {
+    const out = {
       hideOverlay: !!hideOverlayEl.checked,
       showLogo: !!showLogoEl.checked,
       showProgressBar: showProgressEl ? !!showProgressEl.checked : false,
@@ -750,6 +806,10 @@
       donePopupSec: doneSecEl ? Number(doneSecEl.value) : 12.0,
       autoUpdate: autoUpdateEl ? !!autoUpdateEl.checked : true,
     };
+    if (openAtLoginEl && currentLoginItemSupported) {
+      out.openAtLogin = !!openAtLoginEl.checked;
+    }
+    return out;
   }
 
   let saveTimer = null;
@@ -777,6 +837,7 @@
 
   [
     hideOverlayEl,
+    openAtLoginEl,
     showLogoEl,
     showProgressEl,
     dockLockedEl,
@@ -799,6 +860,12 @@
     .forEach((el) => {
       el.addEventListener("change", () => pushPreferenceUpdate(true));
     });
+
+  if (openLoginItemsBtn && bridge.openLoginItemsSettings) {
+    openLoginItemsBtn.addEventListener("click", () => {
+      bridge.openLoginItemsSettings();
+    });
+  }
 
   const eventPopupEls = [startPopupsEl, questionPopupsEl, donePopupsEl, screenshotPopupsEl].filter(Boolean);
   eventPopupEls.forEach((el) => {

@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const DESKTOP_DIR = path.resolve(__dirname, "..");
 
 test("desktop overlay JS files parse cleanly and default background notifications to off with separate Background tab", () => {
-  for (const rel of ["main.js", "preload.js", "renderer.js", "settings.js", "update-prompt.js", "updater.js", "token-store.js"]) {
+  for (const rel of ["main.js", "preload.js", "renderer.js", "settings.js", "update-prompt.js", "updater.js", "token-store.js", "login-item.js"]) {
     const src = fs.readFileSync(path.join(DESKTOP_DIR, rel), "utf8");
     assert.doesNotThrow(() => new vm.Script(src, { filename: rel }), `${rel} must be valid JS`);
   }
@@ -58,6 +58,14 @@ test("desktop overlay JS files parse cleanly and default background notification
     assert.ok(updatePromptHtml.includes(`id="${id}"`), `update-prompt.html must include #${id}`);
   }
   assert.match(updatePromptHtml, /Content-Security-Policy/);
+  assert.match(mainSrc, /openAtLogin:\s*true/, "DEFAULT_PREFERENCES must default openAtLogin to true");
+  assert.match(mainSrc, /createLoginItemManager\(/, "main.js must initialize loginItemManager");
+  assert.match(mainSrc, /reconcileOnStartup\(/, "main.js must reconcile login item settings on startup");
+  assert.match(mainSrc, /refreshLoginItemFromOS\(/, "main.js must refresh login item state when Settings opens/focuses");
+  assert.match(mainSrc, /label:\s*"Reopen After Restart"/, "tray menu must include Reopen After Restart checkbox");
+  assert.match(mainSrc, /ipcMain\.handle\("open-login-items-settings"/, "main.js must handle open-login-items-settings IPC");
+  assert.match(mainSrc, /openAtLogin:\s*currentConfig\.preferences\.openAtLogin/, "reset-blink-settings must preserve openAtLogin");
+  assert.match(mainSrc, /openedAtLogin:\s*launchedAtLogin/, "main.js must pass openedAtLogin to shouldOpenSettingsOnLaunch");
   assert.match(mainSrc, /showProgressBar:\s*false/, "DEFAULT_PREFERENCES must have showProgressBar: false (opt-in)");
   assert.match(mainSrc, /panelWidthPx:\s*DEFAULT_PANEL_WIDTH/, "DEFAULT_PREFERENCES must include panelWidthPx");
   assert.match(mainSrc, /dockEdge:\s*"right"/, "DEFAULT_PREFERENCES must default dockEdge to right");
@@ -199,6 +207,11 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.ok(bgShotMatch, "settings.html must include #pref-bg-shot-popup");
   assert.ok(/\bchecked\b/i.test(bgShotMatch[0]), "#pref-bg-shot-popup must be checked by default");
 
+  const openAtLoginMatch = settingsHtml.match(/<input[^>]*id="pref-open-at-login"[^>]*>/);
+  assert.ok(openAtLoginMatch, "settings.html must include #pref-open-at-login");
+  assert.ok(/\bchecked\b/i.test(openAtLoginMatch[0]), "#pref-open-at-login must be checked (on) by default");
+  assert.match(settingsHtml, /Reopen after restart/);
+
   const dockLockMatch = settingsHtml.match(/<input[^>]*id="pref-dock-locked"[^>]*>/);
   assert.ok(dockLockMatch, "settings.html must include #pref-dock-locked");
   assert.ok(!/\bchecked\b/i.test(dockLockMatch[0]), "#pref-dock-locked must be unchecked (unlocked) by default");
@@ -210,6 +223,9 @@ test("desktop overlay JS files parse cleanly and default background notification
     "mode-notify-done",
     "mode-notify-screenshots",
     "btn-reset-notifs",
+    "pref-open-at-login",
+    "open-at-login-desc",
+    "btn-open-login-items",
     "pref-show-logo",
     "pref-show-progress",
     "pref-panel-width",
@@ -329,6 +345,9 @@ test("desktop overlay JS files parse cleanly and default background notification
   for (const edge of ["right", "left", "top", "bottom"]) {
     assert.ok(settingsHtml.includes(`data-dock-edge-btn="${edge}"`), `settings.html must include edge button ${edge}`);
   }
+  assert.match(settingsSrc, /renderLoginItemStatus\(/);
+  assert.match(settingsSrc, /pref-open-at-login/);
+  assert.match(settingsSrc, /btn-open-login-items/);
   assert.match(settingsSrc, /pref-dock-display/);
   assert.match(settingsSrc, /btn-next-display/);
   assert.match(settingsSrc, /display-map/);
@@ -397,6 +416,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(stylesCss, /\.agent-activity-row/);
   const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
   assert.match(preloadSrc, /onSelectTab:/);
+  assert.match(preloadSrc, /openLoginItemsSettings:/);
   assert.match(preloadSrc, /openHarness:/);
   assert.match(preloadSrc, /completeLiveSession:/);
   assert.match(preloadSrc, /setLiveSessionBackground:/);
@@ -518,6 +538,16 @@ test("serializeConfig preserves explicit showProgressBarExplicit flag only when 
     showProgressBarExplicit: true,
   });
   assert.equal(withTrue.showProgressBarExplicit, true);
+
+  assert.equal("loginItemAppliedPath" in withoutFlag, false);
+  const withLoginPath = serializeConfig({
+    apiUrl: "http://127.0.0.1:8787",
+    appUrl: "http://127.0.0.1:8787",
+    token: "",
+    preferences: { openAtLogin: true },
+    loginItemAppliedPath: "  /Applications/23step Overlay.app  ",
+  });
+  assert.equal(withLoginPath.loginItemAppliedPath, "/Applications/23step Overlay.app");
 });
 
 test("reopened running runs clamp progress <= 96, clear blue done flash, and stay green in renderer.js and nav.js", () => {

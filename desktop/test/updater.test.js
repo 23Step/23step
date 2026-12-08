@@ -1547,6 +1547,7 @@ test("auto-update relaunch never forwards --open-settings or opens settings wind
     buildRelaunchArgs([
       "/Applications/23step Overlay.app/Contents/MacOS/23step Overlay",
       "--open-settings",
+      "--opened-at-login",
       "--api=https://api.23step.com",
       "-psn_0_12345",
       "--relaunching",
@@ -1555,10 +1556,18 @@ test("auto-update relaunch never forwards --open-settings or opens settings wind
   );
   assert.deepEqual(buildRelaunchArgs(["electron"]), ["--relaunching"]);
 
-  // Auto-update relaunch suppresses Settings in all cases, including unauthenticated
-  // sessions, local loopback mode, and upgrades from older builds passing --open-settings.
+  // Auto-update relaunch and OS login relaunch suppress Settings in all cases, including
+  // unauthenticated sessions, local loopback mode, and upgrades passing --open-settings.
   assert.equal(
     shouldOpenSettingsOnLaunch({ token: "", allowLocalNoAuth: false, openSettings: false, relaunching: true }),
+    false
+  );
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "", allowLocalNoAuth: false, openSettings: false, relaunching: false, openedAtLogin: true }),
+    false
+  );
+  assert.equal(
+    shouldOpenSettingsOnLaunch({ token: "", allowLocalNoAuth: false, openSettings: true, relaunching: false, openedAtLogin: true }),
     false
   );
   assert.equal(

@@ -53,6 +53,11 @@ const {
   getFreshOAuthToken,
   startBrowserOAuthLogin,
 } = require("./oauth-store");
+const {
+  OPENED_AT_LOGIN_FLAG,
+  MAC_LOGIN_ITEMS_SETTINGS_URL,
+  createLoginItemManager,
+} = require("./login-item");
 
 const IS_MAC = process.platform === "darwin";
 const IS_LINUX = process.platform === "linux";
@@ -65,6 +70,7 @@ const RAIL_WIN_WIDTH = 50;
 
 const DEFAULT_PREFERENCES = Object.freeze({
   hideOverlay: false,
+  openAtLogin: true,
   showLogo: true,
   showProgressBar: false,
   panelWidthPx: DEFAULT_PANEL_WIDTH,
@@ -140,6 +146,8 @@ function parseArgs(argv) {
       out.openSettings = true;
     } else if (a === "--relaunching") {
       out.relaunching = true;
+    } else if (a === OPENED_AT_LOGIN_FLAG) {
+      out.openedAtLogin = true;
     } else if (a.startsWith("--remote-debugging-port=")) {
       if (allowRemoteDebug) {
         const portVal = a.slice("--remote-debugging-port=".length).trim();
@@ -186,6 +194,10 @@ function sanitizePreferences(raw) {
       typeof src.hideOverlay === "boolean"
         ? src.hideOverlay
         : DEFAULT_PREFERENCES.hideOverlay,
+    openAtLogin:
+      typeof src.openAtLogin === "boolean"
+        ? src.openAtLogin
+        : DEFAULT_PREFERENCES.openAtLogin,
     showLogo:
       typeof src.showLogo === "boolean"
         ? src.showLogo
@@ -503,6 +515,11 @@ function loadConfig() {
   const token = String(
     explicitToken || (oauthProf && oauthProf.access_token) || fallbackFileToken || ""
   ).trim();
+  const hasExplicitOpenAtLogin = typeof rawPrefs.openAtLogin === "boolean";
+  const loginItemAppliedPath =
+    typeof stored.loginItemAppliedPath === "string"
+      ? stored.loginItemAppliedPath.trim()
+      : "";
   const preferences = sanitizePreferences(rawPrefs);
 
   const loaded = {
@@ -513,6 +530,8 @@ function loadConfig() {
     authEmail,
     preferences,
     hasLocalShowProgressBar,
+    hasExplicitOpenAtLogin,
+    loginItemAppliedPath,
   };
   if (dec.shouldMigrate && dec.token) {
     try {
@@ -535,6 +554,12 @@ function saveConfigToDisk(next) {
     typeof next.hasLocalShowProgressBar === "boolean"
       ? next.hasLocalShowProgressBar
       : false;
+  const loginItemAppliedPath =
+    typeof next.loginItemAppliedPath === "string"
+      ? next.loginItemAppliedPath.trim()
+      : currentConfig && typeof currentConfig.loginItemAppliedPath === "string"
+        ? currentConfig.loginItemAppliedPath
+        : "";
   const dir = path.dirname(configFilePath());
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const serialized = serializeConfig(
@@ -544,6 +569,7 @@ function saveConfigToDisk(next) {
       token: staticTokenToPersist,
       preferences,
       showProgressBarExplicit: hasLocalShowProgressBar,
+      loginItemAppliedPath,
     },
     safeStorage
   );
@@ -557,6 +583,8 @@ function saveConfigToDisk(next) {
     authEmail,
     preferences,
     hasLocalShowProgressBar,
+    hasExplicitOpenAtLogin: true,
+    loginItemAppliedPath,
   };
 }
 
@@ -691,6 +719,9 @@ let updatePromptWindow = null;
 let dismissedUpdatePromptKey = "";
 let tray = null;
 let overlayUpdater = null;
+let loginItemManager = null;
+let loginItemState = null;
+let launchedAtLogin = false;
 let currentLayout = { expanded: false, popover: false, flash: false, resizing: false, dragging: false };
 
 let activeStreamReq = null;
@@ -810,6 +841,87 @@ function applyOverlayVisibility() {
   }
 }
 
+function buildLoginItemStatus() {
+  if (!loginItemState) {
+    return {
+      supported: false,
+      reason: "unpackaged",
+      platform: process.platform,
+      enabled: false,
+      status: "unsupported",
+      canOpenSystemSettings: IS_MAC,
+      error: "",
+    };
+  }
+  return {
+    supported: !!loginItemState.supported,
+    reason: String(loginItemState.reason || ""),
+    platform: String(loginItemState.platform || process.platform),
+    enabled: !!loginItemState.enabled,
+    status: String(loginItemState.status || "not-registered"),
+    canOpenSystemSettings: !!loginItemState.canOpenSystemSettings,
+    error: String(loginItemState.error || ""),
+  };
+}
+
+function setOpenAtLogin(enabled) {
+  if (!currentConfig || !loginItemManager || !loginItemState || !loginItemState.supported) {
+    return false;
+  }
+  const res = loginItemManager.applySetting(!!enabled);
+  loginItemState = res;
+  const mergedPrefs = sanitizePreferences({
+    ...currentConfig.preferences,
+    openAtLogin: !!res.enabled,
+  });
+  currentConfig = saveConfigToDisk({
+    ...currentConfig,
+    preferences: mergedPrefs,
+    hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+    loginItemAppliedPath: res.installIdentity || currentConfig.loginItemAppliedPath || "",
+  });
+  broadcastSettings();
+  return !res.error && !!res.enabled === !!enabled;
+}
+
+function refreshLoginItemFromOS() {
+  if (!currentConfig || !loginItemManager) return;
+  const prevStatus = loginItemState ? String(loginItemState.status || "") : "";
+  const prevEnabled = !!(loginItemState && loginItemState.enabled);
+  const prevError = loginItemState ? String(loginItemState.error || "") : "";
+  const res = loginItemManager.refreshFromOS({
+    currentOpenAtLogin: !!currentConfig.preferences.openAtLogin,
+  });
+  if (!res.state || !res.state.supported) return;
+  loginItemState = res.state;
+  if (res.prefChanged) {
+    currentConfig = saveConfigToDisk({
+      ...currentConfig,
+      preferences: sanitizePreferences({
+        ...currentConfig.preferences,
+        openAtLogin: !!res.openAtLogin,
+      }),
+      hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+      loginItemAppliedPath: res.state.installIdentity || currentConfig.loginItemAppliedPath || "",
+    });
+    broadcastSettings();
+  } else if (
+    String(res.state.status || "") !== prevStatus ||
+    !!res.state.enabled !== prevEnabled ||
+    String(res.state.error || "") !== prevError
+  ) {
+    broadcastSettings();
+  }
+}
+
+function openMacLoginItemsSettings() {
+  if (!IS_MAC) return Promise.resolve(false);
+  return shell
+    .openExternal(MAC_LOGIN_ITEMS_SETTINGS_URL)
+    .then(() => true)
+    .catch(() => false);
+}
+
 function buildSettingsSnapshot() {
   const displayState = resolveOverlayDisplayState();
   return {
@@ -833,6 +945,7 @@ function buildSettingsSnapshot() {
     preferences: currentConfig.preferences,
     hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
     defaults: DEFAULT_PREFERENCES,
+    loginItemStatus: buildLoginItemStatus(),
     updateStatus: overlayUpdater ? overlayUpdater.getSnapshot() : null,
   };
 }
@@ -1647,6 +1760,7 @@ function sanitizeSettingsTab(raw) {
 
 function openSettingsWindow(initialTab) {
   const targetTab = sanitizeSettingsTab(initialTab);
+  refreshLoginItemFromOS();
   if (overlayUpdater && typeof overlayUpdater.checkExternalDiskUpdate === "function") {
     try {
       overlayUpdater.checkExternalDiskUpdate();
@@ -1694,6 +1808,7 @@ function openSettingsWindow(initialTab) {
     targetTab ? { hash: targetTab } : undefined
   );
   settingsWindow.on("focus", () => {
+    refreshLoginItemFromOS();
     if (overlayUpdater && typeof overlayUpdater.checkExternalDiskUpdate === "function") {
       try {
         overlayUpdater.checkExternalDiskUpdate();
@@ -2119,6 +2234,33 @@ function rebuildTrayMenu() {
       },
     },
     {
+      label: "Reopen After Restart",
+      type: "checkbox",
+      enabled: !!(loginItemState && loginItemState.supported),
+      checked: !!(
+        loginItemState &&
+        loginItemState.supported &&
+        currentConfig &&
+        currentConfig.preferences.openAtLogin
+      ),
+      click: (item) => {
+        setOpenAtLogin(!!item.checked);
+      },
+    },
+    ...(IS_MAC &&
+    loginItemState &&
+    loginItemState.supported &&
+    loginItemState.status === "requires-approval"
+      ? [
+          {
+            label: "Approve in Login Items…",
+            click: () => {
+              openMacLoginItemsSettings();
+            },
+          },
+        ]
+      : []),
+    {
       label: "Settings…",
       accelerator: "CommandOrControl+,",
       click: () => openSettingsWindow(),
@@ -2231,6 +2373,7 @@ function createOverlayWindow() {
         allowLocalNoAuth: isLoopbackApiUrl(currentConfig.apiUrl),
         openSettings: cliArgs.openSettings,
         relaunching: cliArgs.relaunching,
+        openedAtLogin: launchedAtLogin,
       })
     ) {
       openSettingsWindow();
@@ -2255,7 +2398,10 @@ async function acquireSingleInstance() {
 }
 
 app.on("second-instance", (_event, commandLine) => {
-  if (Array.isArray(commandLine) && commandLine.includes("--relaunching")) {
+  if (
+    Array.isArray(commandLine) &&
+    (commandLine.includes("--relaunching") || commandLine.includes(OPENED_AT_LOGIN_FLAG))
+  ) {
     return;
   }
   if (Array.isArray(commandLine) && commandLine.includes("--open-settings")) {
@@ -2296,6 +2442,36 @@ app.whenReady().then(async () => {
   }
 
   currentConfig = loadConfig();
+  loginItemManager = createLoginItemManager({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    appDir: __dirname,
+    execPath: process.execPath,
+    hasUserDataDir: !!cliArgs.hasUserDataDir,
+    env: process.env,
+    homedir: os.homedir(),
+    appApi: app,
+  });
+  launchedAtLogin =
+    !!cliArgs.openedAtLogin || loginItemManager.wasOpenedAtLogin(process.argv);
+  const loginReconcile = loginItemManager.reconcileOnStartup({
+    hasExplicitPref: !!currentConfig.hasExplicitOpenAtLogin,
+    desiredOpenAtLogin: currentConfig.preferences.openAtLogin,
+    appliedPath: currentConfig.loginItemAppliedPath,
+    relaunching: !!cliArgs.relaunching,
+  });
+  loginItemState = loginReconcile.state;
+  if (loginReconcile.shouldSaveConfig) {
+    currentConfig = saveConfigToDisk({
+      ...currentConfig,
+      preferences: sanitizePreferences({
+        ...currentConfig.preferences,
+        openAtLogin: !!loginReconcile.openAtLogin,
+      }),
+      hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+      loginItemAppliedPath: loginReconcile.loginItemAppliedPath,
+    });
+  }
   overlayUpdater = createOverlayUpdater({
     appDir: __dirname,
     userDataDir: app.getPath("userData"),
@@ -2396,16 +2572,43 @@ app.whenReady().then(async () => {
       typeof patch.autoUpdate === "boolean" &&
       patch.autoUpdate !== prevAutoUpdate
     );
+    const prevOpenAtLogin = !!(
+      currentConfig &&
+      currentConfig.preferences &&
+      currentConfig.preferences.openAtLogin
+    );
+    const loginSupported = !!(
+      loginItemManager &&
+      loginItemState &&
+      loginItemState.supported
+    );
+    const openAtLoginChanged = !!(
+      loginSupported &&
+      patch &&
+      typeof patch.openAtLogin === "boolean" &&
+      patch.openAtLogin !== prevOpenAtLogin
+    );
     const nextHasLocalProg =
       progressBarChanged || !!currentConfig.hasLocalShowProgressBar;
     const mergedPrefs = sanitizePreferences({
       ...currentConfig.preferences,
       ...(patch || {}),
     });
+    let nextLoginItemAppliedPath = currentConfig.loginItemAppliedPath || "";
+    if (!loginSupported) {
+      mergedPrefs.openAtLogin = prevOpenAtLogin;
+    } else if (openAtLoginChanged) {
+      const loginRes = loginItemManager.applySetting(mergedPrefs.openAtLogin);
+      loginItemState = loginRes;
+      mergedPrefs.openAtLogin = !!loginRes.enabled;
+      nextLoginItemAppliedPath =
+        loginRes.installIdentity || nextLoginItemAppliedPath;
+    }
     currentConfig = saveConfigToDisk({
       ...currentConfig,
       preferences: mergedPrefs,
       hasLocalShowProgressBar: nextHasLocalProg,
+      loginItemAppliedPath: nextLoginItemAppliedPath,
     });
     if (progressBarChanged) {
       localShowProgressMutatedUntil = Date.now() + 3000;
@@ -2436,6 +2639,7 @@ app.whenReady().then(async () => {
     const mergedPrefs = sanitizePreferences({
       ...DEFAULT_PREFERENCES,
       hideOverlay: currentConfig.preferences.hideOverlay,
+      openAtLogin: currentConfig.preferences.openAtLogin,
       showLogo: currentConfig.preferences.showLogo,
       showProgressBar: currentConfig.preferences.showProgressBar,
       panelWidthPx: currentConfig.preferences.panelWidthPx,
@@ -2606,6 +2810,7 @@ app.whenReady().then(async () => {
       authEmail: nextAuthEmail,
       preferences: currentConfig.preferences,
       hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+      loginItemAppliedPath: currentConfig.loginItemAppliedPath || "",
     };
     currentConfig = saveConfigToDisk(merged);
     lastServerShowProgressBar = null;
@@ -2649,6 +2854,7 @@ app.whenReady().then(async () => {
         authEmail: saved.email || "",
         preferences: currentConfig.preferences,
         hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+        loginItemAppliedPath: currentConfig.loginItemAppliedPath || "",
       });
       lastServerShowProgressBar = null;
       cachedFallbackQuota = null;
@@ -2671,6 +2877,8 @@ app.whenReady().then(async () => {
     openSettingsWindow(tab);
     return true;
   });
+
+  ipcMain.handle("open-login-items-settings", () => openMacLoginItemsSettings());
 
   ipcMain.handle("preview-effect", (_ev, kind) => {
     if (

@@ -608,7 +608,7 @@ func TestLiveWidgetHarnessLinksEndToEnd(t *testing.T) {
 		btn.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
 		return "ok";
 	})()`)
-	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && document.querySelector("[data-pop-harness]").getAttribute("href") === "antigravity://c/25089147-d2cf-4b53-ae90-6f772779d862" && document.querySelector("[data-pop-harness-cli]").hidden && !document.querySelector("[data-pop-harness-cli]").hasAttribute("data-plugin-tip")`)
+	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && document.querySelector("[data-pop-harness]").getAttribute("href") === "antigravity://c/25089147-d2cf-4b53-ae90-6f772779d862" && !document.querySelector("[data-pop-harness-cli]")`)
 
 	// Verify browser-local "This machine" scoping in /app/settings downgrades remote-linux-vm Codex to copy mode while keeping alice-macbook Cursor open.
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/settings#live-overlay-settings"})
@@ -808,7 +808,7 @@ func TestLiveWidgetHarnessLinksEndToEnd(t *testing.T) {
 
 	// Hover the Antigravity App dot in Desktop Overlay and verify copy button stays hidden with no copy tooltip.
 	evalJS(t, ws, `window.__desktopOverlay.hoverDot("`+agyRun.RunID+`"); "ok"`)
-	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && document.querySelector("[data-pop-harness]").getAttribute("data-harness-url") === "antigravity://c/25089147-d2cf-4b53-ae90-6f772779d862" && document.querySelector("[data-pop-harness-cli]").hidden && !document.querySelector("[data-pop-harness-cli]").hasAttribute("data-copy-tip")`)
+	waitJS(t, ws, `!document.querySelector("[data-dot-popover]").hidden && document.querySelector("[data-pop-harness]").getAttribute("data-harness-url") === "antigravity://c/25089147-d2cf-4b53-ae90-6f772779d862" && !document.querySelector("[data-pop-harness-cli]")`)
 
 	// 4. Verify Desktop Overlay Settings Connection tab has "23step Cloud" button after local server button and switches to prod.
 	setChromeWindow(t, port, ws, 548, 700)

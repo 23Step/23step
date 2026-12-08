@@ -8,37 +8,9 @@
 </head>
 <body>
   <div class="agent-dock" role="region" aria-label="Live agents" data-agent-dock data-expanded="false" data-show-logo="true" data-stage-pulse="true" data-question-surface-flash="false" data-dock-edge="right" data-dock-locked="false">
-    <!-- Dot Highlight Status Overlay Popover -->
+    <!-- Dot Highlight Status Overlay Popover (expandable session card) -->
     <div class="agent-dot-popover" data-dot-popover hidden>
-      <div class="agent-pop-top">
-        <span class="agent-dot" data-pop-dot></span>
-        <strong class="agent-pop-title" data-pop-title></strong>
-        <button type="button" class="agent-text-expand-btn" data-pop-title-expand data-expand-btn="pop-title" aria-expanded="false" aria-label="Expand prompt" hidden>
-          <svg class="agent-text-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25L8 10.25 12 6.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-      <div class="agent-pop-stage-row">
-        <span class="agent-pop-stage" data-pop-stage></span>
-        <span class="agent-thinking-pill" data-pop-thinking></span>
-      </div>
-      <div class="agent-activity-row agent-pop-activity-row" data-pop-activity-row hidden>
-        <p class="agent-pop-activity" data-pop-activity hidden></p>
-        <button type="button" class="agent-text-expand-btn" data-pop-activity-expand data-expand-btn="pop-activity" aria-expanded="false" aria-label="Expand activity" hidden>
-          <svg class="agent-text-expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25L8 10.25 12 6.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-      <div class="agent-pop-meta">
-        <span data-pop-duration>0s</span>
-        <span data-pop-host-sep hidden>&middot;</span>
-        <span class="agent-token-badge" data-pop-hostname hidden></span>
-        <span>&middot;</span>
-        <span class="agent-token-badge" data-pop-tokens>0 tokens</span>
-      </div>
-      <div class="agent-pop-actions">
-        <button type="button" class="agent-open-btn" data-pop-open>Open run &rarr;</button>
-        <button type="button" class="agent-harness-btn" data-pop-harness hidden></button>
-        <button type="button" class="agent-harness-copy-btn" data-pop-harness-cli hidden aria-label="Copy resume command">&#x29c9;</button>
-      </div>
+      <ul class="agent-list agent-dot-popover-list" data-pop-session-list></ul>
     </div>
 
     <div class="agent-prompt-tooltip" id="agent-prompt-tooltip" data-prompt-tooltip role="tooltip" hidden></div>

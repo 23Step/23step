@@ -60,6 +60,19 @@
 
         <div class="divider"></div>
 
+        <div class="setting-row" id="row-enable-remote-launches">
+          <div class="setting-info">
+            <span class="setting-title">Allow remote session launches (opt-in)</span>
+            <span class="setting-desc">Off by default. Lets background reconcile poll and spawn queued jobs from <code>/app/launch</code> (requires a token with <code>sessions:launch</code>). Only <code>agy</code>, <code>claude</code>, <code>codex</code>, <code>cursor-agent</code>, <code>gemini</code>, and <code>opencode</code> can run (direct exec, never a shell); org admins can also disable Launch org-wide.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-enable-remote-launches" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-title">Show logo on overlay</span>

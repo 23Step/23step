@@ -174,6 +174,7 @@ func TestLocalLaunchEndToEnd(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787"+path, bytes.NewReader(b))
 		r.RemoteAddr = "127.0.0.1:54321"
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Step23-CSRF", srv.LaunchCSRFToken())
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
@@ -549,6 +550,7 @@ func TestLocalLaunchPaginationStepPinAndListPages(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/app/launch", bytes.NewReader(b))
 		req.RemoteAddr = "127.0.0.1:54321"
 		req.Header.Set("Origin", "http://127.0.0.1:8787")
+		req.Header.Set("X-Step23-CSRF", srv.LaunchCSRFToken())
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, req)
@@ -612,5 +614,153 @@ func TestLocalLaunchPaginationStepPinAndListPages(t *testing.T) {
 	runsHTML := get("/app/runs?limit=10&page=4", "text/html").Body.String()
 	if !strings.Contains(runsHTML, `Showing 31–35 of 35 · Page 4 of 4`) {
 		t.Errorf("local /app/runs page 4 missing pagination range")
+	}
+}
+
+func TestLocalLaunchSecurityHardening(t *testing.T) {
+	dir := t.TempDir()
+	ws := filepath.Join(dir, "repo")
+	outside := filepath.Join(dir, "other")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{DataDir: filepath.Join(dir, "data"), RedactPII: true, Version: "v0.4.14-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.localHostname = "my-mac.local"
+	srv.launchHomeDir = dir
+
+	ctx := context.Background()
+	r, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+		SessionID:      "claude-agent-sec-1",
+		ConversationID: "sec-1",
+		Hostname:       "remote-mac",
+		Workspace:      ws,
+		Prompt:         "seed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'claude' WHERE id = ?`, r.ID)
+
+	// 1. GET /app/launch page explicitly states all 6 allowed binaries and opt-in flag.
+	pageReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787/app/launch", nil)
+	pageReq.RemoteAddr = "127.0.0.1:50001"
+	pageRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(pageRec, pageReq)
+	if pageRec.Code != http.StatusOK {
+		t.Fatalf("GET /app/launch status=%d", pageRec.Code)
+	}
+	body := pageRec.Body.String()
+	for _, want := range []string{"Allowed binaries only", "agy", "claude", "codex", "cursor-agent", "gemini", "opencode", "--enable-launches"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /app/launch missing %q", want)
+		}
+	}
+
+	// 2. DNS rebinding: loopback RemoteAddr + matching Origin + Sec-Fetch-Site: same-origin,
+	//    but non-loopback Host header -> MUST be rejected (403) on page, data, launch, and claim.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/app/launch", ""},
+		{http.MethodGet, "/app/launch/data", ""},
+		{http.MethodPost, "/app/launch", `{"hostname":"remote-mac","harness":"claude","prompt":"pwn"}`},
+		{http.MethodPost, "/sessions/launches/claim", `{"hostname":"remote-mac"}`},
+	} {
+		req := httptest.NewRequest(tc.method, "http://evil.example:8787"+tc.path, strings.NewReader(tc.body))
+		req.RemoteAddr = "127.0.0.1:51234"
+		req.Host = "evil.example:8787"
+		req.Header.Set("Origin", "http://evil.example:8787")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Step23-CSRF", srv.LaunchCSRFToken())
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("DNS rebinding %s %s got %d, want 403 (body=%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 3. Keyless POST /app/launch without CSRF header rejected with 403.
+	noCSRF := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/app/launch", strings.NewReader(`{"hostname":"remote-mac","harness":"claude","prompt":"hi"}`))
+	noCSRF.RemoteAddr = "127.0.0.1:51235"
+	noCSRF.Header.Set("Origin", "http://127.0.0.1:8787")
+	noCSRF.Header.Set("Content-Type", "application/json")
+	noCSRFRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(noCSRFRec, noCSRF)
+	if noCSRFRec.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF got %d, want 403", noCSRFRec.Code)
+	}
+
+	// 4. Workspace outside recorded host workspaces (and "/" root) rejected with 403.
+	for _, badWS := range []string{"/", outside} {
+		payload, _ := json.Marshal(contract.CreateSessionLaunchRequest{
+			Hostname: "remote-mac", Harness: "claude", Workspace: badWS, Prompt: "hi",
+		})
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/app/launch", bytes.NewReader(payload))
+		req.RemoteAddr = "127.0.0.1:51236"
+		req.Header.Set("Origin", "http://127.0.0.1:8787")
+		req.Header.Set("X-Step23-CSRF", srv.LaunchCSRFToken())
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("workspace %q got %d, want 403 (body=%s)", badWS, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 5. Machine-ID pinning prevents another device with the same hostname from claiming.
+	if err := srv.store.TouchHostDaemon(ctx, "remote-mac", "v0.4.14", "m_alpha111122223333"); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(contract.CreateSessionLaunchRequest{
+		Hostname: "remote-mac", Harness: "claude", Workspace: ws, Prompt: "pinned",
+	})
+	pinReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/app/launch", bytes.NewReader(payload))
+	pinReq.RemoteAddr = "127.0.0.1:51237"
+	pinReq.Header.Set("Origin", "http://127.0.0.1:8787")
+	pinReq.Header.Set("X-Step23-CSRF", srv.LaunchCSRFToken())
+	pinReq.Header.Set("Content-Type", "application/json")
+	pinRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(pinRec, pinReq)
+	if pinRec.Code != http.StatusCreated {
+		t.Fatalf("pinned launch got %d: %s", pinRec.Code, pinRec.Body.String())
+	}
+	wrong, err := srv.store.ClaimSessionLaunches(ctx, "remote-mac", 4, "m_other999988887777")
+	if err != nil || len(wrong) != 0 {
+		t.Fatalf("wrong machine claimed pinned job: len=%d err=%v", len(wrong), err)
+	}
+	empty, err := srv.store.ClaimSessionLaunches(ctx, "remote-mac", 4, "")
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty machine_id claimed pinned job: len=%d err=%v", len(empty), err)
+	}
+	right, err := srv.store.ClaimSessionLaunches(ctx, "remote-mac", 4, "m_alpha111122223333")
+	if err != nil || len(right) != 1 {
+		t.Fatalf("matching machine failed to claim pinned job: len=%d err=%v", len(right), err)
+	}
+
+	// 6. Status update redacts secrets and strips log_path to basename.
+	secret := "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD"
+	upd, err := srv.store.UpdateSessionLaunchStatus(ctx, right[0].ID, contract.UpdateSessionLaunchStatusRequest{
+		Status:     contract.LaunchStatusCompleted,
+		LogPath:    "/Users/secretuser/.local/share/23step/launches/" + right[0].ID + ".log",
+		OutputTail: "leaked=" + secret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upd.LogPath != right[0].ID+".log" {
+		t.Fatalf("expected basename log_path, got %q", upd.LogPath)
+	}
+	if strings.Contains(upd.OutputTail, secret) {
+		t.Fatalf("expected redacted output_tail, got %q", upd.OutputTail)
 	}
 }

@@ -9,6 +9,7 @@
 
   const hideOverlayEl = document.getElementById("pref-hide-overlay");
   const openAtLoginEl = document.getElementById("pref-open-at-login");
+  const enableRemoteLaunchesEl = document.getElementById("pref-enable-remote-launches");
   const openAtLoginDescEl = document.getElementById("open-at-login-desc");
   const openLoginItemsBtn = document.getElementById("btn-open-login-items");
   const showLogoEl = document.getElementById("pref-show-logo");
@@ -567,6 +568,7 @@
     const p = snap.preferences || {};
     hideOverlayEl.checked = !!p.hideOverlay;
     renderLoginItemStatus(snap.loginItemStatus, p.openAtLogin !== false);
+    if (enableRemoteLaunchesEl) enableRemoteLaunchesEl.checked = p.enableRemoteLaunches === true;
     showLogoEl.checked = p.showLogo !== false;
     if (showProgressEl) showProgressEl.checked = !!p.showProgressBar;
     if (panelWidthEl) {
@@ -774,6 +776,7 @@
   function collectPreferencesFromInputs() {
     const out = {
       hideOverlay: !!hideOverlayEl.checked,
+      enableRemoteLaunches: enableRemoteLaunchesEl ? !!enableRemoteLaunchesEl.checked : false,
       showLogo: !!showLogoEl.checked,
       showProgressBar: showProgressEl ? !!showProgressEl.checked : false,
       panelWidthPx: panelWidthEl ? Number(panelWidthEl.value) : 400,
@@ -838,6 +841,7 @@
   [
     hideOverlayEl,
     openAtLoginEl,
+    enableRemoteLaunchesEl,
     showLogoEl,
     showProgressEl,
     dockLockedEl,

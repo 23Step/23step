@@ -61,7 +61,27 @@ func isLoopbackRemoteAddr(remoteAddr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+func isLoopbackHostHeader(rawHost string) bool {
+	raw := strings.TrimSpace(rawHost)
+	if raw == "" {
+		return false
+	}
+	host := raw
+	if h, _, err := net.SplitHostPort(raw); err == nil {
+		host = h
+	}
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func isSameOriginLocalRequest(r *http.Request) bool {
+	if !isLoopbackHostHeader(r.Host) {
+		return false
+	}
 	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
 		if sfs != "same-origin" && sfs != "none" {
 			return false
@@ -69,7 +89,10 @@ func isSameOriginLocalRequest(r *http.Request) bool {
 	}
 	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
 		u, err := url.Parse(orig)
-		if err != nil || !strings.EqualFold(u.Host, strings.TrimSpace(r.Host)) {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return false
+		}
+		if !strings.EqualFold(u.Host, strings.TrimSpace(r.Host)) || !isLoopbackHostHeader(u.Host) {
 			return false
 		}
 	}

@@ -73,13 +73,13 @@ func (d *DB) withAdmin(ctx context.Context, orgID string, fn func(sqlExec) error
 func scanOrgRow(scan func(dest ...any) error) (Org, error) {
 	var o Org
 	var days sql.NullInt64
-	var confirmed, autoEnable, onboarded, redactPII, apiKeysDisabled int
+	var confirmed, autoEnable, onboarded, redactPII, apiKeysDisabled, launchesDisabled int
 	err := scan(
 		&o.ID, &o.Name, &o.OwnerEmail, &o.Plan, &o.PlanStatus,
 		&o.StripeCustomer, &o.StripeSub, &days, &confirmed, &o.DowngradedAt,
 		&o.DefaultVisibility, &o.PrimaryDomain, &autoEnable, &onboarded, &redactPII,
 		&o.AICreditsMonth, &o.AICreditsUsed, &o.AICreditsExtra, &o.AutoLastLookCount,
-		&o.EnterpriseSeats, &o.EnterpriseRunsPerMonth, &o.EnterpriseAICredits, &apiKeysDisabled,
+		&o.EnterpriseSeats, &o.EnterpriseRunsPerMonth, &o.EnterpriseAICredits, &apiKeysDisabled, &launchesDisabled,
 	)
 	if err != nil {
 		return o, err
@@ -94,10 +94,11 @@ func scanOrgRow(scan func(dest ...any) error) (Org, error) {
 	o.RedactPII = redactPII != 0
 	o.RedactPIISet = true
 	o.APIKeysDisabled = apiKeysDisabled != 0
+	o.LaunchesDisabled = launchesDisabled != 0
 	return o, nil
 }
 
-const orgColumns = `orgs.id, orgs.name, orgs.owner_email, orgs.plan, orgs.plan_status, orgs.stripe_customer, orgs.stripe_sub, orgs.retention_days, orgs.retention_confirmed, orgs.retention_downgraded_at, orgs.default_visibility, orgs.primary_domain, orgs.auto_enable_domain, orgs.onboarding_completed, orgs.redact_pii, orgs.ai_credits_month, orgs.ai_credits_used, orgs.ai_credits_extra, orgs.auto_lastlook_count, orgs.enterprise_seats, orgs.enterprise_runs_per_month, orgs.enterprise_ai_credits, orgs.api_keys_disabled`
+const orgColumns = `orgs.id, orgs.name, orgs.owner_email, orgs.plan, orgs.plan_status, orgs.stripe_customer, orgs.stripe_sub, orgs.retention_days, orgs.retention_confirmed, orgs.retention_downgraded_at, orgs.default_visibility, orgs.primary_domain, orgs.auto_enable_domain, orgs.onboarding_completed, orgs.redact_pii, orgs.ai_credits_month, orgs.ai_credits_used, orgs.ai_credits_extra, orgs.auto_lastlook_count, orgs.enterprise_seats, orgs.enterprise_runs_per_month, orgs.enterprise_ai_credits, orgs.api_keys_disabled, orgs.launches_disabled`
 
 // OrgByStripeCustomer looks up an org by its Stripe customer ID across tenants (used by webhooks & admin sync).
 func (d *DB) OrgByStripeCustomer(ctx context.Context, customerID string) (Org, error) {
@@ -287,13 +288,13 @@ func (d *DB) AdminListOrgs(ctx context.Context, f AdminOrgFilter) ([]AdminOrgSum
 		for rows.Next() {
 			var item AdminOrgSummary
 			var days sql.NullInt64
-			var confirmed, autoEnable, onboarded, redactPII, apiKeysDisabled int
+			var confirmed, autoEnable, onboarded, redactPII, apiKeysDisabled, launchesDisabled int
 			err := rows.Scan(
 				&item.Org.ID, &item.Org.Name, &item.Org.OwnerEmail, &item.Org.Plan, &item.Org.PlanStatus,
 				&item.Org.StripeCustomer, &item.Org.StripeSub, &days, &confirmed, &item.Org.DowngradedAt,
 				&item.Org.DefaultVisibility, &item.Org.PrimaryDomain, &autoEnable, &onboarded, &redactPII,
 				&item.Org.AICreditsMonth, &item.Org.AICreditsUsed, &item.Org.AICreditsExtra, &item.Org.AutoLastLookCount,
-				&item.Org.EnterpriseSeats, &item.Org.EnterpriseRunsPerMonth, &item.Org.EnterpriseAICredits, &apiKeysDisabled,
+				&item.Org.EnterpriseSeats, &item.Org.EnterpriseRunsPerMonth, &item.Org.EnterpriseAICredits, &apiKeysDisabled, &launchesDisabled,
 				&item.MemberCount, &item.EnabledMembers, &item.StepCount, &item.Steps31d, &item.PendingGC,
 			)
 			if err != nil {
@@ -309,6 +310,7 @@ func (d *DB) AdminListOrgs(ctx context.Context, f AdminOrgFilter) ([]AdminOrgSum
 			item.Org.RedactPII = redactPII != 0
 			item.Org.RedactPIISet = true
 			item.Org.APIKeysDisabled = apiKeysDisabled != 0
+			item.Org.LaunchesDisabled = launchesDisabled != 0
 			out = append(out, item)
 		}
 		return rows.Err()

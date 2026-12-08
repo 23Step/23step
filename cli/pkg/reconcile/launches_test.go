@@ -88,6 +88,7 @@ func TestRunOnceClaimsAndExecutesPendingLaunch(t *testing.T) {
 		Hostname:                 "devbox.local",
 		StateDir:                 stateDir,
 		CLIVersion:               "v0.4.5-test",
+		EnableLaunches:           true,
 		Hermetic:                 true,
 		EnableLaunchesInHermetic: true,
 		LaunchHomeDir:            home,
@@ -112,8 +113,11 @@ func TestRunOnceClaimsAndExecutesPendingLaunch(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if claimReq.Hostname != "devbox.local" || claimReq.CLIVersion != "v0.4.5-test" {
+	if claimReq.Hostname != "devbox.local" || claimReq.CLIVersion != "v0.4.5-test" || !strings.HasPrefix(claimReq.MachineID, "m_") {
 		t.Fatalf("unexpected claim request: %+v", claimReq)
+	}
+	if again := LoadOrCreateMachineID(stateDir); again != claimReq.MachineID {
+		t.Fatalf("expected stable persisted machine_id %q, got %q", claimReq.MachineID, again)
 	}
 	if len(updates) != 2 || updates[0].Status != contract.LaunchStatusRunning || updates[1].Status != contract.LaunchStatusCompleted {
 		t.Fatalf("unexpected status updates: %+v", updates)
@@ -138,6 +142,7 @@ func TestRunOnceIgnoresUnsupportedLaunchEndpoint(t *testing.T) {
 		Token:                    "tok-test",
 		Hostname:                 "devbox",
 		StateDir:                 t.TempDir(),
+		EnableLaunches:           true,
 		Hermetic:                 true,
 		EnableLaunchesInHermetic: true,
 	})
@@ -146,5 +151,53 @@ func TestRunOnceIgnoresUnsupportedLaunchEndpoint(t *testing.T) {
 	}
 	if stats.LaunchesClaimed != 0 || stats.LaunchesStarted != 0 {
 		t.Fatalf("unexpected launch stats: %+v", stats)
+	}
+}
+
+func TestRunOnceRemoteLaunchesAreOptInByDefault(t *testing.T) {
+	claimCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/runs/reconcile/open":
+			_ = json.NewEncoder(w).Encode(contract.OpenReconcileRunsResponse{})
+		case "/sessions/launches/claim":
+			claimCalls++
+			_ = json.NewEncoder(w).Encode(contract.ClaimSessionLaunchesResponse{OK: true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Default EnableLaunches=false must NOT poll /sessions/launches/claim.
+	if _, err := RunOnce(context.Background(), Options{
+		API:                      srv.URL,
+		Token:                    "tok-test",
+		Hostname:                 "devbox",
+		StateDir:                 t.TempDir(),
+		Hermetic:                 true,
+		EnableLaunchesInHermetic: true,
+	}); err != nil {
+		t.Fatalf("RunOnce default failed: %v", err)
+	}
+	if claimCalls != 0 {
+		t.Fatalf("expected 0 claim calls when EnableLaunches is false, got %d", claimCalls)
+	}
+
+	// DisableLaunches=true must override EnableLaunches=true.
+	if _, err := RunOnce(context.Background(), Options{
+		API:                      srv.URL,
+		Token:                    "tok-test",
+		Hostname:                 "devbox",
+		StateDir:                 t.TempDir(),
+		EnableLaunches:           true,
+		DisableLaunches:          true,
+		Hermetic:                 true,
+		EnableLaunchesInHermetic: true,
+	}); err != nil {
+		t.Fatalf("RunOnce disabled failed: %v", err)
+	}
+	if claimCalls != 0 {
+		t.Fatalf("expected 0 claim calls when DisableLaunches overrides EnableLaunches, got %d", claimCalls)
 	}
 }

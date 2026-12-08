@@ -20,11 +20,13 @@ const maxOutputTailBytes = 2048
 
 // Options configures local CLI execution for claimed SessionLaunchJob entries.
 type Options struct {
-	AllowFullAuto bool
-	HomeDir       string
-	LogDir        string
-	LookPath      func(file string) (string, error)
-	OnStatus      func(contract.UpdateSessionLaunchStatusRequest)
+	AllowFullAuto       bool
+	AllowedWorkspaces   []string
+	DisablePIIRedaction bool
+	HomeDir             string
+	LogDir              string
+	LookPath            func(file string) (string, error)
+	OnStatus            func(contract.UpdateSessionLaunchStatusRequest)
 }
 
 // Handle tracks an asynchronous detached CLI process started by StartDetached.
@@ -52,6 +54,41 @@ func DefaultLogDir(homeDir string) string {
 	return filepath.Join(os.TempDir(), fmt.Sprintf("23step-launches-%d", os.Getuid()))
 }
 
+// EnvEnableLaunches reports whether STEP23_ENABLE_LAUNCHES opts this daemon into
+// polling and executing remote session launch jobs. Defaults to false (opt-in).
+func EnvEnableLaunches() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("STEP23_ENABLE_LAUNCHES"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// EnvAllowedWorkspaces parses STEP23_LAUNCH_ALLOWED_WORKSPACES (OS path-list separated).
+func EnvAllowedWorkspaces() []string {
+	return ParseAllowedWorkspaces(os.Getenv("STEP23_LAUNCH_ALLOWED_WORKSPACES"))
+}
+
+// ParseAllowedWorkspaces splits an OS path-list string into clean absolute local roots.
+func ParseAllowedWorkspaces(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, entry := range filepath.SplitList(raw) {
+		clean := contract.CleanLocalWorkspacePath(entry)
+		if clean == "" || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	return out
+}
+
 // EnvAllowFullAuto reports whether STEP23_LAUNCH_ALLOW_FULL_AUTO enables full-auto mode.
 func EnvAllowFullAuto() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("STEP23_LAUNCH_ALLOW_FULL_AUTO"))) {
@@ -67,13 +104,22 @@ func EnvAllowFullAuto() bool {
 // 0600 file under LogDir, reports status transitions through opt.OnStatus, and
 // returns immediately once the process starts.
 func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) {
+	safeLogName := func(p string) string {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return ""
+		}
+		return filepath.Base(p)
+	}
 	fail := func(preview, logPath string, err error) (*Handle, error) {
 		if opt.OnStatus != nil {
+			redErr, _, _ := contract.RedactTracePII(err.Error(), !opt.DisablePIIRedaction)
+			redPrev, _, _ := contract.RedactTracePII(preview, !opt.DisablePIIRedaction)
 			opt.OnStatus(contract.UpdateSessionLaunchStatusRequest{
 				Status:         contract.LaunchStatusFailed,
-				LogPath:        logPath,
-				CommandPreview: preview,
-				Error:          truncateTail(err.Error(), 1024),
+				LogPath:        safeLogName(logPath),
+				CommandPreview: truncateTail(redPrev, 1024),
+				Error:          truncateTail(redErr, 1024),
 			})
 		}
 		return nil, err
@@ -89,7 +135,7 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 		return fail("", "", fmt.Errorf("unsupported permission mode %q", job.PermissionMode))
 	}
 	if permMode == contract.LaunchPermFullAuto && !opt.AllowFullAuto {
-		return fail("", "", fmt.Errorf("full-auto launches are disabled on this daemon; restart with `23step reconcile --watch --allow-full-auto` or set STEP23_LAUNCH_ALLOW_FULL_AUTO=1"))
+		return fail("", "", fmt.Errorf("full-auto launches are disabled on this daemon; restart with `23step reconcile --watch --enable-launches --allow-full-auto` or set STEP23_LAUNCH_ALLOW_FULL_AUTO=1"))
 	}
 
 	prompt := strings.TrimSpace(job.EffectivePrompt)
@@ -109,7 +155,7 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 		return fail("", "", err)
 	}
 	if !contract.IsAllowedLaunchBinary(binary) {
-		return fail(preview, "", fmt.Errorf("binary %q is not in the allowed harness CLI list", binary))
+		return fail(preview, "", fmt.Errorf("binary %q is not in the allowed harness CLI list (%s)", binary, strings.Join(contract.AllowedLaunchBinaries(), ", ")))
 	}
 
 	homeDir := strings.TrimSpace(opt.HomeDir)
@@ -133,15 +179,30 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 		if cleanWS == "" {
 			return fail(preview, "", fmt.Errorf("invalid workspace path %q", job.Workspace))
 		}
+		if contract.IsSensitiveWorkspacePath(cleanWS, homeDir) {
+			return fail(preview, "", fmt.Errorf("workspace directory %s is blocked (root, system, or credential directory)", cleanWS))
+		}
 		st, statErr := os.Stat(cleanWS)
 		if statErr != nil || !st.IsDir() {
 			return fail(preview, "", fmt.Errorf("workspace directory does not exist on this host: %s", cleanWS))
 		}
-		workDir = cleanWS
+		resolvedWS := resolveRealDir(cleanWS)
+		if contract.IsSensitiveWorkspacePath(resolvedWS, resolveRealDir(homeDir)) {
+			return fail(preview, "", fmt.Errorf("workspace directory resolves to a blocked path"))
+		}
+		workDir = resolvedWS
+	}
+	if len(opt.AllowedWorkspaces) > 0 {
+		if workDir == "" || !isRealWorkspaceAllowed(workDir, opt.AllowedWorkspaces) {
+			return fail(preview, "", fmt.Errorf("workspace %q is outside this daemon's allowed workspaces (--allowed-workspaces / STEP23_LAUNCH_ALLOWED_WORKSPACES)", workDir))
+		}
 	}
 
 	binPath, err := ResolveBinary(binary, homeDir, opt.LookPath)
 	if err != nil {
+		if errors.Is(err, errUnsafeWindowsWrapper) {
+			return fail(preview, "", err)
+		}
 		return fail(preview, "", missingBinaryError(info, binary, homeDir))
 	}
 
@@ -178,12 +239,16 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 		pid = cmd.Process.Pid
 	}
 
+	redPreview, _, _ := contract.RedactTracePII(preview, !opt.DisablePIIRedaction)
+	safePreview := truncateTail(redPreview, 1024)
+	reportedLogName := filepath.Base(logPath)
+
 	if opt.OnStatus != nil {
 		opt.OnStatus(contract.UpdateSessionLaunchStatusRequest{
 			Status:         contract.LaunchStatusRunning,
 			PID:            pid,
-			LogPath:        logPath,
-			CommandPreview: preview,
+			LogPath:        reportedLogName,
+			CommandPreview: safePreview,
 		})
 	}
 
@@ -192,7 +257,7 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 		defer close(done)
 		waitErr := cmd.Wait()
 		_ = logFile.Close()
-		tail := readLogTail(logPath, maxOutputTailBytes)
+		tail := readRedactedLogTail(logPath, maxOutputTailBytes, !opt.DisablePIIRedaction)
 		exitCode := 0
 		if waitErr != nil {
 			exitCode = 1
@@ -204,8 +269,8 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 				opt.OnStatus(contract.UpdateSessionLaunchStatusRequest{
 					Status:         contract.LaunchStatusFailed,
 					PID:            pid,
-					LogPath:        logPath,
-					CommandPreview: preview,
+					LogPath:        reportedLogName,
+					CommandPreview: safePreview,
 					OutputTail:     tail,
 					Error:          fmt.Sprintf("%s exited with status %d", binary, exitCode),
 					ExitCode:       &exitCode,
@@ -217,8 +282,8 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 			opt.OnStatus(contract.UpdateSessionLaunchStatusRequest{
 				Status:         contract.LaunchStatusCompleted,
 				PID:            pid,
-				LogPath:        logPath,
-				CommandPreview: preview,
+				LogPath:        reportedLogName,
+				CommandPreview: safePreview,
 				OutputTail:     tail,
 				ExitCode:       &exitCode,
 			})
@@ -267,6 +332,44 @@ func hasAntigravityStoreConv(homeDir, storeName, convID string) bool {
 	return false
 }
 
+var errUnsafeWindowsWrapper = errors.New("refusing to execute Windows script wrapper via cmd.exe; install the native .exe CLI binary instead")
+
+func isUnsafeWindowsWrapper(path string) bool {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
+	switch ext {
+	case ".cmd", ".bat", ".ps1", ".vbs", ".js", ".jse", ".wsf", ".wsh":
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveRealDir(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil && strings.TrimSpace(real) != "" {
+		return real
+	}
+	return filepath.Clean(p)
+}
+
+func isRealWorkspaceAllowed(realWS string, allowed []string) bool {
+	roots := make([]string, 0, len(allowed)*2)
+	for _, r := range allowed {
+		clean := contract.CleanLocalWorkspacePath(r)
+		if clean == "" {
+			continue
+		}
+		roots = append(roots, clean)
+		if rr := resolveRealDir(clean); rr != "" && rr != clean {
+			roots = append(roots, rr)
+		}
+	}
+	return contract.IsWorkspaceAllowed(realWS, roots)
+}
+
 // ResolveBinary locates a vetted harness CLI binary. When customLookPath is provided,
 // only customLookPath is consulted (preserving hermetic unit tests). Otherwise it tries
 // exec.LookPath first and falls back to common user/system CLI install directories so
@@ -275,7 +378,7 @@ func hasAntigravityStoreConv(homeDir, storeName, convID string) bool {
 func ResolveBinary(binary, homeDir string, customLookPath func(string) (string, error)) (string, error) {
 	bin := strings.TrimSpace(binary)
 	if !contract.IsAllowedLaunchBinary(bin) {
-		return "", fmt.Errorf("binary %q is not in the allowed harness CLI list", binary)
+		return "", fmt.Errorf("binary %q is not in the allowed harness CLI list (%s)", binary, strings.Join(contract.AllowedLaunchBinaries(), ", "))
 	}
 	if customLookPath != nil {
 		p, err := customLookPath(bin)
@@ -286,10 +389,17 @@ func ResolveBinary(binary, homeDir string, customLookPath func(string) (string, 
 			}
 			return "", err
 		}
+		if runtime.GOOS == "windows" && isUnsafeWindowsWrapper(p) {
+			return "", fmt.Errorf("%s (%s): %w", bin, p, errUnsafeWindowsWrapper)
+		}
 		return p, nil
 	}
 	if p, err := exec.LookPath(bin); err == nil && strings.TrimSpace(p) != "" {
-		return p, nil
+		if runtime.GOOS == "windows" && isUnsafeWindowsWrapper(p) {
+			// Skip cmd.exe script wrappers and try native .exe fallback candidates first.
+		} else {
+			return p, nil
+		}
 	}
 	home := strings.TrimSpace(homeDir)
 	if home == "" {
@@ -300,6 +410,11 @@ func ResolveBinary(binary, homeDir string, customLookPath func(string) (string, 
 			return cand, nil
 		}
 	}
+	if runtime.GOOS == "windows" {
+		if p, err := exec.LookPath(bin); err == nil && isUnsafeWindowsWrapper(p) {
+			return "", fmt.Errorf("%s (%s): %w", bin, p, errUnsafeWindowsWrapper)
+		}
+	}
 	return "", exec.ErrNotFound
 }
 
@@ -307,7 +422,8 @@ func fallbackBinaryCandidates(binary, homeDir string) []string {
 	var dirs []string
 	var names []string
 	if runtime.GOOS == "windows" {
-		names = []string{binary + ".exe", binary + ".cmd", binary}
+		// Never include .cmd/.bat wrappers — they execute through cmd.exe and break direct argv isolation.
+		names = []string{binary + ".exe", binary}
 		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
 			dirs = append(dirs,
 				filepath.Join(localAppData, "Programs", binary),
@@ -456,12 +572,28 @@ func cleanChildEnv(env []string) []string {
 			"STEP23_RUN_ID",
 			"STEP23_SESSION_ID",
 			"STEP23_CONVERSATION_ID",
-			"STEP23_STATE_DIR":
+			"STEP23_STATE_DIR",
+			"STEP23_TOKEN",
+			"STEP23_LOCAL_TOKEN",
+			"STEP23_ENABLE_LAUNCHES",
+			"STEP23_LAUNCH_ALLOW_FULL_AUTO",
+			"STEP23_LAUNCH_ALLOWED_WORKSPACES":
 			continue
 		}
 		out = append(out, kv)
 	}
 	return out
+}
+
+func readRedactedLogTail(path string, maxBytes int64, redactPII bool) string {
+	// Read a larger window before redacting so secrets near the tail boundary are
+	// redacted cleanly prior to truncating to maxBytes.
+	raw := readLogTail(path, maxBytes*4)
+	if raw == "" {
+		return ""
+	}
+	clean, _, _ := contract.RedactTracePII(raw, redactPII)
+	return truncateTail(clean, int(maxBytes))
 }
 
 func readLogTail(path string, maxBytes int64) string {

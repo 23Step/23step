@@ -245,13 +245,88 @@ func TestBuildCLILaunchSpec(t *testing.T) {
 		t.Fatalf("got %s %v, want claude %v", bin, args, wantClaude)
 	}
 
-	bin, args, _, err = BuildCLILaunchSpec("codex", "/repo", "o4-mini", "auto-edit", "thr-7", "Continue")
+	bin, args, _, err = BuildCLILaunchSpec("codex", "/repo", "o4-mini", "default", "thr-7", "-leading-dash")
 	if err != nil {
 		t.Fatalf("codex resume spec failed: %v", err)
 	}
-	wantCodex := []string{"exec", "resume", "--full-auto", "-m", "o4-mini", "thr-7", "Continue"}
+	wantCodex := []string{"exec", "resume", "-m", "o4-mini", "--", "thr-7", "-leading-dash"}
 	if bin != "codex" || !reflect.DeepEqual(args, wantCodex) {
 		t.Fatalf("got %s %v, want codex %v", bin, args, wantCodex)
+	}
+	// Codex must NOT silently map auto-edit to --full-auto, nor silently ignore plan on resume.
+	if _, _, _, err := BuildCLILaunchSpec("codex", "/repo", "o4-mini", "auto-edit", "", "Hi"); err == nil {
+		t.Fatalf("expected error for codex auto-edit")
+	}
+	if _, _, _, err := BuildCLILaunchSpec("codex", "/repo", "o4-mini", "auto-edit", "thr-7", "Hi"); err == nil {
+		t.Fatalf("expected error for codex resume auto-edit")
+	}
+	if _, _, _, err := BuildCLILaunchSpec("codex", "/repo", "o4-mini", "plan", "thr-7", "Hi"); err == nil {
+		t.Fatalf("expected error for codex resume plan")
+	}
+
+	// Cursor and OpenCode must insert `--` before prompt and reject unsupported permission modes.
+	bin, args, _, err = BuildCLILaunchSpec("cursor", "/repo", "", "default", "", "--force")
+	if err != nil {
+		t.Fatalf("cursor spec failed: %v", err)
+	}
+	wantCursor := []string{"-p", "--output-format", "stream-json", "--workspace", "/repo", "--", "--force"}
+	if bin != "cursor-agent" || !reflect.DeepEqual(args, wantCursor) {
+		t.Fatalf("got %s %v, want cursor-agent %v", bin, args, wantCursor)
+	}
+	for _, badMode := range []string{"plan", "auto-edit"} {
+		if _, _, _, err := BuildCLILaunchSpec("cursor", "/repo", "", badMode, "", "Hi"); err == nil {
+			t.Fatalf("expected error for cursor %s mode", badMode)
+		}
+	}
+
+	bin, args, _, err = BuildCLILaunchSpec("opencode", "/repo", "", "default", "sess-1", "-flag")
+	if err != nil {
+		t.Fatalf("opencode spec failed: %v", err)
+	}
+	wantOC := []string{"run", "--session", "sess-1", "--", "-flag"}
+	if bin != "opencode" || !reflect.DeepEqual(args, wantOC) {
+		t.Fatalf("got %s %v, want opencode %v", bin, args, wantOC)
+	}
+	for _, badMode := range []string{"plan", "auto-edit", "full-auto"} {
+		if _, _, _, err := BuildCLILaunchSpec("opencode", "/repo", "", badMode, "", "Hi"); err == nil {
+			t.Fatalf("expected error for opencode %s mode", badMode)
+		}
+	}
+
+	// Allowed binaries allowlist returns exact 6 vetted CLIs and rejects shells/others.
+	wantBins := []string{"agy", "claude", "codex", "cursor-agent", "gemini", "opencode"}
+	gotBins := AllowedLaunchBinaries()
+	if !reflect.DeepEqual(gotBins, wantBins) {
+		t.Fatalf("AllowedLaunchBinaries = %v, want %v", gotBins, wantBins)
+	}
+	for _, badBin := range []string{"", "sh", "bash", "/bin/sh", "cmd.exe", "python3", "curl", "claude.cmd"} {
+		if IsAllowedLaunchBinary(badBin) {
+			t.Fatalf("IsAllowedLaunchBinary(%q) = true, want false", badBin)
+		}
+	}
+
+	// Workspace allowlist and sensitive path guards.
+	if !IsWorkspaceAllowed("/Users/dev/repo", []string{"/Users/dev/repo"}) {
+		t.Fatalf("expected exact workspace match")
+	}
+	if !IsWorkspaceAllowed("/Users/dev/repo/sub/pkg", []string{"/Users/dev/repo"}) {
+		t.Fatalf("expected subdir workspace match")
+	}
+	for _, badWS := range []string{"/Users/dev/repo-evil", "/Users/dev/repo/../other", "/etc", "/"} {
+		if IsWorkspaceAllowed(badWS, []string{"/Users/dev/repo"}) {
+			t.Fatalf("IsWorkspaceAllowed(%q) = true, want false", badWS)
+		}
+	}
+	if IsWorkspaceAllowed("/Users/dev/repo", []string{"/"}) {
+		t.Fatalf("filesystem root must never be accepted as permissive allowlist root")
+	}
+	for _, sens := range []string{"/", "/etc", "/etc/ssh", "/Users/dev/.ssh", "/Users/dev/.aws", "/Users/dev/.config/23step"} {
+		if !IsSensitiveWorkspacePath(sens, "/Users/dev") {
+			t.Fatalf("expected %q to be blocked as sensitive workspace", sens)
+		}
+	}
+	if IsSensitiveWorkspacePath("/Users/dev/repo", "/Users/dev") {
+		t.Fatalf("normal repo path marked sensitive")
 	}
 
 	bin, args, preview, err = BuildCLILaunchSpec("antigravity-app", "/repo", "gemini-3-pro", "plan", "", "Hi")

@@ -71,6 +71,7 @@ const RAIL_WIN_WIDTH = 50;
 const DEFAULT_PREFERENCES = Object.freeze({
   hideOverlay: false,
   openAtLogin: true,
+  enableRemoteLaunches: false,
   showLogo: true,
   showProgressBar: false,
   panelWidthPx: DEFAULT_PANEL_WIDTH,
@@ -198,6 +199,10 @@ function sanitizePreferences(raw) {
       typeof src.openAtLogin === "boolean"
         ? src.openAtLogin
         : DEFAULT_PREFERENCES.openAtLogin,
+    enableRemoteLaunches:
+      typeof src.enableRemoteLaunches === "boolean"
+        ? src.enableRemoteLaunches
+        : DEFAULT_PREFERENCES.enableRemoteLaunches,
     showLogo:
       typeof src.showLogo === "boolean"
         ? src.showLogo
@@ -3100,7 +3105,17 @@ function triggerBackgroundReconcileOnce() {
       delete childEnv.STEP23_TOKEN;
     }
     delete childEnv.ELECTRON_RUN_AS_NODE;
-    const proc = spawn(bin, ["reconcile", "--api", currentConfig.apiUrl], {
+    const launchesEnabled = !!(
+      currentConfig.preferences &&
+      currentConfig.preferences.enableRemoteLaunches === true
+    );
+    const reconcileArgs = [
+      "reconcile",
+      "--api",
+      currentConfig.apiUrl,
+      launchesEnabled ? "--enable-launches" : "--no-launches",
+    ];
+    const proc = spawn(bin, reconcileArgs, {
       env: childEnv,
       stdio: "ignore",
       windowsHide: true,

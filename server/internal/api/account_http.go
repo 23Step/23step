@@ -80,6 +80,7 @@ var baseKeyScopeOptions = []keyScopeOption{
 	{Value: "runs:read", Label: "runs:read (MCP)", Hint: "Reads and summarizes runs over MCP or 23step Overlay."},
 	{Value: "runs:write", Label: "runs:write (upload)", Hint: "Uploads agent turns, tool calls, commands, and browser frames."},
 	{Value: "runs:read runs:write", Label: "both (runs:read + runs:write)", Hint: "Uploads agent runs and powers 23step Overlay & MCP with a single key."},
+	{Value: "runs:read runs:write sessions:launch", Label: "daemon + launch (runs:read + runs:write + sessions:launch)", Hint: "Opt-in scope for daemons running --enable-launches (spawns only agy, claude, codex, cursor-agent, gemini, opencode)."},
 	{Value: "plugins:read", Label: "plugins:read (Plugin MCP read & prompts)", Hint: "Quickly reads plugin reports, tasks, comments, and ready-made prompts over MCP."},
 	{Value: "plugins:comment", Label: "plugins:comment (Plugin MCP comments)", Hint: "Writes comments on plugin documents and tasks over MCP."},
 	{Value: "plugins:tasks", Label: "plugins:tasks (Plugin MCP mark tasks done)", Hint: "Marks identified plugin tasks done or reopened over MCP."},
@@ -114,6 +115,8 @@ func parseKeySetupDefaults(r *http.Request, createMode bool) (keyName, selectedS
 					expanded = append(expanded, tenant.ScopeWrite)
 				case "read":
 					expanded = append(expanded, tenant.ScopeRead)
+				case "launch":
+					expanded = append(expanded, tenant.ScopeLaunch)
 				default:
 					expanded = append(expanded, tok)
 				}

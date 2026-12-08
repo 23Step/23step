@@ -1064,7 +1064,7 @@ jobs:
           else
             echo "::warning::Skipping Casks/23step-overlay.rb update because macOS overlay bundles were not Apple Developer ID signed & notarized."
           fi
-      - name: Push formula & cask to 23Step/homebrew-tap
+      - name: Open PR for formula & cask in 23Step/homebrew-tap
         env:
           TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || '23Step/homebrew-tap' }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -1084,12 +1084,12 @@ jobs:
           rm -rf "${TAP_DIR}"
 
           if [[ -n "${TAP_TOKEN}" ]]; then
-            git clone --depth=1 "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" "${TAP_DIR}"
+            git clone --depth=1 --branch main "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" "${TAP_DIR}"
           else
             KEY_FILE="${RUNNER_TEMP}/homebrew_tap_deploy_key"
             (umask 077 && printf '%s\n' "${TAP_SSH_KEY}" > "${KEY_FILE}")
             export GIT_SSH_COMMAND="ssh -i ${KEY_FILE} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-            git clone --depth=1 "git@github.com:${TAP_REPO}.git" "${TAP_DIR}"
+            git clone --depth=1 --branch main "git@github.com:${TAP_REPO}.git" "${TAP_DIR}"
           fi
 
           mkdir -p "${TAP_DIR}/Formula" "${TAP_DIR}/Aliases"
@@ -1112,10 +1112,56 @@ jobs:
             echo "Homebrew tap ${TAP_REPO} is already up to date for ${TAG}."
             exit 0
           fi
+
+          safe_tag=$(printf '%s' "${TAG}" | tr -c 'A-Za-z0-9._-' '-')
+          branch="chore/release-${safe_tag}"
+          git checkout -b "${branch}"
           git config user.name "23step-release-bot"
           git config user.email "release-bot@23step.com"
           git commit -m "${commit_msg}"
-          git push origin HEAD:main
+          git push --force origin "HEAD:refs/heads/${branch}"
+
+          if [[ -z "${TAP_TOKEN}" ]]; then
+            compare_url="${GITHUB_SERVER_URL}/${TAP_REPO}/compare/main...${branch}?expand=1"
+            msg="Pushed ${branch} to ${TAP_REPO}, but HOMEBREW_TAP_TOKEN (with contents:write and pull_requests:write) is required to open a PR against protected main: ${compare_url}"
+            echo "::error::${msg}"
+            echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+
+          files_md=$(printf '`%s`, ' "${staged_files[@]}")
+          files_md="${files_md%, }"
+          pr_body=$(printf 'Automated Homebrew tap update for `%s` @ `%s`.\n\n- Release: %s/%s/releases/tag/%s\n- Workflow run: %s/%s/actions/runs/%s\n- Updated files: %s\n' \
+            "${GITHUB_REPOSITORY}" "${TAG}" \
+            "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" "${TAG}" \
+            "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_ID}" \
+            "${files_md}")
+
+          export GH_TOKEN="${TAP_TOKEN}"
+          existing_pr=$(gh pr list \
+            --repo "${TAP_REPO}" \
+            --base main \
+            --head "${branch}" \
+            --state open \
+            --json url \
+            --jq '.[0].url // empty')
+          if [[ -n "${existing_pr}" ]]; then
+            gh pr edit "${existing_pr}" \
+              --repo "${TAP_REPO}" \
+              --title "${commit_msg}" \
+              --body "${pr_body}"
+            pr_url="${existing_pr}"
+            echo "Updated existing Homebrew tap PR: ${pr_url}"
+          else
+            pr_url=$(gh pr create \
+              --repo "${TAP_REPO}" \
+              --base main \
+              --head "${branch}" \
+              --title "${commit_msg}" \
+              --body "${pr_body}")
+            echo "Opened Homebrew tap PR: ${pr_url}"
+          fi
+          echo "Homebrew tap PR for ${TAG}: ${pr_url}" >> "${GITHUB_STEP_SUMMARY}"
 
   publish-pypi:
     name: Publish wheels to PyPI

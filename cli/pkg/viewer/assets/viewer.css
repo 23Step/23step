@@ -9171,6 +9171,43 @@ a.btn-2xs {
   border-color: var(--accent-border);
   box-shadow: 0 0 0 1px var(--accent-border);
 }
+a.launch-resume-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  text-decoration: none;
+  flex: none;
+}
+a.launch-resume-btn.is-native-resume {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+a.launch-resume-btn.is-native-resume:hover {
+  border-color: var(--accent);
+}
+.launch-resume-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+.viewer-topbar a.launch-resume-btn {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 0.79rem;
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .viewer-topbar a.launch-resume-btn {
+    height: auto;
+    min-height: 38px;
+    padding: 6px 12px;
+    font-size: 0.8rem;
+  }
+}
 
 /* Per-step Copy URL & Share buttons in Context, Raw, and Preview views */
 .ctx-active-tag[hidden] + .ctx-step-actions {

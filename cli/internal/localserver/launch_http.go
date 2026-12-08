@@ -31,7 +31,7 @@ func (s *Server) currentLocalHostname() string {
 	return ""
 }
 
-func (s *Server) buildLocalLaunchData(ctx context.Context) (map[string]any, error) {
+func (s *Server) buildLocalLaunchData(ctx context.Context, reqSessions, reqRuns []string) (map[string]any, error) {
 	localHost := s.currentLocalHostname()
 	localHostKey := contract.NormalizeHostname(localHost)
 	hosts, err := s.store.ListHostHarnesses(ctx, localHostKey, s.cfg.Version)
@@ -59,6 +59,7 @@ func (s *Server) buildLocalLaunchData(ctx context.Context) (map[string]any, erro
 		return nil, err
 	}
 	sessions, runItems := buildContextItemsFromLocalRuns(runs)
+	sessions, runItems = s.hydrateLocalLaunchContext(ctx, sessions, runItems, reqSessions, reqRuns)
 	launches, err := s.store.ListSessionLaunches(ctx, 40)
 	if err != nil {
 		return nil, err
@@ -72,6 +73,94 @@ func (s *Server) buildLocalLaunchData(ctx context.Context) (map[string]any, erro
 		"runs":       runItems,
 		"launches":   launches,
 	}, nil
+}
+
+func normalizeLaunchQueryRefs(rawSessions, rawRuns []string) (sessions []string, runs []string) {
+	seenS := map[string]bool{}
+	seenR := map[string]bool{}
+	total := 0
+	for _, raw := range rawSessions {
+		if total >= contract.MaxLaunchContextItems {
+			return sessions, runs
+		}
+		sid := strings.TrimSpace(raw)
+		if sid == "" || len(sid) > 256 {
+			continue
+		}
+		if strings.HasPrefix(sid, "run:") {
+			rid := strings.TrimSpace(strings.TrimPrefix(sid, "run:"))
+			if rid != "" && !seenR[rid] {
+				seenR[rid] = true
+				runs = append(runs, rid)
+				total++
+			}
+			continue
+		}
+		if !seenS[sid] {
+			seenS[sid] = true
+			sessions = append(sessions, sid)
+			total++
+		}
+	}
+	for _, raw := range rawRuns {
+		if total >= contract.MaxLaunchContextItems {
+			return sessions, runs
+		}
+		rid := strings.TrimSpace(raw)
+		if rid == "" || len(rid) > 256 || seenR[rid] {
+			continue
+		}
+		seenR[rid] = true
+		runs = append(runs, rid)
+		total++
+	}
+	return sessions, runs
+}
+
+func (s *Server) hydrateLocalLaunchContext(ctx context.Context, sessions, runItems []contract.SessionLaunchContextItem, reqSessions, reqRuns []string) ([]contract.SessionLaunchContextItem, []contract.SessionLaunchContextItem) {
+	wantSess, wantRuns := normalizeLaunchQueryRefs(reqSessions, reqRuns)
+	if len(wantSess) == 0 && len(wantRuns) == 0 {
+		return sessions, runItems
+	}
+	haveSess := make(map[string]bool, len(sessions))
+	for _, it := range sessions {
+		haveSess[it.ID] = true
+	}
+	haveRun := make(map[string]bool, len(runItems))
+	for _, it := range runItems {
+		haveRun[it.ID] = true
+	}
+	var extraSess []contract.SessionLaunchContextItem
+	for _, sid := range wantSess {
+		if haveSess[sid] {
+			continue
+		}
+		items, err := s.resolveLocalContextItems(ctx, []string{sid}, nil)
+		if err != nil || len(items) == 0 {
+			continue
+		}
+		haveSess[items[0].ID] = true
+		extraSess = append(extraSess, items[0])
+	}
+	var extraRuns []contract.SessionLaunchContextItem
+	for _, rid := range wantRuns {
+		if haveRun[rid] {
+			continue
+		}
+		items, err := s.resolveLocalContextItems(ctx, nil, []string{rid})
+		if err != nil || len(items) == 0 {
+			continue
+		}
+		haveRun[items[0].ID] = true
+		extraRuns = append(extraRuns, items[0])
+	}
+	if len(extraSess) > 0 {
+		sessions = append(extraSess, sessions...)
+	}
+	if len(extraRuns) > 0 {
+		runItems = append(extraRuns, runItems...)
+	}
+	return sessions, runItems
 }
 
 func buildContextItemsFromLocalRuns(runs []RunRecord) (sessions []contract.SessionLaunchContextItem, runItems []contract.SessionLaunchContextItem) {
@@ -150,7 +239,8 @@ func (s *Server) handleLaunchData(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
 	}
-	data, err := s.buildLocalLaunchData(r.Context())
+	q := r.URL.Query()
+	data, err := s.buildLocalLaunchData(r.Context(), q["session"], q["run"])
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -384,6 +474,10 @@ func (s *Server) resolveLocalContextItems(ctx context.Context, sessionIDs, runID
 		if hID == "" {
 			hID = strings.TrimSpace(harness)
 		}
+		updatedAt := latest.CreatedAt
+		if latest.UpdatedUnix > 0 {
+			updatedAt = time.Unix(toUnixSeconds(latest.UpdatedUnix), 0).UTC().Format(time.RFC3339)
+		}
 		items = append(items, contract.SessionLaunchContextItem{
 			Kind:           "session",
 			ID:             sid,
@@ -393,6 +487,7 @@ func (s *Server) resolveLocalContextItems(ctx context.Context, sessionIDs, runID
 			Harness:        hID,
 			Hostname:       strings.TrimSpace(hostname),
 			Workspace:      contract.CleanLocalWorkspacePath(ws),
+			UpdatedAt:      updatedAt,
 			RunCount:       len(runs),
 		})
 	}
@@ -415,6 +510,10 @@ func (s *Server) resolveLocalContextItems(ctx context.Context, sessionIDs, runID
 		if hID == "" {
 			hID = strings.TrimSpace(r.Harness)
 		}
+		updatedAt := r.CreatedAt
+		if r.UpdatedUnix > 0 {
+			updatedAt = time.Unix(toUnixSeconds(r.UpdatedUnix), 0).UTC().Format(time.RFC3339)
+		}
 		items = append(items, contract.SessionLaunchContextItem{
 			Kind:           "run",
 			ID:             r.ID,
@@ -424,6 +523,7 @@ func (s *Server) resolveLocalContextItems(ctx context.Context, sessionIDs, runID
 			Harness:        hID,
 			Hostname:       strings.TrimSpace(r.Hostname),
 			Workspace:      contract.CleanLocalWorkspacePath(r.Workspace),
+			UpdatedAt:      updatedAt,
 		})
 	}
 	return items, nil
@@ -741,8 +841,25 @@ __LOCAL_HEAD__
     initialized: false,
   };
 
-  if (qs.get('session')) state.selectedSessions.add(qs.get('session').trim());
-  if (qs.get('run')) state.selectedRuns.add(qs.get('run').trim());
+  for (const rawS of qs.getAll('session')) {
+    const sid = rawS.trim();
+    if (!sid || (state.selectedSessions.size + state.selectedRuns.size) >= 25) continue;
+    if (sid.startsWith('run:')) {
+      const rid = sid.slice(4).trim();
+      if (rid) state.selectedRuns.add(rid);
+    } else {
+      state.selectedSessions.add(sid);
+    }
+  }
+  for (const rawR of qs.getAll('run')) {
+    const rid = rawR.trim();
+    if (!rid || (state.selectedSessions.size + state.selectedRuns.size) >= 25) continue;
+    state.selectedRuns.add(rid);
+  }
+  const hadPrefillContext = (state.selectedSessions.size + state.selectedRuns.size) > 0;
+  if (state.selectedSessions.size === 0 && state.selectedRuns.size > 0) {
+    state.activeTab = 'runs';
+  }
   const prefillHost = (qs.get('host') || '').trim();
 
   const $ = (id) => document.getElementById(id);
@@ -1066,16 +1183,32 @@ __LOCAL_HEAD__
         const s = state.sessions.find((x) => x.id === sid);
         if (s && s.hostname) chosen = state.hosts.find((h) => h.host_key === normHost(s.hostname));
       }
+      if (!chosen && state.selectedSessions.size === 0 && state.selectedRuns.size === 1) {
+        const rid = Array.from(state.selectedRuns)[0];
+        const r = state.runs.find((x) => x.id === rid);
+        if (r && r.hostname) chosen = state.hosts.find((h) => h.host_key === normHost(r.hostname));
+      }
       state.hostKey = (chosen || state.hosts[0]).host_key;
     }
     const hObj = currentHost();
     const list = (hObj && hObj.harnesses) || [];
     if (!list.some((x) => x.harness === state.harness)) {
       let preferred = null;
+      const matchHarness = (rawH) => {
+        const cid = canonHarness(rawH).id;
+        if (!cid) return null;
+        return list.find((x) => x.cli_launchable && x.harness === cid)
+          || list.find((x) => x.ui_launch_url && x.harness === cid)
+          || null;
+      };
       if (state.selectedSessions.size === 1) {
         const sid = Array.from(state.selectedSessions)[0];
         const s = state.sessions.find((x) => x.id === sid);
-        if (s) preferred = list.find((x) => x.cli_launchable && x.harness === canonHarness(s.harness).id);
+        if (s) preferred = matchHarness(s.harness);
+      } else if (state.selectedSessions.size === 0 && state.selectedRuns.size === 1) {
+        const rid = Array.from(state.selectedRuns)[0];
+        const r = state.runs.find((x) => x.id === rid);
+        if (r) preferred = matchHarness(r.harness);
       }
       const firstCLI = preferred
         || list.find((x) => x.cli_launchable && x.cli_available !== false && x.resume_supported)
@@ -1420,9 +1553,23 @@ __LOCAL_HEAD__
       state.pollTimer = setTimeout(() => loadData(true), 4000);
     }
   }
+  function syncTabs() {
+    for (const b of document.querySelectorAll('.launch-tab')) {
+      const active = b.dataset.tab === state.activeTab;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+  }
+  function launchDataURL() {
+    const params = new URLSearchParams();
+    for (const sid of state.selectedSessions) params.append('session', sid);
+    for (const rid of state.selectedRuns) params.append('run', rid);
+    const qStr = params.toString();
+    return qStr ? ('/app/launch/data?' + qStr) : '/app/launch/data';
+  }
   async function loadData(silent) {
     try {
-      const resp = await fetch('/app/launch/data', {headers:{'Accept':'application/json'}});
+      const resp = await fetch(launchDataURL(), {headers:{'Accept':'application/json'}});
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const data = await resp.json();
       state.hosts = data.hosts || [];
@@ -1431,8 +1578,10 @@ __LOCAL_HEAD__
       state.launches = data.launches || [];
       state.localMode = !!data.local_mode;
       pickDefaultSelection();
-      if (!state.initialized) {
+      const firstInit = !state.initialized;
+      if (firstInit) {
         maybeAutofillWorkspace();
+        syncTabs();
         state.initialized = true;
       }
       renderHosts();
@@ -1441,6 +1590,12 @@ __LOCAL_HEAD__
       renderPicker();
       renderPlan();
       renderHistory();
+      if (firstInit && hadPrefillContext && (!document.activeElement || document.activeElement === document.body)) {
+        const promptEl = $('launch-prompt');
+        if (promptEl && typeof promptEl.focus === 'function') {
+          try { promptEl.focus({preventScroll: true}); } catch (e) { promptEl.focus(); }
+        }
+      }
       schedulePoll();
     } catch (e) {
       if (!silent) {

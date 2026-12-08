@@ -185,6 +185,187 @@ func buildCloudLaunchContextViews(runs []tenant.RunMeta, ownerEmail string) (ses
 	return sessions, runItems
 }
 
+func normalizeCloudLaunchQueryRefs(rawSessions, rawRuns []string) (sessions []string, runs []string) {
+	seenS := map[string]bool{}
+	seenR := map[string]bool{}
+	total := 0
+	for _, raw := range rawSessions {
+		if total >= tenant.MaxLaunchContextItems {
+			return sessions, runs
+		}
+		sid := strings.TrimSpace(raw)
+		if sid == "" || len(sid) > 256 {
+			continue
+		}
+		if strings.HasPrefix(sid, "run:") {
+			rid := strings.TrimSpace(strings.TrimPrefix(sid, "run:"))
+			if rid != "" && !seenR[rid] {
+				seenR[rid] = true
+				runs = append(runs, rid)
+				total++
+			}
+			continue
+		}
+		if !seenS[sid] {
+			seenS[sid] = true
+			sessions = append(sessions, sid)
+			total++
+		}
+	}
+	for _, raw := range rawRuns {
+		if total >= tenant.MaxLaunchContextItems {
+			return sessions, runs
+		}
+		rid := strings.TrimSpace(raw)
+		if rid == "" || len(rid) > 256 || seenR[rid] {
+			continue
+		}
+		seenR[rid] = true
+		runs = append(runs, rid)
+		total++
+	}
+	return sessions, runs
+}
+
+func (s *Server) hydrateCloudLaunchContext(ctx context.Context, p tenant.Principal, ownerEmail string, sessions, runItems []launchContextItemView, reqSessions, reqRuns []string) ([]launchContextItemView, []launchContextItemView) {
+	wantSess, wantRuns := normalizeCloudLaunchQueryRefs(reqSessions, reqRuns)
+	if len(wantSess) == 0 && len(wantRuns) == 0 {
+		return sessions, runItems
+	}
+	haveSess := make(map[string]bool, len(sessions))
+	for _, it := range sessions {
+		haveSess[it.ID] = true
+	}
+	haveRun := make(map[string]bool, len(runItems))
+	for _, it := range runItems {
+		haveRun[it.ID] = true
+	}
+	ownerLow := strings.ToLower(strings.TrimSpace(ownerEmail))
+
+	var extraSess []launchContextItemView
+	for _, sid := range wantSess {
+		if haveSess[sid] {
+			continue
+		}
+		runs, err := s.accounts.SessionRuns(ctx, p, sid)
+		if err != nil || len(runs) == 0 {
+			continue
+		}
+		allMine := ownerLow != ""
+		latest := runs[0]
+		sharedOwner := ""
+		for _, r := range runs {
+			if !strings.EqualFold(strings.TrimSpace(r.OwnerEmail), ownerLow) {
+				allMine = false
+				if sharedOwner == "" && strings.TrimSpace(r.OwnerEmail) != "" {
+					sharedOwner = strings.TrimSpace(r.OwnerEmail)
+				}
+			}
+			if r.LastActivityUnix > latest.LastActivityUnix || (r.LastActivityUnix == latest.LastActivityUnix && r.CreatedUnix > latest.CreatedUnix) {
+				latest = r
+			}
+		}
+		harness := latest.Harness
+		hostname := ""
+		ws := ""
+		convID := ""
+		title := firstNonEmptyLaunch(latest.SessionTitle, latest.Name, contract.PromptTitle(latest.Prompt), sid)
+		for _, r := range runs {
+			if harness == "" && r.Harness != "" {
+				harness = r.Harness
+			}
+			if allMine {
+				if convID == "" && r.ConversationID != "" {
+					convID = strings.TrimSpace(r.ConversationID)
+				}
+				if hostname == "" && r.Hostname != "" {
+					hostname = strings.TrimSpace(r.Hostname)
+				}
+				if ws == "" && r.Workspace != "" {
+					ws = contract.CleanLocalWorkspacePath(r.Workspace)
+				}
+			}
+		}
+		if allMine && convID == "" {
+			convID = tenant.ExtractLaunchConversationID("", sid)
+		}
+		canon := tenant.CanonicalLaunchHarness(harness)
+		hID := canon.ID
+		if hID == "" {
+			hID = strings.TrimSpace(harness)
+		}
+		view := launchContextItemView{
+			SessionLaunchContextItem: tenant.SessionLaunchContextItem{
+				Kind:           "session",
+				ID:             sid,
+				SessionID:      sid,
+				ConversationID: convID,
+				Title:          title,
+				Harness:        hID,
+				Hostname:       hostname,
+				Workspace:      ws,
+				UpdatedAt:      formatRunUpdatedISO(latest),
+				RunCount:       len(runs),
+			},
+			IsMine: allMine,
+		}
+		if !allMine {
+			view.OwnerEmail = firstNonEmptyLaunch(sharedOwner, latest.OwnerEmail)
+		}
+		haveSess[sid] = true
+		extraSess = append(extraSess, view)
+	}
+
+	var extraRuns []launchContextItemView
+	for _, rid := range wantRuns {
+		if haveRun[rid] {
+			continue
+		}
+		r, err := s.accounts.GetRun(ctx, p, rid)
+		if err != nil || !s.accounts.CanViewPromptChain(ctx, p, r) {
+			continue
+		}
+		isMine := ownerLow != "" && strings.EqualFold(strings.TrimSpace(r.OwnerEmail), ownerLow)
+		hostname := ""
+		ws := ""
+		if isMine {
+			hostname = strings.TrimSpace(r.Hostname)
+			ws = contract.CleanLocalWorkspacePath(r.Workspace)
+		}
+		canon := tenant.CanonicalLaunchHarness(r.Harness)
+		hID := canon.ID
+		if hID == "" {
+			hID = strings.TrimSpace(r.Harness)
+		}
+		view := launchContextItemView{
+			SessionLaunchContextItem: tenant.SessionLaunchContextItem{
+				Kind:      "run",
+				ID:        r.ID,
+				SessionID: strings.TrimSpace(r.SessionID),
+				Title:     firstNonEmptyLaunch(r.Name, contract.PromptTitle(r.Prompt), r.SessionTitle, r.ID),
+				Harness:   hID,
+				Hostname:  hostname,
+				Workspace: ws,
+				UpdatedAt: formatRunUpdatedISO(r),
+			},
+			IsMine: isMine,
+		}
+		if !isMine {
+			view.OwnerEmail = strings.TrimSpace(r.OwnerEmail)
+		}
+		haveRun[r.ID] = true
+		extraRuns = append(extraRuns, view)
+	}
+
+	if len(extraSess) > 0 {
+		sessions = append(extraSess, sessions...)
+	}
+	if len(extraRuns) > 0 {
+		runItems = append(extraRuns, runItems...)
+	}
+	return sessions, runItems
+}
+
 func (s *Server) launchPage(w http.ResponseWriter, r *http.Request) {
 	if s.checkDisabledSession(w, r) {
 		return
@@ -258,6 +439,8 @@ func (s *Server) getLaunchData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessions, runItems := buildCloudLaunchContextViews(runs, ownerEmail)
+	q := r.URL.Query()
+	sessions, runItems = s.hydrateCloudLaunchContext(r.Context(), p, ownerEmail, sessions, runItems, q["session"], q["run"])
 	launches, err := s.accounts.ListSessionLaunches(r.Context(), p, ownerEmail, 40)
 	if err != nil {
 		s.fail(w, err)
@@ -890,8 +1073,25 @@ __APP_HEAD__
     initialized: false,
   };
 
-  if (qs.get('session')) state.selectedSessions.add(qs.get('session').trim());
-  if (qs.get('run')) state.selectedRuns.add(qs.get('run').trim());
+  for (const rawS of qs.getAll('session')) {
+    const sid = rawS.trim();
+    if (!sid || (state.selectedSessions.size + state.selectedRuns.size) >= 25) continue;
+    if (sid.startsWith('run:')) {
+      const rid = sid.slice(4).trim();
+      if (rid) state.selectedRuns.add(rid);
+    } else {
+      state.selectedSessions.add(sid);
+    }
+  }
+  for (const rawR of qs.getAll('run')) {
+    const rid = rawR.trim();
+    if (!rid || (state.selectedSessions.size + state.selectedRuns.size) >= 25) continue;
+    state.selectedRuns.add(rid);
+  }
+  const hadPrefillContext = (state.selectedSessions.size + state.selectedRuns.size) > 0;
+  if (state.selectedSessions.size === 0 && state.selectedRuns.size > 0) {
+    state.activeTab = 'runs';
+  }
   const prefillHost = (qs.get('host') || '').trim();
 
   const $ = (id) => document.getElementById(id);
@@ -1201,16 +1401,32 @@ __APP_HEAD__
         const s = state.sessions.find((x) => x.id === sid);
         if (s && s.is_mine && s.hostname) chosen = state.hosts.find((h) => h.host_key === normHost(s.hostname));
       }
+      if (!chosen && state.selectedSessions.size === 0 && state.selectedRuns.size === 1) {
+        const rid = Array.from(state.selectedRuns)[0];
+        const r = state.runs.find((x) => x.id === rid);
+        if (r && r.is_mine && r.hostname) chosen = state.hosts.find((h) => h.host_key === normHost(r.hostname));
+      }
       state.hostKey = (chosen || state.hosts[0]).host_key;
     }
     const hObj = currentHost();
     const list = (hObj && hObj.harnesses) || [];
     if (!list.some((x) => x.harness === state.harness)) {
       let preferred = null;
+      const matchHarness = (rawH) => {
+        const cid = canonHarness(rawH).id;
+        if (!cid) return null;
+        return list.find((x) => x.cli_launchable && x.harness === cid)
+          || list.find((x) => x.ui_launch_url && x.harness === cid)
+          || null;
+      };
       if (state.selectedSessions.size === 1) {
         const sid = Array.from(state.selectedSessions)[0];
         const s = state.sessions.find((x) => x.id === sid);
-        if (s && s.is_mine) preferred = list.find((x) => x.cli_launchable && x.harness === canonHarness(s.harness).id);
+        if (s && s.is_mine) preferred = matchHarness(s.harness);
+      } else if (state.selectedSessions.size === 0 && state.selectedRuns.size === 1) {
+        const rid = Array.from(state.selectedRuns)[0];
+        const r = state.runs.find((x) => x.id === rid);
+        if (r && r.is_mine) preferred = matchHarness(r.harness);
       }
       const firstCLI = preferred
         || list.find((x) => x.cli_launchable && x.cli_available !== false && x.resume_supported)
@@ -1556,9 +1772,23 @@ __APP_HEAD__
       state.pollTimer = setTimeout(() => loadData(true), 4000);
     }
   }
+  function syncTabs() {
+    for (const b of document.querySelectorAll('.launch-tab')) {
+      const active = b.dataset.tab === state.activeTab;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+  }
+  function launchDataURL() {
+    const params = new URLSearchParams();
+    for (const sid of state.selectedSessions) params.append('session', sid);
+    for (const rid of state.selectedRuns) params.append('run', rid);
+    const qStr = params.toString();
+    return qStr ? ('/app/launch/data?' + qStr) : '/app/launch/data';
+  }
   async function loadData(silent) {
     try {
-      const resp = await fetch('/app/launch/data', {headers:{'Accept':'application/json'}});
+      const resp = await fetch(launchDataURL(), {headers:{'Accept':'application/json'}});
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const data = await resp.json();
       state.hosts = data.hosts || [];
@@ -1566,8 +1796,10 @@ __APP_HEAD__
       state.runs = data.runs || [];
       state.launches = data.launches || [];
       pickDefaultSelection();
-      if (!state.initialized) {
+      const firstInit = !state.initialized;
+      if (firstInit) {
         maybeAutofillWorkspace();
+        syncTabs();
         state.initialized = true;
       }
       renderHosts();
@@ -1576,6 +1808,12 @@ __APP_HEAD__
       renderPicker();
       renderPlan();
       renderHistory();
+      if (firstInit && hadPrefillContext && (!document.activeElement || document.activeElement === document.body)) {
+        const promptEl = $('launch-prompt');
+        if (promptEl && typeof promptEl.focus === 'function') {
+          try { promptEl.focus({preventScroll: true}); } catch (e) { promptEl.focus(); }
+        }
+      }
       schedulePoll();
     } catch (e) {
       if (!silent) {

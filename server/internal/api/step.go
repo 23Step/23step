@@ -275,17 +275,8 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 				) + s.buildPublicDemoWizardScript(r.Context(), "step", demoOrg, demoSessID, "/s/"+url.PathEscape(doc.ShareID))
 			}
 		}
-		page := insertSmartlook(stepHTML)
-		page = strings.ReplaceAll(page, "__PAGE_TITLE__", html.EscapeString(pageTitle))
-		page = strings.ReplaceAll(page, "__SEO_HEAD__", string(seoHead))
-		page = strings.ReplaceAll(page, "__SHARE_ID__", doc.ShareID)
-		page = strings.ReplaceAll(page, "__CLIENT_ID__", s.googleClientID)
-		page = strings.ReplaceAll(page, "__HEADER_CLASS__", headerClass)
-		page = strings.ReplaceAll(page, "__BRAND__", brand)
-		page = strings.ReplaceAll(page, "__NAV__", nav)
-		page = strings.ReplaceAll(page, "__ACCOUNT__", account)
-		page = strings.ReplaceAll(page, "__PUBLIC_BANNER__", publicBanner)
 		stepPluginsJSON := "null"
+		launchControl := ""
 		if s.accounts != nil {
 			pStep, hasPStep := s.optionalPrincipal(r)
 			if hasPStep && !pStep.Session && !pStep.Has(tenant.ScopeUI) && !pStep.Has(tenant.ScopeRead) {
@@ -300,7 +291,34 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			stepPluginsJSON = string(marshalSafeScriptJSON(s.buildStepPluginsState(r.Context(), r, share, doc, hasPStep, pStep, srcOrg, pubVis)))
+			effectiveEmail := firstNonEmptyLaunch(email, pStep.Email, uiEmail)
+			if signedIn && hasPStep && pStep.OrgID != "" && (srcOrg == "" || pStep.OrgID == srcOrg) && pStep.UploadRun == "" && effectiveEmail != "" {
+				isMine := doc.Owner != "" && strings.EqualFold(effectiveEmail, strings.TrimSpace(doc.Owner))
+				if isMine && doc.SessionID != "" && !strings.HasPrefix(doc.SessionID, "run:") {
+					if sRuns, serr := s.accounts.SessionRuns(r.Context(), pStep, doc.SessionID); serr == nil && len(sRuns) > 0 {
+						isMine = allRunsOwnedBy(sRuns, effectiveEmail)
+					}
+				}
+				if ll := contract.BuildLaunchResumeLink(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, isMine); ll.Href != "" {
+					cls := "ghost btn btn-sm launch-resume-btn"
+					if ll.NativeResume {
+						cls += " is-native-resume"
+					}
+					launchControl = `<a id="launch-resume-btn" class="` + cls + `" href="` + html.EscapeString(ll.Href) + `" title="` + html.EscapeString(ll.Title) + `" data-launch-resume>` + string(launchResumeIcon()) + `<span>` + html.EscapeString(ll.Label) + `</span></a>`
+				}
+			}
 		}
+		page := insertSmartlook(stepHTML)
+		page = strings.ReplaceAll(page, "__LAUNCH_CONTROL__", launchControl)
+		page = strings.ReplaceAll(page, "__PAGE_TITLE__", html.EscapeString(pageTitle))
+		page = strings.ReplaceAll(page, "__SEO_HEAD__", string(seoHead))
+		page = strings.ReplaceAll(page, "__SHARE_ID__", doc.ShareID)
+		page = strings.ReplaceAll(page, "__CLIENT_ID__", s.googleClientID)
+		page = strings.ReplaceAll(page, "__HEADER_CLASS__", headerClass)
+		page = strings.ReplaceAll(page, "__BRAND__", brand)
+		page = strings.ReplaceAll(page, "__NAV__", nav)
+		page = strings.ReplaceAll(page, "__ACCOUNT__", account)
+		page = strings.ReplaceAll(page, "__PUBLIC_BANNER__", publicBanner)
 		page = strings.ReplaceAll(page, "__STEP_PLUGINS__", stepPluginsJSON)
 		if realEmail, _, _, realOK := s.realSessionParts(r); realOK {
 			if targetEmail, targetOrg, pOK := s.perspectiveStatus(r); pOK {
@@ -1127,6 +1145,36 @@ func (s *Server) stepDocumentResolvedWithOptions(r *http.Request, share contract
 	for _, ev := range doc.Events {
 		if sp, ok := contract.EntrySpanFromTS(ev.Ts, ev.DurationMS); ok {
 			spans = append(spans, sp)
+		}
+	}
+	if hasRunMeta && strings.TrimSpace(runMeta.Harness) != "" {
+		doc.Harness = strings.TrimSpace(runMeta.Harness)
+	}
+	if doc.Harness == "" {
+		if trHarness, _ := tenant.ResolveTraceHarnessAndModel(traces); trHarness != "" {
+			doc.Harness = trHarness
+		}
+	}
+	if hasChain {
+		for i, vr := range visible {
+			sameOwner := doc.Owner != "" && strings.EqualFold(strings.TrimSpace(vr.OwnerEmail), strings.TrimSpace(doc.Owner))
+			if doc.ConversationID == "" && sameOwner && strings.TrimSpace(vr.ConversationID) != "" {
+				doc.ConversationID = strings.TrimSpace(vr.ConversationID)
+			}
+			if doc.Harness == "" {
+				if strings.TrimSpace(vr.Harness) != "" {
+					doc.Harness = strings.TrimSpace(vr.Harness)
+				} else if i < len(chainStats) && strings.TrimSpace(chainStats[i].Harness) != "" {
+					doc.Harness = strings.TrimSpace(chainStats[i].Harness)
+				}
+			}
+			if doc.Hostname == "" && sameOwner {
+				if strings.TrimSpace(vr.Hostname) != "" {
+					doc.Hostname = strings.TrimSpace(vr.Hostname)
+				} else if i < len(chainStats) && strings.TrimSpace(chainStats[i].Hostname) != "" {
+					doc.Hostname = strings.TrimSpace(chainStats[i].Hostname)
+				}
+			}
 		}
 	}
 	doc.Running = !doc.Finalized

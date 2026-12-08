@@ -334,6 +334,29 @@ func (s *Server) buildStepDocument(ctx context.Context, baseURL, runID string) (
 	doc.Branches = contract.BuildBranches(branchNodes)
 
 	st := computeLocalRunStats(run, detail.Frames, detail.Events, now)
+	doc.Harness = st.Harness
+	if doc.Hostname == "" && st.Hostname != "" {
+		doc.Hostname = st.Hostname
+	}
+	for i, sr := range chain {
+		if doc.ConversationID == "" && strings.TrimSpace(sr.ConversationID) != "" {
+			doc.ConversationID = strings.TrimSpace(sr.ConversationID)
+		}
+		if doc.Harness == "" {
+			if strings.TrimSpace(sr.Harness) != "" {
+				doc.Harness = strings.TrimSpace(sr.Harness)
+			} else if i < len(chainStats) && strings.TrimSpace(chainStats[i].Harness) != "" {
+				doc.Harness = strings.TrimSpace(chainStats[i].Harness)
+			}
+		}
+		if doc.Hostname == "" {
+			if strings.TrimSpace(sr.Hostname) != "" {
+				doc.Hostname = strings.TrimSpace(sr.Hostname)
+			} else if i < len(chainStats) && strings.TrimSpace(chainStats[i].Hostname) != "" {
+				doc.Hostname = strings.TrimSpace(chainStats[i].Hostname)
+			}
+		}
+	}
 	doc.Running = !doc.Finalized
 	doc.StepStatus = st.StepStatus
 	doc.StepStatusLabel = st.StepStatusLabel
@@ -558,7 +581,16 @@ func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
 	safePayload := strings.ReplaceAll(string(payload), "</", `<\/`)
 
 	title := firstNonEmpty(doc.RunName, contract.PromptTitle(doc.Prompt), "Run "+doc.RunID[:8]) + " · 23step"
+	launchControl := ""
+	if ll := contract.BuildLaunchResumeLink(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, true); ll.Href != "" {
+		cls := "ghost btn btn-sm launch-resume-btn"
+		if ll.NativeResume {
+			cls += " is-native-resume"
+		}
+		launchControl = `<a id="launch-resume-btn" class="` + cls + `" href="` + html.EscapeString(ll.Href) + `" title="` + html.EscapeString(ll.Title) + `" data-launch-resume>` + string(localLaunchResumeIcon()) + `<span>` + html.EscapeString(ll.Label) + `</span></a>`
+	}
 	shareControls := `<div class="share-controls">` +
+		launchControl +
 		`<div class="link-group">` +
 		`<input id="steplink" readonly value="` + html.EscapeString(doc.StepURL) + `" aria-label="Run link">` +
 		`<button id="copy" class="ghost btn-sm" type="button">Copy link</button>` +

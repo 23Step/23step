@@ -228,6 +228,18 @@ func (f sessionsFilterState) Href() string {
 	return "/app/sessions?" + v.Encode()
 }
 
+func (f sessionsFilterState) WithPage(page int) string {
+	base := f.Href()
+	if page <= 1 {
+		return base
+	}
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	return base + sep + "page=" + strconv.Itoa(page)
+}
+
 func (f sessionsFilterState) WithView(v string) string {
 	f.View = v
 	if v == "mine" {
@@ -595,11 +607,13 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		statusFilter = "killed"
 	}
 	includeEmpty := r.URL.Query().Get("empty") == "1"
+	page := parsePositiveIntParam(r.URL.Query().Get("page"), 1, 1, 1000)
+	pageSize := parsePositiveIntParam(r.URL.Query().Get("limit"), 30, 1, 100)
 
 	now := time.Now().UTC()
 	baseFilter := tenant.StepFilter{
-		Limit:        300,
-		MaxLimit:     300,
+		Limit:        1500,
+		MaxLimit:     1500,
 		Mine:         view == "mine" && !sharedAll,
 		Squad:        view == "squad",
 		Team:         view == "team",
@@ -672,11 +686,47 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		sessions = append(sessions, ls)
 	}
 
+	totalSessions := len(sessions)
+	totalPages := (totalSessions + pageSize - 1) / pageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+	startIdx := (page - 1) * pageSize
+	endIdx := startIdx + pageSize
+	if startIdx > totalSessions {
+		startIdx = totalSessions
+	}
+	if endIdx > totalSessions {
+		endIdx = totalSessions
+	}
+	pagedSessions := sessions[startIdx:endIdx]
+	anyOwned = false
+	for _, ls := range pagedSessions {
+		if ls.CanManage {
+			anyOwned = true
+			break
+		}
+	}
+	rangeStart, rangeEnd := 0, 0
+	if len(pagedSessions) > 0 {
+		rangeStart = startIdx + 1
+		rangeEnd = endIdx
+	}
+
 	if wantsJSON(r) {
-		s.populateListedSessionsPlugins(r.Context(), p, sessions, now)
+		s.populateListedSessionsPlugins(r.Context(), p, pagedSessions, now)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"sessions": sessions,
-			"count":    len(sessions),
+			"sessions":    pagedSessions,
+			"count":       len(pagedSessions),
+			"total":       totalSessions,
+			"page":        page,
+			"page_size":   pageSize,
+			"total_pages": totalPages,
+			"has_prev":    page > 1,
+			"has_next":    page < totalPages,
 		})
 		return
 	}
@@ -686,7 +736,7 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 	loadWG.Add(2)
 	go func() {
 		defer loadWG.Done()
-		s.populateListedSessionsPlugins(r.Context(), p, sessions, now)
+		s.populateListedSessionsPlugins(r.Context(), p, pagedSessions, now)
 	}()
 	go func() {
 		defer loadWG.Done()
@@ -727,7 +777,17 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		"Discoverability": discoverability,
 		"Status":          statusFilter,
 		"Empty":           includeEmpty,
-		"Sessions":        sessions,
+		"Sessions":        pagedSessions,
+		"Total":           totalSessions,
+		"Page":            page,
+		"PageSize":        pageSize,
+		"TotalPages":      totalPages,
+		"HasPrev":         page > 1,
+		"HasNext":         page < totalPages,
+		"PrevPage":        page - 1,
+		"NextPage":        page + 1,
+		"RangeStart":      rangeStart,
+		"RangeEnd":        rangeEnd,
 		"AnyOwned":        anyOwned,
 		"Authors":         authors,
 		"Harnesses":       harnesses,
@@ -1231,7 +1291,7 @@ __APP_HEAD__</head><body>
 <section class="card steps-toolbar">
 <div class="steps-toolbar-top">
 <div class="steps-heading-group">
-<div class="steps-heading"><h1>Sessions</h1>{{if .Sessions}}<span class="count-pill">{{len .Sessions}}</span>{{end}}</div>
+<div class="steps-heading"><h1>Sessions</h1>{{if gt .Total 0}}<span class="count-pill">{{.Total}}</span>{{end}}</div>
 <div class="steps-scope-row"><span class="steps-scope-desc">{{if eq .View "squad"}}Shared sessions listed in your squads{{else if eq .View "team"}}Shared sessions listed in your teams{{else if eq .View "org"}}Shared sessions listed across your organization{{else if eq .View "shared"}}Shared sessions recorded by {{.Author}}{{else}}Agent conversations grouping multi-turn prompts, subagents, and background tasks{{end}}</span><details class="steps-guide"><summary>Filter &amp; sharing guide</summary><div class="steps-guide-grid"><div class="guide-item"><strong>Feed (Mine / Squad / Team / Org)</strong><span>Chooses which feed you browse. <code>Mine</code> shows everything you recorded; shared feeds show sessions listed for that group.</span></div><div class="guide-item"><strong>Link access (Visibility)</strong><span>Controls who can open the session &amp; its runs by URL: <code>private</code> (you), <code>squad</code>, <code>team</code>, <code>org</code>, or <code>public</code> (anyone).</span></div><div class="guide-item"><strong>Listed in (Discoverability)</strong><span>Controls whether a shared session appears in Squad/Team/Org feeds &amp; search, or stays <code>hidden</code> (unlisted, direct-link only).</span></div><div class="guide-item"><strong>Session-wide controls</strong><span>Updating visibility or discoverability on a session applies across all runs and subagents in that conversation, plus future runs in the session.</span></div></div></details>` + searchSyntaxGuideHTML + `</div>
 </div>
 <nav class="steps-views" aria-label="Session filter"><div class="seg" role="group" aria-label="Feed scope"><a class="seg-btn{{if eq .View "mine"}} is-on{{end}}" href="{{.Filter.WithView "mine"}}" title="All sessions you recorded (including private and unlisted)">Mine</a><a class="seg-btn{{if eq .View "squad"}} is-on{{end}}" href="{{.Filter.WithView "squad"}}" title="Sessions shared and listed in your squads">Squad</a><a class="seg-btn{{if eq .View "team"}} is-on{{end}}" href="{{.Filter.WithView "team"}}" title="Sessions shared and listed in your teams">Team</a><a class="seg-btn{{if eq .View "org"}} is-on{{end}}" href="{{.Filter.WithView "org"}}" title="Sessions shared and listed across your organization">Org</a></div></nav>
@@ -1261,7 +1321,7 @@ __APP_HEAD__</head><body>
 <datalist id="session-authors">{{range .Authors}}<option value="{{.}}"></option>{{end}}</datalist>
 </div>
 </form>
-{{if or .Query .Filter.HasActiveFilters}}<div class="active-filter-strip"><p class="search-summary muted">{{if .Sessions}}{{len .Sessions}} {{if eq (len .Sessions) 1}}session{{else}}sessions{{end}}{{else}}No sessions{{end}}{{if .Query}} {{if eq .Scope "prompts"}}with a prompt matching{{else}}matching{{end}} <b>{{.Query}}</b>{{end}} in {{if eq .View "squad"}}{{if .Author}}{{.Author}}'s squad sessions{{else}}squad sessions{{end}}{{else if eq .View "team"}}{{if .Author}}{{.Author}}'s team sessions{{else}}team sessions{{end}}{{else if eq .View "org"}}{{if .Author}}{{.Author}}'s org sessions{{else}}org sessions{{end}}{{else if eq .View "shared"}}{{if .Author}}{{.Author}}'s shared sessions{{else}}shared sessions{{end}}{{else}}your sessions{{end}}</p><div class="active-filter-pills">{{if .Query}}<a class="active-pill" href="{{.Filter.WithoutQuery}}" title="Remove search query"><span>Query: {{.Query}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Status}}<a class="active-pill" href="{{.Filter.WithStatus .Status}}" title="Remove status filter"><span>Status: {{statusFilterDisplay .Status}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Visibility}}<a class="active-pill" href="{{.Filter.WithVisibility .Visibility}}" title="Remove visibility filter"><span>Access: {{.Visibility}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Discoverability}}<a class="active-pill" href="{{.Filter.WithDiscoverability .Discoverability}}" title="Remove discoverability filter"><span>Listed: {{.Discoverability}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Harness}}<a class="active-pill" href="{{.Filter.WithHarness .Harness}}" title="Remove harness filter"><span>Harness: {{.Harness}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Model}}<a class="active-pill" href="{{.Filter.WithModel .Model}}" title="Remove model filter"><span>Model: {{.Model}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Hostname}}<a class="active-pill" href="{{.Filter.WithHostname .Hostname}}" title="Remove hostname filter"><span>Host: {{.Hostname}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Author}}<a class="active-pill" href="{{.Filter.WithoutAuthor}}" title="Remove author filter"><span>Author: {{.Author}}</span><i aria-hidden="true">×</i></a>{{end}}</div></div>{{end}}
+{{if or .Query .Filter.HasActiveFilters}}<div class="active-filter-strip"><p class="search-summary muted">{{if gt .Total 0}}{{.Total}} {{if eq .Total 1}}session{{else}}sessions{{end}}{{else}}No sessions{{end}}{{if .Query}} {{if eq .Scope "prompts"}}with a prompt matching{{else}}matching{{end}} <b>{{.Query}}</b>{{end}} in {{if eq .View "squad"}}{{if .Author}}{{.Author}}'s squad sessions{{else}}squad sessions{{end}}{{else if eq .View "team"}}{{if .Author}}{{.Author}}'s team sessions{{else}}team sessions{{end}}{{else if eq .View "org"}}{{if .Author}}{{.Author}}'s org sessions{{else}}org sessions{{end}}{{else if eq .View "shared"}}{{if .Author}}{{.Author}}'s shared sessions{{else}}shared sessions{{end}}{{else}}your sessions{{end}}</p><div class="active-filter-pills">{{if .Query}}<a class="active-pill" href="{{.Filter.WithoutQuery}}" title="Remove search query"><span>Query: {{.Query}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Status}}<a class="active-pill" href="{{.Filter.WithStatus .Status}}" title="Remove status filter"><span>Status: {{statusFilterDisplay .Status}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Visibility}}<a class="active-pill" href="{{.Filter.WithVisibility .Visibility}}" title="Remove visibility filter"><span>Access: {{.Visibility}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Discoverability}}<a class="active-pill" href="{{.Filter.WithDiscoverability .Discoverability}}" title="Remove discoverability filter"><span>Listed: {{.Discoverability}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Harness}}<a class="active-pill" href="{{.Filter.WithHarness .Harness}}" title="Remove harness filter"><span>Harness: {{.Harness}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Model}}<a class="active-pill" href="{{.Filter.WithModel .Model}}" title="Remove model filter"><span>Model: {{.Model}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Hostname}}<a class="active-pill" href="{{.Filter.WithHostname .Hostname}}" title="Remove hostname filter"><span>Host: {{.Hostname}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Author}}<a class="active-pill" href="{{.Filter.WithoutAuthor}}" title="Remove author filter"><span>Author: {{.Author}}</span><i aria-hidden="true">×</i></a>{{end}}</div></div>{{end}}
 </section>
 {{if not .Sessions}}<section class="card empty"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="14" r="2" fill="currentColor"/></svg>{{if .Filter.HasActiveFilters}}<h2>No matching sessions</h2><p class="muted">Try relaxing one of the active filters or <a href="{{.Filter.Clear}}">clearing all filters</a>.</p>{{else}}<h2>No sessions yet</h2><p class="muted">When an agent starts a conversation and records runs, its session appears here.</p>{{end}}</section>{{else}}
 {{if .AnyOwned}}<form id="bulk-delete" method="POST" action="/app/sessions/delete" class="bulk-bar" data-selected="false" data-bulk-noun="session"><input type="hidden" name="return_to" value="{{.Filter.Href}}"><div class="bulk-bar-left"><button id="bulk-toggle-all" class="ghost btn-xs bulk-select-btn" type="button">Select all</button><span class="bulk-hint" data-bulk-status>Select owned sessions to delete in bulk</span></div><button class="bad bulk-btn" type="submit" disabled><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete selected</span></button></form>{{end}}
@@ -1351,6 +1411,13 @@ __APP_HEAD__</head><body>
 </li>
 {{end}}
 </ul>
+{{end}}
+{{if gt .TotalPages 1}}
+<nav class="steps-pager" aria-label="Sessions pagination">
+{{if .HasPrev}}<a class="ghost btn btn-sm" href="{{.Filter.WithPage .PrevPage}}">← Previous</a>{{else}}<span class="ghost btn btn-sm is-disabled" aria-disabled="true">← Previous</span>{{end}}
+<span class="steps-pager-meta">Showing {{.RangeStart}}–{{.RangeEnd}} of {{.Total}} · Page {{.Page}} of {{.TotalPages}}</span>
+{{if .HasNext}}<a class="ghost btn btn-sm" href="{{.Filter.WithPage .NextPage}}">Next →</a>{{else}}<span class="ghost btn btn-sm is-disabled" aria-disabled="true">Next →</span>{{end}}
+</nav>
 {{end}}
 </main>
 `+stepsPreviewScript+`</body></html>`, "__APP_HEAD__", appHeadLinks, 1))))

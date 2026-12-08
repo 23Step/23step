@@ -1842,7 +1842,7 @@ func (s *Store) ListRuns(ctx context.Context, f ListFilter) ([]RunRecord, error)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	limit := f.Limit
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 || limit > 5000 {
 		limit = 200
 	}
 	var conds []string

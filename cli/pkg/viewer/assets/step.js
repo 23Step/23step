@@ -13757,6 +13757,15 @@
       '<div class="share-pop-actions">' +
         '<button type="button" class="ghost btn-xs" data-share-pop-md>Copy Markdown</button>' +
         '<button type="button" class="ghost btn-xs" data-share-pop-native hidden>System Share\u2026</button>' +
+        '<button type="button" class="ghost btn-xs" data-share-pop-mcp hidden>Copy MCP ref</button>' +
+      '</div>' +
+      '<div class="share-pop-launch" data-share-pop-launch hidden>' +
+        '<div class="share-pop-launch-title">Continue in agent</div>' +
+        '<div class="share-pop-launch-links">' +
+          '<a class="ghost btn-xs share-pop-launch-link" data-share-launch-session hidden>Resume session</a>' +
+          '<a class="ghost btn-xs share-pop-launch-link" data-share-launch-run hidden>Launch with run (MCP)</a>' +
+          '<a class="ghost btn-xs share-pop-launch-link is-step" data-share-launch-step hidden>Launch from step</a>' +
+        '</div>' +
       '</div>' +
       '<div class="share-pop-access" data-share-pop-access>' +
         '<div class="share-pop-access-row" data-share-pop-manage-row>' +
@@ -13798,6 +13807,7 @@
     var copyBtnEl = viewerSharePop.querySelector("[data-share-pop-copy]");
     var mdBtnEl = viewerSharePop.querySelector("[data-share-pop-md]");
     var natBtnEl = viewerSharePop.querySelector("[data-share-pop-native]");
+    var mcpBtnEl = viewerSharePop.querySelector("[data-share-pop-mcp]");
     var popVis = viewerSharePop.querySelector("[data-share-pop-vis]");
     var popDisc = viewerSharePop.querySelector("[data-share-pop-disc]");
     var popStatus = viewerSharePop.querySelector("[data-share-pop-status]");
@@ -13822,6 +13832,26 @@
         : (viewerShareState.scope === "step" && frames.length ? ("Step #" + ((viewerShareState.stepIndex != null ? viewerShareState.stepIndex : index) + 1) + " \u00b7 " + viewerRunTitle()) : viewerRunTitle());
       navigator.share({title: ttl, url: u}).catch(function () {});
     });
+    if (mcpBtnEl) {
+      mcpBtnEl.addEventListener("click", function () {
+        var rid = doc.run_id ? String(doc.run_id) : "";
+        var sid = resolveViewerSessionID();
+        var sIdx = (typeof viewerShareState.stepIndex === "number" && viewerShareState.stepIndex >= 0) ? viewerShareState.stepIndex : index;
+        var stepNum = frames.length ? Math.min(frames.length, Math.max(1, sIdx + 1)) : 0;
+        var snippet = "";
+        if (viewerShareState.scope === "step" && rid && stepNum > 0) {
+          snippet = 'inspect_step(run_id="' + rid + '", step=' + stepNum + ')';
+        } else if (viewerShareState.scope === "session" && sid && sid.indexOf("run:") !== 0) {
+          snippet = 'get_run_summary(session_id="' + sid + '")';
+        } else if (rid) {
+          snippet = 'get_run_summary(run_id="' + rid + '")';
+        }
+        if (snippet) {
+          writeClipboardText(snippet);
+          flashCopyButton(mcpBtnEl, "Copy MCP ref");
+        }
+      });
+    }
 
     function flashPopSaved(msg, isErr) {
       if (!popStatus) return;
@@ -13990,6 +14020,49 @@
     var natBtn = viewerSharePop.querySelector("[data-share-pop-native]");
     if (natBtn) {
       natBtn.hidden = !(typeof navigator !== "undefined" && typeof navigator.share === "function");
+    }
+    var launchTopBtn = document.getElementById("launch-resume-btn");
+    var canShowLaunch = !!(launchTopBtn && launchTopBtn.getAttribute("href"));
+    var rid = doc.run_id ? String(doc.run_id).trim() : "";
+    var mcpBtn = viewerSharePop.querySelector("[data-share-pop-mcp]");
+    if (mcpBtn) {
+      mcpBtn.hidden = !canShowLaunch || (!rid && !sid);
+    }
+    var launchBox = viewerSharePop.querySelector("[data-share-pop-launch]");
+    if (launchBox) {
+      var lSess = launchBox.querySelector("[data-share-launch-session]");
+      var lRun = launchBox.querySelector("[data-share-launch-run]");
+      var lStep = launchBox.querySelector("[data-share-launch-step]");
+      var anyLink = false;
+      if (canShowLaunch) {
+        var primaryHref = launchTopBtn.getAttribute("href") || "";
+        var isNative = launchTopBtn.classList.contains("is-native-resume");
+        if (lSess && sid && sid.indexOf("run:") !== 0 && primaryHref) {
+          lSess.href = primaryHref;
+          lSess.textContent = isNative ? "Resume session" : "Continue session (MCP)";
+          lSess.classList.toggle("is-native", isNative);
+          lSess.hidden = false;
+          anyLink = true;
+        } else if (lSess) {
+          lSess.hidden = true;
+        }
+        if (lRun && rid) {
+          lRun.href = "/app/launch?run=" + encodeURIComponent(rid);
+          lRun.hidden = false;
+          anyLink = true;
+        } else if (lRun) {
+          lRun.hidden = true;
+        }
+        if (lStep && rid && hasSteps) {
+          lStep.href = "/app/launch?run=" + encodeURIComponent(rid) + "&step=" + encodeURIComponent(rid + ":" + stepNum);
+          lStep.textContent = "Launch from Step #" + stepNum + " (MCP)";
+          lStep.hidden = false;
+          anyLink = true;
+        } else if (lStep) {
+          lStep.hidden = true;
+        }
+      }
+      launchBox.hidden = !canShowLaunch || !anyLink;
     }
     var manageRow = viewerSharePop.querySelector("[data-share-pop-manage-row]");
     var popVis = viewerSharePop.querySelector("[data-share-pop-vis]");

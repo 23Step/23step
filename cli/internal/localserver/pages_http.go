@@ -207,6 +207,18 @@ func (f localSessionsFilter) Href() string {
 	return "/app/sessions?" + v.Encode()
 }
 
+func (f localSessionsFilter) WithPage(page int) string {
+	base := f.Href()
+	if page <= 1 {
+		return base
+	}
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	return base + sep + "page=" + strconv.Itoa(page)
+}
+
 func (f localSessionsFilter) WithStatus(st string) string {
 	if strings.EqualFold(f.Status, st) {
 		f.Status = ""
@@ -326,6 +338,18 @@ func (f localRunsFilter) Href() string {
 		return "/app/runs"
 	}
 	return "/app/runs?" + v.Encode()
+}
+
+func (f localRunsFilter) WithPage(page int) string {
+	base := f.Href()
+	if page <= 1 {
+		return base
+	}
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	return base + sep + "page=" + strconv.Itoa(page)
 }
 
 func (f localRunsFilter) WithKind(kind string) string {
@@ -1046,10 +1070,13 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 		statusFilter = "killed"
 	}
 
+	page := parseLocalPosInt(q.Get("page"), 1, 1, 1000)
+	pageSize := parseLocalPosInt(q.Get("limit"), 30, 1, 100)
+
 	runs, err := s.store.ListRuns(r.Context(), ListFilter{
 		Harness: harness,
 		Model:   model,
-		Limit:   500,
+		Limit:   3000,
 	})
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
@@ -1081,10 +1108,39 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 		sessions = append(sessions, sess)
 	}
 
+	totalSessions := len(sessions)
+	totalPages := (totalSessions + pageSize - 1) / pageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+	startIdx := (page - 1) * pageSize
+	endIdx := startIdx + pageSize
+	if startIdx > totalSessions {
+		startIdx = totalSessions
+	}
+	if endIdx > totalSessions {
+		endIdx = totalSessions
+	}
+	pagedSessions := sessions[startIdx:endIdx]
+	rangeStart, rangeEnd := 0, 0
+	if len(pagedSessions) > 0 {
+		rangeStart = startIdx + 1
+		rangeEnd = endIdx
+	}
+
 	if wantsJSONAccept(r) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"sessions": sessions,
-			"count":    len(sessions),
+			"sessions":    pagedSessions,
+			"count":       len(pagedSessions),
+			"total":       totalSessions,
+			"page":        page,
+			"page_size":   pageSize,
+			"total_pages": totalPages,
+			"has_prev":    page > 1,
+			"has_next":    page < totalPages,
 		})
 		return
 	}
@@ -1111,9 +1167,19 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 		"Harness":   harness,
 		"Model":     model,
 		"Hostname":  hostname,
-		"Status":    statusFilter,
-		"Sessions":  sessions,
-		"Harnesses": harnesses,
+		"Status":     statusFilter,
+		"Sessions":   pagedSessions,
+		"Total":      totalSessions,
+		"Page":       page,
+		"PageSize":   pageSize,
+		"TotalPages": totalPages,
+		"HasPrev":    page > 1,
+		"HasNext":    page < totalPages,
+		"PrevPage":   page - 1,
+		"NextPage":   page + 1,
+		"RangeStart": rangeStart,
+		"RangeEnd":   rangeEnd,
+		"Harnesses":  harnesses,
 		"Models":    models,
 		"Hostnames": hostnames,
 		"Filter":    filter,
@@ -1209,12 +1275,15 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 		storeSess = ""
 	}
 
+	page := parseLocalPosInt(q.Get("page"), 1, 1, 1000)
+	pageSize := parseLocalPosInt(q.Get("limit"), 50, 1, 200)
+
 	runs, err := s.store.ListRuns(r.Context(), ListFilter{
 		Harness:   harness,
 		Model:     model,
 		SessionID: storeSess,
 		HasShots:  hasShots,
-		Limit:     500,
+		Limit:     3000,
 	})
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
@@ -1303,10 +1372,39 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 		return a.ID > b.ID
 	})
 
+	totalRuns := len(filtered)
+	totalPages := (totalRuns + pageSize - 1) / pageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+	startIdx := (page - 1) * pageSize
+	endIdx := startIdx + pageSize
+	if startIdx > totalRuns {
+		startIdx = totalRuns
+	}
+	if endIdx > totalRuns {
+		endIdx = totalRuns
+	}
+	pagedRuns := filtered[startIdx:endIdx]
+	rangeStart, rangeEnd := 0, 0
+	if len(pagedRuns) > 0 {
+		rangeStart = startIdx + 1
+		rangeEnd = endIdx
+	}
+
 	if wantsJSONAccept(r) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"runs":  filtered,
-			"count": len(filtered),
+			"runs":        pagedRuns,
+			"count":       len(pagedRuns),
+			"total":       totalRuns,
+			"page":        page,
+			"page_size":   pageSize,
+			"total_pages": totalPages,
+			"has_prev":    page > 1,
+			"has_next":    page < totalPages,
 		})
 		return
 	}
@@ -1348,7 +1446,17 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 		"Layout":         layout,
 		"HasScreenshots": hasShots,
 		"HasErrors":      hasErrors,
-		"Runs":           filtered,
+		"Runs":           pagedRuns,
+		"Total":          totalRuns,
+		"Page":           page,
+		"PageSize":       pageSize,
+		"TotalPages":     totalPages,
+		"HasPrev":        page > 1,
+		"HasNext":        page < totalPages,
+		"PrevPage":       page - 1,
+		"NextPage":       page + 1,
+		"RangeStart":     rangeStart,
+		"RangeEnd":       rangeEnd,
 		"Harnesses":      harnesses,
 		"Models":         models,
 		"Hostnames":      hostnames,
@@ -1712,7 +1820,7 @@ __LOCAL_HEAD__</head><body>
 <section class="card steps-toolbar">
 <div class="steps-toolbar-top">
 <div class="steps-heading-group">
-<div class="steps-heading"><h1>Sessions</h1>{{if .Sessions}}<span class="count-pill">{{len .Sessions}}</span>{{end}}</div>
+<div class="steps-heading"><h1>Sessions</h1>{{if gt .Total 0}}<span class="count-pill">{{.Total}}</span>{{end}}</div>
 <div class="steps-scope-row"><span class="steps-scope-desc">Local agent conversations grouping multi-turn prompts, subagents, and background tasks</span></div>
 </div>
 </div>
@@ -1733,7 +1841,7 @@ __LOCAL_HEAD__</head><body>
 <label class="facet-pill{{if .Hostname}} is-active{{end}}"><span class="facet-kicker">Host</span><select class="input-hostname" name="hostname" data-autosubmit="1" aria-label="Hostname"><option value=""{{if not .Hostname}} selected{{end}}>All hosts</option>{{range .Hostnames}}<option value="{{.}}"{{if eqFold $.Hostname .}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 </div>
 </form>
-{{if .Filter.HasActiveFilters}}<div class="active-filter-strip"><p class="search-summary muted">{{if .Sessions}}{{len .Sessions}} {{if eq (len .Sessions) 1}}session{{else}}sessions{{end}}{{else}}No sessions{{end}}{{if .Query}} matching <b>{{.Query}}</b>{{end}}</p><div class="active-filter-pills">{{if .Query}}<a class="active-pill" href="{{.Filter.WithoutQuery}}"><span>Query: {{.Query}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Status}}<a class="active-pill" href="{{.Filter.WithStatus .Status}}"><span>Status: {{statusDisplay .Status}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Harness}}<a class="active-pill" href="{{.Filter.WithHarness .Harness}}"><span>Harness: {{.Harness}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Model}}<a class="active-pill" href="{{.Filter.WithModel .Model}}"><span>Model: {{.Model}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Hostname}}<a class="active-pill" href="{{.Filter.WithHostname .Hostname}}"><span>Host: {{.Hostname}}</span><i aria-hidden="true">×</i></a>{{end}}</div></div>{{end}}
+{{if .Filter.HasActiveFilters}}<div class="active-filter-strip"><p class="search-summary muted">{{if gt .Total 0}}{{.Total}} {{if eq .Total 1}}session{{else}}sessions{{end}}{{else}}No sessions{{end}}{{if .Query}} matching <b>{{.Query}}</b>{{end}}</p><div class="active-filter-pills">{{if .Query}}<a class="active-pill" href="{{.Filter.WithoutQuery}}"><span>Query: {{.Query}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Status}}<a class="active-pill" href="{{.Filter.WithStatus .Status}}"><span>Status: {{statusDisplay .Status}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Harness}}<a class="active-pill" href="{{.Filter.WithHarness .Harness}}"><span>Harness: {{.Harness}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Model}}<a class="active-pill" href="{{.Filter.WithModel .Model}}"><span>Model: {{.Model}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Hostname}}<a class="active-pill" href="{{.Filter.WithHostname .Hostname}}"><span>Host: {{.Hostname}}</span><i aria-hidden="true">×</i></a>{{end}}</div></div>{{end}}
 </section>
 {{if not .Sessions}}<section class="card empty"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="14" r="2" fill="currentColor"/></svg>{{if .Filter.HasActiveFilters}}<h2>No matching sessions</h2><p class="muted">Try relaxing one of the active filters or <a href="{{.Filter.Clear}}">clearing all filters</a>.</p>{{else}}<h2>No sessions yet</h2><p class="muted">When an agent records local traces or screenshots, its session appears here.</p>{{end}}</section>{{else}}
 <form id="bulk-delete" method="POST" action="/app/sessions/delete" class="bulk-bar" data-selected="false" data-bulk-noun="session"><input type="hidden" name="return_to" value="{{.Filter.Href}}"><div class="bulk-bar-left"><button id="bulk-toggle-all" class="ghost btn-xs bulk-select-btn" type="button">Select all</button><span class="bulk-hint" data-bulk-status>Select sessions to delete in bulk</span></div><button class="bad bulk-btn" type="submit" disabled><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete selected</span></button></form>
@@ -1799,6 +1907,13 @@ __LOCAL_HEAD__</head><body>
 </li>
 {{end}}
 </ul>
+{{end}}
+{{if gt .TotalPages 1}}
+<nav class="steps-pager" aria-label="Sessions pagination">
+{{if .HasPrev}}<a class="ghost btn btn-sm" href="{{.Filter.WithPage .PrevPage}}">← Previous</a>{{else}}<span class="ghost btn btn-sm is-disabled" aria-disabled="true">← Previous</span>{{end}}
+<span class="steps-pager-meta">Showing {{.RangeStart}}–{{.RangeEnd}} of {{.Total}} · Page {{.Page}} of {{.TotalPages}}</span>
+{{if .HasNext}}<a class="ghost btn btn-sm" href="{{.Filter.WithPage .NextPage}}">Next →</a>{{else}}<span class="ghost btn btn-sm is-disabled" aria-disabled="true">Next →</span>{{end}}
+</nav>
 {{end}}
 </main>
 __LOCAL_RUNS_SCRIPT__</body></html>`, "__LOCAL_HEAD__", localHeadLinks, 1), "__LOCAL_RUNS_SCRIPT__", localRunsScript, 1)))
@@ -1881,7 +1996,7 @@ __LOCAL_HEAD__</head><body>
 <section class="card steps-toolbar">
 <div class="steps-toolbar-top">
 <div class="steps-heading-group">
-<div class="steps-heading"><h1>Runs</h1>{{if .Runs}}<span class="count-pill">{{len .Runs}}</span>{{end}}<div class="layout-seg" role="group" aria-label="View layout"><a class="layout-seg-btn{{if ne .Layout "list"}} is-on{{end}}" href="{{.Filter.WithLayout "cards"}}" title="Rich visual preview cards"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><span>Cards</span></a><a class="layout-seg-btn{{if eq .Layout "list"}} is-on{{end}}" href="{{.Filter.WithLayout "list"}}" title="Concise high-density table view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>List</span></a></div></div>
+<div class="steps-heading"><h1>Runs</h1>{{if gt .Total 0}}<span class="count-pill">{{.Total}}</span>{{end}}<div class="layout-seg" role="group" aria-label="View layout"><a class="layout-seg-btn{{if ne .Layout "list"}} is-on{{end}}" href="{{.Filter.WithLayout "cards"}}" title="Rich visual preview cards"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="2" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9" y="9" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><span>Cards</span></a><a class="layout-seg-btn{{if eq .Layout "list"}} is-on{{end}}" href="{{.Filter.WithLayout "list"}}" title="Concise high-density table view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>List</span></a></div></div>
 <div class="steps-scope-row"><span class="steps-scope-desc">Locally recorded agent runs, prompts, subagents, screenshots, and tool traces</span></div>
 </div>
 <nav class="steps-views" aria-label="Run filter">
@@ -1916,7 +2031,7 @@ __LOCAL_HEAD__</head><body>
 <label class="facet-pill{{if .Hostname}} is-active{{end}}"><span class="facet-kicker">Host</span><select class="input-hostname" name="hostname" data-autosubmit="1" aria-label="Hostname"><option value=""{{if not .Hostname}} selected{{end}}>All hosts</option>{{range .Hostnames}}<option value="{{.}}"{{if eqFold $.Hostname .}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 </div>
 </form>
-{{if .Filter.HasActiveFilters}}<div class="active-filter-strip"><p class="search-summary muted">{{if .Runs}}{{len .Runs}} {{if eq (len .Runs) 1}}run{{else}}runs{{end}}{{else}}No runs{{end}}{{if .Query}} matching <b>{{.Query}}</b>{{end}}</p><div class="active-filter-pills">{{if .SessionID}}<a class="active-pill" href="{{.Filter.WithoutSession}}"><span>Session: {{.SessionID}}</span><i aria-hidden="true">×</i></a><a class="active-pill" href="/app/sessions/{{.SessionID}}"><span>Open session →</span></a>{{end}}{{if .Query}}<a class="active-pill" href="{{.Filter.WithoutQuery}}"><span>Query: {{.Query}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Status}}<a class="active-pill" href="{{.Filter.WithStatus .Status}}"><span>Status: {{statusDisplay .Status}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Harness}}<a class="active-pill" href="{{.Filter.WithHarness .Harness}}"><span>Harness: {{.Harness}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Model}}<a class="active-pill" href="{{.Filter.WithModel .Model}}"><span>Model: {{.Model}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Hostname}}<a class="active-pill" href="{{.Filter.WithHostname .Hostname}}"><span>Host: {{.Hostname}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .HasErrors}}<a class="active-pill active-pill-errors" href="{{.Filter.ToggleErrors}}"><span>With errors</span><i aria-hidden="true">×</i></a>{{end}}{{if .HasScreenshots}}<a class="active-pill" href="{{.Filter.ToggleScreenshots}}"><span>With screenshots</span><i aria-hidden="true">×</i></a>{{end}}</div></div>{{end}}
+{{if .Filter.HasActiveFilters}}<div class="active-filter-strip"><p class="search-summary muted">{{if gt .Total 0}}{{.Total}} {{if eq .Total 1}}run{{else}}runs{{end}}{{else}}No runs{{end}}{{if .Query}} matching <b>{{.Query}}</b>{{end}}</p><div class="active-filter-pills">{{if .SessionID}}<a class="active-pill" href="{{.Filter.WithoutSession}}"><span>Session: {{.SessionID}}</span><i aria-hidden="true">×</i></a><a class="active-pill" href="/app/sessions/{{.SessionID}}"><span>Open session →</span></a>{{end}}{{if .Query}}<a class="active-pill" href="{{.Filter.WithoutQuery}}"><span>Query: {{.Query}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Status}}<a class="active-pill" href="{{.Filter.WithStatus .Status}}"><span>Status: {{statusDisplay .Status}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Harness}}<a class="active-pill" href="{{.Filter.WithHarness .Harness}}"><span>Harness: {{.Harness}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Model}}<a class="active-pill" href="{{.Filter.WithModel .Model}}"><span>Model: {{.Model}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .Hostname}}<a class="active-pill" href="{{.Filter.WithHostname .Hostname}}"><span>Host: {{.Hostname}}</span><i aria-hidden="true">×</i></a>{{end}}{{if .HasErrors}}<a class="active-pill active-pill-errors" href="{{.Filter.ToggleErrors}}"><span>With errors</span><i aria-hidden="true">×</i></a>{{end}}{{if .HasScreenshots}}<a class="active-pill" href="{{.Filter.ToggleScreenshots}}"><span>With screenshots</span><i aria-hidden="true">×</i></a>{{end}}</div></div>{{end}}
 </section>
 {{if not .Runs}}<section class="card empty"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="14" r="2" fill="currentColor"/></svg>{{if .Filter.HasActiveFilters}}<h2>No matching runs</h2><p class="muted">Try relaxing one of the active filters or <a href="{{.Filter.Clear}}">clearing all filters</a>.</p>{{else}}<h2>No runs yet</h2><p class="muted">When an agent records a local run, it shows up here.</p>{{end}}</section>{{else}}
 <form id="bulk-delete" method="POST" action="/app/runs/delete" class="bulk-bar" data-selected="false"><input type="hidden" name="return_to" value="{{.Filter.Href}}"><div class="bulk-bar-left"><button id="bulk-toggle-all" class="ghost btn-xs bulk-select-btn" type="button">Select all</button><span class="bulk-hint" data-bulk-status>Select runs to delete in bulk</span></div><button class="bad bulk-btn" type="submit" disabled><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete selected</span></button></form>
@@ -1996,6 +2111,13 @@ __LOCAL_HEAD__</head><body>
 {{end}}
 </ul>
 {{end}}
+{{end}}
+{{if gt .TotalPages 1}}
+<nav class="steps-pager" aria-label="Runs pagination">
+{{if .HasPrev}}<a class="ghost btn btn-sm" href="{{.Filter.WithPage .PrevPage}}">← Previous</a>{{else}}<span class="ghost btn btn-sm is-disabled" aria-disabled="true">← Previous</span>{{end}}
+<span class="steps-pager-meta">Showing {{.RangeStart}}–{{.RangeEnd}} of {{.Total}} · Page {{.Page}} of {{.TotalPages}}</span>
+{{if .HasNext}}<a class="ghost btn btn-sm" href="{{.Filter.WithPage .NextPage}}">Next →</a>{{else}}<span class="ghost btn btn-sm is-disabled" aria-disabled="true">Next →</span>{{end}}
+</nav>
 {{end}}
 </main>
 __LOCAL_RUNS_SCRIPT__</body></html>`, "__LOCAL_HEAD__", localHeadLinks, 1), "__LOCAL_RUNS_SCRIPT__", localRunsScript, 1)))

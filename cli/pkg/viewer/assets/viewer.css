@@ -1510,7 +1510,70 @@ aside.card mark.is-search-active {
 }
 .step-foot .chips { margin: 0; gap: 6px; min-width: 0; max-width: 100%; }
 .del-one { margin-left: auto; gap: 8px; flex-wrap: nowrap; }
-.steps-pager { display: flex; justify-content: center; margin-top: 20px; }
+.steps-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 20px;
+}
+.steps-pager-meta {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.steps-pager .is-disabled {
+  opacity: 0.42;
+  pointer-events: none;
+  cursor: default;
+}
+.bulk-launch-btn {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.bulk-launch-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+.share-pop-launch {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.share-pop-launch-title {
+  font-family: var(--mono);
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.share-pop-launch-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.share-pop-launch-link {
+  text-decoration: none;
+}
+.share-pop-launch-link.is-native {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.share-pop-launch-link.is-step {
+  color: #c4b5fd;
+  border-color: rgb(139 92 246 / 0.4);
+  background: rgb(139 92 246 / 0.12);
+}
 
 /* Chips */
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; min-width: 0; max-width: 100%; }
@@ -9131,6 +9194,22 @@ a.launch-resume-btn.is-native-resume:hover {
   border-radius: 8px;
   font-size: 0.79rem;
   font-weight: 600;
+}
+@media (hover: hover) and (pointer: fine) {
+  li.session-card a.launch-resume-btn,
+  li.step-card a.launch-resume-btn,
+  tr.step-row a.launch-resume-btn {
+    opacity: 0.72;
+    transition: opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+  }
+  li.session-card:hover a.launch-resume-btn,
+  li.session-card:focus-within a.launch-resume-btn,
+  li.step-card:hover a.launch-resume-btn,
+  li.step-card:focus-within a.launch-resume-btn,
+  tr.step-row:hover a.launch-resume-btn,
+  tr.step-row:focus-within a.launch-resume-btn {
+    opacity: 1;
+  }
 }
 @media (max-width: 640px) {
   .viewer-topbar a.launch-resume-btn {

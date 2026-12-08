@@ -44,10 +44,12 @@
       p === "/app/sessions" ||
       p === "/app/runs" ||
       p === "/app/steps" ||
+      p === "/app/launch" ||
       p === "/app/brain" ||
       p === "/app/plugins" ||
       p === "/app/marketplace" ||
       p === "/app/marketplace/catalog" ||
+      p === "/app/organization" ||
       p === "/app/settings" ||
       isPluginWorkspacePath(p)
     );
@@ -61,6 +63,17 @@
     if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
     var r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
+  }
+
+  function isFixedEl(el) {
+    var cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+      try {
+        if (window.getComputedStyle(cur).position === "fixed") return true;
+      } catch (e) {}
+      cur = cur.parentElement;
+    }
+    return false;
   }
 
   function queryFirstVisible(selectors) {
@@ -320,7 +333,7 @@
           tab: "Live Demo",
           kicker: "Live Demo \u00b7 Interactive Tour",
           title: "Welcome to the 23step Live Demo",
-          body: "You\u2019re inspecting a real multi-run AI coding session\u2014no sign-in needed. Start here to read the original user prompt, click any run in the dependency graph (or open Fullscreen with minimap), and jump between turns.",
+          body: "You\u2019re inspecting a real multi-run AI coding session\u2014no sign-in needed. Start here to read the original user prompt, resolved thinking effort levels, click any run in the dependency graph (or open Fullscreen with minimap), and jump between turns across Claude Code, Codex, Cursor, Copilot CLI, Antigravity, and Gemini CLI.",
           badges: ["Public demo \u00b7 No sign-in", "Real agent session"],
           matchPath: function () { return true; },
           resolveRoute: function () { return location.pathname; },
@@ -331,7 +344,7 @@
           tab: "Visual Replay",
           kicker: "Visual Replay & Search",
           title: "Timeline Replay, Context View & Search",
-          body: "Scrub through visual screenshots, shell commands, agent reasoning, and tool calls step by step. Switch between Context view, Raw view, and Preview mode, or press / to search every step.",
+          body: "Scrub through visual screenshots, shell commands, agent reasoning, and tool calls step by step\u2014Play automatically skips filtered frames. Switch between Context view, Raw view, and Preview mode, or press / to search every step.",
           badges: ["Screenshots + Traces"],
           matchPath: function () { return true; },
           resolveRoute: function () { return location.pathname; },
@@ -340,21 +353,21 @@
         {
           id: "demo-inspector",
           tab: "Inspector",
-          kicker: "Step Inspector & Graph",
-          title: "Step Details, Steering & Network/Shell Graph",
-          body: "Inspect run metadata, token usage, annotations, and the Network & Shell graph of every command and URL touched. On live runs, comments here even steer running agents in real time.",
-          badges: ["Live steering", "Network & shell graph"],
+          kicker: "Step Inspector, Plugins & Graph",
+          title: "Step Details, Plugin Bar & Network/Shell Graph",
+          body: "Inspect run metadata, token usage, annotations, the in-page Step Plugin Bar (where any reviewer can open reports or run plugins with their own credits), and the Network & Shell graph of every command and URL touched. On live runs, comments here even steer running agents in real time.",
+          badges: ["Live steering", "Step plugin bar", "Network & shell graph"],
           matchPath: function () { return true; },
           resolveRoute: function () { return location.pathname; },
-          targets: ["#toolgraphsec", "aside.card", "#public-demo-banner"]
+          targets: ["#toolgraphsec", "#step-plugin-bar", "aside.card", "#public-demo-banner"]
         },
         prLastLookStep,
         {
           id: "demo-techradar-plugins",
           tab: "TechRadar & Free Tier",
-          kicker: "TechRadar & 10+ Plugins",
+          kicker: "TechRadar & 12+ Plugins",
           title: "Explore TechRadar Sonar & Start Free",
-          body: "Every recorded session also powers TechRadar (your living company technology sonar), LastLook pre-merge reviews, DebtRadar, Aegis, Stride, GuideCraft, Lore, and ShipLog. Open the live TechRadar sonar or start free on your own repos.",
+          body: "Every recorded session also powers TechRadar (living company stack sonar), LastLook pre-merge reviews, DebtRadar, Aegis, Polygraph, Stride, GuideCraft, Lore, ShipLog, and Skilled (reusable SKILL.md distillation). Open the live TechRadar sonar, start free on Cloud, or self-host AGPL-3.0 23step in Docker.",
           badges: ["Free tier \u00b7 No card", "First 5 PR LastLook reviews free"],
           ctaLinks: [
             {
@@ -409,7 +422,7 @@
           tab: "Start Free",
           kicker: "Try 23step Free",
           title: "Auto-Stamp PRs & Build Your Own Radar",
-          body: "Connect your coding agents in 30 seconds to auto-stamp LastLook badges on every PR and continuously update your team\u2019s TechRadar\u2014free tier, no credit card required.",
+          body: "Connect your coding agents in 30 seconds to auto-stamp live CodeStamp cards on every PR and continuously update your team\u2019s TechRadar\u2014free tier, no credit card required.",
           badges: ["Free tier \u00b7 No card", "CodeStamp free"],
           ctaLinks: [
             { label: "Start free \u2192", href: "/auth/start", external: false, primary: true }
@@ -451,7 +464,7 @@
           tab: "Start Free",
           kicker: "Try 23step Free",
           title: "Get Your First 5 PR LastLook Reviews Free",
-          body: "Pair LastLook with free CodeStamp so every PR displays a single live CodeStamp card, and unlock TechRadar, DebtRadar, Aegis, Stride, and more via shared credits.",
+          body: "Pair LastLook with free CodeStamp so every PR displays a single live CodeStamp card, and unlock TechRadar, DebtRadar, Aegis, Polygraph, Skilled, and more via shared credits.",
           badges: ["First 5 PR LastLook reviews free", "No card required"],
           ctaLinks: [
             {
@@ -501,7 +514,7 @@
           tab: "Start Free",
           kicker: "Try 23step Free",
           title: "Record Sessions & Stamp PRs Free",
-          body: "Start free with zero credit card to record your coding agents, auto-stamp LastLook badges on every PR, and explore TechRadar and all 10+ plugins.",
+          body: "Start free with zero credit card to record your coding agents, auto-stamp live CodeStamp cards on every PR, and explore TechRadar, Skilled, and all 12+ plugins.",
           badges: ["Free tier \u00b7 No card"],
           ctaLinks: [
             {
@@ -543,8 +556,8 @@
         id: "demo-start-free",
         tab: "Start Free",
         kicker: "Try 23step Free",
-        title: "Automate Reviews & PR Badges Free",
-        body: "Start free to record your coding agents, auto-stamp LastLook badges on every PR, and generate TechRadar, DebtRadar, Aegis, and more from every session.",
+        title: "Automate Reviews & PR CodeStamps Free",
+        body: "Start free to record your coding agents, auto-stamp live CodeStamp cards on every PR, and generate TechRadar, DebtRadar, Aegis, Skilled, and more from every session.",
         badges: ["Free tier \u00b7 No card"],
         ctaLinks: [
           {
@@ -571,8 +584,8 @@
       navHref: "/app/dashboard",
       kicker: "Dashboard",
       title: "Welcome to 23step \u2014 Usage Dashboard",
-      body: "Track tokens, coding sessions, runs, and run duration across your organization, teams, and personal activity. Switch scope or time ranges here, or export CSV reports anytime.",
-      badges: ["Org, Team & Personal"],
+      body: "Track tokens, coding sessions, runs, model latency, thinking effort levels, and run duration across your organization, teams, and personal activity. Switch workspaces or create a new org from the top-bar org switcher, filter time ranges here, or export CSV reports anytime.",
+      badges: ["Org, Team & Personal", "Multi-org switcher"],
       matchPath: function (p) { return p === "/app/dashboard" || p === "/app"; },
       resolveRoute: function () { return "/app/dashboard"; },
       targets: [".dash-toolbar", ".usage-tier-grid", '.site-nav a[href="/app/dashboard"]']
@@ -583,8 +596,8 @@
       navHref: "/app/sessions",
       kicker: "Sessions",
       title: "Multi-Turn Coding Sessions",
-      body: "Every coding conversation\u2014including subagents and background tasks\u2014is grouped into a session here. Search prompts, commands, and tools, manage link visibility, and trigger plugins directly on any session.",
-      badges: ["Grouped conversations"],
+      body: "Every coding conversation across Claude Code, Codex, Cursor, GitHub Copilot CLI, Antigravity (App, CLI & IDE), Gemini CLI, Cline, and Grok Bot\u2014including subagents and background tasks\u2014is grouped into a session here. Search prompts, commands, and tools, manage link visibility, and trigger plugins directly.",
+      badges: ["Grouped conversations", "Multi-harness"],
       matchPath: function (p) { return p === "/app/sessions"; },
       resolveRoute: function () { return "/app/sessions"; },
       targets: [".steps-toolbar", "main .card", '.site-nav a[href="/app/sessions"]']
@@ -594,12 +607,31 @@
       tab: "Runs",
       navHref: "/app/runs",
       kicker: "Runs",
-      title: "Runs & Visual Timeline Replay",
-      body: "Inspect individual agent runs in Cards or List view, filter to runs with errors or captured screenshots, and open any run to step through its commands, diffs, and visual moments.",
-      badges: ["Timeline & screenshots"],
+      title: "Runs, Visual Replay & Step Plugin Bar",
+      body: "Inspect individual agent runs in Cards or List view, filter to runs with errors or captured screenshots, and open any run (starts on the latest frame; Play skips filtered frames) to step through commands, diffs, thinking effort tags, Run Graph, and Network & Shell graph. Use the in-page Step Plugin Bar so teammates or external reviewers can open or run plugins right on any step.",
+      badges: ["Timeline & screenshots", "Step plugin bar"],
       matchPath: function (p) { return p === "/app/runs" || p === "/app/steps"; },
       resolveRoute: function () { return "/app/runs"; },
       targets: [".steps-toolbar", "main .card", '.site-nav a[href="/app/runs"]']
+    },
+    {
+      id: "launch",
+      tab: "Launch",
+      navHref: "/app/launch",
+      kicker: "Launch \u00b7 New",
+      title: "Launch & Resume Agent Sessions",
+      body: "Start a new agent session or jump right in via Resume / Continue links from any Session, Run, or Replay through the 23step daemon. Pick one compatible session for native CLI resume, or attach multiple sessions and runs to pass their IDs over 23step MCP context.",
+      badges: ["Per-host harnesses", "Resume or MCP handoff"],
+      preferPlacement: "right",
+      howToTitle: "Quick tips",
+      howTo: [
+        { text: "Choose a host, observed harness (Claude Code, Codex, Cursor, Gemini CLI, Antigravity, or OpenCode), workspace, optional model, and permission mode." },
+        { text: "Antigravity App starts a new agy CLI session with selected App sessions loaded via MCP; Claude Code also offers Open in Claude UI to pre-fill Claude Desktop." },
+        { text: "Keep a host online to pick up queued launches: ", code: "23step reconcile --watch --idle-exit 0" }
+      ],
+      matchPath: function (p) { return p === "/app/launch"; },
+      resolveRoute: function () { return "/app/launch"; },
+      targets: ['section.launch-card[aria-label="Session launch composer"]', ".launch-grid", '.site-nav a[href="/app/launch"]']
     },
     {
       id: "brain",
@@ -607,11 +639,11 @@
       navHref: "/app/brain",
       kicker: "Brain",
       title: "Shared Team Brain",
-      body: "Ask natural-language questions across past sessions, error fixes, and plugin reports using hybrid semantic + keyword search. Your coding agents can query the same memory over MCP via recall_memory.",
+      body: "Ask natural-language questions across past sessions, error fixes, and plugin reports (including Skilled docs) using hybrid semantic + keyword search. Your coding agents can query the same memory over OAuth 2.1 MCP via recall_memory.",
       badges: ["Hybrid RAG", "MCP recall_memory"],
       matchPath: function (p) { return p === "/app/brain"; },
       resolveRoute: function () { return "/app/brain"; },
-      targets: [".brain-form", ".brain-hero", '.site-nav a[href="/app/brain"]']
+      targets: [".brain-form", ".brain-hero", "main section.card", '.site-nav a[href="/app/brain"]']
     },
     {
       id: "plugins",
@@ -619,8 +651,8 @@
       navHref: "/app/plugins",
       kicker: "Plugins",
       title: "Your Plugins Workspace",
-      body: "Enabled session plugins appear here\u2014turning recorded coding sessions into live CodeStamps, pre-merge code reviews, security audits, changelogs, and docs. Next, let\u2019s highlight the two best plugins to start with: CodeStamp and LastLook.",
-      badges: ["Automated workflows"],
+      body: "Enabled session plugins appear here\u2014turning recorded coding sessions into live CodeStamps, pre-merge reviews, security & anti-sabotage audits, stack radars, reusable SKILL.md skills, changelogs, and docs with inline comments, diagram drawing, and tasks. Next, let\u2019s highlight the two best plugins to start with: CodeStamp and LastLook.",
+      badges: ["Automated workflows", "Inline collaboration"],
       matchPath: function (p) { return isPluginWorkspacePath(p); },
       resolveRoute: function () { return "/app/plugins"; },
       targets: ["[data-mp-plugins-empty]", ".mp-subbar", '.site-nav a[href="/app/plugins"]']
@@ -631,7 +663,7 @@
       navHref: "/app/plugins",
       kicker: "Plugins \u00b7 Start Here",
       title: "CodeStamp \u2014 Single Live Card on Every PR",
-      body: "CodeStamp is free on every plan and placed first in Plugins and Marketplace. Any Pull Request your agent opens automatically gets a single live CodeStamp SVG card stamped into the description\u2014linking straight to the step view where any reviewer can select or run plugins.",
+      body: "CodeStamp is free on every plan and placed first in Plugins and Marketplace. Any Pull Request your agent opens automatically gets a single live CodeStamp SVG card stamped into the description\u2014linking straight to the step view where any reviewer (even external) can view reports or run plugins with their own credits.",
       badges: ["Free \u00b7 0 credits", "Recommended first"],
       wide: true,
       media: {
@@ -657,7 +689,7 @@
       howTo: [
         "Click Enable free on the CodeStamp card (0 AI credits, zero setup).",
         "Keep coding normally\u2014your agent automatically stamps one live CodeStamp card onto every PR description and a single replay link onto commits.",
-        "Open the CodeStamp tab anytime to choose which active plugins appear in the card, toggle compact mode, or pause on your own runs."
+        "Open the CodeStamp tab anytime to preview live plugin examples right inside the card, choose active plugins, toggle compact mode, or pause on your own runs."
       ],
       matchPath: function (p) {
         if (p === "/app/plugins") return true;
@@ -693,13 +725,13 @@
       navHref: "/app/plugins",
       kicker: "Plugins \u00b7 Pre-Merge Review",
       title: "LastLook \u2014 One Last Look Before Merge",
-      body: "LastLook analyzes completed sessions before merge\u2014delivering a calibrated 0\u2013100 Review Score, merge verdict, breaking-change & shortcut warnings, and must-read file diffs.",
+      body: "LastLook analyzes completed sessions before merge\u2014delivering a calibrated 0\u2013100 Review Score, merge verdict, breaking-change & shortcut warnings, must-read file diffs, and before/after visual proof (also available with BYOK LLM keys on self-hosted AGPL-3.0 OSS).",
       badges: ["First 5 PR sessions free", "1 AI credit / review"],
       howToTitle: "How to use LastLook",
       howTo: [
         "Click Enable on LastLook (your first 5 pushed or PR sessions auto-run free; 1 shared AI credit per review after).",
         "Pair LastLook with CodeStamp so every PR displays live LastLook scores inside your single CodeStamp card.",
-        "Or select LastLook from any step view or Sessions page to run a pre-merge review on demand."
+        "Or select LastLook from any Step Plugin Bar or Sessions page to run a pre-merge review on demand."
       ],
       matchPath: function (p) {
         if (p === "/app/plugins") return true;
@@ -745,23 +777,59 @@
       navHref: "/app/marketplace",
       kicker: "Marketplace",
       title: "Marketplace \u2014 CodeStamp First & Shared Credits",
-      body: "All 1st-party plugins are included in your plan via one shared monthly AI credit pool\u2014with zero per-plugin fees. CodeStamp is pinned first at the top-left (always free), right ahead of LastLook, DebtRadar, SchemaWatch, Aegis, ShipLog, TechRadar, and more.",
+      body: "All 1st-party plugins toggle on in place with zero per-plugin fees via one shared monthly AI credit pool. CodeStamp is pinned first (always free), ahead of LastLook, Aegis, ShipLog, DebtRadar, SchemaWatch, Stride, TestForge, Polygraph, GuideCraft, Lore, TechRadar, and Skilled (multi-session SKILL.md generator).",
       badges: ["CodeStamp #1 \u00b7 Free", "1-click enable"],
       matchPath: function (p) { return p === "/app/marketplace" || p === "/app/marketplace/catalog"; },
       resolveRoute: function () { return "/app/marketplace"; },
       targets: ['[data-plugin-tile="codestamp"]', ".mp-hero", ".avatar-btn"]
     },
     {
+      id: "organization",
+      tab: "Organization",
+      navHref: "/app/organization",
+      kicker: "Profile Menu \u00b7 Organization",
+      title: "Organizations, Teams, Squads & Invites",
+      body: "Open Organization from your profile menu (alongside Marketplace and Settings) to create or switch workspaces, manage members, share invite links, and organize Teams & Squads\u2014or switch orgs anytime from the top-bar switcher.",
+      badges: ["Self-serve orgs", "Shareable invites"],
+      matchPath: function (p) { return p === "/app/organization"; },
+      resolveRoute: function () { return "/app/organization"; },
+      targets: ["#your-organizations", "#org-section", "main section.card", ".avatar-btn"]
+    },
+    {
+      id: "live-dock",
+      tab: "Live Overlay",
+      navHref: "/app/settings",
+      kicker: "Settings \u00b7 Live Overlay",
+      title: "Live Agent Dock & Desktop Overlay",
+      body: "Watch your own and your team\u2019s agents pulse in real time from this floating dock (grouped into Private, Team, and Org rail sections) or the native macOS & Linux Overlay app. Dots flash yellow on start, turn green with a conic progress ring while running, blink solid blue with \u2713 on finish (30s linger), and show solid red ? (waiting) or \u00d7 (error/quota).",
+      badges: ["Real-time SSE", "Status icons & ring", "Desktop HUD"],
+      preferPlacement: "left",
+      howToTitle: "Quick tips",
+      howTo: [
+        { text: "Expand the dock for inline prompt & command expand buttons, 1-click open-in-harness links, or \u00d7 to move a run to Background. Drag the dock to any edge or resize its width." },
+        { text: "Progress bars use a fast rough estimate by default\u2014opt in to Use accurate progress bar in Display for agent-provided plan checklists." },
+        { text: "Tune Display, Notifications (All, Questions & Screenshots, or Quiet presets + scope toggles), and Animations below, or install the auto-updating desktop HUD: ", code: "brew install --cask 23step/tap/23step-overlay" }
+      ],
+      matchPath: function (p) { return p === "/app/settings"; },
+      resolveRoute: function () { return "/app/settings"; },
+      targets: ["[data-dock-rail]", "#live-overlay-settings", "main section.card", ".avatar-btn"]
+    },
+    {
       id: "settings",
       tab: "Settings",
       navHref: "/app/settings",
-      kicker: "Settings",
-      title: "Workspace Settings & Controls",
-      body: "Configure screenshot & text retention, default visibility, PII redaction, live notification preferences, and personal or org CodeStamp controls here. You\u2019re all set\u2014replay this tour anytime from your profile menu.",
-      badges: ["Retention & Privacy"],
+      kicker: "Profile Menu \u00b7 Settings",
+      title: "Workspace Settings & Auth Controls",
+      body: "Manage screenshot & text retention, default visibility, PII redaction, OAuth 2.1 CLI login & RFC 8628 Device Flow (plus optional OAuth-only enforcement), live notifications, and CodeStamp controls. Replay this tour anytime from your profile menu\u2014or open Ask AI for help.",
+      badges: ["OAuth 2.1 & Device Flow", "Retention & Privacy"],
+      howToTitle: "Quick CLI login",
+      howTo: [
+        { text: "Interactive browser login: ", code: "23step login" },
+        { text: "Headless remote VM or SSH login (RFC 8628): ", code: "23step login --device" }
+      ],
       matchPath: function (p) { return p === "/app/settings"; },
       resolveRoute: function () { return "/app/settings"; },
-      targets: ["main section.card", ".avatar-btn"]
+      targets: ["main section.card", "#settings-auth-policy", ".avatar-btn"]
     }
   ];
 
@@ -912,39 +980,41 @@
     arrowEl.setAttribute("aria-hidden", "true");
 
     tooltipEl.innerHTML =
-      '<div class="wizard-head">' +
-        '<div class="wizard-meta">' +
-          '<span class="wizard-step-pill" data-wizard-counter></span>' +
-          '<span class="wizard-kicker" data-wizard-kicker></span>' +
+      '<div class="wizard-scroll" data-wizard-scroll>' +
+        '<div class="wizard-head">' +
+          '<div class="wizard-meta">' +
+            '<span class="wizard-step-pill" data-wizard-counter></span>' +
+            '<span class="wizard-kicker" data-wizard-kicker></span>' +
+          '</div>' +
+          '<button type="button" class="wizard-close" data-wizard-close aria-label="Close product tour">\u00d7</button>' +
         '</div>' +
-        '<button type="button" class="wizard-close" data-wizard-close aria-label="Close product tour">\u00d7</button>' +
-      '</div>' +
-      '<div class="wizard-dots" data-wizard-dots role="tablist" aria-label="Tour steps"></div>' +
-      '<h3 id="wizard-step-title" class="wizard-title" data-wizard-title></h3>' +
-      '<div class="wizard-badges" data-wizard-badges hidden></div>' +
-      '<p class="wizard-body" data-wizard-body></p>' +
-      '<figure class="wizard-media" data-wizard-media hidden>' +
-        '<button type="button" class="wizard-media-btn" data-wizard-media-zoom aria-label="Expand pull request LastLook badge screenshot">' +
-          '<img class="wizard-media-img" data-wizard-media-img alt="" decoding="async">' +
-          '<span class="wizard-media-zoom-pill">\u2922 Click to zoom</span>' +
-        '</button>' +
-        '<figcaption class="wizard-media-cap" data-wizard-media-cap></figcaption>' +
-      '</figure>' +
-      '<div class="wizard-links" data-wizard-links hidden>' +
-        '<span class="wizard-links-label" data-wizard-links-label></span>' +
-        '<div class="wizard-featured-slot" data-wizard-featured-slot hidden></div>' +
-        '<div class="wizard-plugin-chips" data-wizard-plugin-chips hidden></div>' +
-      '</div>' +
-      '<div class="wizard-cta-row" data-wizard-cta-row hidden></div>' +
-      '<div class="wizard-howto" data-wizard-howto hidden>' +
-        '<span class="wizard-howto-label" data-wizard-howto-label></span>' +
-        '<ol class="wizard-howto-list" data-wizard-howto-list></ol>' +
-      '</div>' +
-      '<div class="wizard-foot">' +
-        '<button type="button" class="wizard-skip" data-wizard-skip>Skip tour</button>' +
-        '<div class="wizard-nav-btns">' +
-          '<button type="button" class="ghost btn btn-xs wizard-prev" data-wizard-prev>\u2190 Previous</button>' +
-          '<button type="button" class="btn btn-xs wizard-next" data-wizard-next>Next \u2192</button>' +
+        '<div class="wizard-dots" data-wizard-dots role="tablist" aria-label="Tour steps"></div>' +
+        '<h3 id="wizard-step-title" class="wizard-title" data-wizard-title></h3>' +
+        '<div class="wizard-badges" data-wizard-badges hidden></div>' +
+        '<p class="wizard-body" data-wizard-body></p>' +
+        '<figure class="wizard-media" data-wizard-media hidden>' +
+          '<button type="button" class="wizard-media-btn" data-wizard-media-zoom aria-label="Expand pull request CodeStamp card screenshot">' +
+            '<img class="wizard-media-img" data-wizard-media-img alt="" decoding="async">' +
+            '<span class="wizard-media-zoom-pill">\u2922 Click to zoom</span>' +
+          '</button>' +
+          '<figcaption class="wizard-media-cap" data-wizard-media-cap></figcaption>' +
+        '</figure>' +
+        '<div class="wizard-links" data-wizard-links hidden>' +
+          '<span class="wizard-links-label" data-wizard-links-label></span>' +
+          '<div class="wizard-featured-slot" data-wizard-featured-slot hidden></div>' +
+          '<div class="wizard-plugin-chips" data-wizard-plugin-chips hidden></div>' +
+        '</div>' +
+        '<div class="wizard-cta-row" data-wizard-cta-row hidden></div>' +
+        '<div class="wizard-howto" data-wizard-howto hidden>' +
+          '<span class="wizard-howto-label" data-wizard-howto-label></span>' +
+          '<ol class="wizard-howto-list" data-wizard-howto-list></ol>' +
+        '</div>' +
+        '<div class="wizard-foot">' +
+          '<button type="button" class="wizard-skip" data-wizard-skip>Skip tour</button>' +
+          '<div class="wizard-nav-btns">' +
+            '<button type="button" class="ghost btn btn-xs wizard-prev" data-wizard-prev>\u2190 Previous</button>' +
+            '<button type="button" class="btn btn-xs wizard-next" data-wizard-next>Next \u2192</button>' +
+          '</div>' +
         '</div>' +
       '</div>';
     tooltipEl.appendChild(arrowEl);
@@ -954,7 +1024,7 @@
     lightboxEl.className = "wizard-lightbox";
     lightboxEl.setAttribute("role", "dialog");
     lightboxEl.setAttribute("aria-modal", "true");
-    lightboxEl.setAttribute("aria-label", "Pull request LastLook badge screenshot preview");
+    lightboxEl.setAttribute("aria-label", "Pull request CodeStamp card screenshot preview");
     lightboxEl.hidden = true;
     lightboxEl.innerHTML =
       '<div class="wizard-lightbox-box">' +
@@ -1214,8 +1284,18 @@
       if (step.howTo && step.howTo.length) {
         howToLabel.textContent = step.howToTitle || "How to use it";
         for (var h = 0; h < step.howTo.length; h++) {
+          var item = step.howTo[h];
           var li = document.createElement("li");
-          li.textContent = step.howTo[h];
+          if (typeof item === "string") {
+            li.textContent = item;
+          } else {
+            if (item.text) li.appendChild(document.createTextNode(item.text));
+            if (item.code) {
+              var codeEl = document.createElement("code");
+              codeEl.textContent = item.code;
+              li.appendChild(codeEl);
+            }
+          }
           howToList.appendChild(li);
         }
         howToWrap.hidden = false;
@@ -1252,7 +1332,8 @@
       nextBtn.textContent = isLast ? "Finish tour \u2713" : "Next \u2192";
       nextBtn.setAttribute("data-wizard-last", isLast ? "1" : "0");
     }
-    tooltipEl.scrollTop = 0;
+    var scrollEl = tooltipEl.querySelector("[data-wizard-scroll]");
+    if (scrollEl) scrollEl.scrollTop = 0;
   }
 
   function layoutOverlay() {
@@ -1347,8 +1428,17 @@
       var spaceLeft = spot.left - margin;
       var spotCenterX = spot.left + spot.width / 2;
       var spotCenterY = spot.top + spot.height / 2;
+      var pref = step && step.preferPlacement ? step.preferPlacement : "";
 
-      if (spaceBelow >= th + gap) {
+      if (pref === "left" && vw >= 520 && spaceLeft >= tw + gap) {
+        placement = "left";
+        left = Math.round(spot.left - tw - gap);
+        top = Math.round(spotCenterY - th / 2);
+      } else if (pref === "right" && vw >= 520 && spaceRight >= tw + gap) {
+        placement = "right";
+        left = Math.round(spot.right + gap);
+        top = Math.round(spotCenterY - th / 2);
+      } else if (spaceBelow >= th + gap) {
         placement = "bottom";
         top = Math.round(spot.bottom + gap);
         left = Math.round(spotCenterX - tw / 2);
@@ -1414,11 +1504,12 @@
   }
 
   function scrollTargetIntoViewIfNeeded(el) {
-    if (!el || !el.getBoundingClientRect) return;
+    if (!el || !el.getBoundingClientRect || isFixedEl(el)) return;
     var r = el.getBoundingClientRect();
     var vw = window.innerWidth || document.documentElement.clientWidth || 360;
     var vh = window.innerHeight || document.documentElement.clientHeight || 640;
-    var topbarH = 68;
+    var tb = document.querySelector(".topbar");
+    var topbarH = tb ? Math.max(56, Math.round(tb.getBoundingClientRect().height)) : 68;
     var tipH = (tooltipEl && tooltipEl.offsetHeight) ? tooltipEl.offsetHeight : 320;
     var hasSideRoom = vw >= 820 && (vw - r.right >= 426 || r.left >= 426);
     var fitsBelow = (vh - r.bottom - 12) >= (tipH + 14);
@@ -1427,11 +1518,10 @@
     if (!outOfView && (fitsBelow || fitsAbove || hasSideRoom)) return;
     try {
       var docY = (window.scrollY || window.pageYOffset || 0) + r.top;
-      if (!hasSideRoom && !fitsBelow && !fitsAbove && r.height < vh - topbarH - 120) {
+      if (r.height > vh * 0.55 || (!hasSideRoom && !fitsBelow && !fitsAbove && r.height < vh - topbarH - 120)) {
         window.scrollTo({ top: Math.max(0, Math.round(docY - topbarH - 10)), behavior: "smooth" });
       } else {
-        var targetBlock = r.height > vh * 0.55 ? "start" : "center";
-        el.scrollIntoView({ behavior: "smooth", block: targetBlock });
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
     } catch (e) {
       try { el.scrollIntoView(); } catch (e2) {}

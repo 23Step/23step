@@ -291,6 +291,13 @@ var demoWizardPluginCatalog = []demoWizardPluginSpec{
 		Tagline:     "Anti-sabotage audit",
 		ShortPrefix: "/p/",
 	},
+	{
+		ID:          tenant.PluginSkilled,
+		Name:        "Skilled",
+		Icon:        "🛠",
+		Tagline:     "Reusable SKILL.md",
+		ShortPrefix: "/k/",
+	},
 }
 
 // buildPublicDemoWizardScript serializes the live demo first-time-use wizard

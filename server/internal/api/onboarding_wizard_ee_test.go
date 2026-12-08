@@ -383,17 +383,19 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 	clickNext := func(wantStepID, wantPath, wantNav string) {
 		t.Helper()
 		evalJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
-		waitJS(t, ws, `window.__step23Wizard && window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "`+wantStepID+`" && window.location.pathname === "`+wantPath+`" && (document.querySelector('.site-nav a[aria-current="page"], #account-menu a[aria-current="page"]') || {}).textContent === "`+wantNav+`" && window.__step23Wizard.state().targetFound === true`)
+		waitJS(t, ws, `!!window.__step23Wizard && window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "`+wantStepID+`" && window.location.pathname === "`+wantPath+`" && (document.querySelector('.site-nav a[aria-current="page"], #account-menu a[aria-current="page"]') || {}).textContent === "`+wantNav+`" && window.__step23Wizard.state().targetFound === true`)
 		time.Sleep(260 * time.Millisecond)
 	}
 
-	// 2 -> 5: Sessions, Runs, Brain, Plugins overview
+	// 2 -> 6: Sessions, Runs, Launch, Brain, Plugins overview
 	clickNext("sessions", "/app/sessions", "Sessions")
 	clickNext("runs", "/app/runs", "Runs")
+	clickNext("launch", "/app/launch", "Launch")
+	dumpShot("wizard-step4-launch.png")
 	clickNext("brain", "/app/brain", "Brain")
 	clickNext("plugins", "/app/plugins", "Plugins")
 
-	// 6: Plugins -> CodeStamp spotlight & how-to explanation
+	// 7: Plugins -> CodeStamp spotlight & how-to explanation
 	clickNext("plugins-codestamp", "/app/plugins", "Plugins")
 	crCheck := evalJS(t, ws, `(function(){
 		var tile = document.querySelector('[data-plugin-tile="codestamp"]');
@@ -417,9 +419,9 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 	if crCheck != "ok" {
 		t.Fatalf("CodeStamp spotlight check failed: %s", crCheck)
 	}
-	dumpShot("wizard-step6-plugins-codestamp.png")
+	dumpShot("wizard-step7-plugins-codestamp.png")
 
-	// 7: Plugins -> LastLook spotlight & how-to explanation
+	// 8: Plugins -> LastLook spotlight & how-to explanation
 	clickNext("plugins-lastlook", "/app/plugins", "Plugins")
 	lastlookCheck := evalJS(t, ws, `(function(){
 		var tile = document.querySelector('[data-plugin-tile="lastlook"]');
@@ -439,14 +441,14 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 	if lastlookCheck != "ok" {
 		t.Fatalf("LastLook spotlight check failed: %s", lastlookCheck)
 	}
-	dumpShot("wizard-step7-plugins-lastlook.png")
+	dumpShot("wizard-step8-plugins-lastlook.png")
 
 	// Verify Previous button returns cleanly to CodeStamp step, then Next returns to LastLook.
 	evalJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
 	waitJS(t, ws, `window.__step23Wizard.state().stepId === "plugins-codestamp" && window.location.pathname === "/app/plugins"`)
 	clickNext("plugins-lastlook", "/app/plugins", "Plugins")
 
-	// 8: Marketplace -> CodeStamp is the FIRST tile with uniform heights and spotlighted!
+	// 9: Marketplace -> CodeStamp is the FIRST tile with uniform heights and spotlighted!
 	clickNext("marketplace", "/app/marketplace", "Marketplace")
 	mpAudit := evalJS(t, ws, `(function(){
 		var tiles = document.querySelectorAll('[data-plugin-tile]');
@@ -463,19 +465,45 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 	if mpAudit != "ok" {
 		t.Fatalf("marketplace CodeStamp first + uniform height audit failed: %s", mpAudit)
 	}
-	dumpShot("wizard-step8-marketplace-codestamp.png")
+	dumpShot("wizard-step9-marketplace-codestamp.png")
 
 	// Verify Previous across tab boundary (Marketplace -> Plugins: LastLook) works cleanly!
 	evalJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
 	waitJS(t, ws, `window.__step23Wizard.state().stepId === "plugins-lastlook" && window.location.pathname === "/app/plugins" && document.querySelector('.site-nav a[aria-current="page"]').textContent === "Plugins"`)
 	clickNext("marketplace", "/app/marketplace", "Marketplace")
 
-	// 9: Settings -> last step shows "Finish tour ✓"
+	// 10: Organization -> dedicated orgs, teams, squads & invites page (profile menu)
+	clickNext("organization", "/app/organization", "Organization")
+	dumpShot("wizard-step10-organization.png")
+
+	// 11: Settings -> Live Agent Dock & Desktop Overlay spotlighted on the right rail
+	clickNext("live-dock", "/app/settings", "Settings")
+	dockCheck := evalJS(t, ws, `(function(){
+		var rail = document.querySelector("[data-dock-rail]");
+		var arrow = document.querySelector(".wizard-arrow");
+		if (!rail) return "missing_rail";
+		var pl = arrow ? arrow.getAttribute("data-placement") : "";
+		if (pl !== "left") return "arrow_placement:" + pl;
+		var txt = (document.querySelector("[data-wizard-tooltip]") || {}).textContent || "";
+		if (txt.indexOf("Notifications") < 0) return "missing_notifications_tab";
+		return "ok";
+	})()`)
+	if dockCheck != "ok" {
+		t.Fatalf("live-dock step spotlight check failed: %s", dockCheck)
+	}
+	dumpShot("wizard-step11-live-dock.png")
+
+	// 12: Settings -> last step shows "Finish tour ✓"
 	clickNext("settings", "/app/settings", "Settings")
 	if lastBtn := evalJS(t, ws, `document.querySelector("[data-wizard-next]").textContent.trim()`); !strings.Contains(lastBtn, "Finish tour") {
 		t.Fatalf("expected Finish tour label on final step, got %q", lastBtn)
 	}
-	dumpShot("wizard-step9-settings.png")
+	dumpShot("wizard-step12-settings.png")
+
+	// Verify Previous across same-tab (settings -> live-dock) works cleanly before finishing.
+	evalJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
+	waitJS(t, ws, `window.__step23Wizard.state().stepId === "live-dock" && window.location.pathname === "/app/settings"`)
+	clickNext("settings", "/app/settings", "Settings")
 
 	// Click Finish tour -> closes wizard & persists completion server-side!
 	evalJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
@@ -498,7 +526,7 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 	waitJS(t, ws, `window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "dashboard"`)
 
 	// Verify enabling CodeStamp in-place through the spotlight on Plugins works seamlessly!
-	evalJS(t, ws, `window.__step23Wizard.goTo(5); "ok"`)
+	evalJS(t, ws, `window.__step23Wizard.goToId("plugins-codestamp"); "ok"`)
 	waitJS(t, ws, `window.__step23Wizard.state().stepId === "plugins-codestamp" && !!document.querySelector('[data-plugin-tile="codestamp"] form[action*="/subscribe"] button')`)
 	evalJS(t, ws, `document.querySelector('[data-plugin-tile="codestamp"] form[action*="/subscribe"] button').click(); "ok"`)
 	waitJS(t, ws, `!!document.querySelector('[data-plugin-tile="codestamp"].is-subscribed a[href="/app/marketplace/codestamp"]')`)
@@ -528,13 +556,14 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 }
 
 type seededDemoWizardEnv struct {
-	SessionID    string
-	StepShareID  string
+	SessionID       string
+	StepShareID     string
 	LastLookShareID string
-	TRShareID    string
-	DRShareID    string
-	PrivAegisID  string
-	QueuedStrID  string
+	TRShareID       string
+	DRShareID       string
+	SkilledShareID  string
+	PrivAegisID     string
+	QueuedStrID     string
 }
 
 func seedPublicLiveDemoSession(t *testing.T, ts *httptest.Server, srv *Server) seededDemoWizardEnv {
@@ -585,10 +614,11 @@ func seedPublicLiveDemoSession(t *testing.T, ts *httptest.Server, srv *Server) s
 
 	const (
 		lastlookShareID = "lastlookdemo11111111111111111111111"
-		trShareID    = "trdemo22222222222222222222222222"
-		drShareID    = "drdemo33333333333333333333333333"
-		privAegisID  = "aegispriv44444444444444444444444"
-		queuedStrID  = "strqueued55555555555555555555555"
+		trShareID       = "trdemo22222222222222222222222222"
+		drShareID       = "drdemo33333333333333333333333333"
+		skilledShareID  = "skdemo66666666666666666666666666"
+		privAegisID     = "aegispriv44444444444444444444444"
+		queuedStrID     = "strqueued55555555555555555555555"
 	)
 
 	scJSON, _ := json.Marshal(lastlook.StructuredLastLook{
@@ -636,6 +666,15 @@ func seedPublicLiveDemoSession(t *testing.T, ts *httptest.Server, srv *Server) s
 		t.Fatalf("UpsertDebtRadarDocument: %v", err)
 	}
 
+	if err := srv.accounts.UpsertSkilledDocument(ctx, tenant.SkilledDocument{
+		OrgID: ownerP.OrgID, SessionID: sessionID, ShareID: skilledShareID,
+		Status: tenant.SkilledStatusReady, SkillName: "mobile-overflow-audit",
+		Title: "Mobile Overflow Audit Skill", OwnerEmail: testOwner,
+		Visibility: contract.VisPublic, Markdown: "# SKILL.md",
+	}); err != nil {
+		t.Fatalf("UpsertSkilledDocument: %v", err)
+	}
+
 	// Private ready Aegis doc MUST NOT leak into public demo wizard data!
 	if err := srv.accounts.UpsertAuditDocument(ctx, tenant.AuditDocument{
 		OrgID: ownerP.OrgID, PluginID: tenant.PluginAegis, SessionID: sessionID, ShareID: privAegisID,
@@ -656,13 +695,14 @@ func seedPublicLiveDemoSession(t *testing.T, ts *httptest.Server, srv *Server) s
 	}
 
 	return seededDemoWizardEnv{
-		SessionID:    sessionID,
-		StepShareID:  share1.ShareID,
+		SessionID:       sessionID,
+		StepShareID:     share1.ShareID,
 		LastLookShareID: lastlookShareID,
-		TRShareID:    trShareID,
-		DRShareID:    drShareID,
-		PrivAegisID:  privAegisID,
-		QueuedStrID:  queuedStrID,
+		TRShareID:       trShareID,
+		DRShareID:       drShareID,
+		SkilledShareID:  skilledShareID,
+		PrivAegisID:     privAegisID,
+		QueuedStrID:     queuedStrID,
 	}
 }
 
@@ -728,6 +768,7 @@ func TestLiveDemoWizardAPIAndPrivacy(t *testing.T) {
 			`/n/` + env.TRShareID,
 			`/c/` + env.LastLookShareID,
 			`/d/` + env.DRShareID,
+			`/k/` + env.SkilledShareID,
 		} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("anon %s (%s) missing %q", pg.name, pg.path, want)
@@ -828,12 +869,14 @@ func TestLiveDemoWizardBrowserFlowAndPRLastLookPopup(t *testing.T) {
 		var tr = document.querySelector('[data-wizard-plugin-link="techradar"]');
 		var ct = document.querySelector('[data-wizard-plugin-link="lastlook"]');
 		var dr = document.querySelector('[data-wizard-plugin-link="debtradar"]');
-		if (!tip || !img || !tr || !ct || !dr) return "missing_elements";
+		var sk = document.querySelector('[data-wizard-plugin-link="skilled"]');
+		if (!tip || !img || !tr || !ct || !dr || !sk) return "missing_elements";
 		if (title.indexOf("CodeStamp") < 0 || title.indexOf("PR") < 0) return "bad_title:" + title;
 		if (body.indexOf("CodeStamp") < 0 || body.indexOf("PR description") < 0) return "bad_body:" + body;
 		if (tr.getAttribute("href") !== "/n/`+env.TRShareID+`") return "bad_tr_href:" + tr.getAttribute("href");
 		if (ct.getAttribute("href") !== "/c/`+env.LastLookShareID+`") return "bad_lastlook_href:" + ct.getAttribute("href");
 		if (dr.getAttribute("href") !== "/d/`+env.DRShareID+`") return "bad_dr_href:" + dr.getAttribute("href");
+		if (sk.getAttribute("href") !== "/k/`+env.SkilledShareID+`") return "bad_sk_href:" + sk.getAttribute("href");
 		var r = tip.getBoundingClientRect();
 		if (r.left < 0 || r.right > window.innerWidth + 1 || r.top < 0 || r.bottom > window.innerHeight + 1) {
 			return "desktop_oob:" + JSON.stringify({r:r, vw:window.innerWidth, vh:window.innerHeight});

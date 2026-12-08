@@ -14,6 +14,7 @@
       p === "/app/sessions" ||
       p === "/app/runs" ||
       p === "/app/steps" ||
+      p === "/app/launch" ||
       p === "/app/plugins" ||
       p === "/app/settings"
     );
@@ -114,7 +115,7 @@
       navHref: "/app/dashboard",
       kicker: "Dashboard",
       title: "Welcome to 23step Local \u2014 Usage Dashboard",
-      body: "Track tokens, coding sessions, runs, model latency, and captured apps directly on this machine. Filter by time range, harness, model, or repository, or export CSV reports anytime\u2014all traces and screenshots stay in your local SQLite store.",
+      body: "Track tokens, coding sessions, runs, model latency, thinking effort levels, and captured apps directly on this machine. Filter by time range, harness, model, or repository, or export CSV reports anytime\u2014all traces and screenshots stay in your local SQLite store.",
       badges: ["100% Local \u00b7 Offline", "Zero account required"],
       matchPath: function (p) { return p === "/" || p === "/app" || p === "/app/dashboard"; },
       resolveRoute: function () { return "/app/dashboard"; },
@@ -126,7 +127,7 @@
       navHref: "/app/sessions",
       kicker: "Sessions",
       title: "Multi-Turn Coding Sessions",
-      body: "Every coding conversation across Claude Code, Codex, Cursor, Antigravity, Gemini CLI, and Cline\u2014including subagents and background tasks\u2014is grouped into one searchable session here. Filter by prompt, tool, error, harness, or repo.",
+      body: "Every coding conversation across Claude Code, Codex, Cursor, GitHub Copilot CLI, Antigravity (App, CLI & IDE), Gemini CLI, Cline, and Grok Bot\u2014including subagents and background tasks\u2014is grouped into one searchable session here. Filter by prompt, tool, error, harness, host, or repo.",
       badges: ["Grouped conversations", "Multi-harness"],
       matchPath: function (p) { return p === "/app/sessions"; },
       resolveRoute: function () { return "/app/sessions"; },
@@ -138,11 +139,30 @@
       navHref: "/app/runs",
       kicker: "Runs",
       title: "Runs, Visual Replay & Live Steering",
-      body: "Inspect individual runs in Cards or List view, filter to runs with errors or captured screenshots, and open any run to scrub its timeline, Run Graph, and Network & Shell graph. Click a screenshot or leave a note on a live run to steer your agent on its next turn.",
+      body: "Inspect individual runs in Cards or List view, filter to runs with errors or captured screenshots, and open any run (starts on the latest frame; Play skips filtered frames) to scrub its timeline, thinking effort tags, Run Graph, and Network & Shell graph. Annotate screenshots or leave a note on a live run to steer your agent on its next turn.",
       badges: ["Screenshots + Traces", "Mid-run feedback"],
       matchPath: function (p) { return p === "/app/runs" || p === "/app/steps"; },
       resolveRoute: function () { return "/app/runs"; },
       targets: [".steps-toolbar", "#steps-with-screenshots", "main .card", '.site-nav a[href="/app/runs"]']
+    },
+    {
+      id: "launch",
+      tab: "Launch",
+      navHref: "/app/launch",
+      kicker: "Launch \u00b7 New",
+      title: "Launch & Resume Agent Sessions",
+      body: "Start a new agent session or jump right in via Resume / Continue links from any Session, Run, or Replay through the 23step daemon. Select one compatible session for native CLI resume, or attach multiple sessions and runs to pass their IDs via 23step MCP context.",
+      badges: ["Per-host harnesses", "Resume or MCP handoff"],
+      preferPlacement: "right",
+      howToTitle: "Quick tips",
+      howTo: [
+        { text: "Pick a host, harness (Claude Code, Codex, Cursor, Gemini CLI, Antigravity, or OpenCode), workspace, optional model, and permission mode." },
+        { text: "Antigravity App launches a new agy CLI session with selected App context via MCP; Claude Code also offers Open in Claude UI to pre-fill Claude Desktop." },
+        { text: "Keep the daemon online to pick up queued launches: ", code: "23step reconcile --watch --idle-exit 0" }
+      ],
+      matchPath: function (p) { return p === "/app/launch"; },
+      resolveRoute: function () { return "/app/launch"; },
+      targets: ['section.launch-card[aria-label="Session launch composer"]', ".launch-grid", '.site-nav a[href="/app/launch"]']
     },
     {
       id: "plugins",
@@ -150,7 +170,7 @@
       navHref: "/app/plugins",
       kicker: "Plugins",
       title: "Optional AI Plugins \u2014 Cloud or Self-Host",
-      body: "Local mode keeps full replay, search, screenshots, annotations, and keyless MCP free and offline forever. Whenever you want automated PR CodeStamps, LastLook pre-merge reviews, or 11+ AI review plugins, connect 23step Cloud or self-host AGPL-3.0 23step in Docker.",
+      body: "Local mode keeps full replay, search, Launch, screenshots, annotations, and keyless MCP free and offline forever. Whenever you want automated PR CodeStamps, BYOK LastLook pre-merge reviews, or the full suite of 12+ AI plugins (including TechRadar, DebtRadar, Aegis, Polygraph, and Skilled), connect 23step Cloud or self-host AGPL-3.0 23step in Docker or Kubernetes.",
       badges: ["Local stays free forever", "Cloud or AGPLv3 Docker"],
       matchPath: function (p) { return p === "/app/plugins"; },
       resolveRoute: function () { return "/app/plugins"; },
@@ -162,14 +182,14 @@
       navHref: "/app/settings",
       kicker: "Settings \u00b7 Live Overlay",
       title: "Live Agent Dock & Desktop Overlay",
-      body: "Watch active agents pulse by thinking stage, pop up live screenshots, and alert when an agent asks a question\u2014right from this floating dock or the native 23step Overlay desktop app. Customize width, popup timing, and notification presets here in Settings.",
-      badges: ["Real-time SSE", "macOS & Linux Overlay"],
+      body: "Watch active agents in real time from this floating dock or the native macOS & Linux Overlay app. Dots flash yellow on start, turn green with a conic progress ring while running, blink solid blue with \u2713 on completion (30s linger), and show solid red ? (waiting for you) or \u00d7 (error/quota).",
+      badges: ["Real-time SSE", "Status icons & ring", "Desktop HUD"],
       preferPlacement: "left",
       howToTitle: "Quick tips",
       howTo: [
-        { text: "Click the right-edge dock arrow to expand Live & Background agents, or drag its left edge to resize." },
-        { text: "Use the Display, Popups, and Animations tabs in Settings to tune flashes, presets, and open-in-harness links." },
-        { text: "Install the native desktop HUD via Homebrew: ", code: "brew install --cask 23step/tap/23step-overlay" }
+        { text: "Expand the dock for inline prompt & command expand buttons, 1-click open-in-harness links, or \u00d7 to move a run to Background. Drag the dock to any edge or resize its left border." },
+        { text: "Progress bars use a fast rough estimate by default\u2014turn on Use accurate progress bar in Display for agent-provided plan checklists." },
+        { text: "Tune Display, Notifications (All, Questions & Screenshots, or Quiet presets + private/screenshot toggles), and Animations below, or pick a monitor in the auto-updating desktop HUD: ", code: "brew install --cask 23step/tap/23step-overlay" }
       ],
       matchPath: function (p) { return p === "/app/settings"; },
       resolveRoute: function () { return "/app/settings"; },
@@ -181,13 +201,13 @@
       navHref: "/app/settings",
       kicker: "Settings \u00b7 Local MCP & Privacy",
       title: "Local MCP Context Sharing & Privacy",
-      body: "Share past runs, screenshots, and error traces across all your local coding harnesses over Streamable HTTP MCP\u2014with built-in PII & secret redaction and optional disk or retention caps. You\u2019re all set\u2014replay this tour anytime from the Product tour button in the top bar.",
-      badges: ["Keyless /mcp", "PII redaction"],
+      body: "Share past runs, screenshots, and error traces across all your local coding harnesses (including GitHub Copilot CLI) over Streamable HTTP MCP and OTLP ingest\u2014with built-in PII & secret redaction and optional disk or retention caps. Replay this tour anytime from Product tour in the top bar.",
+      badges: ["Keyless /mcp", "PII redaction", "OTLP /v1/traces"],
       howToTitle: "Connect your harnesses",
       howTo: [
         { text: "Install local capture hooks: ", code: "23step hooks install --global --local-server all" },
         { text: "Wire local MCP: ", code: "23step mcp install --global --local all" },
-        { text: "Replay this tour anytime by clicking Product tour in the top bar." }
+        { text: "Connecting to Cloud or self-hosted from SSH / remote VMs? Sign in via RFC 8628 Device Flow: ", code: "23step login --device" }
       ],
       matchPath: function (p) { return p === "/app/settings"; },
       resolveRoute: function () { return "/app/settings"; },
@@ -592,7 +612,8 @@
     var r = el.getBoundingClientRect();
     var vw = window.innerWidth || document.documentElement.clientWidth || 360;
     var vh = window.innerHeight || document.documentElement.clientHeight || 640;
-    var topbarH = 68;
+    var tb = document.querySelector(".topbar");
+    var topbarH = tb ? Math.max(56, Math.round(tb.getBoundingClientRect().height)) : 68;
     var tipH = (tooltipEl && tooltipEl.offsetHeight) ? tooltipEl.offsetHeight : 300;
     var hasSideRoom = vw >= 820 && (vw - r.right >= 436 || r.left >= 436);
     var fitsBelow = (vh - r.bottom - 12) >= (tipH + 14);
@@ -601,11 +622,10 @@
     if (!outOfView && (fitsBelow || fitsAbove || hasSideRoom)) return;
     try {
       var docY = (window.scrollY || window.pageYOffset || 0) + r.top;
-      if (!hasSideRoom && !fitsBelow && !fitsAbove && r.height < vh - topbarH - 120) {
+      if (r.height > vh * 0.55 || (!hasSideRoom && !fitsBelow && !fitsAbove && r.height < vh - topbarH - 120)) {
         window.scrollTo({ top: Math.max(0, Math.round(docY - topbarH - 10)), behavior: "smooth" });
       } else {
-        var targetBlock = r.height > vh * 0.55 ? "start" : "center";
-        el.scrollIntoView({ behavior: "smooth", block: targetBlock });
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
     } catch (e) {
       try { el.scrollIntoView(); } catch (e2) {}

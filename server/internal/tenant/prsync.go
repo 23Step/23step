@@ -1286,8 +1286,11 @@ func (d *DB) PublicSessionPluginLinks(ctx context.Context, orgID, sessionID stri
 		SELECT 'testforge', share_id FROM plugin_testforge_documents WHERE org_id = ? AND session_id = ? AND visibility = 'public' AND status = 'ready' AND share_id != ''
 		UNION ALL
 		SELECT 'polygraph', share_id FROM plugin_polygraph_documents WHERE org_id = ? AND session_id = ? AND visibility = 'public' AND status = 'ready' AND share_id != ''
+		UNION ALL
+		SELECT 'skilled', share_id FROM plugin_skilled_documents WHERE org_id = ? AND session_id = ? AND visibility = 'public' AND status = 'ready' AND share_id != ''
 	`
 	args := []any{
+		orgID, sessionID,
 		orgID, sessionID,
 		orgID, sessionID,
 		orgID, sessionID,

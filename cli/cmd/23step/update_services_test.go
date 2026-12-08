@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -315,15 +316,7 @@ func TestBuiltDaemonUpdateRestartsLocalServer(t *testing.T) {
 	if err := srvCmd.Start(); err != nil {
 		t.Fatalf("start v1 serve: %v", err)
 	}
-	oldPID := srvCmd.Process.Pid
-	t.Cleanup(func() {
-		if st, ok := readServeStateFile(filepath.Join(localDataDir, serveStateFileName)); ok && st.PID > 0 {
-			_ = terminateProcess(st.PID)
-			waitForProcessExit(st.PID, 3*time.Second)
-		}
-		_ = terminateProcess(oldPID)
-		_ = srvCmd.Wait()
-	})
+	registerDetachedServeCleanup(t, srvCmd, dir, localDataDir, addr)
 
 	// Wait for v1 /health to respond with 0.1.0.
 	readyV1 := false
@@ -528,15 +521,7 @@ func TestBuiltServeAutoUpdatesItselfAndRestartsToV2(t *testing.T) {
 	if err := srvCmd.Start(); err != nil {
 		t.Fatalf("start v1 serve: %v", err)
 	}
-	oldPID := srvCmd.Process.Pid
-	t.Cleanup(func() {
-		if st, ok := readServeStateFile(filepath.Join(localDataDir, serveStateFileName)); ok && st.PID > 0 {
-			_ = terminateProcess(st.PID)
-			waitForProcessExit(st.PID, 3*time.Second)
-		}
-		_ = terminateProcess(oldPID)
-		_ = srvCmd.Wait()
-	})
+	registerDetachedServeCleanup(t, srvCmd, dir, localDataDir, addr)
 
 	// Wait for automatic background upgrade + serve restart to reach 0.2.0.
 	gotV2 := false
@@ -557,4 +542,76 @@ func TestBuiltServeAutoUpdatesItselfAndRestartsToV2(t *testing.T) {
 		vOut, _ := exec.Command(binPath, "version").CombinedOutput()
 		t.Fatalf("expected serve to auto-update itself to 0.2.0; last /health=%q, disk version=%s", lastVer, vOut)
 	}
+}
+
+func registerDetachedServeCleanup(t *testing.T, srvCmd *exec.Cmd, dir, localDataDir, addr string) {
+	t.Helper()
+	oldPID := srvCmd.Process.Pid
+	t.Cleanup(func() {
+		forceStop := func(pid int) {
+			if pid <= 1 {
+				return
+			}
+			_ = terminateProcess(pid)
+			if !waitForProcessExit(pid, 2*time.Second) {
+				if p, err := os.FindProcess(pid); err == nil {
+					_ = p.Kill()
+				}
+				waitForProcessExit(pid, 2*time.Second)
+			}
+		}
+		evalDir := dir
+		if r, err := filepath.EvalSymlinks(dir); err == nil && r != "" {
+			evalDir = r
+		}
+		matchesTestDir := func(p string) bool {
+			return p != "" && (strings.Contains(p, dir) || strings.Contains(p, evalDir))
+		}
+		// Kill any in-flight detached helper (e.g. `__internal-auto-update`)
+		// running from this test's TempDir so it cannot respawn `serve` after
+		// we stop the active server.
+		sweepTempDirProcs := func() {
+			if runtime.GOOS == "windows" {
+				return
+			}
+			out, err := exec.Command("ps", "-u", strconv.Itoa(os.Getuid()), "-o", "pid=,args=").Output()
+			if err != nil {
+				return
+			}
+			selfPID := os.Getpid()
+			for _, line := range strings.Split(string(out), "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				pidStr, rest, ok := strings.Cut(line, " ")
+				if !ok {
+					continue
+				}
+				pid, err := strconv.Atoi(strings.TrimSpace(pidStr))
+				if err != nil || pid <= 1 || pid == selfPID {
+					continue
+				}
+				if matchesTestDir(rest) {
+					forceStop(pid)
+				}
+			}
+		}
+		sweepTempDirProcs()
+		if st, ok := readServeStateFile(filepath.Join(localDataDir, serveStateFileName)); ok && st.PID > 0 {
+			forceStop(st.PID)
+		}
+		forceStop(oldPID)
+		_ = srvCmd.Wait()
+		// Sweep again to catch any restarted v2 process launched mid-shutdown.
+		if st, ok := readServeStateFile(filepath.Join(localDataDir, serveStateFileName)); ok && st.PID > 0 {
+			forceStop(st.PID)
+		}
+		for _, svc := range listUserStep23Processes() {
+			if matchesTestDir(svc.Binary) || matchesTestDir(svc.DataDir) || (svc.Kind == "serve" && svc.Addr == addr) {
+				forceStop(svc.PID)
+			}
+		}
+		sweepTempDirProcs()
+	})
 }

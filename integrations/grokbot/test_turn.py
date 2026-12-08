@@ -5,11 +5,14 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -314,6 +317,32 @@ class TurnTests(unittest.TestCase):
 
     def test_begin_record_and_end_stop_recorder(self):
         home = tempfile.mkdtemp()
+        share_dir = Path(home) / ".local" / "share" / "23step"
+
+        def _cleanup_fake_recorder():
+            status_path = share_dir / "status.json"
+            if status_path.exists():
+                try:
+                    pid = int(json.loads(status_path.read_text()).get("pid") or 0)
+                except Exception:
+                    pid = 0
+                if pid > 1:
+                    for sig in (signal.SIGTERM, signal.SIGKILL):
+                        try:
+                            os.kill(pid, sig)
+                        except OSError:
+                            break
+                        if sig == signal.SIGTERM:
+                            end = time.monotonic() + 1.0
+                            while time.monotonic() < end:
+                                try:
+                                    os.kill(pid, 0)
+                                    time.sleep(0.02)
+                                except OSError:
+                                    break
+            shutil.rmtree(home, ignore_errors=True)
+
+        self.addCleanup(_cleanup_fake_recorder)
         stub_path = Path(home) / "stub_helper.py"
         stub_path.write_text(STUB)
         fake_bin = Path(home) / "fake-23step"
@@ -341,7 +370,8 @@ class TurnTests(unittest.TestCase):
             "signal.signal(signal.SIGINT, _stop)\n"
             "with open(os.path.join(sdir, 'status.json'), 'w', encoding='utf-8') as fh:\n"
             "    json.dump({'state': 'running', 'pid': os.getpid(), 'run_id': cur['run_id']}, fh)\n"
-            "while alive:\n"
+            "max_life = time.monotonic() + 60.0\n"
+            "while alive and time.monotonic() < max_life:\n"
             "    time.sleep(0.05)\n"
             "with open(os.path.join(sdir, 'status.json'), 'w', encoding='utf-8') as fh:\n"
             "    json.dump({'state': 'stopped', 'pid': os.getpid(), 'run_id': ''}, fh)\n"
@@ -359,14 +389,13 @@ class TurnTests(unittest.TestCase):
             "STEP23_RUN_STUB": "22222222-3333-4444-8555-666666666666",
         })
         out = self._run(env, ["--begin", "--record", "--cdp", "http://127.0.0.1:9222", "-"], {"prompt": "Check browser"})
-        share_dir = Path(home) / ".local" / "share" / "23step"
         st = json.loads((share_dir / "status.json").read_text())
         self.assertEqual(st["state"], "running")
         self.assertEqual(st["run_id"], out["run_id"])
         rec_pid = st["pid"]
 
         self._run(env, ["--end", "-"], {"reply": "Checked."})
-        deadline = time.time() + 3.0 if hasattr(time := __import__("time"), "time") else 0
+        deadline = time.time() + 3.0
         while time.time() < deadline:
             try:
                 os.kill(rec_pid, 0)

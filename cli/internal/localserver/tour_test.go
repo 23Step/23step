@@ -55,6 +55,7 @@ func TestLocalProductTourAssetsAndHeaders(t *testing.T) {
 		"/app/sessions/sess-tour-1",
 		"/app/runs",
 		"/app/steps",
+		"/app/launch",
 		"/app/plugins",
 		"/app/settings",
 		"/s/" + created.RunID,
@@ -365,7 +366,7 @@ func TestLocalProductTourBrowserE2E(t *testing.T) {
 	clickNext := func(wantID, wantPath, wantNav string) {
 		t.Helper()
 		evalTourJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
-		waitTourJS(t, ws, fmt.Sprintf(`window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === %q && window.location.pathname === %q`, wantID, wantPath))
+		waitTourJS(t, ws, fmt.Sprintf(`!!window.__step23Wizard && window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === %q && window.location.pathname === %q`, wantID, wantPath))
 		time.Sleep(260 * time.Millisecond)
 		auditStep(wantID, wantPath, wantNav)
 	}
@@ -378,11 +379,15 @@ func TestLocalProductTourBrowserE2E(t *testing.T) {
 	clickNext("runs", "/app/runs", "Runs")
 	dumpShot("local-tour-3-runs.png")
 
-	// 4. Runs -> Plugins
-	clickNext("plugins", "/app/plugins", "Plugins")
-	dumpShot("local-tour-4-plugins.png")
+	// 4. Runs -> Launch (full-page nav resumed from sessionStorage)
+	clickNext("launch", "/app/launch", "Launch")
+	dumpShot("local-tour-4-launch.png")
 
-	// 5. Plugins -> Settings (Live Agent Dock & Overlay)
+	// 5. Launch -> Plugins
+	clickNext("plugins", "/app/plugins", "Plugins")
+	dumpShot("local-tour-5-plugins.png")
+
+	// 6. Plugins -> Settings (Live Agent Dock & Overlay)
 	clickNext("live-dock", "/app/settings", "Settings")
 	dockCheck := evalTourJS(t, ws, `(function(){
 		var rail = document.querySelector("[data-dock-rail]");
@@ -390,25 +395,31 @@ func TestLocalProductTourBrowserE2E(t *testing.T) {
 		if (!rail) return "missing_rail";
 		var pl = arrow ? arrow.getAttribute("data-placement") : "";
 		if (pl !== "left") return "arrow_placement:" + pl;
+		var txt = (document.querySelector("[data-wizard-tooltip]") || {}).textContent || "";
+		if (txt.indexOf("Notifications") < 0) return "missing_notifications_tab";
+		if (txt.indexOf("Popups") >= 0) return "stale_popups_tab";
 		return "ok";
 	})()`)
 	if dockCheck != "ok" {
 		t.Fatalf("live-dock step spotlight check failed: %s", dockCheck)
 	}
-	dumpShot("local-tour-5-live-dock.png")
+	dumpShot("local-tour-6-live-dock.png")
 
-	// 6. Live Overlay -> Settings (Local MCP & Privacy)
+	// 7. Live Overlay -> Settings (Local MCP & Privacy)
 	clickNext("settings-mcp", "/app/settings", "Settings")
 	if lastBtn := evalTourJS(t, ws, `document.querySelector("[data-wizard-next]").textContent.trim()`); !strings.Contains(lastBtn, "Finish tour") {
 		t.Fatalf("expected Finish tour label on final step, got %q", lastBtn)
 	}
-	dumpShot("local-tour-6-settings-mcp.png")
+	dumpShot("local-tour-7-settings-mcp.png")
 
-	// 7. Verify Previous across same-tab (settings-mcp -> live-dock) and cross-tab (live-dock -> plugins).
+	// 8. Verify Previous across same-tab (settings-mcp -> live-dock), cross-tab (live-dock -> plugins), and full-page nav (plugins -> launch).
 	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
 	waitTourJS(t, ws, `window.__step23Wizard.state().stepId === "live-dock" && window.location.pathname === "/app/settings"`)
 	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
 	waitTourJS(t, ws, `window.__step23Wizard.state().stepId === "plugins" && window.location.pathname === "/app/plugins"`)
+	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
+	waitTourJS(t, ws, `!!window.__step23Wizard && window.__step23Wizard.state().stepId === "launch" && window.location.pathname === "/app/launch"`)
+	clickNext("plugins", "/app/plugins", "Plugins")
 	clickNext("live-dock", "/app/settings", "Settings")
 	clickNext("settings-mcp", "/app/settings", "Settings")
 

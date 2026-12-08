@@ -9739,9 +9739,8 @@ button.avatar-btn.is-wizard-tab {
   width: min(400px, calc(100vw - 24px));
   max-height: calc(100vh - 24px);
   max-height: calc(100dvh - 24px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 16px 18px 15px;
+  display: flex;
+  flex-direction: column;
   border-radius: 14px;
   background:
     radial-gradient(280px 140px at 0% 0%, rgb(52 211 153 / 0.12), transparent 68%),
@@ -9751,6 +9750,14 @@ button.avatar-btn.is-wizard-tab {
   color: var(--ink-soft);
   outline: none;
   transition: left 0.2s ease, top 0.2s ease, opacity 0.15s ease;
+}
+.wizard-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 18px 15px;
+  min-height: 0;
+  flex: 1 1 auto;
+  border-radius: 13px;
 }
 .wizard-tooltip.is-wide {
   width: min(560px, calc(100vw - 24px));
@@ -10166,6 +10173,16 @@ button.avatar-btn.is-wizard-tab {
   line-height: 1.42;
   color: var(--ink-soft);
 }
+.wizard-howto-list code {
+  font-family: var(--mono);
+  font-size: 0.73rem;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--line-soft);
+  color: #e2e8f0;
+  word-break: break-word;
+}
 .wizard-foot {
   margin-top: 14px;
   padding-top: 11px;
@@ -10204,7 +10221,7 @@ button.avatar-btn.is-wizard-tab {
   font-weight: 600;
 }
 @media (max-width: 639px) {
-  .wizard-tooltip {
+  .wizard-scroll {
     padding: 13px 13px 12px;
   }
   .wizard-title {

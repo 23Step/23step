@@ -652,8 +652,8 @@ func TestMicrosoftTenantPinningAndSingleProviderModes(t *testing.T) {
 		t.Fatalf("ms-only /auth/start = %d loc=%q", msStart.code, msStart.header.Get("Location"))
 	}
 	tokPage := doAccept(t, msTS, http.MethodGet, "/auth/token", "app.23step.com", "text/html", "")
-	if tokPage.code != http.StatusOK || !strings.Contains(tokPage.body, "Continue with Microsoft") || strings.Contains(tokPage.body, "Continue with Google") {
-		t.Fatalf("ms-only /auth/token unexpected: %d\n%s", tokPage.code, tokPage.body)
+	if tokPage.code == http.StatusOK {
+		t.Fatalf("ms-only /auth/token should be removed, got 200:\n%s", tokPage.body)
 	}
 }
 
@@ -700,26 +700,22 @@ func TestDualProviderRootShowsChooserWithoutAutoGoogleRedirect(t *testing.T) {
 		t.Fatalf("dual /auth/start missing provider links:\n%s", start.body)
 	}
 
-	// 3. Token-session user hitting /app/account sees dual-provider copy and both buttons.
+	// 3. Static API key Bearer request hitting /app/account sees dual-provider copy and both buttons.
 	p, err := srv.accounts.PrincipalForEmail(context.Background(), testOwner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, keyInfo, err := srv.accounts.CreateKey(context.Background(), p, "ui-key", []string{tenant.ScopeUI})
+	readKey, _, err := srv.accounts.CreateKey(context.Background(), p, "read-key", []string{tenant.ScopeRead})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokCookie := &http.Cookie{
-		Name:  tokenSessionCookie,
-		Value: signTokenSession(srv.sessionKey(), keyInfo.ID, time.Now().Add(time.Hour)),
-	}
-	acct := doCookie(t, ts, http.MethodGet, "/app/account", "app.23step.com", "text/html", tokCookie)
+	acct := doAccept(t, ts, http.MethodGet, "/app/account", "app.23step.com", "text/html", "Bearer "+readKey)
 	if acct.code != http.StatusForbidden {
-		t.Fatalf("token /app/account = %d", acct.code)
+		t.Fatalf("bearer /app/account = %d", acct.code)
 	}
 	if !strings.Contains(acct.body, "Google or Microsoft sign-in is required to manage account and API keys") ||
 		!strings.Contains(acct.body, `href="/auth/microsoft/start?next=%2Fapp%2Faccount"`) {
-		t.Fatalf("token /app/account missing dual-provider gate:\n%s", acct.body)
+		t.Fatalf("bearer /app/account missing dual-provider gate:\n%s", acct.body)
 	}
 }
 

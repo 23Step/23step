@@ -128,7 +128,7 @@ type PluginTaskState struct {
 // PluginActorLabel derives the stored author display string and author_kind ("human" vs "mcp").
 func PluginActorLabel(p Principal, viaMCP bool) (author string, kind string) {
 	email := strings.ToLower(strings.TrimSpace(p.Email))
-	isHumanUI := !viaMCP && (p.Session || p.Has(ScopeUI))
+	isHumanUI := !viaMCP && p.Session
 	if isHumanUI {
 		if email != "" {
 			return email, PluginAuthorHuman

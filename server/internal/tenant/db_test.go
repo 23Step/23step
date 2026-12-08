@@ -622,53 +622,54 @@ func TestRunsWithoutHumanPromptAreBackgroundTasks(t *testing.T) {
 	}
 }
 
-func TestUIScopeAndResolveKeyByID(t *testing.T) {
+func TestUIScopeRejectedAndLegacyRowsStripped(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
 	owner, err := db.PrincipalForEmail(ctx, "konrad@23step.com")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !owner.Has(ScopeUI) {
-		t.Fatal("expected human session principal to have ScopeUI")
+	if owner.Has("ui") {
+		t.Fatal("human session principal should not carry retired ui scope")
 	}
 
-	if got, ok := ValidKeyScopes([]string{"runs:read ui", "ui"}); !ok || len(got) != 2 || got[0] != ScopeRead || got[1] != ScopeUI {
+	if _, ok := ValidKeyScopes([]string{"ui"}); ok {
+		t.Fatal("ValidKeyScopes accepted retired ui scope")
+	}
+	if _, ok := ValidKeyScopes([]string{"runs:read ui"}); ok {
+		t.Fatal("ValidKeyScopes accepted retired ui scope alongside runs:read")
+	}
+	if got, ok := ValidKeyScopes([]string{"runs:read runs:write", "runs:read"}); !ok || len(got) != 2 || got[0] != ScopeRead || got[1] != ScopeWrite {
 		t.Fatalf("ValidKeyScopes = %v %v", got, ok)
 	}
-	if _, ok := ValidKeyScopes([]string{"ui", "bogus"}); ok {
+	if _, ok := ValidKeyScopes([]string{"runs:read", "bogus"}); ok {
 		t.Fatal("ValidKeyScopes accepted unknown scope")
 	}
 
-	_, readInfo, err := db.CreateKey(ctx, owner, "read-only", []string{ScopeRead})
+	// Pre-existing DB row with only retired "ui" scope fails resolution.
+	uiOnlyPlain, _, err := db.CreateKey(ctx, owner, "legacy-ui-only", []string{"ui"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ResolveKeyByID(ctx, readInfo.ID); err != ErrNotFound {
-		t.Fatalf("ResolveKeyByID on non-UI key = %v, want ErrNotFound", err)
+	if _, err := db.ResolveKey(ctx, uiOnlyPlain); err != ErrNotFound {
+		t.Fatalf("ResolveKey on legacy ui-only key = %v, want ErrNotFound", err)
 	}
 
-	_, uiInfo, err := db.CreateKey(ctx, owner, "ui-agent", []string{ScopeUI})
+	// Pre-existing DB row with "runs:read runs:write ui" keeps valid scopes and strips "ui".
+	mixedPlain, mixedInfo, err := db.CreateKey(ctx, owner, "legacy-rw-ui", []string{ScopeRead, ScopeWrite, "ui"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := db.ResolveKeyByID(ctx, uiInfo.ID)
+	resolved, err := db.ResolveKey(ctx, mixedPlain)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("ResolveKey on legacy rw+ui key = %v", err)
 	}
-	if resolved.Session || resolved.KeyID != uiInfo.ID || !resolved.Has(ScopeUI) || resolved.Has(ScopeRead) || resolved.Email != owner.Email {
-		t.Fatalf("unexpected resolved UI principal: %+v", resolved)
-	}
-
-	if err := db.RevokeKey(ctx, owner, uiInfo.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ResolveKeyByID(ctx, uiInfo.ID); err != ErrNotFound {
-		t.Fatalf("ResolveKeyByID after revoke = %v, want ErrNotFound", err)
+	if resolved.Session || resolved.KeyID != mixedInfo.ID || !resolved.Has(ScopeRead) || !resolved.Has(ScopeWrite) || resolved.Has("ui") {
+		t.Fatalf("unexpected resolved legacy mixed principal: %+v", resolved)
 	}
 }
 
-func TestWriteAndUITokensCannotMintTokens(t *testing.T) {
+func TestAPIKeysCannotMintTokens(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
 	owner, err := db.PrincipalForEmail(ctx, "konrad@23step.com")
@@ -688,11 +689,11 @@ func TestWriteAndUITokensCannotMintTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uiPlain, _, err := db.CreateKey(ctx, owner, "ui-only", []string{ScopeUI})
+	readPlain, _, err := db.CreateKey(ctx, owner, "reader", []string{ScopeRead})
 	if err != nil {
 		t.Fatal(err)
 	}
-	allPlain, allInfo, err := db.CreateKey(ctx, owner, "all-scopes", []string{ScopeRead, ScopeWrite, ScopeUI})
+	rwPlain, _, err := db.CreateKey(ctx, owner, "rw-scopes", []string{ScopeRead, ScopeWrite})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,15 +710,11 @@ func TestWriteAndUITokensCannotMintTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uiP, err := db.ResolveKey(ctx, uiPlain)
+	readP, err := db.ResolveKey(ctx, readPlain)
 	if err != nil {
 		t.Fatal(err)
 	}
-	allBearerP, err := db.ResolveKey(ctx, allPlain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	allCookieP, err := db.ResolveKeyByID(ctx, allInfo.ID)
+	rwP, err := db.ResolveKey(ctx, rwPlain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,9 +729,8 @@ func TestWriteAndUITokensCannotMintTokens(t *testing.T) {
 
 	for name, p := range map[string]Principal{
 		"write":          writeP,
-		"ui":             uiP,
-		"all-bearer":     allBearerP,
-		"all-ui-cookie":  allCookieP,
+		"read":           readP,
+		"rw-bearer":      rwP,
 		"legacy":         legacyP,
 		"upload-sub-tok": upP,
 	} {

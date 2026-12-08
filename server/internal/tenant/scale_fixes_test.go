@@ -38,9 +38,9 @@ func TestAPIKeyCacheHitAndImmediateInvalidation(t *testing.T) {
 		t.Fatalf("ResolveKey first: %+v err=%v", p1, err)
 	}
 	// Mutating returned Scopes must not poison cached entry.
-	p1.Scopes[ScopeUI] = true
+	p1.Scopes[ScopePluginsRead] = true
 	p2, err := db.ResolveKey(ctx, plainOwner)
-	if err != nil || p2.Has(ScopeUI) {
+	if err != nil || p2.Has(ScopePluginsRead) {
 		t.Fatalf("cached principal scopes poisoned: %+v err=%v", p2, err)
 	}
 

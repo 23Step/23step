@@ -47,8 +47,8 @@ func TestSmartlookOnViewerHTML(t *testing.T) {
 	if strings.Contains(gateHTMLBody, `data-sl-email=`) {
 		t.Fatal("signed-out gate should not emit data-sl-email")
 	}
-	if !strings.Contains(gateHTMLBody, `id="api-token"`) || !strings.Contains(gateHTMLBody, `data-sl="mask"`) {
-		t.Fatal("gate should still mask raw API token input")
+	if strings.Contains(gateHTMLBody, `id="api-token"`) || strings.Contains(gateHTMLBody, `/auth/token`) {
+		t.Fatal("gate should not emit removed API token sign-in form")
 	}
 
 	view := authed(t, ts, http.MethodGet, "/runs/"+runID+"/view", "")

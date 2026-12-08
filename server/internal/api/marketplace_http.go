@@ -319,7 +319,7 @@ func (s *Server) requireMarketplacePrincipal(w http.ResponseWriter, r *http.Requ
 		return tenant.Principal{}, false
 	}
 	p, ok := s.optionalPrincipal(r)
-	if !ok || (!p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeRead)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeRead)) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			if s.beginBrowserLogin(w, r, accountReturnPath(r, returnPath)) {
 				return tenant.Principal{}, false
@@ -3253,7 +3253,7 @@ func (s *Server) resolveLastLookDocumentForRead(w http.ResponseWriter, r *http.R
 
 	now := time.Now().UTC()
 	p, hasPrincipal = s.optionalPrincipal(r)
-	if hasPrincipal && !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeRead) {
+	if hasPrincipal && !p.Session && !p.Has(tenant.ScopeRead) {
 		hasPrincipal = false
 		p = tenant.Principal{}
 	}
@@ -3600,7 +3600,7 @@ func (s *Server) patchLastLookDoc(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -4039,7 +4039,7 @@ func (s *Server) checkLastLookRequestAllowed(ctx context.Context, p tenant.Princ
 // and running synthesis asynchronously so live widgets update when ready.
 func (s *Server) lastlookRequestOnDemand(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.optionalPrincipal(r)
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}
@@ -4174,7 +4174,7 @@ func (s *Server) lastlookRequestOnDemand(w http.ResponseWriter, r *http.Request)
 func (s *Server) lastlookGenerateNow(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(r.PathValue("id"))
 	p, ok := s.optionalPrincipal(r)
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}

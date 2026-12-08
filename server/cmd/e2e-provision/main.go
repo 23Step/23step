@@ -31,7 +31,7 @@ type memberCredentials struct {
 	Squads        []string `json:"squads,omitempty"`
 	WriteKey      string   `json:"write_key,omitempty"`
 	ReadKey       string   `json:"read_key,omitempty"`
-	RWUIKey       string   `json:"rw_ui_key,omitempty"`
+	RWKey         string   `json:"rw_key,omitempty"`
 	SessionCookie string   `json:"session_cookie,omitempty"`
 }
 
@@ -44,7 +44,7 @@ type provisionOutput struct {
 	Topology      string                       `json:"topology,omitempty"`
 	WriteKey      string                       `json:"write_key,omitempty"`
 	ReadKey       string                       `json:"read_key,omitempty"`
-	RWUIKey       string                       `json:"rw_ui_key,omitempty"`
+	RWKey         string                       `json:"rw_key,omitempty"`
 	SessionCookie string                       `json:"session_cookie,omitempty"`
 	Teams         map[string]string            `json:"teams,omitempty"`
 	Squads        map[string]string            `json:"squads,omitempty"`
@@ -197,13 +197,13 @@ func runWithOptions(ctx context.Context, opts provisionOptions) (provisionOutput
 		if err != nil {
 			return provisionOutput{}, fmt.Errorf("mint read key: %w", err)
 		}
-		rwUIPlain, _, err := db.CreateKey(ctx, p, "e2e-auto-rw-ui", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeUI})
+		rwPlain, _, err := db.CreateKey(ctx, p, "e2e-auto-rw", []string{tenant.ScopeRead, tenant.ScopeWrite})
 		if err != nil {
-			return provisionOutput{}, fmt.Errorf("mint rw+ui key: %w", err)
+			return provisionOutput{}, fmt.Errorf("mint rw key: %w", err)
 		}
 		out.WriteKey = writePlain
 		out.ReadKey = readPlain
-		out.RWUIKey = rwUIPlain
+		out.RWKey = rwPlain
 	}
 
 	if topology == "live-widget" {
@@ -461,7 +461,7 @@ func provisionLiveWidgetTopology(ctx context.Context, db *tenant.DB, ownerP tena
 		if m.Role == "owner" {
 			creds.WriteKey = out.WriteKey
 			creds.ReadKey = out.ReadKey
-			creds.RWUIKey = out.RWUIKey
+			creds.RWKey = out.RWKey
 		} else if opts.MintKeys {
 			writePlain, _, err := db.CreateKey(ctx, mp, "e2e-auto-"+m.Role+"-write", []string{tenant.ScopeWrite})
 			if err != nil {
@@ -471,13 +471,13 @@ func provisionLiveWidgetTopology(ctx context.Context, db *tenant.DB, ownerP tena
 			if err != nil {
 				return fmt.Errorf("mint read key for %s: %w", m.Role, err)
 			}
-			rwUIPlain, _, err := db.CreateKey(ctx, mp, "e2e-auto-"+m.Role+"-rw-ui", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeUI})
+			rwPlain, _, err := db.CreateKey(ctx, mp, "e2e-auto-"+m.Role+"-rw", []string{tenant.ScopeRead, tenant.ScopeWrite})
 			if err != nil {
-				return fmt.Errorf("mint rw+ui key for %s: %w", m.Role, err)
+				return fmt.Errorf("mint rw key for %s: %w", m.Role, err)
 			}
 			creds.WriteKey = writePlain
 			creds.ReadKey = readPlain
-			creds.RWUIKey = rwUIPlain
+			creds.RWKey = rwPlain
 		}
 		out.Members[m.Role] = creds
 	}
@@ -517,7 +517,7 @@ func main() {
 		actorEmail    = flag.String("actor-email", "konradjanica@23step.com", "admin actor email for audit log")
 		plan          = flag.String("plan", "team", "subscription plan for the E2E org")
 		retentionDays = flag.Int("retention-days", 7, "retention days for automatic GC of E2E runs")
-		mintKeys      = flag.Bool("mint-keys", true, "mint fresh e2e-auto-{write,read,rw-ui} keys (revoking older e2e-auto-* keys)")
+		mintKeys      = flag.Bool("mint-keys", true, "mint fresh e2e-auto-{write,read,rw} keys (revoking older e2e-auto-* keys)")
 		sessionTTL    = flag.Duration("session-ttl", 4*time.Hour, "TTL for signed browser session cookie")
 		gcsOut        = flag.String("gcs-out", "", "optional private gs://bucket/object destination instead of stdout")
 		topology      = flag.String("topology", "", "optional multi-member team/squad topology to seed (e.g. live-widget)")

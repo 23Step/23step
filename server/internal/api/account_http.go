@@ -45,7 +45,7 @@ func (s *Server) appPage(w http.ResponseWriter, r *http.Request) {
 		s.writeGate(w, r, http.StatusOK, "Sign in to open 23step")
 		return
 	}
-	if (p.Session || p.Has(tenant.ScopeUI)) && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !wantsJSON(r) && r.Header.Get("Authorization") == "" {
+	if p.Session && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !wantsJSON(r) && r.Header.Get("Authorization") == "" {
 		http.Redirect(w, r, stepsLanding(r), http.StatusFound)
 		return
 	}
@@ -79,10 +79,7 @@ type keyScopeOption struct {
 var baseKeyScopeOptions = []keyScopeOption{
 	{Value: "runs:read", Label: "runs:read (MCP)", Hint: "Reads and summarizes runs over MCP or 23step Overlay."},
 	{Value: "runs:write", Label: "runs:write (upload)", Hint: "Uploads agent turns, tool calls, commands, and browser frames."},
-	{Value: "ui", Label: "ui (web viewer & token sign-in)", Hint: "Opens runs and sessions in the web app."},
 	{Value: "runs:read runs:write", Label: "both (runs:read + runs:write)", Hint: "Uploads agent runs and powers 23step Overlay & MCP with a single key."},
-	{Value: "runs:read ui", Label: "runs:read + ui", Hint: "Reads runs over MCP and signs in to the web viewer."},
-	{Value: "runs:read runs:write ui", Label: "all (runs:read + runs:write + ui)", Hint: "Full read, upload, and web viewer access."},
 	{Value: "plugins:read", Label: "plugins:read (Plugin MCP read & prompts)", Hint: "Quickly reads plugin reports, tasks, comments, and ready-made prompts over MCP."},
 	{Value: "plugins:comment", Label: "plugins:comment (Plugin MCP comments)", Hint: "Writes comments on plugin documents and tasks over MCP."},
 	{Value: "plugins:tasks", Label: "plugins:tasks (Plugin MCP mark tasks done)", Hint: "Marks identified plugin tasks done or reopened over MCP."},
@@ -110,7 +107,7 @@ func parseKeySetupDefaults(r *http.Request, createMode bool) (keyName, selectedS
 				case "both", "read+write", "write+read":
 					expanded = append(expanded, tenant.ScopeRead, tenant.ScopeWrite)
 				case "all":
-					expanded = append(expanded, tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeUI)
+					expanded = append(expanded, tenant.ScopeRead, tenant.ScopeWrite)
 				case "plugins", "plugins:all":
 					expanded = append(expanded, tenant.ScopePluginsRead, tenant.ScopePluginsComment, tenant.ScopePluginsTasks)
 				case "write":
@@ -321,20 +318,18 @@ func classifyAccountKeyScopes(raw string) (kindLabel, kindClass string, chips []
 	tokens := strings.Fields(raw)
 	hasRuns := false
 	hasPlugins := false
-	hasUI := false
 	chips = make([]accountKeyScopeChip, 0, len(tokens))
 	for _, tok := range tokens {
+		if tok == "ui" {
+			chips = append(chips, accountKeyScopeChip{Label: "ui (retired)", Class: "is-api"})
+			continue
+		}
 		cls := "is-run"
-		switch {
-		case strings.HasPrefix(tok, "plugins:"):
+		if strings.HasPrefix(tok, "plugins:") {
 			hasPlugins = true
 			cls = "is-plugin"
-		case tok == tenant.ScopeUI:
-			hasUI = true
-			cls = "is-ui"
-		default:
+		} else {
 			hasRuns = true
-			cls = "is-run"
 		}
 		chips = append(chips, accountKeyScopeChip{Label: tok, Class: cls})
 	}
@@ -343,8 +338,6 @@ func classifyAccountKeyScopes(raw string) (kindLabel, kindClass string, chips []
 		kindLabel, kindClass = "Unified MCP", "is-unified"
 	case hasPlugins:
 		kindLabel, kindClass = "Plugin MCP", "is-plugin"
-	case hasUI && !hasRuns:
-		kindLabel, kindClass = "Web UI", "is-ui"
 	default:
 		kindLabel, kindClass = "API key", "is-api"
 	}

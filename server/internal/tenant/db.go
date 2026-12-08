@@ -28,7 +28,6 @@ const (
 	SeedEmail           = "konradjanica@23step.com"
 	ScopeRead           = "runs:read"
 	ScopeWrite          = "runs:write"
-	ScopeUI             = "ui"
 	ScopePluginsRead    = "plugins:read"
 	ScopePluginsComment = "plugins:comment"
 	ScopePluginsTasks   = "plugins:tasks"
@@ -4450,7 +4449,7 @@ func (d *DB) PrincipalForEmail(ctx context.Context, email string) (Principal, er
 		Email:   email,
 		Session: true,
 		Scopes: map[string]bool{
-			ScopeRead: true, ScopeWrite: true, ScopeUI: true,
+			ScopeRead: true, ScopeWrite: true,
 			ScopePluginsRead: true, ScopePluginsComment: true, ScopePluginsTasks: true, ScopePluginsWrite: true,
 		},
 	}, nil
@@ -4602,7 +4601,13 @@ func (d *DB) ResolveKey(ctx context.Context, plaintext string) (Principal, error
 			}
 			set := map[string]bool{}
 			for _, s := range strings.Fields(scopes) {
+				if s == "ui" {
+					continue
+				}
 				set[s] = true
+			}
+			if len(set) == 0 {
+				return ErrNotFound
 			}
 			if legacy != 0 {
 				log.Printf("legacy api key used id=%s org=%s", id, orgID)
@@ -4641,7 +4646,7 @@ func ValidKeyScopes(raw []string) ([]string, bool) {
 	for _, entry := range raw {
 		for _, tok := range strings.Fields(entry) {
 			switch tok {
-			case ScopeRead, ScopeWrite, ScopeUI,
+			case ScopeRead, ScopeWrite,
 				ScopePluginsRead, ScopePluginsComment, ScopePluginsTasks, ScopePluginsWrite,
 				LegacyScopeRead, LegacyScopeWrite:
 				if !seen[tok] {
@@ -4657,80 +4662,6 @@ func ValidKeyScopes(raw []string) ([]string, bool) {
 		return nil, false
 	}
 	return out, true
-}
-
-// ResolveKeyByID resolves a key-backed UI browser session by key ID, enforcing
-// non-revocation, expiry, ui scope, and active org membership of the key creator.
-func (d *DB) ResolveKeyByID(ctx context.Context, keyID string) (Principal, error) {
-	keyID = strings.TrimSpace(keyID)
-	if keyID == "" {
-		return Principal{}, ErrNotFound
-	}
-	now := time.Now()
-	if cached, ok := d.keyCache.get("id:"+keyID, now); ok {
-		return cached, nil
-	}
-	var found Principal
-	var foundExp time.Time
-	var ok bool
-	err := d.withFlags(ctx, "", map[string]string{"key_lookup": "1"}, func(qx sqlExec) error {
-		var id, orgID, scopes, expires, createdBy string
-		var revoked, legacy int
-		qerr := qx.QueryRowContext(ctx, d.rebind(`
-			SELECT id, org_id, scopes, revoked, legacy, expires_at, created_by_email
-			FROM api_keys WHERE id = ?`), keyID).Scan(&id, &orgID, &scopes, &revoked, &legacy, &expires, &createdBy)
-		if errors.Is(qerr, sql.ErrNoRows) {
-			return nil
-		}
-		if qerr != nil {
-			return qerr
-		}
-		if revoked != 0 || legacy != 0 {
-			return nil
-		}
-		if expires != "" {
-			exp, err := time.Parse(time.RFC3339, expires)
-			if err != nil || now.After(exp) {
-				return nil
-			}
-			foundExp = exp
-		}
-		set := map[string]bool{}
-		for _, s := range strings.Fields(scopes) {
-			set[s] = true
-		}
-		if !set[ScopeUI] {
-			return nil
-		}
-		found = Principal{
-			UserID: "key:" + id,
-			OrgID:  orgID,
-			Email:  strings.ToLower(strings.TrimSpace(createdBy)),
-			KeyID:  id,
-			Scopes: set,
-		}
-		ok = true
-		return nil
-	})
-	if err != nil {
-		return Principal{}, err
-	}
-	if !ok {
-		return Principal{}, ErrNotFound
-	}
-	if found.Email == "" {
-		if org, oerr := d.Org(ctx, found.OrgID); oerr == nil {
-			found.Email = strings.ToLower(strings.TrimSpace(org.OwnerEmail))
-		}
-	}
-	if found.Email == "" || !d.IsMember(ctx, found.OrgID, found.Email) {
-		return Principal{}, ErrNotFound
-	}
-	if d.OrgAPIKeysDisabled(ctx, found.OrgID) {
-		return Principal{}, ErrAPIKeysDisabled
-	}
-	d.keyCache.put("id:"+keyID, found, foundExp, now)
-	return found, nil
 }
 
 func (d *DB) KeyRevoked(ctx context.Context, keyID string) (bool, error) {

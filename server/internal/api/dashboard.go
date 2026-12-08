@@ -540,7 +540,7 @@ func (s *Server) dashboardPage(w http.ResponseWriter, r *http.Request) {
 		s.writeGate(w, r, http.StatusUnauthorized, "Sign in to see usage")
 		return
 	}
-	if !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeRead) {
+	if !p.Session && !p.Has(tenant.ScopeRead) {
 		writeErr(w, http.StatusForbidden, "missing scope")
 		return
 	}

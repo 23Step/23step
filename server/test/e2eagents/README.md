@@ -23,7 +23,7 @@ The workflow (`e2e-agents.yml`) automatically provisions/refreshes `"23step E2E"
 ./web-app/deploy/provision-dev-e2e.sh --save-gh-secrets
 ```
 
-This sets `STEP23_DEV_E2E_ORG_ID`, `STEP23_DEV_E2E_WRITE_KEY` (`runs:write`), `STEP23_DEV_E2E_READ_KEY` (`runs:read`), and `STEP23_DEV_E2E_RW_KEY` (`runs:read runs:write ui`).
+This sets `STEP23_DEV_E2E_ORG_ID`, `STEP23_DEV_E2E_WRITE_KEY` (`runs:write`), `STEP23_DEV_E2E_READ_KEY` (`runs:read`), and `STEP23_DEV_E2E_RW_KEY` (`runs:read runs:write`).
 
 ## Triggering Runs
 

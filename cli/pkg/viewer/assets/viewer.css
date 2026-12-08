@@ -2020,8 +2020,7 @@ body.gate-page::before {
 .gate h1 { font-size: 1.5rem; margin: 0 0 8px; }
 .gate-sub { margin: 0 0 22px; font-size: 0.92rem; line-height: 1.55; }
 #working .gate-sub,
-.gate .card > .gate-sub:last-child,
-.gate .card > .gate-sub:has(+ .ai-token-auth:last-child) { margin-bottom: 0; }
+.gate .card > .gate-sub:last-child { margin-bottom: 0; }
 .gate-primary { margin: 0; }
 .gate-actions {
   display: flex;
@@ -2119,20 +2118,6 @@ body.gate-page::before {
 }
 #signin { max-width: 100%; overflow-x: auto; display: flex; justify-content: center; }
 #signin:empty { display: none; }
-.ai-token-auth {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
 @media (max-width: 480px) {
   .gate .card { padding: 26px 20px 22px; }
 }

@@ -92,7 +92,8 @@ func (s *Server) patchStep(w http.ResponseWriter, r *http.Request) {
 		caller.Email = email
 	}
 	if hasRetentionUpdate {
-		canEditRet := manage || (caller.OrgID != "" && s.accounts.IsMember(r.Context(), caller.OrgID, email) && s.accounts.CanManageOrg(r.Context(), caller.OrgID, email))
+		hasWriteScope := caller.Session || caller.Has(tenant.ScopeWrite)
+		canEditRet := hasWriteScope && (manage || (caller.OrgID != "" && s.accounts.IsMember(r.Context(), caller.OrgID, email) && s.accounts.CanManageOrg(r.Context(), caller.OrgID, email)))
 		if !canEditRet {
 			writeErr(w, http.StatusForbidden, "forbidden")
 			return

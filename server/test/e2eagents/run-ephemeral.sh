@@ -185,7 +185,7 @@ mapping = {
     "STEP23_DEV_E2E_ORG_ID": doc.get("org_id", ""),
     "STEP23_DEV_E2E_WRITE_KEY": doc.get("write_key", ""),
     "STEP23_DEV_E2E_READ_KEY": doc.get("read_key", ""),
-    "STEP23_DEV_E2E_RW_KEY": doc.get("rw_ui_key", ""),
+    "STEP23_DEV_E2E_RW_KEY": doc.get("rw_key") or doc.get("rw_ui_key", ""),
     "STEP23_DEV_E2E_SESSION_COOKIE": doc.get("session_cookie", ""),
 }
 for k, v in mapping.items():
@@ -229,7 +229,7 @@ mapping = {
     "STEP23_DEV_E2E_ORG_ID": doc.get("org_id", ""),
     "STEP23_DEV_E2E_WRITE_KEY": doc.get("write_key", ""),
     "STEP23_DEV_E2E_READ_KEY": doc.get("read_key", ""),
-    "STEP23_DEV_E2E_RW_KEY": doc.get("rw_ui_key", ""),
+    "STEP23_DEV_E2E_RW_KEY": doc.get("rw_key") or doc.get("rw_ui_key", ""),
     "STEP23_DEV_E2E_SESSION_COOKIE": doc.get("session_cookie", ""),
 }
 for k, v in mapping.items():

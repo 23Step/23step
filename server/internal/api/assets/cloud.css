@@ -7771,11 +7771,6 @@ button.share-pop-close:hover {
   border: 1px solid rgb(56 189 248 / 0.35);
   color: #7dd3fc;
 }
-.key-kind-pill.is-ui {
-  background: rgb(251 191 36 / 0.11);
-  border: 1px solid rgb(251 191 36 / 0.32);
-  color: #fcd34d;
-}
 
 .key-scopes-cell {
   min-width: 0;
@@ -7802,11 +7797,6 @@ button.share-pop-close:hover {
   background: rgb(129 140 248 / 0.1);
   border-color: rgb(129 140 248 / 0.28);
   color: #c7d2fe;
-}
-.scope-chip.is-ui {
-  background: rgb(251 191 36 / 0.08);
-  border-color: rgb(251 191 36 / 0.26);
-  color: #fde68a;
 }
 
 .key-date-cell {

@@ -4,7 +4,7 @@ A step is one shared agent run. A step link is its URL. The share id is not the 
 
 ## Sign-in and teams
 
-The daemon sends `Authorization: Bearer` with an `st_` key that has `runs:write`. People use Google Sign-In (`POST /auth/google` sets the HttpOnly `step23_session` cookie). Agents can access the web UI without Google OAuth using an `st_` API key minted with the `ui` scope — either directly via `Authorization: Bearer st_...` or in a browser via `GET /auth/token` / `POST /auth/token` (which sets a key-bound HttpOnly `step23_token_session` cookie; revoking the key invalidates the session, and account/key/billing/settings/admin routes remain restricted to human Google sessions). `POST /auth/logout` clears session cookies. `GET /auth/me` returns the signed-in email.
+The daemon sends `Authorization: Bearer` with an OAuth 2.1 access token (`sto_`) or an `st_` key that has `runs:write`. People sign in through the browser (Google, Microsoft, GitHub, OIDC, or local auth sets the HttpOnly `step23_session` cookie). Non-HTML step endpoints (`/s/{share_id}.json`, `/s/{share_id}.md`, frames, comments, annotations, and `PATCH /s/{share_id}`) accept scoped `Authorization: Bearer` tokens (`runs:read` for reads, `runs:write` for comments, annotations, and visibility/retention updates). The HTML viewer and account/key/billing/settings/admin routes require a browser session. `POST /auth/logout` clears session cookies. `GET /auth/me` returns the signed-in email.
 
 The first boot seeds organization `org_23step`, owned by `STEP23_SEED_EMAIL` (default `konradjanica@23step.com`). Existing steps without an org are treated as that org. `STEP23_TEAM` is a comma-separated list of emails inserted as members of the seed org. Entries without `@` are skipped. `config/team.json` is not an allowlist.
 
@@ -55,10 +55,8 @@ Anonymous visitors can read a public step and nothing else. Writing an annotatio
 | `GET` | `/auth/microsoft/callback` | Entra auth code + PKCE state cookie | Exchanges code, verifies RS256 ID token + `xms_edov`, sets `step23_session` |
 | `GET` | `/auth/github/start` | none | Starts GitHub OAuth 2.0 + PKCE flow (`read:user user:email`) |
 | `GET` | `/auth/github/callback` | GitHub auth code + PKCE state cookie | Exchanges code, verifies email via `/user/emails`, sets `step23_session` |
-| `GET` | `/auth/token` | none | HTML token sign-in page (`?next=/app/...`) |
-| `POST` | `/auth/token` | `ui`-scoped API key | `Bearer st_...`, `{ "token", "next" }`, or form `token=&next=` |
 | `POST` | `/auth/logout` | session | none |
-| `GET` | `/auth/me` | session or `ui` key | none |
+| `GET` | `/auth/me` | session or Bearer token | none |
 | `GET` | `/s/{share_id}` | visibility | HTML player. `Accept: application/json` returns the JSON document instead. |
 | `GET` | `/s/{share_id}.json` | visibility | JSON document |
 | `GET` | `/s/{share_id}.md` | visibility | Markdown |

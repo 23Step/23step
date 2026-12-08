@@ -104,7 +104,7 @@ type e2eConfig struct {
 	APIURL        string
 	WriteKey      string
 	ReadKey       string
-	RWUIKey       string
+	RWKey         string
 	SessionCookie string
 	RepoRoot      string
 	WebDistDir    string
@@ -129,7 +129,7 @@ func loadE2EConfig(t *testing.T) e2eConfig {
 		APIURL:        apiURL,
 		WriteKey:      strings.TrimSpace(os.Getenv("STEP23_DEV_E2E_WRITE_KEY")),
 		ReadKey:       strings.TrimSpace(os.Getenv("STEP23_DEV_E2E_READ_KEY")),
-		RWUIKey:       strings.TrimSpace(os.Getenv("STEP23_DEV_E2E_RW_KEY")),
+		RWKey:         strings.TrimSpace(os.Getenv("STEP23_DEV_E2E_RW_KEY")),
 		SessionCookie: strings.TrimSpace(os.Getenv("STEP23_DEV_E2E_SESSION_COOKIE")),
 		RepoRoot:      repoRoot,
 		WebDistDir: func() string {
@@ -168,8 +168,8 @@ func (c e2eConfig) wantsSuite(name string) bool {
 
 func (c e2eConfig) requireDevKeys(t *testing.T) {
 	t.Helper()
-	if c.WriteKey == "" || c.ReadKey == "" || c.RWUIKey == "" {
-		t.Fatalf("STEP23_DEV_E2E_{WRITE_KEY,READ_KEY,RW_UI_KEY} must be set (run ./web-app/deploy/provision-dev-e2e.sh)")
+	if c.WriteKey == "" || c.ReadKey == "" || c.RWKey == "" {
+		t.Fatalf("STEP23_DEV_E2E_{WRITE_KEY,READ_KEY,RW_KEY} must be set (run ./web-app/deploy/provision-dev-e2e.sh)")
 	}
 }
 
@@ -237,7 +237,7 @@ func TestDevPlatformOnboardingPreflight(t *testing.T) {
 			t.Fatalf("unmarshal CreateRun: %v (%s)", err, createdRaw)
 		}
 		defer func() {
-			_, _ = doHTTP(t, http.MethodDelete, cfg.APIURL+"/runs/"+created.RunID, cfg.RWUIKey, "", nil)
+			_, _ = doHTTP(t, http.MethodDelete, cfg.APIURL+"/runs/"+created.RunID, cfg.RWKey, "", nil)
 		}()
 
 		// 3. Write-only key is rejected on GET /runs/{id} and POST /mcp; read-only key succeeds on both!
@@ -313,7 +313,7 @@ func TestDevPlatformOnboardingPreflight(t *testing.T) {
 		cleaned := false
 		t.Cleanup(func() {
 			if !cleaned {
-				_, _ = doHTTP(nil, http.MethodDelete, cfg.APIURL+"/runs/"+created.RunID, cfg.RWUIKey, "", nil)
+				_, _ = doHTTP(nil, http.MethodDelete, cfg.APIURL+"/runs/"+created.RunID, cfg.RWKey, "", nil)
 			}
 		})
 
@@ -449,7 +449,7 @@ func TestDevPlatformOnboardingPreflight(t *testing.T) {
 
 		// 4. Post a mid-run reviewer comment and verify agent feedback polling delivers it!
 		commentText := "Preflight mid-run feedback ack_98765"
-		cmRes, cmBody := doHTTP(t, http.MethodPost, cfg.APIURL+"/s/"+shareID+"/comments", cfg.RWUIKey, "application/json",
+		cmRes, cmBody := doHTTP(t, http.MethodPost, cfg.APIURL+"/s/"+shareID+"/comments", cfg.RWKey, "application/json",
 			[]byte(fmt.Sprintf(`{"text":%q}`, commentText)))
 		if cmRes.StatusCode != http.StatusOK && cmRes.StatusCode != http.StatusCreated {
 			t.Fatalf("POST /s/%s/comments = %d: %s", shareID, cmRes.StatusCode, cmBody)
@@ -471,7 +471,7 @@ func TestDevPlatformOnboardingPreflight(t *testing.T) {
 		if strings.Contains(doc.RawJSON, secretVal) || !strings.Contains(doc.RawJSON, "[redacted]") {
 			t.Fatalf("secret redaction check failed on /s/%s.json", shareID)
 		}
-		mdRes, mdBody := doHTTP(t, http.MethodGet, cfg.APIURL+"/s/"+shareID+".md", cfg.RWUIKey, "", nil)
+		mdRes, mdBody := doHTTP(t, http.MethodGet, cfg.APIURL+"/s/"+shareID+".md", cfg.RWKey, "", nil)
 		if mdRes.StatusCode != http.StatusOK || strings.Contains(mdBody, secretVal) || !strings.Contains(mdBody, "preflight-trace-marker-42") {
 			t.Fatalf("GET /s/%s.md = %d (leaked=%v)", shareID, mdRes.StatusCode, strings.Contains(mdBody, secretVal))
 		}
@@ -516,7 +516,7 @@ func TestDevPlatformOnboardingPreflight(t *testing.T) {
 		}
 
 		// 7. Delete the run and confirm GET /runs/{id} returns 404.
-		delRes, delBody := doHTTP(t, http.MethodDelete, cfg.APIURL+"/runs/"+created.RunID, cfg.RWUIKey, "", nil)
+		delRes, delBody := doHTTP(t, http.MethodDelete, cfg.APIURL+"/runs/"+created.RunID, cfg.RWKey, "", nil)
 		if delRes.StatusCode != http.StatusOK && delRes.StatusCode != http.StatusNoContent {
 			t.Fatalf("DELETE /runs/%s = %d: %s", created.RunID, delRes.StatusCode, delBody)
 		}
@@ -561,7 +561,7 @@ func TestDevPlatformOnboardingPreflight(t *testing.T) {
 			t.Fatalf("parse run_id: %s", cRaw)
 		}
 		t.Cleanup(func() {
-			_, _ = doHTTP(nil, http.MethodDelete, cfg.APIURL+"/runs/"+created.RunID, cfg.RWUIKey, "", nil)
+			_, _ = doHTTP(nil, http.MethodDelete, cfg.APIURL+"/runs/"+created.RunID, cfg.RWKey, "", nil)
 		})
 		finRes, finBody := doHTTP(t, http.MethodPost, cfg.APIURL+"/runs/"+created.RunID+"/finalize", cfg.WriteKey, "application/json", []byte(`{"outcome":"completed"}`))
 		if finRes.StatusCode != http.StatusOK {
@@ -587,7 +587,7 @@ func TestDevPlatformOnboardingPreflight(t *testing.T) {
 		if !autoIndexed {
 			reidxClient := &http.Client{Timeout: 90 * time.Second}
 			reidxReq, _ := http.NewRequest(http.MethodPost, cfg.APIURL+"/api/memory/reindex", nil)
-			reidxReq.Header.Set("Authorization", "Bearer "+cfg.RWUIKey)
+			reidxReq.Header.Set("Authorization", "Bearer "+cfg.RWKey)
 			reidxResp, err := reidxClient.Do(reidxReq)
 			if err != nil {
 				t.Fatalf("POST /api/memory/reindex: %v", err)
@@ -996,7 +996,7 @@ func runChromeAndFeedbackUsageTest(t *testing.T, cfg e2eConfig, h harnessSpec, a
 			if len(found) > 0 {
 				shareID := ensureRunShareID(cfg, found[0].RunID)
 				if shareID != "" {
-					_, _ = doHTTP(nil, http.MethodPost, cfg.APIURL+"/s/"+shareID+"/comments", cfg.RWUIKey, "application/json",
+					_, _ = doHTTP(nil, http.MethodPost, cfg.APIURL+"/s/"+shareID+"/comments", cfg.RWKey, "application/json",
 						[]byte(`{"text":"Mid-run reviewer note: include token FEEDBACK_ACK_23 in your final summary if you receive this."}`))
 					commentDone <- shareID
 					return
@@ -2122,7 +2122,7 @@ var runInputValueRe = regexp.MustCompile(`name="id"\s+value="([A-Za-z0-9_-]{8,64
 
 func pollHostnameRunsOnce(cfg e2eConfig, hostname string) []listedRunRef {
 	u := cfg.APIURL + "/app/runs?hostname=" + url.QueryEscape(hostname) + "&empty=1&sort=created&dir=asc"
-	res, body := doHTTP(nil, http.MethodGet, u, cfg.RWUIKey, "", nil)
+	res, body := doHTTP(nil, http.MethodGet, u, cfg.RWKey, "", nil)
 	if res == nil || res.StatusCode != http.StatusOK {
 		return nil
 	}
@@ -2210,7 +2210,7 @@ func fetchStepDoc(t *testing.T, cfg e2eConfig, runID string) stepDocSummary {
 	if shareID == "" {
 		t.Fatalf("failed to create share link for run %s", runID)
 	}
-	res, body := doHTTP(t, http.MethodGet, cfg.APIURL+"/s/"+shareID+".json", cfg.RWUIKey, "", nil)
+	res, body := doHTTP(t, http.MethodGet, cfg.APIURL+"/s/"+shareID+".json", cfg.RWKey, "", nil)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("GET /s/%s.json = %d: %s", shareID, res.StatusCode, body)
 	}
@@ -2300,7 +2300,7 @@ func maybeCleanupRuns(t *testing.T, cfg e2eConfig, runs []listedRunRef) {
 		return
 	}
 	for _, r := range runs {
-		_, _ = doHTTP(nil, http.MethodDelete, cfg.APIURL+"/runs/"+r.RunID, cfg.RWUIKey, "", nil)
+		_, _ = doHTTP(nil, http.MethodDelete, cfg.APIURL+"/runs/"+r.RunID, cfg.RWKey, "", nil)
 	}
 }
 

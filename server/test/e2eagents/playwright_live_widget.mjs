@@ -312,7 +312,7 @@ class DevAPI {
     if (visibility && visibility !== "private") {
       const disc = discoverability || (visibility === "public" ? "org" : visibility);
       const pRes = await apiReq(this.apiUrl, "PATCH", `/s/${shareID}`, {
-        bearer: m.rw_ui_key,
+        bearer: m.rw_key || m.rw_ui_key,
         contentType: "application/json",
         body: { visibility, discoverability: disc },
       });
@@ -552,7 +552,7 @@ class DevAPI {
         }
         if (this.deleteAfter) {
           await apiReq(this.apiUrl, "DELETE", `/runs/${rec.runID}`, {
-            bearer: m.rw_ui_key,
+            bearer: m.rw_key || m.rw_ui_key,
           }).catch(() => {});
         }
       }),
@@ -849,7 +849,7 @@ async function main() {
   const members = prov.members || {};
   for (const role of ["owner", "squadmate", "teammate", "orgonly"]) {
     assert(
-      members[role] && members[role].read_key && members[role].write_key && members[role].rw_ui_key,
+      members[role] && members[role].read_key && members[role].write_key && (members[role].rw_key || members[role].rw_ui_key),
       `provision file missing complete keys for role=${role}`,
     );
   }

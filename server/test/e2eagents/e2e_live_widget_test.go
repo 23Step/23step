@@ -23,8 +23,16 @@ type liveWidgetMemberCreds struct {
 	Squads        []string `json:"squads"`
 	WriteKey      string   `json:"write_key"`
 	ReadKey       string   `json:"read_key"`
-	RWUIKey       string   `json:"rw_ui_key"`
+	RWKey         string   `json:"rw_key"`
+	LegacyRWUIKey string   `json:"rw_ui_key"`
 	SessionCookie string   `json:"session_cookie"`
+}
+
+func (m liveWidgetMemberCreds) effectiveRWKey() string {
+	if m.RWKey != "" {
+		return m.RWKey
+	}
+	return m.LegacyRWUIKey
 }
 
 type liveWidgetProvisionDoc struct {
@@ -66,7 +74,7 @@ func TestLiveWidgetElectronTeamAndSquadNotifications(t *testing.T) {
 	}
 	for _, role := range []string{"owner", "squadmate", "teammate", "orgonly"} {
 		m, ok := prov.Members[role]
-		if !ok || m.Email == "" || m.WriteKey == "" || m.ReadKey == "" || m.RWUIKey == "" || m.SessionCookie == "" {
+		if !ok || m.Email == "" || m.WriteKey == "" || m.ReadKey == "" || m.effectiveRWKey() == "" || m.SessionCookie == "" {
 			t.Fatalf("provision file missing complete credentials for member role %q", role)
 		}
 	}

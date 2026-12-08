@@ -715,7 +715,7 @@ func (s *Server) resolveTechRadarSweepForRead(w http.ResponseWriter, r *http.Req
 
 	now := time.Now().UTC()
 	p, hasPrincipal = s.optionalPrincipal(r)
-	if hasPrincipal && !p.Session && !p.Has(tenant.ScopeUI) && !p.Has(tenant.ScopeRead) {
+	if hasPrincipal && !p.Session && !p.Has(tenant.ScopeRead) {
 		hasPrincipal = false
 		p = tenant.Principal{}
 	}
@@ -1033,7 +1033,7 @@ func (s *Server) patchTechRadarDoc(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusForbidden, "forbidden")
 		return
 	}
@@ -1190,7 +1190,7 @@ func (s *Server) checkTechRadarRequestAllowed(ctx context.Context, p tenant.Prin
 
 func (s *Server) techradarRequestOnDemand(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.optionalPrincipal(r)
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}
@@ -1303,7 +1303,7 @@ func (s *Server) techradarRequestOnDemand(w http.ResponseWriter, r *http.Request
 func (s *Server) techradarGenerateNow(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(r.PathValue("id"))
 	p, ok := s.optionalPrincipal(r)
-	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite) && !p.Has(tenant.ScopeUI)) {
+	if !ok || (!p.Session && !p.Has(tenant.ScopeWrite)) {
 		writeErr(w, http.StatusUnauthorized, "sign in required")
 		return
 	}

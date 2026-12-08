@@ -22,11 +22,10 @@ import (
 )
 
 const (
-	sessionCookie      = "step23_session"
-	tokenSessionCookie = "step23_token_session"
-	activeOrgCookie    = "step23_org"
-	sessionLifetime    = 7 * 24 * time.Hour
-	activeOrgLifetime  = 30 * 24 * time.Hour
+	sessionCookie     = "step23_session"
+	activeOrgCookie   = "step23_org"
+	sessionLifetime   = 7 * 24 * time.Hour
+	activeOrgLifetime = 30 * 24 * time.Hour
 )
 
 type teamList struct {
@@ -244,108 +243,25 @@ func (s *Server) sessionParts(r *http.Request) (email, picture, name string, ok 
 	return s.realSessionParts(r)
 }
 
-func signTokenSession(key []byte, keyID string, exp time.Time) string {
-	keyID = strings.TrimSpace(keyID)
-	payload := "tok\n" + keyID + "\n" + strconv.FormatInt(exp.Unix(), 10)
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(payload))
-	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
-
-func openTokenSession(key []byte, raw string, now time.Time) (keyID string, ok bool) {
-	parts := strings.Split(raw, ".")
-	if len(parts) != 2 {
-		return "", false
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil {
-		return "", false
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return "", false
-	}
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write(payload)
-	if !hmac.Equal(sig, mac.Sum(nil)) {
-		return "", false
-	}
-	fields := strings.Split(string(payload), "\n")
-	if len(fields) != 3 || fields[0] != "tok" {
-		return "", false
-	}
-	keyID = strings.TrimSpace(fields[1])
-	if keyID == "" || strings.Contains(keyID, "@") {
-		return "", false
-	}
-	exp, err := strconv.ParseInt(fields[2], 10, 64)
-	if err != nil || now.Unix() > exp {
-		return "", false
-	}
-	return keyID, true
-}
-
-func (s *Server) tokenSessionKeyID(r *http.Request) string {
-	c, err := r.Cookie(tokenSessionCookie)
-	if err != nil || c.Value == "" {
-		return ""
-	}
-	keyID, ok := openTokenSession(s.sessionKey(), c.Value, time.Now())
-	if !ok {
-		return ""
-	}
-	return keyID
-}
-
-func (s *Server) setTokenSession(w http.ResponseWriter, r *http.Request, keyID string) {
-	exp := time.Now().Add(sessionLifetime)
-	http.SetCookie(w, &http.Cookie{
-		Name:     tokenSessionCookie,
-		Value:    signTokenSession(s.sessionKey(), keyID, exp),
-		Path:     "/",
-		Expires:  exp,
-		HttpOnly: true,
-		Secure:   cookieSecure(r),
-		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-func (s *Server) clearTokenSession(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     tokenSessionCookie,
-		Value:    "",
-		Path:     "/",
-		Expires:  time.Unix(1, 0).UTC(),
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   cookieSecure(r),
-		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-// uiSessionParts resolves the active UI viewer identity: a real Google session
-// (or admin perspective) first, or an API key carrying the ui scope (via Bearer
-// header or step23_token_session cookie).
+// uiSessionParts resolves the active UI viewer identity strictly from a real
+// browser session (or admin perspective). API keys and OAuth Bearer tokens are
+// never treated as interactive UI sessions.
 func (s *Server) uiSessionParts(r *http.Request) (email, picture, name string, humanSession, ok bool) {
-	if r.Header.Get("Authorization") == "" {
-		if em, pic, nm, sOK := s.sessionParts(r); sOK && em != "" {
-			return em, pic, nm, true, true
-		}
+	if r.Header.Get("Authorization") != "" {
+		return "", "", "", false, false
+	}
+	if em, pic, nm, sOK := s.sessionParts(r); sOK && em != "" {
+		return em, pic, nm, true, true
 	}
 	p, pOK := s.optionalPrincipal(r)
-	if !pOK || (!p.Session && !p.Has(tenant.ScopeUI)) {
+	if !pOK || !p.Session {
 		return "", "", "", false, false
 	}
 	email = strings.ToLower(strings.TrimSpace(p.Email))
-	if email == "" && p.OrgID != "" && s.accounts != nil {
-		if org, err := s.accounts.Org(r.Context(), p.OrgID); err == nil {
-			email = strings.ToLower(strings.TrimSpace(org.OwnerEmail))
-		}
-	}
 	if email == "" {
 		return "", "", "", false, false
 	}
-	return email, "", "", p.Session, true
+	return email, "", "", true, true
 }
 
 func (s *Server) uiEmail(r *http.Request) string {
@@ -367,9 +283,6 @@ func (s *Server) setSession(w http.ResponseWriter, r *http.Request, email, pictu
 		Secure:   cookieSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
-	if _, err := r.Cookie(tokenSessionCookie); err == nil {
-		s.clearTokenSession(w, r)
-	}
 }
 
 func signActiveOrg(key []byte, email, orgID string) string {
@@ -480,7 +393,6 @@ func (s *Server) clearSession(w http.ResponseWriter, r *http.Request) {
 		Secure:   cookieSecure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
-	s.clearTokenSession(w, r)
 	s.clearActiveOrg(w, r)
 	s.clearPerspectiveCookie(w, r)
 }
@@ -561,32 +473,52 @@ func (s *Server) access(ctx context.Context, r *http.Request, share contract.Sha
 }
 
 func (s *Server) accessEffective(ctx context.Context, r *http.Request, share contract.Share) (email string, view, write, manage bool) {
+	return s.accessEffectiveForStep(ctx, r, share, true)
+}
+
+func (s *Server) accessEffectiveForStep(ctx context.Context, r *http.Request, share contract.Share, allowBearer bool) (email string, view, write, manage bool) {
 	email = s.uiEmail(r)
-	manage = email != "" && share.OwnerEmail != "" && strings.EqualFold(email, share.OwnerEmail)
+	canReadScope := true
+	canWriteScope := true
+	if email == "" && allowBearer && r.Header.Get("Authorization") != "" {
+		if p, ok := s.optionalPrincipal(r); ok && !p.Session && !p.Legacy && p.UploadRun == "" {
+			if em := strings.ToLower(strings.TrimSpace(p.Email)); em != "" {
+				email = em
+				canReadScope = p.Has(tenant.ScopeRead)
+				canWriteScope = p.Has(tenant.ScopeWrite)
+			}
+		}
+	}
+	isOwner := email != "" && share.OwnerEmail != "" && strings.EqualFold(email, share.OwnerEmail)
 	org := tenant.SeedOrgID
 	if run, err := s.cachedStoredRun(ctx, share.RunID); err == nil && run.OrgID != "" {
 		org = run.OrgID
 	}
 	member := email != "" && s.accounts != nil && s.accounts.IsMember(ctx, org, email)
+	shareVisible := false
 	switch share.Visibility {
 	case contract.VisPublic:
-		view = true
+		shareVisible = true
 	case contract.VisOrg:
-		view = manage || member
+		shareVisible = isOwner || member
 	case contract.VisTeam:
-		view = manage || (member && s.accounts.SharesTeam(ctx, org, share.OwnerEmail, email))
+		shareVisible = isOwner || (member && s.accounts.SharesTeam(ctx, org, share.OwnerEmail, email))
 	case contract.VisSquad:
-		view = manage || (member && s.accounts.SharesSquad(ctx, org, share.OwnerEmail, email))
+		shareVisible = isOwner || (member && s.accounts.SharesSquad(ctx, org, share.OwnerEmail, email))
 	default:
-		view = manage
+		shareVisible = isOwner
+	}
+	if share.Visibility == contract.VisPublic {
+		view = true
+	} else {
+		view = shareVisible && canReadScope
 	}
 	// Public steps are readable by anyone with the link. Every write, including
 	// comments, pins, annotations, and visibility changes, requires membership
-	// in the org that owns the run and permission to view the step.
-	if manage && !member {
-		manage = false
-	}
-	write = view && member
+	// in the org that owns the run, permission to view the step, and either a
+	// browser session or runs:write scope.
+	manage = isOwner && member && canWriteScope
+	write = shareVisible && member && canWriteScope
 	return email, view, write, manage
 }
 
@@ -675,17 +607,6 @@ func (s *Server) writeGate(w http.ResponseWriter, r *http.Request, code int, mes
 		}
 		msButton = `<p class="gate-primary gate-provider-secondary"><a class="btn-microsoft" href="` + msHref + `">` + microsoftLogoSVG + `<span>Continue with Microsoft</span></a></p>`
 	}
-	tokenForm := ""
-	if !(code == http.StatusForbidden && s.tokenSessionKeyID(r) != "") {
-		tokenForm = `<div class="ai-token-auth" data-agent-auth="api-token">` +
-			`<a href="/auth/token?next=` + url.QueryEscape(next) + `" tabindex="-1">Sign in with API token</a>` +
-			`<form class="token-signin-form" method="post" action="/auth/token">` +
-			`<input type="hidden" name="next" value="` + html.EscapeString(next) + `">` +
-			`<label for="api-token">Sign in with API token (ui scope)</label>` +
-			`<input type="password" id="api-token" name="token" placeholder="st_... (with ui scope)" autocomplete="off" data-sl="mask" aria-label="API token" tabindex="-1" required>` +
-			`<button type="submit" tabindex="-1">Sign in with token</button>` +
-			`</form></div>`
-	}
 	page := insertSmartlook(strings.Replace(gateHTML, "__APP_HEAD__", appHeadLinks, 1))
 	page = strings.ReplaceAll(page, "__HEADER__", string(s.pageHeader(r, "")))
 	page = strings.ReplaceAll(page, "__MESSAGE__", html.EscapeString(message))
@@ -693,7 +614,6 @@ func (s *Server) writeGate(w http.ResponseWriter, r *http.Request, code int, mes
 	page = strings.ReplaceAll(page, "__GOOGLE_FALLBACK__", googleFallback)
 	page = strings.ReplaceAll(page, "__GITHUB_BUTTON__", ghButton)
 	page = strings.ReplaceAll(page, "__MICROSOFT_BUTTON__", msButton)
-	page = strings.ReplaceAll(page, "__TOKEN_FORM__", tokenForm)
 	_, _ = io.WriteString(w, page)
 }
 
@@ -1179,7 +1099,6 @@ __HEADER__
   <div id="signin">__GOOGLE_FALLBACK__</div>
   __GITHUB_BUTTON__
   __MICROSOFT_BUTTON__
-  __TOKEN_FORM__
   </section>
 </main>
 </body>

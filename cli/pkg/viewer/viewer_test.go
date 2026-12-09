@@ -303,3 +303,25 @@ func TestRenderLiveOverlaySettingsCard(t *testing.T) {
 		t.Errorf("Cloud live overlay settings card missing fallback link to #live-notif-form when NotificationSourcesHTML is empty")
 	}
 }
+
+func TestLaunchPageCollapseAndLeftAlignedTitles(t *testing.T) {
+	if strings.Contains(LaunchPageTemplate, `state.expandedJobs.has(j.id) || j.status === 'failed'`) {
+		t.Fatalf("LaunchPageTemplate should not force failed launches open")
+	}
+	if !strings.Contains(LaunchPageTemplate, `const exp = state.expandedJobs.has(j.id);`) {
+		t.Fatalf("LaunchPageTemplate missing collapsible launch history state check")
+	}
+	if strings.Contains(LaunchPageTemplate, `state.expandedJobs.add(body.launch.id)`) {
+		t.Fatalf("LaunchPageTemplate should keep newly submitted launches collapsed by default")
+	}
+	for _, needle := range []string{
+		`.launch-job-toggle{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-start;`,
+		`.launch-job-prompt-inline{flex:1;min-width:0;text-align:left;`,
+		`.launch-cmd-toggle{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-start;`,
+		`button.launch-ws-chip{width:100%;flex:0 0 auto;text-align:left;`,
+	} {
+		if !strings.Contains(LaunchPageTemplate, needle) {
+			t.Errorf("LaunchPageTemplate missing left-alignment CSS %q", needle)
+		}
+	}
+}

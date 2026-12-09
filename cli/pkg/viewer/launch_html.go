@@ -176,7 +176,7 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
 /* Collapsed 1-line CLI command disclosure bar */
 .launch-cmd-bar{border-radius:11px;border:1px solid var(--line-soft,rgba(255,255,255,.08));background:var(--surface,#0d131f);overflow:hidden}
 .launch-cmd-bar-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px}
-.launch-cmd-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:7px;border:0;background:transparent;color:var(--mute,#9ca3af);padding:0;min-height:0;text-align:left;cursor:pointer;font-size:.76rem;font-family:var(--mono,monospace)}
+.launch-cmd-toggle{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-start;gap:7px;border:0;background:transparent;color:var(--mute,#9ca3af);padding:0;min-height:0;text-align:left;cursor:pointer;font-size:.76rem;font-family:var(--mono,monospace)}
 .launch-cmd-toggle:hover{color:var(--ink,#f3f4f6);background:transparent}
 .launch-cmd-inline{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
 .launch-cmd-dollar{color:var(--accent,#34d399);font-weight:700;flex-shrink:0}
@@ -193,7 +193,7 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
 .launch-quick-head{font-size:.76rem;font-weight:500;color:var(--mute,#9ca3af)}
 .launch-quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 @media (max-width:720px){.launch-quick-grid{grid-template-columns:minmax(0,1fr)}}
-.launch-qbtn{text-align:left;padding:9px 11px;min-height:0;border-radius:11px;border:1px solid var(--line-soft,rgba(255,255,255,.09));background:rgba(17,24,39,.72);color:var(--ink,#f3f4f6);cursor:pointer;display:flex;align-items:center;gap:8px;min-width:0;transition:border-color .14s,background .14s}
+.launch-qbtn{text-align:left;padding:9px 11px;min-height:0;border-radius:11px;border:1px solid var(--line-soft,rgba(255,255,255,.09));background:rgba(17,24,39,.72);color:var(--ink,#f3f4f6);cursor:pointer;display:flex;align-items:center;justify-content:flex-start;gap:8px;min-width:0;transition:border-color .14s,background .14s}
 .launch-qbtn:hover{border-color:var(--accent-border,rgba(52,211,153,.45));background:rgba(52,211,153,.07)}
 .launch-qbtn-arr{color:var(--accent,#34d399);font-size:.85rem;flex-shrink:0}
 .launch-qbtn-body{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
@@ -210,9 +210,11 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
 .launch-job:last-child{border-bottom:0}
 .launch-job-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 13px;flex-wrap:wrap}
 .launch-job-row:hover{background:rgba(255,255,255,.02)}
-.launch-job-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:8px;border:0;background:transparent;color:var(--ink,#f3f4f6);padding:0;min-height:0;text-align:left;cursor:pointer;font-size:.8rem}
+.launch-job-toggle{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-start;gap:8px;border:0;background:transparent;color:var(--ink,#f3f4f6);padding:0;min-height:0;text-align:left;cursor:pointer;font-size:.8rem}
 .launch-job-toggle:hover{background:transparent}
-.launch-job-prompt-inline{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;min-width:0}
+.launch-job-caret{flex-shrink:0;width:10px;display:inline-flex;align-items:center;justify-content:center}
+.launch-job-toggle .launch-badge{flex-shrink:0}
+.launch-job-prompt-inline{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .launch-job-right{display:flex;align-items:center;gap:7px;flex-shrink:0;font-size:.73rem;color:var(--mute,#9ca3af);flex-wrap:wrap}
 .launch-job-host{font-family:var(--mono,monospace)}
 .launch-job-exp{padding:4px 14px 12px 32px;border-top:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015);display:flex;flex-direction:column;gap:7px;font-size:.76rem}
@@ -1901,13 +1903,13 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
       return;
     }
     for (const j of state.launches) {
-      const exp = state.expandedJobs.has(j.id) || j.status === 'failed';
+      const exp = state.expandedJobs.has(j.id);
       const item = el('div', 'launch-job');
       const row = el('div', 'launch-job-row');
       const tog = el('button', 'launch-job-toggle');
       tog.type = 'button';
       tog.setAttribute('aria-expanded', exp ? 'true' : 'false');
-      tog.appendChild(el('span', '', exp ? '▾' : '▸'));
+      tog.appendChild(el('span', 'launch-job-caret', exp ? '▾' : '▸'));
       const stBadge = el('span', 'launch-badge st-' + j.status);
       if (j.status === 'running') stBadge.appendChild(el('span', 'launch-dot running'));
       else if (j.status === 'pending' || j.status === 'claimed') stBadge.appendChild(el('span', 'launch-dot pending'));
@@ -2365,7 +2367,6 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(body.error || ('HTTP ' + resp.status));
-      if (body.launch && body.launch.id) state.expandedJobs.add(body.launch.id);
       setFeedback(host.daemon_online ? ('Queued for daemon on ' + host.hostname + '.') : ('Queued — waiting for daemon on ' + host.hostname + '.'), false);
       $('launch-prompt').value = '';
       await loadData(true);

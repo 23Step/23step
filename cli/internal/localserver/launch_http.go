@@ -186,7 +186,8 @@ func (s *Server) buildLocalLaunchData(ctx context.Context, opts localLaunchQuery
 	if err != nil {
 		return nil, err
 	}
-	sessions, runItems := buildContextItemsFromLocalRuns(runs)
+	rootByRunID := s.store.ResolveRootSessionIDs(ctx, runs)
+	sessions, runItems := buildContextItemsFromLocalRunsWithRoots(runs, rootByRunID)
 	sessions, runItems = s.hydrateLocalLaunchContext(ctx, sessions, runItems, opts.ReqSessions, opts.ReqRuns)
 	wantSess, wantRuns := normalizeLaunchQueryRefs(opts.ReqSessions, opts.ReqRuns)
 	limit := opts.Limit
@@ -323,9 +324,17 @@ func (s *Server) hydrateLocalLaunchContext(ctx context.Context, sessions, runIte
 }
 
 func buildContextItemsFromLocalRuns(runs []RunRecord) (sessions []contract.SessionLaunchContextItem, runItems []contract.SessionLaunchContextItem) {
+	return buildContextItemsFromLocalRunsWithRoots(runs, nil)
+}
+
+func buildContextItemsFromLocalRunsWithRoots(runs []RunRecord, rootByRunID map[string]string) (sessions []contract.SessionLaunchContextItem, runItems []contract.SessionLaunchContextItem) {
 	sessions = []contract.SessionLaunchContextItem{}
 	runItems = []contract.SessionLaunchContextItem{}
+	if rootByRunID == nil {
+		rootByRunID = resolveRootSessionIDsCore(runs, nil, nil)
+	}
 	sessIdx := map[string]int{}
+	sessHasFg := map[string]bool{}
 
 	for _, r := range runs {
 		title := firstNonEmpty(strings.TrimSpace(r.SessionTitle), strings.TrimSpace(r.RunName), contract.PromptTitle(r.Prompt), r.ID)
@@ -350,30 +359,42 @@ func buildContextItemsFromLocalRuns(runs []RunRecord) (sessions []contract.Sessi
 			Workspace:      contract.CleanLocalWorkspacePath(r.Workspace),
 			UpdatedAt:      updatedAt,
 		})
-		sid := strings.TrimSpace(r.SessionID)
+		sid := strings.TrimSpace(rootByRunID[r.ID])
 		if sid == "" {
+			sid = strings.TrimSpace(r.SessionID)
+		}
+		if sid == "" || strings.HasPrefix(sid, "run:") {
 			continue
 		}
 		if idx, exists := sessIdx[sid]; exists {
 			sessions[idx].RunCount++
-			if sessions[idx].ConversationID == "" && r.ConversationID != "" {
-				sessions[idx].ConversationID = strings.TrimSpace(r.ConversationID)
+			preferFg := !r.IsBackground && !sessHasFg[sid]
+			if preferFg {
+				sessHasFg[sid] = true
 			}
-			if sessions[idx].Harness == "" && hID != "" {
+			if (preferFg || sessions[idx].ConversationID == "") && strings.TrimSpace(r.ConversationID) != "" {
+				sessions[idx].ConversationID = contract.ExtractHarnessConversationID(r.ConversationID, sid)
+			}
+			if (preferFg || sessions[idx].Harness == "") && hID != "" {
 				sessions[idx].Harness = hID
 			}
-			if sessions[idx].Hostname == "" && r.Hostname != "" {
+			if (preferFg || sessions[idx].Hostname == "") && strings.TrimSpace(r.Hostname) != "" {
 				sessions[idx].Hostname = strings.TrimSpace(r.Hostname)
 			}
-			if sessions[idx].Workspace == "" && r.Workspace != "" {
+			if (preferFg || sessions[idx].Workspace == "") && strings.TrimSpace(r.Workspace) != "" {
 				sessions[idx].Workspace = contract.CleanLocalWorkspacePath(r.Workspace)
 			}
-			if strings.TrimSpace(r.SessionTitle) != "" && sessions[idx].Title == sid {
+			if strings.TrimSpace(r.SessionTitle) != "" && (preferFg || sessions[idx].Title == sid) {
 				sessions[idx].Title = strings.TrimSpace(r.SessionTitle)
+			} else if preferFg && title != "" && sessions[idx].Title == sid {
+				sessions[idx].Title = title
 			}
 			continue
 		}
 		sessIdx[sid] = len(sessions)
+		if !r.IsBackground {
+			sessHasFg[sid] = true
+		}
 		sessions = append(sessions, contract.SessionLaunchContextItem{
 			Kind:           "session",
 			ID:             sid,
@@ -653,17 +674,45 @@ func (s *Server) resolveLocalContextItems(ctx context.Context, sessionIDs, runID
 		if len(runs) == 0 {
 			return nil, fmt.Errorf("%w: session %s", ErrNotFound, sid)
 		}
+		canonSID := canonicalSessionIDForRuns(sid, runs)
 		latest := runs[0]
-		for _, r := range runs[1:] {
+		latestFg := RunRecord{}
+		hasFg := false
+		for _, r := range runs {
 			if r.UpdatedUnix > latest.UpdatedUnix {
 				latest = r
 			}
+			if !r.IsBackground && (!hasFg || r.UpdatedUnix >= latestFg.UpdatedUnix) {
+				latestFg = r
+				hasFg = true
+			}
 		}
-		convID := contract.ExtractHarnessConversationID(latest.ConversationID, sid)
-		harness := latest.Harness
-		hostname := latest.Hostname
-		ws := latest.Workspace
-		title := firstNonEmpty(strings.TrimSpace(latest.SessionTitle), strings.TrimSpace(latest.RunName), contract.PromptTitle(latest.Prompt), sid)
+		metaRun := latest
+		if hasFg {
+			metaRun = latestFg
+		}
+		convID := contract.ExtractHarnessConversationID(metaRun.ConversationID, canonSID)
+		harness := metaRun.Harness
+		hostname := metaRun.Hostname
+		ws := metaRun.Workspace
+		title := firstNonEmpty(strings.TrimSpace(metaRun.SessionTitle), strings.TrimSpace(metaRun.RunName), contract.PromptTitle(metaRun.Prompt), canonSID)
+		for _, r := range runs {
+			if r.IsBackground && hasFg {
+				continue
+			}
+			if convID == "" && r.ConversationID != "" {
+				convID = strings.TrimSpace(r.ConversationID)
+			}
+			if harness == "" && r.Harness != "" {
+				harness = r.Harness
+			}
+			if hostname == "" && r.Hostname != "" {
+				hostname = r.Hostname
+			}
+			if ws == "" && r.Workspace != "" {
+				ws = r.Workspace
+			}
+		}
 		for _, r := range runs {
 			if convID == "" && r.ConversationID != "" {
 				convID = strings.TrimSpace(r.ConversationID)

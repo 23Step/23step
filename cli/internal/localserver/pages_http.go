@@ -740,6 +740,20 @@ func (s *Server) buildLocalListedRun(ctx context.Context, run RunRecord, now tim
 }
 
 func groupLocalRunsIntoSessions(listed []localListedRun, query string, maxPreviewRuns int) []localListedSession {
+	return groupLocalRunsIntoSessionsWithRoots(listed, nil, query, maxPreviewRuns)
+}
+
+func groupLocalRunsIntoSessionsWithRoots(listed []localListedRun, rootByRunID map[string]string, query string, maxPreviewRuns int) []localListedSession {
+	if len(listed) == 0 {
+		return nil
+	}
+	if rootByRunID == nil {
+		raw := make([]RunRecord, len(listed))
+		for i, lr := range listed {
+			raw[i] = lr.RunRecord
+		}
+		rootByRunID = resolveRootSessionIDsCore(raw, nil, nil)
+	}
 	type bucket struct {
 		sid  string
 		runs []localListedRun
@@ -747,9 +761,9 @@ func groupLocalRunsIntoSessions(listed []localListedRun, query string, maxPrevie
 	order := make([]string, 0)
 	bySID := make(map[string]*bucket)
 	for _, lr := range listed {
-		sid := strings.TrimSpace(lr.SessionID)
+		sid := strings.TrimSpace(rootByRunID[lr.ID])
 		if sid == "" {
-			sid = "run:" + lr.ID
+			sid = effectiveLocalSessionID(lr.RunRecord)
 		}
 		b, ok := bySID[sid]
 		if !ok {
@@ -806,6 +820,8 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		liveStartMS        int64
 		running            bool
 		killed             bool
+		killedFg           bool
+		killedBg           bool
 		hasWaitingActiveFg bool
 		hasWaitingActiveBg bool
 		hasRunningActiveFg bool
@@ -818,24 +834,38 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		updatedUnix        int64
 		latestRunID        string
 		latestRunHref      string
+		latestFgRunID      string
+		latestFgRunHref    string
+		fgTitle            string
+		bgTitle            string
+		fgConvID           string
+		bgConvID           string
 		sessionHit         *localSearchHit
 	)
 
 	mini := make([]localSessionRunMini, 0, len(runs))
 	for _, r := range runs {
-		if title == "" && strings.TrimSpace(r.SessionTitle) != "" {
-			title = strings.TrimSpace(r.SessionTitle)
+		if st := strings.TrimSpace(r.SessionTitle); st != "" {
+			if !r.IsBackground {
+				fgTitle = st
+			} else if bgTitle == "" {
+				bgTitle = st
+			}
 		}
-		if convID == "" && r.ConversationID != "" {
-			convID = r.ConversationID
+		if cid := strings.TrimSpace(r.ConversationID); cid != "" {
+			if !r.IsBackground && fgConvID == "" {
+				fgConvID = cid
+			} else if r.IsBackground && bgConvID == "" {
+				bgConvID = cid
+			}
 		}
 		if hostname == "" && r.Hostname != "" {
 			hostname = r.Hostname
 		}
-		if harness == "" && r.Harness != "" {
+		if r.Harness != "" && (harness == "" || !r.IsBackground) {
 			harness = r.Harness
 		}
-		if r.Model != "" {
+		if r.Model != "" && (model == "" || !r.IsBackground) {
 			model = r.Model
 		}
 		if gitRepo == "" && r.GitRepo != "" {
@@ -880,7 +910,11 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 			}
 		}
 		if r.Killed {
-			killed = true
+			if r.IsBackground {
+				killedBg = true
+			} else {
+				killedFg = true
+			}
 		}
 		if createdAt == "" {
 			createdAt = r.CreatedAt
@@ -889,9 +923,14 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 			updatedUnix = r.UpdatedUnixNano
 			updatedAt = r.UpdatedAt
 		}
+		cleanHref := "/s/" + r.ID
 		latestRunID = r.ID
-		latestRunHref = "/s/" + r.ID
-		href := latestRunHref
+		latestRunHref = cleanHref
+		if !r.IsBackground {
+			latestFgRunID = r.ID
+			latestFgRunHref = cleanHref
+		}
+		href := cleanHref
 		if query != "" {
 			href += "?" + url.Values{"q": {query}}.Encode()
 		}
@@ -905,7 +944,7 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		mini = append(mini, localSessionRunMini{
 			ID:              r.ID,
 			Href:            href,
-			CleanHref:       latestRunHref,
+			CleanHref:       cleanHref,
 			Label:           r.Label,
 			IsBackground:    r.IsBackground,
 			BackgroundBadge: r.BackgroundBadge,
@@ -922,6 +961,14 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 			SearchHit:       r.SearchHit,
 		})
 	}
+
+	killed = killedFg || (fgCount == 0 && killedBg)
+	if latestFgRunID != "" {
+		latestRunID = latestFgRunID
+		latestRunHref = latestFgRunHref
+	}
+	title = firstNonEmpty(fgTitle, bgTitle)
+	convID = firstNonEmpty(fgConvID, bgConvID)
 
 	for _, r := range runs {
 		if !r.IsBackground || fgCount == 0 {
@@ -1083,6 +1130,7 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	rootByRunID := s.store.ResolveRootSessionIDs(r.Context(), runs)
 	var hitMap map[string]*localSearchHit
 	if query != "" {
 		runs, hitMap = s.store.SearchRunsWithHits(r.Context(), runs, query, scope)
@@ -1100,7 +1148,7 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 		listed = append(listed, lr)
 	}
 
-	allSessions := groupLocalRunsIntoSessions(listed, query, 5)
+	allSessions := groupLocalRunsIntoSessionsWithRoots(listed, rootByRunID, query, 5)
 	sessions := make([]localListedSession, 0, len(allSessions))
 	for _, sess := range allSessions {
 		if statusFilter != "" && sess.Status != statusFilter {
@@ -1221,7 +1269,8 @@ func (s *Server) handleSessionDetailPage(w http.ResponseWriter, r *http.Request)
 			listed[i].SearchHit = hitMap[run.ID]
 		}
 	}
-	session := buildLocalListedSession(sid, listed, query, 0)
+	canonSID := canonicalSessionIDForRuns(sid, runs)
+	session := buildLocalListedSession(canonSID, listed, query, 0)
 	for i := range listed {
 		conv := firstNonEmpty(listed[i].ConversationID, session.ConversationID)
 		har := firstNonEmpty(listed[i].Harness, session.Harness)
@@ -1269,20 +1318,13 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 	hasShots := parseLocalBool(q.Get("has_screenshots")) || parseLocalBool(q.Get("with_screenshots"))
 	hasErrors := parseLocalBool(q.Get("has_errors")) || parseLocalBool(q.Get("with_errors")) || parseLocalBool(q.Get("errors"))
 
-	storeSess := sessionID
-	singleRunID := ""
-	if strings.HasPrefix(sessionID, "run:") {
-		singleRunID = strings.TrimPrefix(sessionID, "run:")
-		storeSess = ""
-	}
-
 	page := parseLocalPosInt(q.Get("page"), 1, 1, 1000)
 	pageSize := parseLocalPosInt(q.Get("limit"), 50, 1, 200)
 
 	runs, err := s.store.ListRuns(r.Context(), ListFilter{
 		Harness:   harness,
 		Model:     model,
-		SessionID: storeSess,
+		SessionID: sessionID,
 		HasShots:  hasShots,
 		Limit:     3000,
 	})
@@ -1299,9 +1341,6 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 	includePreview := layout != "list"
 	filtered := make([]localListedRun, 0, len(runs))
 	for _, run := range runs {
-		if singleRunID != "" && run.ID != singleRunID {
-			continue
-		}
 		if kind == "prompts" && run.IsBackground {
 			continue
 		}

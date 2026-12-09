@@ -173,6 +173,8 @@ func (s *Server) buildStepDocument(ctx context.Context, baseURL, runID string) (
 	var chain []RunRecord
 	if run.SessionID != "" {
 		chain, _ = s.store.ListRunsBySession(ctx, run.SessionID)
+	} else {
+		chain, _ = s.store.ListRunsBySession(ctx, "run:"+run.ID)
 	}
 	if len(chain) == 0 {
 		chain = []RunRecord{run}

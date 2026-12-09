@@ -490,7 +490,8 @@ func (s *Server) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	rollup := buildLocalDashboardRollup(runs, events, frames, rng, now)
+	rootByRunID := s.store.ResolveRootSessionIDs(r.Context(), allRuns)
+	rollup := buildLocalDashboardRollupWithRoots(runs, events, frames, rootByRunID, rng, now)
 	doc := localDashboardDocument{
 		Range:          rng.Key,
 		RangeLabel:     rng.Label,
@@ -525,7 +526,14 @@ func (s *Server) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func buildLocalDashboardRollup(runs []RunRecord, events []localDashEventRow, frames []localDashFrameRow, rng localDashboardRangeSpec, now time.Time) localDashRollup {
+	return buildLocalDashboardRollupWithRoots(runs, events, frames, nil, rng, now)
+}
+
+func buildLocalDashboardRollupWithRoots(runs []RunRecord, events []localDashEventRow, frames []localDashFrameRow, rootByRunID map[string]string, rng localDashboardRangeSpec, now time.Time) localDashRollup {
 	var out localDashRollup
+	if rootByRunID == nil {
+		rootByRunID = resolveRootSessionIDsCore(runs, nil, nil)
+	}
 
 	// Group events & frames by run ID for per-run enrichment.
 	eventsByRun := make(map[string][]localDashEventRow, len(runs))
@@ -582,6 +590,7 @@ func buildLocalDashboardRollup(runs []RunRecord, events []localDashEventRow, fra
 		model           string
 		harness         string
 		hasSubagent     bool
+		hasFgMeta       bool
 	}
 
 	type modelAccum struct {
@@ -771,9 +780,9 @@ func buildLocalDashboardRollup(runs []RunRecord, events []localDashEventRow, fra
 			shots = len(rfrs)
 		}
 
-		canonSID := strings.TrimSpace(run.SessionID)
+		canonSID := strings.TrimSpace(rootByRunID[run.ID])
 		if canonSID == "" {
-			canonSID = "run:" + run.ID
+			canonSID = effectiveLocalSessionID(run)
 		}
 
 		primaryModel := strings.TrimSpace(run.Model)
@@ -895,11 +904,12 @@ func buildLocalDashboardRollup(runs []RunRecord, events []localDashEventRow, fra
 		}
 		if run.CreatedUnix >= sa.latestCreated {
 			sa.latestCreated = run.CreatedUnix
-			if t := localRunTitle(run); t != "" && sa.title == "" {
-				sa.title = t
-			}
+		}
+		if !run.IsBackground {
 			if strings.TrimSpace(run.SessionTitle) != "" {
 				sa.title = strings.TrimSpace(run.SessionTitle)
+			} else if t := localRunTitle(run); t != "" && (!sa.hasFgMeta || sa.title == "") {
+				sa.title = t
 			}
 			if run.GitRepo != "" {
 				sa.repo = run.GitRepo
@@ -909,6 +919,23 @@ func buildLocalDashboardRollup(runs []RunRecord, events []localDashEventRow, fra
 				sa.model = primaryModel
 			}
 			if run.Harness != "" {
+				sa.harness = run.Harness
+			}
+			sa.hasFgMeta = true
+		} else if !sa.hasFgMeta {
+			if strings.TrimSpace(run.SessionTitle) != "" {
+				sa.title = strings.TrimSpace(run.SessionTitle)
+			} else if t := localRunTitle(run); t != "" && sa.title == "" {
+				sa.title = t
+			}
+			if run.GitRepo != "" && sa.repo == "" {
+				sa.repo = run.GitRepo
+				sa.branch = run.GitBranch
+			}
+			if primaryModel != "" && sa.model == "" {
+				sa.model = primaryModel
+			}
+			if run.Harness != "" && sa.harness == "" {
 				sa.harness = run.Harness
 			}
 		}

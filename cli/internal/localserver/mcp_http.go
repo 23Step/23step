@@ -1339,7 +1339,8 @@ func (s *Server) mcpGetSessionSummary(ctx context.Context, baseURL, sessionID st
 	for i, run := range runs {
 		listed[i] = s.buildLocalListedRun(ctx, run, now, false)
 	}
-	sess := buildLocalListedSession(sessionID, listed, "", 0)
+	canonSID := canonicalSessionIDForRuns(sessionID, runs)
+	sess := buildLocalListedSession(canonSID, listed, "", 0)
 
 	cols := []string{"run_id", "status", "steps", "duration", "tokens", "harness", "model", "title", "url"}
 	rows := make([][]any, 0, len(listed))
@@ -1408,6 +1409,7 @@ func (s *Server) mcpListSessionsCompact(ctx context.Context, baseURL string, arg
 	if err != nil {
 		return localMCPToolResult{}, err
 	}
+	rootByRunID := s.store.ResolveRootSessionIDs(ctx, runs)
 	if q != "" {
 		runs, _ = s.store.SearchRunsWithHits(ctx, runs, q, "")
 	}
@@ -1421,7 +1423,7 @@ func (s *Server) mcpListSessionsCompact(ctx context.Context, baseURL string, arg
 		}
 		listed = append(listed, lr)
 	}
-	sessions := groupLocalRunsIntoSessions(listed, "", 0)
+	sessions := groupLocalRunsIntoSessionsWithRoots(listed, rootByRunID, "", 0)
 	if len(sessions) > limit {
 		sessions = sessions[:limit]
 	}

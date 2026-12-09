@@ -303,6 +303,8 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS idx_runs_created ON runs(created_unix DESC);
 CREATE INDEX IF NOT EXISTS idx_runs_session ON runs(session_id, created_unix DESC);
+CREATE INDEX IF NOT EXISTS idx_runs_prev ON runs(previous_run_id);
+CREATE INDEX IF NOT EXISTS idx_runs_conv ON runs(conversation_id, created_unix DESC);
 CREATE INDEX IF NOT EXISTS idx_runs_corr ON runs(correlation_id);
 
 CREATE TABLE IF NOT EXISTS frames (
@@ -1873,8 +1875,21 @@ func (s *Store) ListRuns(ctx context.Context, f ListFilter) ([]RunRecord, error)
 		args = append(args, "%"+f.Model+"%")
 	}
 	if f.SessionID != "" {
-		conds = append(conds, `r.session_id = ?`)
-		args = append(args, f.SessionID)
+		sessRuns, serr := s.sessionRunsLocked(ctx, f.SessionID, true)
+		if serr != nil {
+			if errors.Is(serr, ErrNotFound) {
+				return []RunRecord{}, nil
+			}
+			return nil, serr
+		}
+		if len(sessRuns) == 0 {
+			return []RunRecord{}, nil
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(sessRuns)), ",")
+		conds = append(conds, `r.id IN (`+placeholders+`)`)
+		for _, sr := range sessRuns {
+			args = append(args, sr.ID)
+		}
 	}
 	if f.Status == "running" {
 		conds = append(conds, `r.finalized = 0`)
@@ -2011,37 +2026,36 @@ func (s *Store) DeleteRun(ctx context.Context, runID string) error {
 	return nil
 }
 
-// DeleteSession removes all runs belonging to sessionID from SQLite and disk.
+// DeleteSession removes all runs belonging to sessionID (including linked
+// background wakeups, subagents, and background tasks) from SQLite and disk.
 func (s *Store) DeleteSession(ctx context.Context, sessionID string) (int, error) {
-	if strings.HasPrefix(sessionID, "run:") {
-		rid := strings.TrimPrefix(sessionID, "run:")
-		if contract.ValidRunID(rid) {
-			if err := s.DeleteRun(ctx, rid); err != nil {
-				return 0, err
-			}
-			return 1, nil
-		}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE session_id = ?`, sessionID)
+	runs, err := s.sessionRunsLocked(ctx, sessionID, false)
 	if err != nil {
 		return 0, err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	_ = rows.Close()
-	if len(ids) == 0 {
+	if len(runs) == 0 {
 		return 0, ErrNotFound
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM runs WHERE session_id = ?`, sessionID)
-	if err != nil {
-		return 0, err
+	ids := make([]string, 0, len(runs))
+	for _, r := range runs {
+		ids = append(ids, r.ID)
+	}
+	for start := 0; start < len(ids); start += 200 {
+		end := start + 200
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		if _, err = s.db.ExecContext(ctx, `DELETE FROM runs WHERE id IN (`+placeholders+`)`, args...); err != nil {
+			return 0, err
+		}
 	}
 	for _, id := range ids {
 		if dir, err := s.safePath("runs/" + id); err == nil {
@@ -2205,38 +2219,19 @@ func ParseSizeBytes(raw string) (int64, error) {
 	return int64(n * float64(mult)), nil
 }
 
-// ListRunsBySession returns all runs belonging to sessionID ordered chronologically.
+// ListRunsBySession returns all runs belonging to sessionID (including linked
+// background wakeups, subagents, and background tasks) ordered chronologically.
 func (s *Store) ListRunsBySession(ctx context.Context, sessionID string) ([]RunRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return nil, nil
-	}
-	if strings.HasPrefix(sessionID, "run:") {
-		rid := strings.TrimPrefix(sessionID, "run:")
-		if contract.ValidRunID(rid) {
-			r, err := s.getRunLocked(ctx, rid)
-			if err != nil {
-				return nil, err
-			}
-			return []RunRecord{r}, nil
-		}
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+runSelectCols+` FROM runs WHERE session_id = ? ORDER BY created_unix ASC, id ASC LIMIT 200`, sessionID)
+	runs, err := s.sessionRunsLocked(ctx, sessionID, true)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := make([]RunRecord, 0)
-	for rows.Next() {
-		r, err := scanRun(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+	if runs == nil {
+		return []RunRecord{}, nil
 	}
-	return out, rows.Err()
+	return runs, nil
 }
 
 // DeleteComment removes a comment by id from runID, bumps feedbackSeq, and returns remaining run comments.

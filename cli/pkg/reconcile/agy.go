@@ -28,7 +28,14 @@ const (
 	agyBusyIdleAfter = 30 * time.Minute
 )
 
-var agyWorkflowTaskLineRe = regexp.MustCompile(`(?m)^\s*-\s*\[agent:([^\]\r\n]+)\]\s*([^\r\n]*?):\s*[A-Za-z_]+\s*\(([A-Za-z0-9_-]{4,128})\)`)
+var (
+	agyWorkflowTaskLineRe  = regexp.MustCompile(`(?m)^\s*-\s*\[agent:([^\]\r\n]+)\]\s*([^\r\n]*?):\s*[A-Za-z_]+\s*\(([A-Za-z0-9_-]{4,128})\)`)
+	agyBgTaskRe            = regexp.MustCompile(`^(?:(?:Created|Completed) At:[^\r\n]*\r?\n)*Tool is running as a background task with task id:\s*([A-Za-z0-9_./:-]{3,160})\s*(?:\r?\n|$)`)
+	agyBgTaskLogRe         = regexp.MustCompile(`Task logs are available at:\s*([^\s\r\n]+)`)
+	agySysMsgSenderRe      = regexp.MustCompile(`sender=([A-Za-z0-9_./:-]{3,160})`)
+	agySysMsgTaskDoneRe    = regexp.MustCompile(`Task id\s+"([A-Za-z0-9_./:-]{3,160})"\s+finished`)
+	agyManageTaskDoneRe    = regexp.MustCompile(`^(?:(?:Created|Completed) At:[^\r\n]*\r?\n)*Task:\s*([A-Za-z0-9_./:-]{3,160})\r?\nStatus:\s*(DONE|ERROR|FAILED|KILLED|CANCELED|CANCELLED)\b`)
+)
 
 type agySummaryRow struct {
 	ConversationID        string
@@ -492,7 +499,9 @@ func collectAntigravityStoreSessions(ctx context.Context, summaryDB, brainDir st
 		statusUpper := strings.ToUpper(strings.TrimSpace(row.Status))
 		rowKilled := row.Killed || isKilledStatusWord(statusUpper)
 		hasDBStatus := statusUpper != "" || row.NotFullyIdle || rowKilled
-		isRunningInDB := strings.Contains(statusUpper, "RUNNING") || row.NotFullyIdle
+		dbStatusRunning := strings.Contains(statusUpper, "RUNNING")
+		dbNotFullyIdle := row.NotFullyIdle && !rowKilled
+		isRunningInDB := dbStatusRunning || dbNotFullyIdle
 		if isRunningInDB {
 			if modT, ok := contract.ParseStepTime(row.LastModifiedTime); ok && now.Sub(modT) > agyBusyIdleAfter {
 				isRunningInDB = false
@@ -534,7 +543,7 @@ func collectAntigravityStoreSessions(ctx context.Context, summaryDB, brainDir st
 		}
 
 		if tp != "" {
-			runs, trIdle, trIdleAt, trKilled := parseAgyTranscriptRuns(tp, isSub, hasDBStatus, dbIdle, rowKilled, now)
+			runs, trIdle, trIdleAt, trKilled := parseAgyTranscriptRunsWithDB(tp, isSub, hasDBStatus, dbIdle, dbStatusRunning, dbNotFullyIdle, rowKilled, now)
 			sess.Runs = runs
 			sess.Idle = trIdle
 			if sess.IdleAt == "" {
@@ -798,7 +807,64 @@ func normalizeAgyToolArgs(raw any) any {
 	return out
 }
 
+func agyArgsIsDaemon(raw any) bool {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, k := range []string{"IsDaemon", "is_daemon"} {
+		v, exists := m[k]
+		if !exists || v == nil {
+			continue
+		}
+		switch tv := v.(type) {
+		case bool:
+			if tv {
+				return true
+			}
+		case string:
+			low := strings.ToLower(strings.TrimSpace(tv))
+			if low == "true" || low == "1" {
+				return true
+			}
+		case float64:
+			if tv == 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func resolveAgyBgTaskLogPath(transcriptPath, taskID, content string) string {
+	if m := agyBgTaskLogRe.FindStringSubmatch(content); len(m) >= 2 {
+		if p := cleanWorkspaceURI(m[1]); p != "" {
+			return p
+		}
+	}
+	if taskID == "" || transcriptPath == "" {
+		return ""
+	}
+	shortID := taskID
+	if slash := strings.LastIndex(shortID, "/"); slash >= 0 {
+		shortID = shortID[slash+1:]
+	}
+	shortID = strings.TrimSpace(shortID)
+	if shortID == "" || strings.Contains(shortID, "..") || strings.ContainsAny(shortID, `/\`) {
+		return ""
+	}
+	logsDir := filepath.Dir(transcriptPath)
+	if filepath.Base(logsDir) == "logs" {
+		return filepath.Join(filepath.Dir(logsDir), "tasks", shortID+".log")
+	}
+	return ""
+}
+
 func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKilled bool, now time.Time) (runs []contract.ReconcileRun, idle bool, idleAt string, killed bool) {
+	return parseAgyTranscriptRunsWithDB(path, isSubagent, hasDBStatus, dbIdle, hasDBStatus && !dbIdle, false, dbKilled, now)
+}
+
+func parseAgyTranscriptRunsWithDB(path string, isSubagent, hasDBStatus, dbIdle, dbStatusRunning, dbNotFullyIdle, dbKilled bool, now time.Time) (runs []contract.ReconcileRun, idle bool, idleAt string, killed bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, dbIdle, "", dbKilled
@@ -889,6 +955,11 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 		key      string
 		toolName string
 		isAsk    bool
+		isDaemon bool
+	}
+	type agyBgTask struct {
+		logPath  string
+		isDaemon bool
 	}
 
 	var cur *contract.ReconcileRun
@@ -899,6 +970,8 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 	var lastStepHasContent bool
 	var pendingCalls []pendingAgyCall
 	hasPendingAskQuestion := false
+	daemonByStepIdx := make(map[int]bool)
+	activeBgTasks := make(map[string]agyBgTask)
 
 	recomputePendingAsk := func() {
 		hasPendingAskQuestion = false
@@ -923,6 +996,8 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 		}
 		runs = append(runs, *cur)
 		cur = nil
+		clear(activeBgTasks)
+		clear(daemonByStepIdx)
 	}
 
 	lineNum := 0
@@ -1036,16 +1111,22 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 				if rawArgs == nil {
 					rawArgs = tc.Args
 				}
-				argsStr := stringifyAny(normalizeAgyToolArgs(rawArgs))
+				normArgs := normalizeAgyToolArgs(rawArgs)
+				argsStr := stringifyAny(normArgs)
 				tcKey := strings.TrimSpace(tc.ID)
 				if tcKey == "" {
 					tcKey = fmt.Sprintf("agy:%d:tc:%d", stepIdx, tci)
 				}
 				isAsk := contract.IsAskUserQuestionTool(tName)
+				isDaemon := agyArgsIsDaemon(normArgs)
+				if isDaemon && ln.StepIndex != nil {
+					daemonByStepIdx[*ln.StepIndex+1+tci] = true
+				}
 				pendingCalls = append(pendingCalls, pendingAgyCall{
 					key:      tcKey,
 					toolName: tName,
 					isAsk:    isAsk,
+					isDaemon: isDaemon,
 				})
 				if isAsk {
 					hasPendingAskQuestion = true
@@ -1078,27 +1159,66 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 			}
 
 		case "GENERIC":
-			if cur != nil && len(pendingCalls) > 0 && stUpper != "RUNNING" {
-				pc := pendingCalls[0]
-				pendingCalls = pendingCalls[1:]
-				recomputePendingAsk()
-				if pc.isAsk {
-					resStatus := ""
-					if stUpper == "ERROR" || stUpper == "FAILED" {
-						resStatus = "error"
+			if cur != nil && stUpper == "RUNNING" {
+				if m := agyBgTaskRe.FindStringSubmatch(ln.Content); len(m) >= 2 {
+					taskID := strings.TrimSpace(m[1])
+					if taskID != "" {
+						isDaemon := false
+						if ln.StepIndex != nil && daemonByStepIdx[*ln.StepIndex] {
+							isDaemon = true
+						} else if len(pendingCalls) > 0 && pendingCalls[0].isDaemon {
+							isDaemon = true
+						}
+						activeBgTasks[taskID] = agyBgTask{
+							logPath:  resolveAgyBgTaskLogPath(path, taskID, ln.Content),
+							isDaemon: isDaemon,
+						}
 					}
-					resBody := cleanAgyGenericContent(ln.Content)
-					if resBody == "" {
-						resBody = "Answered"
+				}
+				if len(pendingCalls) > 0 && !pendingCalls[0].isAsk {
+					pendingCalls = pendingCalls[1:]
+					recomputePendingAsk()
+				}
+			} else if cur != nil && stUpper != "RUNNING" {
+				if m := agyManageTaskDoneRe.FindStringSubmatch(ln.Content); len(m) >= 2 {
+					delete(activeBgTasks, strings.TrimSpace(m[1]))
+				}
+				if len(pendingCalls) > 0 {
+					pc := pendingCalls[0]
+					pendingCalls = pendingCalls[1:]
+					recomputePendingAsk()
+					if pc.isAsk {
+						resStatus := ""
+						if stUpper == "ERROR" || stUpper == "FAILED" {
+							resStatus = "error"
+						}
+						resBody := cleanAgyGenericContent(ln.Content)
+						if resBody == "" {
+							resBody = "Answered"
+						}
+						cur.Steps = append(cur.Steps, contract.ReconcileStep{
+							Key:      pc.key + ":res",
+							Kind:     "tool_result",
+							Ts:       ts,
+							ToolName: pc.toolName,
+							Status:   resStatus,
+							Result:   resBody,
+						})
 					}
-					cur.Steps = append(cur.Steps, contract.ReconcileStep{
-						Key:      pc.key + ":res",
-						Kind:     "tool_result",
-						Ts:       ts,
-						ToolName: pc.toolName,
-						Status:   resStatus,
-						Result:   resBody,
-					})
+				}
+			}
+
+		case "SYSTEM_MESSAGE":
+			if len(activeBgTasks) > 0 && strings.TrimSpace(ln.Content) != "" {
+				for _, m := range agySysMsgSenderRe.FindAllStringSubmatch(ln.Content, -1) {
+					if len(m) >= 2 {
+						delete(activeBgTasks, strings.TrimSpace(m[1]))
+					}
+				}
+				for _, m := range agySysMsgTaskDoneRe.FindAllStringSubmatch(ln.Content, -1) {
+					if len(m) >= 2 {
+						delete(activeBgTasks, strings.TrimSpace(m[1]))
+					}
 				}
 			}
 		}
@@ -1110,9 +1230,53 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 	turnTerminalErr := lastStepType == "PLANNER_RESPONSE" && lastStepStatus == "ERROR" && !lastStepHasToolCalls
 	midTurn := cur != nil && !turnCompleted && !turnTerminalErr && !killed && !dbKilled
 
+	hasActiveBgTask := false
+	hasDaemonBgTask := false
+	var effectiveMod time.Time
+	if fi != nil {
+		effectiveMod = fi.ModTime()
+	}
+	for _, bg := range activeBgTasks {
+		if bg.isDaemon {
+			hasDaemonBgTask = true
+			continue
+		}
+		hasActiveBgTask = true
+		if bg.logPath != "" {
+			if lfi, lerr := os.Stat(bg.logPath); lerr == nil && !lfi.IsDir() && lfi.ModTime().After(effectiveMod) {
+				effectiveMod = lfi.ModTime()
+			}
+		}
+	}
+	hasFreshBgLog := hasActiveBgTask && fi != nil && effectiveMod.After(fi.ModTime())
+	dbWaitingOnBg := hasDBStatus && !dbStatusRunning && dbNotFullyIdle && !hasDaemonBgTask
+
 	switch {
 	case killed || dbKilled:
 		idle = true
+	case hasActiveBgTask:
+		// An unresolved non-daemon background task in the current turn keeps the run live
+		// up to agyBusyIdleAfter past the latest transcript or task-log activity, even
+		// after the agent emits a status PLANNER_RESPONSE and waits for wakeup.
+		if hasDBStatus && dbIdle && !dbNotFullyIdle && !midTurn {
+			if hasFreshBgLog && now.Sub(effectiveMod) <= agyIdleAfter {
+				idle = false
+			} else {
+				idle = true
+			}
+		} else if !effectiveMod.IsZero() && now.Sub(effectiveMod) > agyBusyIdleAfter {
+			idle = true
+		} else {
+			idle = false
+		}
+	case dbWaitingOnBg:
+		// Antigravity explicitly transitioned status to IDLE while keeping not_fully_idle=1
+		// because background work (command/timer/subagent) is still active.
+		if !effectiveMod.IsZero() && now.Sub(effectiveMod) > agyBusyIdleAfter {
+			idle = true
+		} else {
+			idle = false
+		}
 	case hasDBStatus && dbIdle:
 		// Guard against transient DB IDLE blips while a tool or user question is pending
 		// or the model just emitted tool_calls/tool results moments ago.
@@ -1122,9 +1286,11 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 			idle = true
 		}
 	case hasDBStatus && !dbIdle:
-		if (turnCompleted || turnTerminalErr) && fi != nil && now.Sub(fi.ModTime()) > agyDBRunningReplyIdleAfter {
+		if hasDaemonBgTask && !dbStatusRunning && (turnCompleted || turnTerminalErr) {
 			idle = true
-		} else if midTurn && fi != nil && now.Sub(fi.ModTime()) > agyBusyIdleAfter {
+		} else if (turnCompleted || turnTerminalErr) && !effectiveMod.IsZero() && now.Sub(effectiveMod) > agyDBRunningReplyIdleAfter {
+			idle = true
+		} else if midTurn && !effectiveMod.IsZero() && now.Sub(effectiveMod) > agyBusyIdleAfter {
 			idle = true
 		}
 	default:
@@ -1134,14 +1300,14 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 		if turnCompleted || turnTerminalErr {
 			idleAfter = agyIdleAfter
 		}
-		if fi != nil && now.Sub(fi.ModTime()) > idleAfter {
+		if !effectiveMod.IsZero() && now.Sub(effectiveMod) > idleAfter {
 			idle = true
 		}
 	}
 
 	idleAt = lastStepTs
-	if idleAt == "" && fi != nil {
-		idleAt = fi.ModTime().UTC().Format(time.RFC3339Nano)
+	if idleAt == "" && !effectiveMod.IsZero() {
+		idleAt = effectiveMod.UTC().Format(time.RFC3339Nano)
 	}
 
 	if cur != nil {
@@ -1155,6 +1321,8 @@ func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKill
 		if idle {
 			cur.Finalized = true
 			cur.FinalizedAt = idleAt
+		} else if !effectiveMod.IsZero() && (hasActiveBgTask || dbWaitingOnBg) {
+			cur.LastActivityAt = effectiveMod.UTC().Format(time.RFC3339Nano)
 		}
 		runs = append(runs, *cur)
 	}

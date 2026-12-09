@@ -320,4 +320,55 @@ func TestReconcileOutcomeAndReopenPrematurelyFinalizedRun(t *testing.T) {
 	if !killedMeta.Finalized || killedMeta.Outcome != contract.StepStatusStoppedByUser || !killedMeta.Killed {
 		t.Fatalf("expected killed run to reconcile as stopped_by_user with Killed=true, got %+v", killedMeta)
 	}
+
+	// 6. Reconciling an open run with fresh LastActivityAt (e.g. from an active background task log)
+	//    advances LastActivityUnix so the stale-run reaper keeps it open past StaleRunTimeout.
+	bgRunID := "55555555-6666-4777-8888-999999999999"
+	bgCreated := tStale.Format(time.RFC3339Nano)
+	if err := srv.store.CreateRun(ctx, contract.Run{
+		RunID: bgRunID, RunName: "Watch long CI", OrgID: ownerP.OrgID, Scale: 1, CreatedAt: bgCreated, Source: "otel",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.accounts.InsertRun(ctx, ownerP, tenant.RunMeta{
+		ID: bgRunID, OwnerEmail: testOwner, Name: "Watch long CI", Source: "otel",
+		Visibility: "private", CreatedAt: bgCreated, Prompt: "Watch long CI", SessionID: "gemini-agent-bg-act-conv",
+		ConversationID: "bg-act-conv",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	freshAct := now.Add(-15 * time.Second).UTC()
+	bgActReq := contract.ReconcileRequest{
+		Hostname: "mac-1.home",
+		Sessions: []contract.ReconcileSession{{
+			Harness:        "gemini",
+			SessionID:      "gemini-agent-bg-act-conv",
+			ConversationID: "bg-act-conv",
+			Idle:           false,
+			Runs: []contract.ReconcileRun{{
+				RunID:          bgRunID,
+				Prompt:         "Watch long CI",
+				CreatedAt:      bgCreated,
+				Finalized:      false,
+				LastActivityAt: freshAct.Format(time.RFC3339Nano),
+			}},
+		}},
+	}
+	rawBgAct, _ := json.Marshal(bgActReq)
+	recRes4 := postJSON(t, ts, http.MethodPost, "/runs/reconcile", string(rawBgAct), testToken)
+	if recRes4.StatusCode != http.StatusOK {
+		t.Fatalf("bg activity reconcile status=%d body=%s", recRes4.StatusCode, readBody(t, recRes4))
+	}
+	_ = readBody(t, recRes4)
+
+	bgMeta, err := srv.accounts.GetRun(ctx, ownerP, bgRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bgMeta.Finalized {
+		t.Fatalf("expected active background-task run to remain unfinalized, got %+v", bgMeta)
+	}
+	if bgMeta.LastActivityUnix < freshAct.Add(-time.Second).UnixNano() {
+		t.Fatalf("expected LastActivityUnix >= %d, got %d", freshAct.UnixNano(), bgMeta.LastActivityUnix)
+	}
 }

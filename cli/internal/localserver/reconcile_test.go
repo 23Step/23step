@@ -572,3 +572,66 @@ func TestDualEndpointHookStateIsolation(t *testing.T) {
 	}
 	hResp.Body.Close()
 }
+
+func TestApplyReconcileLastActivityAtPreventsStaleReapDuringBackgroundTask(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenStore(filepath.Join(t.TempDir(), "local"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	startedAt := now.Add(-35 * time.Minute)
+	logActiveAt := now.Add(-20 * time.Second)
+	const sessID = "gemini-agent-bg-long-1"
+
+	run, _, err := store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+		SessionID: sessID,
+		Prompt:    "Watch long CI checks",
+		Source:    "otel",
+	})
+	if err != nil {
+		t.Fatalf("CreateOrJoinRun: %v", err)
+	}
+	if _, err := store.db.ExecContext(ctx,
+		`UPDATE runs SET created_at = ?, created_unix = ?, updated_unix = ? WHERE id = ?`,
+		startedAt.Format(time.RFC3339Nano), startedAt.UnixNano(), startedAt.UnixNano(), run.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reconcile reports the run is still open with fresh LastActivityAt from the background task log.
+	if _, err := store.ApplyReconcile(ctx, contract.ReconcileRequest{
+		Sessions: []contract.ReconcileSession{{
+			Harness:        "antigravity-app",
+			SessionID:      sessID,
+			ConversationID: "bg-long-1",
+			Idle:           false,
+			Runs: []contract.ReconcileRun{{
+				RunID:          run.ID,
+				Prompt:         "Watch long CI checks",
+				CreatedAt:      startedAt.Format(time.RFC3339Nano),
+				Finalized:      false,
+				LastActivityAt: logActiveAt.Format(time.RFC3339Nano),
+			}},
+		}},
+	}, false); err != nil {
+		t.Fatalf("ApplyReconcile: %v", err)
+	}
+
+	reaped, err := store.ReapStaleRuns(ctx, 30*time.Minute, now)
+	if err != nil {
+		t.Fatalf("ReapStaleRuns: %v", err)
+	}
+	if reaped != 0 {
+		t.Fatalf("expected active background-task run not to be reaped, got reaped=%d", reaped)
+	}
+	got, err := store.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if got.Finalized {
+		t.Fatalf("expected run to remain unfinalized while LastActivityAt is fresh, got %+v", got)
+	}
+}

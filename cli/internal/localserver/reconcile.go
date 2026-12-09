@@ -879,6 +879,16 @@ func (s *Store) reconcileOneSessionLocked(
 			s.recomputeRunCountersLocked(ctx, cur.ID)
 		}
 
+		var liveActUnix int64
+		if prepped[i].in.LastActivityAt != "" {
+			if actT, ok := contract.ParseStepTime(prepped[i].in.LastActivityAt); ok {
+				if actT.After(now) {
+					actT = now
+				}
+				liveActUnix = actT.UTC().UnixNano()
+			}
+		}
+
 		effectiveKilled := prepped[i].in.Killed || (sess.Killed && i == len(prepped)-1)
 		if !cur.Finalized && prepped[i].in.Finalized {
 			if s.finalizeReconciledRunLocked(ctx, cur, prepped[i].in, effectiveKilled, sess, now) {
@@ -890,7 +900,11 @@ func (s *Store) reconcileOneSessionLocked(
 				runChanged = true
 			}
 		} else if cur.Finalized && !cur.Killed && !effectiveKilled && !contract.IsManualCompletedOutcome(cur.Outcome, cur.OutcomeDetail) && !prepped[i].in.Finalized && !sess.Idle && i == len(prepped)-1 && len(prepped[i].in.Steps) > 0 {
-			withinTimeout := insCount > 0 || cur.UpdatedUnix <= 0 || now.UnixNano()-cur.UpdatedUnix < int64(localStaleRunTimeout)
+			lastAct := cur.UpdatedUnix
+			if liveActUnix > lastAct {
+				lastAct = liveActUnix
+			}
+			withinTimeout := insCount > 0 || lastAct <= 0 || now.UnixNano()-lastAct < int64(localStaleRunTimeout)
 			if withinTimeout && s.reopenRunLocked(ctx, cur.ID, now) {
 				cur.Finalized = false
 				cur.FinalizedAt = ""
@@ -900,6 +914,9 @@ func (s *Store) reconcileOneSessionLocked(
 				resp.RunsUpdated++
 				runChanged = false
 			}
+		} else if !cur.Finalized && !prepped[i].in.Finalized && !sess.Idle && i == len(prepped)-1 && liveActUnix > cur.UpdatedUnix {
+			_, _ = s.db.ExecContext(ctx, `UPDATE runs SET updated_unix = ? WHERE id = ? AND finalized = 0 AND updated_unix < ?`, liveActUnix, cur.ID, liveActUnix)
+			cur.UpdatedUnix = liveActUnix
 		}
 
 		if runChanged {

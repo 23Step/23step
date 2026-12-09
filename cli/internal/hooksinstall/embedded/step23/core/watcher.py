@@ -46,6 +46,7 @@ from step23.core.transcript import (
 from step23.core.utils import first_str, sanitize_id
 from step23.harnesses import read_harness_conv_summary
 from step23.harnesses.gemini.background import flush_hydrated_posttool_backgrounds
+from step23.harnesses.gemini.tools import extract_active_agy_bg_tasks
 
 
 def spawn_turn_watcher(
@@ -298,6 +299,81 @@ def _waiting_for_user_still_pending(
     return True
 
 
+def _bg_task_still_pending(
+    tp: str,
+    state_dir: str,
+    phase_obj: dict,
+    db_meta: dict,
+    started_at: float,
+    max_wait_sec: float,
+) -> bool:
+    """Keep waiting_bg_task runs live while an untracked background task or not_fully_idle flag is active."""
+    if first_str(phase_obj, ("phase",)) != "waiting_bg_task":
+        return False
+    if isinstance(db_meta, dict) and db_meta.get("killed"):
+        return False
+    last_act = max(float(phase_obj.get("updated_at") or 0.0), started_at, read_turn_start(state_dir))
+    tp_mtime = 0.0
+    active_tasks = {}
+    has_daemon = False
+    if tp and os.path.isfile(tp):
+        try:
+            tp_mtime = os.path.getmtime(tp)
+            last_act = max(last_act, tp_mtime)
+        except Exception:
+            pass
+        try:
+            steps = read_transcript_tail(tp)
+            active_tasks, has_daemon = extract_active_agy_bg_tasks(steps, transcript_path=tp)
+        except Exception:
+            active_tasks, has_daemon = {}, False
+
+    newest_log_mtime = 0.0
+    for info in active_tasks.values():
+        lpath = first_str(info, ("log_path",))
+        if lpath and os.path.isfile(lpath):
+            try:
+                lm = os.path.getmtime(lpath)
+                if lm > newest_log_mtime:
+                    newest_log_mtime = lm
+                if lm > last_act:
+                    last_act = lm
+            except Exception:
+                pass
+
+    now_sec = time.time()
+    if last_act > 0 and (now_sec - last_act) >= max_wait_sec:
+        return False
+
+    db_has_status = bool(isinstance(db_meta, dict) and db_meta.get("status"))
+    db_running = _db_meta_is_running(db_meta, started_at)
+    if active_tasks:
+        if db_has_status and not db_running:
+            # DB explicitly says IDLE + not_fully_idle=0; hold only while the task log is actively writing.
+            return bool(newest_log_mtime > tp_mtime and (now_sec - newest_log_mtime) <= 120.0)
+        return True
+    if isinstance(db_meta, dict) and db_meta.get("not_fully_idle") and not has_daemon:
+        return True
+    return False
+
+
+def _db_meta_is_running_for_turn(db_meta: dict, tp: str, state_dir: str, started_at: float = 0.0) -> bool:
+    if not _db_meta_is_running(db_meta, started_at):
+        return False
+    st = str((db_meta or {}).get("status") or "").strip().upper()
+    if db_meta.get("not_fully_idle") and st and "RUNNING" not in st and tp and os.path.isfile(tp):
+        try:
+            steps = read_transcript_tail(tp)
+            active_tasks, has_daemon = extract_active_agy_bg_tasks(steps, transcript_path=tp)
+            if has_daemon and not active_tasks:
+                turn_steps = extract_prev_turn_steps(steps, read_turn_start(state_dir))
+                if turn_steps_completed(turn_steps):
+                    return False
+        except Exception:
+            pass
+    return True
+
+
 def watch_turn_loop(spec_path: str) -> int:
     if not spec_path or not os.path.isfile(spec_path):
         return 0
@@ -407,8 +483,10 @@ def watch_turn_loop(spec_path: str) -> int:
                     active_rid = active_rid2
                     finalize_payload = {"status": "USER_CANCELED", "reason": "Conversation deleted"}
                     should_finalize = True
-            elif db_meta.get("status") and not _db_meta_is_running(db_meta, started_at):
-                if _waiting_for_user_still_pending(tp, state_dir, phase_obj, started_at, waiting_max):
+            elif db_meta.get("status") and not _db_meta_is_running_for_turn(db_meta, tp, state_dir, started_at):
+                if _waiting_for_user_still_pending(tp, state_dir, phase_obj, started_at, waiting_max) or _bg_task_still_pending(
+                    tp, state_dir, phase_obj, db_meta, started_at, waiting_max
+                ):
                     time.sleep(poll_sec)
                     continue
                 if (time.time() - started_at) >= min(0.8, poll_sec * 2):
@@ -421,8 +499,10 @@ def watch_turn_loop(spec_path: str) -> int:
                     fin2 = bool(active_rid2 and cinfo2_rid == active_rid2 and cinfo2.get("finalized") is True)
                     db_meta2 = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
                     phase_obj2 = read_json_file(os.path.join(state_dir, "turn_phase.json"))
-                    if active_rid2 and not fin2 and not _db_meta_is_running(db_meta2, started_at):
-                        if _waiting_for_user_still_pending(tp, state_dir, phase_obj2, started_at, waiting_max):
+                    if active_rid2 and not fin2 and not _db_meta_is_running_for_turn(db_meta2, tp, state_dir, started_at):
+                        if _waiting_for_user_still_pending(
+                            tp, state_dir, phase_obj2, started_at, waiting_max
+                        ) or _bg_task_still_pending(tp, state_dir, phase_obj2, db_meta2, started_at, waiting_max):
                             time.sleep(poll_sec)
                             continue
                         active_rid = active_rid2
@@ -447,7 +527,7 @@ def watch_turn_loop(spec_path: str) -> int:
                     active_rid = active_rid2
                     should_finalize = True
             elif not db_meta.get("status"):
-                if phase not in ("in_tool", "waiting_for_user"):
+                if phase not in ("in_tool", "waiting_for_user", "waiting_bg_task"):
                     last_act = max(float(phase_obj.get("updated_at") or 0.0), started_at, read_turn_start(state_dir))
                     if tp and os.path.isfile(tp):
                         try:
@@ -458,6 +538,8 @@ def watch_turn_loop(spec_path: str) -> int:
                         should_finalize = True
                 elif phase == "waiting_for_user" and not _waiting_for_user_still_pending(tp, state_dir, phase_obj, started_at, waiting_max):
                     finalize_payload = {"status": "INACTIVE_TIMEOUT", "reason": "Inactive timeout"}
+                    should_finalize = True
+                elif phase == "waiting_bg_task" and not _bg_task_still_pending(tp, state_dir, phase_obj, db_meta, started_at, waiting_max):
                     should_finalize = True
 
             if should_finalize and active_rid:
@@ -508,7 +590,7 @@ def watch_turn_loop(spec_path: str) -> int:
         active_rid = read_active_run_id(state_dir, api_base=api_base) if state_dir else ""
         if active_rid:
             db_meta = read_harness_conv_summary(raw_session, harness=harness, transcript_path=tp, explicit_db=db_path)
-            if not _db_meta_is_running(db_meta):
+            if not _db_meta_is_running_for_turn(db_meta, tp, state_dir, started_at):
                 cinfo = load_conv_info(raw_session, api_base=api_base) if raw_session and raw_session != "unknown" else {}
                 base_dir_for_conv = (
                     daemon_state_dir(f"{harness}-agent-{sanitize_id(raw_session, 100)}")
@@ -617,8 +699,10 @@ def sweep_idle_conversations(
                     return "deleted"
                 phase_obj = read_json_file(os.path.join(target_dir, "turn_phase.json"))
                 phase = first_str(phase_obj, ("phase",))
-                if db_meta.get("status") and not _db_meta_is_running(db_meta, fallback_ts):
-                    if _waiting_for_user_still_pending(tp, target_dir, phase_obj, fallback_ts, waiting_max):
+                if db_meta.get("status") and not _db_meta_is_running_for_turn(db_meta, tp, target_dir, fallback_ts):
+                    if _waiting_for_user_still_pending(tp, target_dir, phase_obj, fallback_ts, waiting_max) or _bg_task_still_pending(
+                        tp, target_dir, phase_obj, db_meta, fallback_ts, waiting_max
+                    ):
                         return ""
                     if phase == "waiting_for_user":
                         return "timeout"
@@ -636,11 +720,13 @@ def sweep_idle_conversations(
                             last_act = max(last_act, os.path.getmtime(tp))
                         except Exception:
                             pass
-                    if phase not in ("in_tool", "waiting_for_user") and last_act > 0 and (now - last_act) >= max(5.0, turn_idle_seconds(conv_harness, h_pid)):
+                    if phase not in ("in_tool", "waiting_for_user", "waiting_bg_task") and last_act > 0 and (now - last_act) >= max(5.0, turn_idle_seconds(conv_harness, h_pid)):
                         return "idle"
                     if phase == "waiting_for_user" and not _waiting_for_user_still_pending(tp, target_dir, phase_obj, fallback_ts, waiting_max):
                         return "timeout"
-                    if last_act > 0 and (now - last_act) >= max(30.0, max_sec):
+                    if phase == "waiting_bg_task" and not _bg_task_still_pending(tp, target_dir, phase_obj, db_meta, fallback_ts, waiting_max):
+                        return "idle"
+                    if phase != "waiting_bg_task" and last_act > 0 and (now - last_act) >= max(30.0, max_sec):
                         return "timeout"
                 return ""
 

@@ -461,6 +461,16 @@ func (s *Server) reconcileOneSession(ctx context.Context, p tenant.Principal, ow
 			runChanged = true
 		}
 
+		var liveActUnix int64
+		if prepped[i].in.LastActivityAt != "" {
+			if actT, ok := contract.ParseStepTime(prepped[i].in.LastActivityAt); ok {
+				if actT.After(now) {
+					actT = now
+				}
+				liveActUnix = actT.UTC().UnixNano()
+			}
+		}
+
 		effectiveKilled := prepped[i].in.Killed || (sess.Killed && i == len(prepped)-1)
 		if !cur.Finalized && prepped[i].in.Finalized {
 			if s.finalizeReconciledRun(ctx, p, cur, prepped[i].in, effectiveKilled, sess, now) {
@@ -472,7 +482,11 @@ func (s *Server) reconcileOneSession(ctx context.Context, p tenant.Principal, ow
 				runChanged = true
 			}
 		} else if cur.Finalized && !cur.Killed && !effectiveKilled && !isManualCompletedOutcome(cur.Outcome, cur.OutcomeDetail) && !prepped[i].in.Finalized && !sess.Idle && i == len(prepped)-1 && len(prepped[i].in.Steps) > 0 {
-			withinTimeout := insCount > 0 || s.staleRunTimeout <= 0 || cur.LastActivityUnix <= 0 || now.UnixNano()-cur.LastActivityUnix < int64(s.staleRunTimeout)
+			lastAct := cur.LastActivityUnix
+			if liveActUnix > lastAct {
+				lastAct = liveActUnix
+			}
+			withinTimeout := insCount > 0 || s.staleRunTimeout <= 0 || lastAct <= 0 || now.UnixNano()-lastAct < int64(s.staleRunTimeout)
 			if withinTimeout && s.reopenFinalizedRun(ctx, p, cur.ID) {
 				cur.Finalized = false
 				cur.FinalizedAt = ""
@@ -481,6 +495,9 @@ func (s *Server) reconcileOneSession(ctx context.Context, p tenant.Principal, ow
 				resp.RunsUpdated++
 				runChanged = false // reopenFinalizedRun already evicts cache & notifies live
 			}
+		} else if !cur.Finalized && !prepped[i].in.Finalized && !sess.Idle && i == len(prepped)-1 && liveActUnix > cur.LastActivityUnix {
+			s.accounts.TouchRunLastActivity(ctx, p.OrgID, cur.ID, liveActUnix)
+			cur.LastActivityUnix = liveActUnix
 		}
 
 		if runChanged {

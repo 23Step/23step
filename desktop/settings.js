@@ -1056,8 +1056,8 @@
       const qSurfOn = qFlashOn && questionSurfaceFlashEl ? questionSurfaceFlashEl.checked : false;
       previewCaption.textContent = qFlashOn
         ? qSurfOn
-          ? "Waiting flash (whole widget red until clicked/resumed)"
-          : "Waiting light blink (red dot until clicked/resumed)"
+          ? "Waiting flash (whole widget red until hovered/clicked/resumed)"
+          : "Waiting light blink (red dot until hovered/clicked/resumed)"
         : "Waiting blink disabled";
       if (qFlashOn) previewDot.classList.add("is-red");
       syncDotIcon(previewDot);
@@ -1068,7 +1068,7 @@
       }, Math.max(2400, count * speed + 400));
     } else if (kind === "done") {
       previewCaption.textContent = doneFlashEl.checked
-        ? "Done blink (blue dot for 30s until clicked)"
+        ? "Done blink (blue dot for 30s until hovered or clicked)"
         : "Done blink disabled";
       if (doneFlashEl.checked) previewDot.classList.add("is-blue");
       syncDotIcon(previewDot);

@@ -2,9 +2,15 @@ package localserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
 	"github.com/coder/websocket"
@@ -285,4 +291,326 @@ func TestWebLiveWidgetReopenClearsBlueStateInChrome(t *testing.T) {
 		var m = getComputedStyle(rDot).backgroundColor.match(/\d+/g) || [];
 		return Number(m[1] || 0) > Number(m[0] || 0) && Number(m[1] || 0) > Number(m[2] || 0);
 	})()`)
+}
+
+func TestLiveWidgetDotBlinkStopsOnMouseOverInChrome(t *testing.T) {
+	chrome := findTourTestChrome()
+	if chrome == "" {
+		t.Skip("Chrome / chrome-headless-shell not installed")
+	}
+
+	moveMouse := func(ws *websocket.Conn, x, y float64) {
+		t.Helper()
+		tourCDPCall(t, ws, "Input.dispatchMouseEvent", map[string]any{
+			"type": "mouseMoved",
+			"x":    x,
+			"y":    y,
+		})
+	}
+	hoverCenter := func(ws *websocket.Conn, sel string) (float64, float64) {
+		t.Helper()
+		raw := evalTourJS(t, ws, fmt.Sprintf(`(function(){
+			var el = document.querySelector(%q);
+			if (!el) return "";
+			var r = el.getBoundingClientRect();
+			if (r.width <= 0 || r.height <= 0) return "";
+			return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+		})()`, sel))
+		if raw == "" {
+			t.Fatalf("selector %q not visible for mouse hover", sel)
+		}
+		var pt struct {
+			X float64 `json:"x"`
+			Y float64 `json:"y"`
+		}
+		if err := json.Unmarshal([]byte(raw), &pt); err != nil {
+			t.Fatalf("parse rect for %q (%q): %v", sel, raw, err)
+		}
+		moveMouse(ws, pt.X, pt.Y)
+		return pt.X, pt.Y
+	}
+
+	runHoverSuite := func(t *testing.T, ws *websocket.Conn, emitFn string, setSurfaceFlashFn string, setExpandedFn string) {
+		t.Helper()
+		moveMouse(ws, 4, 4)
+
+		// 1. Yellow start blink stops only for the hovered rail dot; sibling keeps blinking yellow.
+		evalTourJS(t, ws, emitFn+`({ reason: "snapshot", agents: [] }); `+emitFn+`({
+			reason: "run_started",
+			run_id: "r1",
+			agents: [
+				{ run_id: "r1", label: "Run One", prompt: "Start run one", visibility: "private", is_mine: true, running: true, finalized: false, stage: "starting", stage_label: "Starting", progress: 12, token_summary: "100 tokens", duration_label: "1s", step_url: "/s/r1" },
+				{ run_id: "r2", label: "Run Two", prompt: "Start run two", visibility: "private", is_mine: true, running: true, finalized: false, stage: "starting", stage_label: "Starting", progress: 12, token_summary: "100 tokens", duration_label: "1s", step_url: "/s/r2" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot.is-flash-yellow') && !!document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot.is-flash-yellow')`)
+		hoverCenter(ws, `[data-rail-dots] [data-run-id="r1"]`)
+		waitTourJS(t, ws, `!document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-yellow") && document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot').classList.contains("is-flash-yellow")`)
+		moveMouse(ws, 4, 4)
+
+		// 2. Screenshot blink clears immediately on rail dot mouseover.
+		evalTourJS(t, ws, emitFn+`({
+			reason: "screenshot",
+			run_id: "r1",
+			agents: [
+				{ run_id: "r1", label: "Run One", prompt: "Start run one", visibility: "private", is_mine: true, running: true, finalized: false, stage: "capturing", stage_label: "Capturing screen", progress: 35, token_summary: "400 tokens", duration_label: "3s", step_url: "/s/r1", latest_shot: { seq: 1, thumb_url: "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D'http%3A//www.w3.org/2000/svg'%20width%3D'60'%20height%3D'40'%3E%3Crect%20width%3D'60'%20height%3D'40'%20fill%3D'%231d4ed8'/%3E%3C/svg%3E", caption: "Home" } },
+				{ run_id: "r2", label: "Run Two", prompt: "Start run two", visibility: "private", is_mine: true, running: true, finalized: false, stage: "thinking", stage_label: "Thinking", progress: 30, token_summary: "300 tokens", duration_label: "3s", step_url: "/s/r2" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot.is-shot-blink')`)
+		hoverCenter(ws, `[data-rail-dots] [data-run-id="r1"]`)
+		waitTourJS(t, ws, `!document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-shot-blink")`)
+		moveMouse(ws, 4, 4)
+
+		// 3. Red waiting blink stops per-dot on mouseover, stays steady after mouseleave, and re-blinks on next waiting episode.
+		evalTourJS(t, ws, setSurfaceFlashFn+`(true); `+emitFn+`({
+			reason: "run_updated",
+			run_id: "r1",
+			agents: [
+				{ run_id: "r1", label: "Run One", prompt: "Start run one", visibility: "private", is_mine: true, running: true, finalized: false, status: "waiting_for_user", stage: "waiting_for_user", stage_label: "Waiting for user", activity: "Approve deploy?", progress: 50, token_summary: "900 tokens", duration_label: "5s", step_url: "/s/r1" },
+				{ run_id: "r2", label: "Run Two", prompt: "Start run two", visibility: "private", is_mine: true, running: true, finalized: false, status: "waiting_for_user", stage: "waiting_for_user", stage_label: "Waiting for user", activity: "Pick region?", progress: 45, token_summary: "800 tokens", duration_label: "5s", step_url: "/s/r2" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-red") && document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot').classList.contains("is-flash-red") && document.querySelector("[data-dock-rail]").classList.contains("is-flash-red")`)
+		hoverCenter(ws, `[data-rail-dots] [data-run-id="r1"]`)
+		waitTourJS(t, ws, `(function(){
+			var d1 = document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot');
+			var d2 = document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot');
+			var pop = document.querySelector("[data-dot-popover]");
+			return d1 && !d1.classList.contains("is-flash-red") && d1.classList.contains("is-waiting") &&
+				d1.getAttribute("data-dot-icon") === "waiting" && getComputedStyle(d1).animationName === "none" &&
+				pop && !pop.hidden && !pop.classList.contains("is-flash-red") &&
+				d2 && d2.classList.contains("is-flash-red") &&
+				document.querySelector("[data-dock-rail]").classList.contains("is-flash-red");
+		})()`)
+		moveMouse(ws, 4, 4)
+		waitTourJS(t, ws, `document.querySelector("[data-dot-popover]").hidden === true && !document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-red") && document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-waiting")`)
+
+		hoverCenter(ws, `[data-rail-dots] [data-run-id="r2"]`)
+		waitTourJS(t, ws, `!document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot').classList.contains("is-flash-red") && document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot').classList.contains("is-waiting") && !document.querySelector("[data-dock-rail]").classList.contains("is-flash-red")`)
+		moveMouse(ws, 4, 4)
+
+		// Resume r1 and emit a new question -> red blink re-triggers cleanly.
+		evalTourJS(t, ws, emitFn+`({
+			reason: "run_updated",
+			run_id: "r1",
+			agents: [
+				{ run_id: "r1", label: "Run One", prompt: "Start run one", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "thinking", stage_label: "Thinking", progress: 65, token_summary: "1.1k tokens", duration_label: "7s", step_url: "/s/r1" },
+				{ run_id: "r2", label: "Run Two", prompt: "Start run two", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "thinking", stage_label: "Thinking", progress: 60, token_summary: "1.0k tokens", duration_label: "7s", step_url: "/s/r2" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-waiting")`)
+		evalTourJS(t, ws, emitFn+`({
+			reason: "run_updated",
+			run_id: "r1",
+			agents: [
+				{ run_id: "r1", label: "Run One", prompt: "Start run one", visibility: "private", is_mine: true, running: true, finalized: false, status: "waiting_for_user", stage: "waiting_for_user", stage_label: "Waiting for user", activity: "Confirm cutover?", progress: 70, token_summary: "1.2k tokens", duration_label: "8s", step_url: "/s/r1" },
+				{ run_id: "r2", label: "Run Two", prompt: "Start run two", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "thinking", stage_label: "Thinking", progress: 65, token_summary: "1.1k tokens", duration_label: "8s", step_url: "/s/r2" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-red") && !document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-dot]").classList.contains("is-flash-red")`)
+
+		// Hovering [data-shot-dot] inside the question popup also stops the blink on both popup and rail.
+		hoverCenter(ws, `[data-shot-dot]`)
+		waitTourJS(t, ws, `!document.querySelector("[data-shot-dot]").classList.contains("is-flash-red") && !document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-red") && document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-waiting")`)
+		moveMouse(ws, 4, 4)
+
+		// 4. Blue completed blink stops per-dot on rail mouseover, stays steady blue after mouseleave, and keeps lingering.
+		evalTourJS(t, ws, emitFn+`({
+			reason: "run_completed",
+			run_id: "r1",
+			agents: [
+				{ run_id: "r1", label: "Run One", prompt: "Start run one", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", progress: 100, token_summary: "1.5k tokens", duration_label: "10s", step_url: "/s/r1" },
+				{ run_id: "r2", label: "Run Two", prompt: "Start run two", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", progress: 100, token_summary: "1.4k tokens", duration_label: "10s", step_url: "/s/r2" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-blue") && document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot').classList.contains("is-flash-blue")`)
+		hoverCenter(ws, `[data-rail-dots] [data-run-id="r1"]`)
+		waitTourJS(t, ws, `(function(){
+			var d1 = document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot');
+			var d2 = document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot');
+			var pop = document.querySelector("[data-dot-popover]");
+			return d1 && d1.classList.contains("is-done") && !d1.classList.contains("is-flash-blue") &&
+				d1.getAttribute("data-dot-icon") === "done" && getComputedStyle(d1).animationName === "none" &&
+				pop && !pop.hidden && !pop.classList.contains("is-flash-blue") &&
+				d2 && d2.classList.contains("is-flash-blue");
+		})()`)
+		moveMouse(ws, 4, 4)
+		waitTourJS(t, ws, `document.querySelector("[data-dot-popover]").hidden === true && document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-done") && !document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-blue")`)
+
+		// 5. Expanded drawer: hovering a collapsed completed session header dot and a waiting row dot stops their blinks.
+		evalTourJS(t, ws, setExpandedFn+`(true); `+emitFn+`({
+			reason: "run_updated",
+			run_id: "r3",
+			agents: [
+				{ run_id: "r3", session_id: "sess-r3", session_title: "Waiting session", label: "Run Three", prompt: "Ask question in drawer", visibility: "private", is_mine: true, running: true, finalized: false, status: "waiting_for_user", stage: "waiting_for_user", stage_label: "Waiting for user", activity: "Run migrations?", progress: 40, token_summary: "600 tokens", duration_label: "4s", step_url: "/s/r3" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!!document.querySelector('[data-done-list] [data-session-card="run:r2"] .agent-session-head .agent-dot.is-flash-blue') && !!document.querySelector('[data-running-list] [data-agent-row="r3"] .agent-dot.is-flash-red')`)
+		hoverCenter(ws, `[data-done-list] [data-session-card="run:r2"] .agent-session-head .agent-dot`)
+		waitTourJS(t, ws, `!document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot').classList.contains("is-flash-blue") && document.querySelector('[data-rail-dots] [data-run-id="r2"] .agent-dot').classList.contains("is-done") && !document.querySelector('[data-done-list] [data-session-card="run:r2"] .agent-session-head .agent-dot').classList.contains("is-flash-blue")`)
+		hoverCenter(ws, `[data-running-list] [data-agent-row="r3"] .agent-dot`)
+		waitTourJS(t, ws, `!document.querySelector('[data-rail-dots] [data-run-id="r3"] .agent-dot').classList.contains("is-flash-red") && document.querySelector('[data-rail-dots] [data-run-id="r3"] .agent-dot').classList.contains("is-waiting") && !document.querySelector('[data-running-list] [data-agent-row="r3"] .agent-dot').classList.contains("is-flash-red")`)
+
+		// 6. Cursor already resting on rail dot when run finishes -> slight mouse movement stops the new blue blink.
+		evalTourJS(t, ws, setExpandedFn+`(false); `+emitFn+`({
+			reason: "run_updated",
+			run_id: "r3",
+			agents: [
+				{ run_id: "r3", session_id: "sess-r3", session_title: "Waiting session", label: "Run Three", prompt: "Ask question in drawer", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "thinking", stage_label: "Thinking", progress: 80, token_summary: "900 tokens", duration_label: "6s", step_url: "/s/r3" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="r3"] .agent-dot') && !document.querySelector('[data-rail-dots] [data-run-id="r3"] .agent-dot').classList.contains("is-waiting")`)
+		px, py := hoverCenter(ws, `[data-rail-dots] [data-run-id="r3"]`)
+		evalTourJS(t, ws, emitFn+`({
+			reason: "run_completed",
+			run_id: "r3",
+			agents: [
+				{ run_id: "r3", session_id: "sess-r3", session_title: "Waiting session", label: "Run Three", prompt: "Ask question in drawer", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", progress: 100, token_summary: "1.1k tokens", duration_label: "9s", step_url: "/s/r3" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `document.querySelector('[data-rail-dots] [data-run-id="r3"] .agent-dot').classList.contains("is-flash-blue")`)
+		moveMouse(ws, px+1, py)
+		waitTourJS(t, ws, `!document.querySelector('[data-rail-dots] [data-run-id="r3"] .agent-dot').classList.contains("is-flash-blue") && document.querySelector('[data-rail-dots] [data-run-id="r3"] .agent-dot').classList.contains("is-done")`)
+		moveMouse(ws, 4, 4)
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	t.Run("web_live_widget", func(t *testing.T) {
+		srv, err := New(Config{DataDir: t.TempDir(), Version: "test-hover-blink"})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(func() { _ = srv.Close() })
+		if err := srv.setLocalTourDone(context.Background(), true); err != nil {
+			t.Fatalf("setLocalTourDone: %v", err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		t.Cleanup(ts.Close)
+
+		ws := startAndConnectTourChrome(t, chrome, ts.URL+"/")
+		defer ws.Close(websocket.StatusNormalClosure, "")
+		waitTourJS(t, ws, `!!(window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized())`)
+		evalTourJS(t, ws, `window.__agentDock.updatePrefs({ flashCount: 6, flashSpeedMs: 900, startFlashEnabled: true, questionFlashEnabled: true, doneFlashEnabled: true, shotBlinkEnabled: true, shotPopupEnabled: true, startPopupsEnabled: true, questionPopupsEnabled: true, donePopupsEnabled: true, screenshotPopupsEnabled: true }); "ok"`)
+
+		runHoverSuite(
+			t,
+			ws,
+			`window.__agentDock.apply`,
+			`(function(on){ window.__agentDock.updatePrefs({ questionSurfaceFlashEnabled: on, startFlashEnabled: true, questionFlashEnabled: true, doneFlashEnabled: true, shotBlinkEnabled: true, shotPopupEnabled: true, questionPopupsEnabled: true, donePopupsEnabled: true }); })`,
+			`(function(on){ if (on) window.__agentDock.expand(); else window.__agentDock.collapse(); })`,
+		)
+	})
+
+	t.Run("desktop_overlay", func(t *testing.T) {
+		desktopDir, err := filepath.Abs(filepath.Join("..", "..", "..", "desktop"))
+		if err != nil {
+			t.Fatalf("abs desktop dir: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(desktopDir, "index.html")); err != nil {
+			t.Skipf("desktop/index.html not present: %v", err)
+		}
+		mockBridgeJS := `
+			window.__payloadListeners = [];
+			window.__settingsListeners = [];
+			window.__prefs = {
+				startFlashEnabled: true,
+				questionFlashEnabled: true,
+				questionSurfaceFlashEnabled: false,
+				doneFlashEnabled: true,
+				shotBlinkEnabled: true,
+				shotPopupEnabled: true,
+				startPopupsEnabled: true,
+				questionPopupsEnabled: true,
+				donePopupsEnabled: true,
+				screenshotPopupsEnabled: true,
+				notifyPrivate: true,
+				notifyTeams: true,
+				notifySquads: true,
+				notifyOrg: true,
+				flashCount: 6,
+				flashSpeedMs: 900,
+				dockEdge: "right",
+				dockOffsetPct: 50,
+				dockLocked: false
+			};
+			window.__buildSnap = function() {
+				return {
+					connected: true,
+					connectionMode: "local",
+					apiUrl: "http://127.0.0.1:8787",
+					preferences: Object.assign({}, window.__prefs)
+				};
+			};
+			window.__emitPayload = function(p) {
+				window.__payloadListeners.forEach(function(fn) { fn(p); });
+			};
+			window.__setSurfaceFlash = function(on) {
+				window.__prefs.questionSurfaceFlashEnabled = !!on;
+				var next = Object.assign({}, window.__prefs);
+				window.__settingsListeners.forEach(function(fn) { fn(next); });
+			};
+			window.step23Desktop = {
+				getSettings: function() { return Promise.resolve(window.__buildSnap()); },
+				updateSettings: function(patch) {
+					Object.assign(window.__prefs, patch || {});
+					var next = Object.assign({}, window.__prefs);
+					window.__settingsListeners.forEach(function(fn) { fn(next); });
+					return Promise.resolve(window.__buildSnap());
+				},
+				updatePreferences: function(patch) {
+					Object.assign(window.__prefs, patch || {});
+					var next = Object.assign({}, window.__prefs);
+					window.__settingsListeners.forEach(function(fn) { fn(next); });
+					return Promise.resolve(window.__buildSnap());
+				},
+				resetBlinkSettings: function() { return Promise.resolve(window.__buildSnap()); },
+				saveConnection: function() { return Promise.resolve(window.__buildSnap()); },
+				openSettingsWindow: function() {},
+				previewEffect: function() {},
+				openExternal: function() {},
+				setInteractive: function() {},
+				setLayoutState: function() {},
+				onPayload: function(fn) { window.__payloadListeners.push(fn); },
+				onSettingsUpdated: function(fn) { window.__settingsListeners.push(fn); },
+				onSelectTab: function() {},
+				onPreviewEffect: function() {},
+				onConnectionState: function() {},
+				onToggleExpand: function() {}
+			};
+		`
+		staticFS := http.FileServer(http.Dir(desktopDir))
+		fsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/mock-bridge.js" {
+				w.Header().Set("Content-Type", "application/javascript")
+				_, _ = w.Write([]byte(mockBridgeJS))
+				return
+			}
+			if r.URL.Path == "/index.html" || r.URL.Path == "/" {
+				raw, err := os.ReadFile(filepath.Join(desktopDir, "index.html"))
+				if err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				html := strings.Replace(string(raw), "</head>", `<script src="./mock-bridge.js"></script></head>`, 1)
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(html))
+				return
+			}
+			staticFS.ServeHTTP(w, r)
+		}))
+		t.Cleanup(fsrv.Close)
+
+		ws := startAndConnectTourChrome(t, chrome, fsrv.URL+"/index.html")
+		defer ws.Close(websocket.StatusNormalClosure, "")
+		waitTourJS(t, ws, `!!window.__desktopOverlay && window.__payloadListeners.length > 0`)
+
+		runHoverSuite(
+			t,
+			ws,
+			`window.__emitPayload`,
+			`window.__setSurfaceFlash`,
+			`(function(on){ if (on) window.__desktopOverlay.expand(); else window.__desktopOverlay.collapse(); })`,
+		)
+	})
 }

@@ -448,7 +448,7 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(navSrc, /addEventListener\("storage"/);
 
   // Live widget dots render a conic progress ring driven by --dot-progress: yellow (#facc15) while starting,
-  // emerald green (#34d399) while active, and sky blue (#38bdf8, blinking until clicked during the 30s rail linger)
+  // emerald green (#34d399) while active, and sky blue (#38bdf8, blinking until hovered or clicked during the 30s rail linger)
   // when complete, preserving red for error and waiting states.
   for (const [name, src] of [["renderer.js", rendererSrc], ["nav.js", navSrc]]) {
     assert.match(src, /function progressDotColor\(/, `${name} must define progressDotColor`);
@@ -501,12 +501,18 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(settingsHtml, /Blue blink when agent finishes/);
   assert.doesNotMatch(settingsHtml, /Green blink/i);
   assert.match(settingsSrc, /× yellow\)/);
-  assert.match(settingsSrc, /blue dot for 30s until clicked/);
+  assert.match(settingsSrc, /blue dot for 30s until hovered or clicked/);
+  assert.match(settingsHtml, /until hovered, clicked, or resumed/);
+  assert.match(settingsHtml, /until hovered or clicked/);
   assert.doesNotMatch(settingsSrc, /is-green/);
   for (const [name, src] of [["renderer.js", rendererSrc], ["nav.js", navSrc]]) {
     assert.match(src, /DONE_RAIL_LINGER_MS\s*=\s*30000/, `${name} must linger finished rail dots for 30s`);
     assert.match(src, /function isDoneFlashActive\(/, `${name} must define isDoneFlashActive`);
     assert.match(src, /function acknowledgeAllDoneFlashes\(/, `${name} must define acknowledgeAllDoneFlashes`);
+    assert.match(src, /function acknowledgeTransientDotBlink\(/, `${name} must define acknowledgeTransientDotBlink`);
+    assert.match(src, /function acknowledgeDotBlink\(/, `${name} must define acknowledgeDotBlink`);
+    assert.match(src, /function acknowledgeSessionDoneFlashes\(/, `${name} must define acknowledgeSessionDoneFlashes`);
+    assert.match(src, /addEventListener\("mouseenter",\s*(?:\(\)\s*=>|function\s*\(\))\s*\{[^}]*acknowledgeDotBlink\(/, `${name} must stop blinking dot on mouseenter`);
     assert.match(src, /function railSectionForAgent\(/, `${name} must group rail dots via railSectionForAgent`);
     assert.match(src, /function isAgentStarting\(/, `${name} must define isAgentStarting for yellow starting dots`);
     assert.match(src, /data-rail-section/, `${name} must render data-rail-section wrappers`);

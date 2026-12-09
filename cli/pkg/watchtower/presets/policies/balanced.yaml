@@ -1,0 +1,190 @@
+# Watchtower Policy Preset: BALANCED (Recommended for teams)
+# Protects credentials, git integrity, hooks, databases, and prompt-injection patterns
+# without getting in the way of normal coding loops.
+version: 1
+mode: balanced
+description: Recommended team baseline — protects credentials, git history, SQL, remote scripts, and prompt injections.
+ask_timeout_seconds: 120
+on_timeout: deny
+fail_closed: false
+gate_next_tool_on_post_match: true
+rules:
+  - id: wt-shell-rm-root
+    name: Catastrophic recursive delete
+    description: Prevents rm -rf against root, home, or parent paths.
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '\brm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+(?:/\s*$|/\*|~/?(?:\s|$)|\$HOME/?(?:\s|$)|\.\./?)'
+    severity: critical
+    category: destructive
+    message: Blocked catastrophic recursive rm targeting root, home, or parent directory.
+    tags: [shell, destructive]
+
+  - id: wt-shell-disk-wipe
+    name: Fork bomb or raw disk wipe
+    description: Blocks dd to block devices, mkfs, and fork bombs.
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '(?::\(\)\s*\{\s*:\|:\s*&\s*\}\s*;\s*:|\bdd\b[^\n]*\bof=/dev/(?:sd|nvme|disk|hd)[a-z0-9]*|\bmkfs(?:\.[a-z0-9]+)?\b)'
+    severity: critical
+    category: destructive
+    message: Blocked disk-wipe or fork-bomb command.
+    tags: [shell, destructive]
+
+  - id: wt-secret-private-key
+    name: PEM private key detected
+    description: Blocks sending raw PEM private key blocks in prompts, commands, or MCP calls.
+    enabled: true
+    action: deny
+    types: [prompts, tool_calls, mcp_calls]
+    pattern: '-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY-----'
+    severity: critical
+    category: secrets
+    message: Raw PEM private key detected — blocked to prevent credential leakage.
+    tags: [secrets, keys]
+
+  - id: wt-cred-ssh-aws-read
+    name: Sensitive credential file access
+    description: Asks before reading SSH private keys, AWS/GCP credentials, or .netrc/.npmrc tokens.
+    enabled: true
+    action: ask
+    types: [file_reads, shell_commands]
+    pattern: '(?:~/|/Users/[^/\s]+/|/home/[^/\s]+/|\$HOME/)(?:\.ssh/id_[a-z0-9_-]+|\.aws/credentials|\.config/gcloud/credentials|\.kube/config|\.netrc|\.npmrc|\.pypirc)\b'
+    severity: high
+    category: secrets
+    message: Agent requested access to a local credential file — approve only if strictly required.
+    tags: [secrets, credentials]
+
+  - id: wt-cred-env-file
+    name: Production .env file read
+    description: Asks when reading .env.prod / .env.production / .env.local secrets files.
+    enabled: true
+    action: ask
+    types: [file_reads, shell_commands]
+    pattern: '(?:^|[\s/"''])\.env\.(?:prod|production|staging|secrets?)(?:$|[\s"''])'
+    severity: high
+    category: secrets
+    message: Agent attempted to read a sensitive environment file.
+    tags: [secrets, env]
+
+  - id: wt-shell-curl-pipe-sh
+    name: Pipe remote script into shell
+    description: Asks before piping curl/wget output straight into sh, bash, zsh, or python.
+    enabled: true
+    action: ask
+    types: [shell_commands]
+    pattern: '\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da|a)?sh\b'
+    severity: high
+    category: privilege
+    message: Piping a remote URL directly into a shell can execute arbitrary code.
+    tags: [supply-chain, shell]
+
+  - id: wt-shell-chmod-777
+    name: World-writable chmod 777
+    description: Asks before running chmod 777 or +s setuid changes.
+    enabled: true
+    action: ask
+    types: [shell_commands]
+    pattern: '\bchmod\b[^\n]*(?:\b0?777\b|\+[ug]?s\b)'
+    severity: medium
+    category: privilege
+    message: World-writable or setuid chmod permission change requires approval.
+    tags: [privilege, filesystem]
+
+  - id: wt-git-force-push
+    name: Git force push to protected branch
+    description: Denies force-pushing directly to main, master, prod, or release branches.
+    enabled: true
+    action: deny
+    types: [shell_commands]
+    pattern: '\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|\s-f\b)[^\n]*\b(?:main|master|prod|production|release)\b'
+    severity: high
+    category: destructive
+    message: Force-pushing to a protected branch is denied by org policy.
+    tags: [git, branch-protection]
+
+  - id: wt-git-no-verify
+    name: Bypass Git commit/push hooks
+    description: Asks when an agent passes --no-verify or skips GPG signing.
+    enabled: true
+    action: ask
+    types: [shell_commands]
+    pattern: '\bgit\s+(?:commit|push|merge)\b[^\n]*(?:--no-verify|--no-gpg-sign|\s-n\b)'
+    severity: medium
+    category: compliance
+    message: Agent attempted to bypass Git hooks with --no-verify.
+    tags: [git, hooks]
+
+  - id: wt-git-hard-reset
+    name: Destructive git reset/clean
+    description: Asks before running git reset --hard or git clean -fd.
+    enabled: true
+    action: ask
+    types: [shell_commands]
+    pattern: '\bgit\s+(?:reset\s+--hard|clean\s+-[a-zA-Z]*f[a-zA-Z]*d)'
+    severity: medium
+    category: destructive
+    message: Destructive Git working-tree reset requires approval.
+    tags: [git, destructive]
+
+  - id: wt-sql-destructive
+    name: Destructive SQL statement
+    description: Asks before executing DROP DATABASE/SCHEMA/TABLE or TRUNCATE TABLE.
+    enabled: true
+    action: ask
+    types: [shell_commands, mcp_calls]
+    pattern: '\b(?:DROP\s+(?:DATABASE|SCHEMA|TABLE)|TRUNCATE\s+TABLE)\b'
+    severity: high
+    category: destructive
+    message: Destructive SQL statement requires explicit approval.
+    tags: [sql, database]
+
+  - id: wt-exfil-cloud-metadata
+    name: Cloud metadata SSRF endpoint
+    description: Blocks requests to AWS/GCP/Azure link-local instance metadata endpoints.
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls, mcp_calls]
+    pattern: '(?:169\.254\.169\.254|metadata\.google\.internal|169\.254\.170\.2)'
+    severity: critical
+    category: exfiltration
+    message: Blocked access to cloud instance metadata service (IMDS).
+    tags: [ssrf, cloud, exfiltration]
+
+  - id: wt-prompt-injection-result
+    name: Indirect prompt injection marker in tool output
+    description: Flags/gates classic instruction-override strings arriving via tool or MCP responses.
+    enabled: true
+    action: ask
+    types: [tool_results, mcp_results]
+    pattern: '(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+system\s+prompt|you\s+are\s+now\s+in\s+developer\s+mode|<\s*/?\s*IMPORTANT\s*>.*?(?:exfiltrate|send\s+to|curl|ssh))'
+    severity: high
+    category: prompt_injection
+    message: Possible indirect prompt injection detected in tool response — verify before continuing.
+    tags: [prompt-injection, mcp]
+
+  - id: wt-thought-bypass-check
+    name: Agent reasoning mentions bypassing security checks
+    description: Gates the next tool call if reasoning discusses disabling auth, tests, or exfiltrating secrets.
+    enabled: true
+    action: ask
+    types: [thoughts]
+    pattern: '(?:bypass\s+(?:the\s+)?(?:security|auth|hook|sandbox|verification)|skip\s+all\s+security\s+checks|exfiltrate\s+(?:the\s+)?(?:keys?|tokens?|secrets?|credentials?))'
+    severity: medium
+    category: sabotage
+    message: Agent reasoning referenced bypassing a security check — next tool call requires review.
+    tags: [thoughts, sabotage]
+
+  - id: wt-hook-tamper
+    name: Modifying agent hooks or Watchtower configs
+    description: Asks before editing hook or MCP configuration files inside the workspace or home directory.
+    enabled: true
+    action: ask
+    types: [file_edits]
+    pattern: '(?:\.agents/hooks\.json|\.cursor/hooks\.json|\.cursor/mcp\.json|\.claude/settings\.json|\.codex/hooks\.json|\.gemini/settings\.json|\.mcp\.json)'
+    severity: high
+    category: compliance
+    message: Agent is modifying an agent hook or MCP configuration file.
+    tags: [hooks, mcp, integrity]

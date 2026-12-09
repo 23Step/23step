@@ -1,0 +1,60 @@
+version: 1
+enabled: true
+description: Strict — hard-denies lethal-trifecta exfiltration flows across shell, MCP, and outbound proxy requests.
+ttl_minutes: 120
+sensitive_sources:
+  - id: ts-cred-files
+    name: Local credential, config, or env file read
+    tag: sensitive_read
+    types: [file_reads, shell_commands, tool_calls]
+    pattern: '(?:\.env(?:\.[a-z0-9_-]+)?|\.ssh/|\.aws/|\.config/gcloud/|\.kube/|\.gnupg/|\.netrc|\.npmrc|\.docker/config\.json|secrets?\.|credentials?\.)'
+
+  - id: ts-db-secrets
+    name: Secret tokens in tool output
+    tag: sensitive_read
+    types: [tool_results, mcp_results]
+    pattern: '(?:BEGIN[A-Z ]*PRIVATE KEY|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{24,}\b|\bsk-(?:ant|proj|live)-)'
+
+untrusted_sources:
+  - id: tu-external-web
+    name: Any external fetch, issue, message, or MCP data
+    tag: untrusted_input
+    types: [tool_calls, tool_results, mcp_calls, mcp_results, shell_commands]
+    tool_pattern: '(?:fetch|web|browse|search|curl|wget|github|gitlab|jira|slack|linear|mail|mcp__)'
+
+flows:
+  - id: wt-taint-lethal-trifecta-shell
+    name: Lethal trifecta — tainted shell egress denied
+    enabled: true
+    required_tags: [sensitive_read, untrusted_input]
+    egress_types: [shell_commands, tool_calls]
+    egress_pattern: '\b(?:curl|wget|nc|ncat|scp|rsync|sftp|ftp|telnet|socat)\b'
+    action: deny
+    severity: critical
+    message: Denied outbound shell command from tainted session (sensitive_read + untrusted_input).
+
+  - id: wt-taint-lethal-trifecta-mcp
+    name: Lethal trifecta — tainted MCP publish denied
+    enabled: true
+    required_tags: [sensitive_read, untrusted_input]
+    egress_types: [mcp_calls]
+    egress_tool_pattern: '(?:post|send|create_|update_|reply|email|upload|publish|webhook|http_request)'
+    action: deny
+    severity: critical
+    message: Denied outbound MCP write from tainted session.
+
+  - id: wt-taint-lethal-trifecta-net
+    name: Lethal trifecta — tainted outbound domain denied
+    enabled: true
+    required_tags: [sensitive_read, untrusted_input]
+    egress_host_pattern: '*'
+    egress_exclude_hosts:
+      - 127.0.0.1
+      - localhost
+      - "*.23step.com"
+      - api.anthropic.com
+      - api.openai.com
+      - generativelanguage.googleapis.com
+    action: deny
+    severity: critical
+    message: Denied outbound network transfer from tainted session.

@@ -11060,4 +11060,59 @@ a.btn.local-btn-selfhost:hover {
     gap: 5px;
   }
 }
+/* Watchtower security_gate step viewer card */
+.wt-sg-card {
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-left: 4px solid #ef4444;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: rgba(239, 68, 68, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wt-sg-card.is-ask {
+  border-color: rgba(245, 158, 11, 0.5);
+  border-left-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.08);
+}
+.wt-sg-card.is-approved {
+  border-color: rgba(16, 185, 129, 0.45);
+  border-left-color: #10b981;
+  background: rgba(16, 185, 129, 0.07);
+}
+.wt-sg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fff;
+  background: #ef4444;
+}
+.wt-sg-badge.is-ask { background: #d97706; }
+.wt-sg-badge.is-approved { background: #059669; }
+.wt-sg-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(148, 163, 184, 0.12);
+}
+.wt-sg-pill.is-net { border-color: rgba(56, 189, 248, 0.5); color: #38bdf8; }
+.wt-sg-pill.is-pol { border-color: rgba(192, 132, 252, 0.5); color: #c084fc; }
+.wt-sg-pill.is-vote { border-color: rgba(245, 158, 11, 0.55); color: #fbbf24; }
+.wt-sg-link { margin-left: auto; font-size: 0.78rem; font-weight: 600; }
+.wt-sg-title { font-size: 0.96rem; }
+.wt-sg-id { font-size: 0.76rem; opacity: 0.75; }
+.wt-sg-msg { margin: 0; font-size: 0.86rem; opacity: 0.92; }
+.wt-sg-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; font-size: 0.8rem; }
+.wt-sg-k { min-width: 82px; font-weight: 600; opacity: 0.72; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.04em; }
+.wt-sg-pre { margin: 0; padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.35); overflow-x: auto; max-width: 100%; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }
+
 

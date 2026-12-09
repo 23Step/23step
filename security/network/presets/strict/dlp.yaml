@@ -1,0 +1,41 @@
+version: 1
+enabled: true
+description: Strict — hard-denies secrets (including base64), enables Shannon entropy scanning, scans both requests & responses, and redacts MCP responses.
+scan_requests: true
+scan_responses: true
+scan_mcp: true
+use_builtin_secret_rules: true
+builtin_secret_action: deny
+entropy_enabled: true
+entropy_threshold: 4.6
+entropy_min_length: 24
+entropy_action: ask
+peek_base64: true
+redact_responses: true
+rules:
+  - id: wt-dlp-private-key
+    name: Private key block
+    enabled: true
+    action: deny
+    direction: both
+    pattern: '-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY-----'
+    severity: critical
+    message: Blocked PEM private key transfer.
+
+  - id: wt-dlp-db-conn-string
+    name: Database connection URI with password
+    enabled: true
+    action: deny
+    direction: both
+    pattern: '\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:/@\s]+:[^@\s]{6,}@[^/\s]+'
+    severity: critical
+    message: Blocked database connection string with embedded credentials.
+
+  - id: wt-dlp-ssn-cc
+    name: Potential SSN or payment card number
+    enabled: true
+    action: ask
+    direction: request
+    pattern: '(?:\b\d{3}-\d{2}-\d{4}\b|\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2})[- ]?\d{4}[- ]?\d{4}[- ]?\d{3,4}\b)'
+    severity: high
+    message: Potential PII/payment card digits detected in outbound payload.

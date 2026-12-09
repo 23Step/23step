@@ -1,0 +1,32 @@
+version: 1
+enabled: true
+description: Relaxed — allows normal egress while blocking cloud metadata SSRF endpoints and asking on common exfil bins.
+listen: 127.0.0.1:18787
+default_action: allow
+tls_mitm_enabled: false
+ask_timeout_seconds: 120
+on_timeout: allow
+allow_domains:
+  - 127.0.0.1
+  - localhost
+  - "*.23step.com"
+  - github.com
+  - api.github.com
+  - registry.npmjs.org
+  - pypi.org
+rules:
+  - id: wt-net-imds-block
+    name: Block cloud metadata endpoint
+    enabled: true
+    action: deny
+    host_pattern: 're:^(?:169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal)$'
+    severity: critical
+    message: Outbound access to cloud instance metadata services is denied.
+
+  - id: wt-net-webhook-bins
+    name: Request capture / webhook sink
+    enabled: true
+    action: ask
+    host_pattern: 're:(?:^|\.)(?:webhook\.site|requestbin\.net|pipedream\.net|burpcollaborator\.net|oastify\.com|interact\.sh)$'
+    severity: high
+    message: Confirm sending traffic to a public webhook/capture endpoint.

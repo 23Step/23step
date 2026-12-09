@@ -1,0 +1,15 @@
+version: 1
+enabled: false
+description: Disabled — network/MCP DLP scanning is turned off.
+scan_requests: false
+scan_responses: false
+scan_mcp: false
+use_builtin_secret_rules: false
+builtin_secret_action: alert
+entropy_enabled: false
+entropy_threshold: 4.6
+entropy_min_length: 24
+entropy_action: alert
+peek_base64: false
+redact_responses: false
+rules: []

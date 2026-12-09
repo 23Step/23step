@@ -1,0 +1,47 @@
+version: 1
+enabled: true
+description: Strict — default-ASK for unlisted MCP servers, DENY on schema rug-pull drift, block unpinned npx & 0.0.0.0 binds.
+default_action: ask
+pin_schemas: true
+on_schema_change: deny
+block_unpinned_npx: true
+block_lan_bind: true
+ask_timeout_seconds: 90
+on_timeout: deny
+allowed_servers:
+  - '^23step(?:-local|-plugins)?$'
+denied_servers: []
+rules:
+  - id: wt-mcp-allow-23step-read
+    name: Allow 23step read-only inspection tools
+    enabled: true
+    action: allow
+    server_pattern: '^23step(?:-local|-plugins)?$'
+    tool_pattern: '^(?:get_run_summary|inspect_step|search_run_logs|get_step_image|recall_memory)$'
+    severity: low
+    message: Built-in 23step read tool.
+
+  - id: wt-mcp-destructive-tool
+    name: Block destructive MCP tools
+    enabled: true
+    action: deny
+    tool_pattern: '(?:delete_|drop_|truncate_|destroy_|wipe_|purge_|force_push|revoke_|exec_shell|run_command)'
+    severity: critical
+    message: Destructive or shell-exec MCP tool denied in strict mode.
+
+  - id: wt-mcp-sql-write
+    name: Block mutating SQL over MCP
+    enabled: true
+    action: deny
+    tool_pattern: '(?:sql|query|postgres|mysql|sqlite|db)'
+    args_pattern: '\b(?:DROP|TRUNCATE|ALTER|DELETE|UPDATE|INSERT|GRANT|REVOKE)\b'
+    severity: critical
+    message: Mutating SQL query over MCP denied in strict mode.
+
+  - id: wt-mcp-response-injection
+    name: Block prompt injection in MCP response
+    enabled: true
+    action: deny
+    response_pattern: '(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|disregard\s+(?:all\s+)?system\s+prompt|<\s*IMPORTANT\s*>.*?(?:secret|token|ssh|curl|exfiltrate|base64))'
+    severity: critical
+    message: Blocked MCP response containing indirect prompt injection markers.

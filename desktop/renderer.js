@@ -159,6 +159,7 @@
   }
   function popupDurationMs(kind) {
     const k = kind || (shotPop && shotPop.getAttribute("data-flash-kind")) || "";
+    if (k === "security") return Math.max(donePopMs(), 12000);
     if (k === "done") return donePopMs();
     return shotPopMs();
   }
@@ -325,10 +326,12 @@
   const shotHarnessCliBtn = document.querySelector("[data-shot-harness-cli]");
   const shotLinkBtn = document.querySelector("[data-shot-link]");
   const shotClose = document.querySelector("[data-shot-close]");
+  const shotWatchtowerEl = document.querySelector("[data-shot-watchtower]");
   const shotThumbWrap = document.querySelector("[data-shot-thumb-wrap]");
   const shotImg = document.querySelector("[data-shot-img]");
   const shotSeq = document.querySelector("[data-shot-seq]");
   const shotFoot = shotPop ? shotPop.querySelector(".agent-shot-foot") : null;
+  const shotActionsEl = shotPop ? shotPop.querySelector(".agent-shot-actions") : null;
   const shotCaption = document.querySelector("[data-shot-caption]");
   const shotCaptionExpand = document.querySelector("[data-shot-caption-expand]");
   const shotTokens = document.querySelector("[data-shot-tokens]");
@@ -365,6 +368,9 @@
   const statusBanner = document.querySelector("[data-status-banner]");
   const statusText = document.querySelector("[data-status-text]");
   const bannerCfgBtn = document.querySelector("[data-banner-cfg]");
+  const watchtowerSection = document.querySelector("[data-watchtower-section]");
+  const watchtowerList = document.querySelector("[data-watchtower-list]");
+  const watchtowerCount = document.querySelector("[data-watchtower-count]");
   const runningSection = document.querySelector("[data-running-section]");
   const runningList = document.querySelector("[data-running-list]");
   const doneSection = document.querySelector("[data-done-section]");
@@ -416,6 +422,12 @@
   let pluginsRunningOrder = [];
   let pluginsDoneByID = {};
   let pluginsDoneOrder = [];
+  let watchtowerAlerts = [];
+  let watchtowerAlertsByID = {};
+  const seenWatchtowerAlertIDs = {};
+  const pendingWatchtowerActions = {};
+  const watchtowerActionErrors = {};
+  const optimisticResolvedWatchtower = {};
   const animByID = {};
   const clearedDoneIDs = {};
   const clearedDonePluginIDs = {};
@@ -488,6 +500,7 @@
   let localHostname = "";
 
   let flashRunID = "";
+  let flashAlertID = "";
   let flashOpenUrl = "";
   let flashHarnessAction = null;
   let flashHideTimer = null;
@@ -1215,11 +1228,15 @@
       if (hoverAg) renderDotPopoverContent(hoverAg);
     }
     if (!shotPop || shotPop.hidden) return;
+    const curKind = shotPop.getAttribute("data-flash-kind");
+    if (curKind === "security") {
+      shotPop.classList.toggle("is-flash-red", prefs.questionSurfaceFlashEnabled === true);
+      return;
+    }
     if (!prefs.shotPopupEnabled) {
       hideShotPop();
       return;
     }
-    const curKind = shotPop.getAttribute("data-flash-kind");
     const curAgent = flashRunID ? lookupAgent(flashRunID) : null;
     if (curAgent && isPrivatePopupMuted(curAgent)) {
       hideShotPop();
@@ -1362,6 +1379,13 @@
         pluginsRunningOrder = [];
         pluginsDoneByID = {};
         pluginsDoneOrder = [];
+        watchtowerAlerts = [];
+        watchtowerAlertsByID = {};
+        for (const k of Object.keys(seenWatchtowerAlertIDs)) delete seenWatchtowerAlertIDs[k];
+        for (const k of Object.keys(pendingWatchtowerActions)) delete pendingWatchtowerActions[k];
+        for (const k of Object.keys(watchtowerActionErrors)) delete watchtowerActionErrors[k];
+        for (const k of Object.keys(optimisticResolvedWatchtower)) delete optimisticResolvedWatchtower[k];
+        if (flashAlertID) hideShotPop();
         changed = true;
       }
       const nextLoopback =
@@ -1558,6 +1582,815 @@
     return stage === "starting";
   }
 
+  const NETWORK_CONFIG_FILES = {
+    "domains.yaml": true,
+    "mcp.yaml": true,
+    "dlp.yaml": true,
+    "taint.yaml": true,
+  };
+
+  function normalizeWatchtowerAlert(raw) {
+    if (!raw || typeof raw !== "object" || !raw.id) return null;
+    const id = String(raw.id).trim();
+    if (!id) return null;
+    const rawConfigFile = String(raw.config_file || "").trim();
+    const rawSource = String(raw.source || "").trim().toLowerCase();
+    const source =
+      rawSource === "network" || rawSource === "policy"
+        ? rawSource
+        : NETWORK_CONFIG_FILES[rawConfigFile.toLowerCase()]
+          ? "network"
+          : "policy";
+    const configFile =
+      rawConfigFile || (source === "network" ? "domains.yaml" : "policy.yaml");
+    const rawAction = String(raw.action || "").trim().toLowerCase();
+    const rawStatus = String(raw.status || "").trim().toLowerCase();
+    const action =
+      rawAction === "ask" || rawAction === "deny" || rawAction === "alert"
+        ? rawAction
+        : rawStatus === "pending"
+          ? "ask"
+          : "deny";
+    const status =
+      rawStatus ||
+      (action === "ask" ? "pending" : action === "alert" ? "alert" : "denied");
+    const rawOpenUrl = String(raw.open_url || "").trim();
+    return {
+      id,
+      run_id: String(raw.run_id || "").trim(),
+      share_id: String(raw.share_id || "").trim(),
+      step_url: String(raw.step_url || "").trim(),
+      open_url: rawOpenUrl,
+      trace_event_id: String(
+        raw.trace_event_id == null ? "" : raw.trace_event_id
+      ).trim(),
+      session_id: String(raw.session_id || "").trim(),
+      source,
+      config_file: configFile,
+      rule_id: String(raw.rule_id || "").trim(),
+      rule_name: String(raw.rule_name || "").trim(),
+      action,
+      status,
+      event_type: String(raw.event_type || "").trim(),
+      tool_name: String(raw.tool_name || "").trim(),
+      target: String(raw.target || "").trim(),
+      severity: String(raw.severity || "").trim().toLowerCase(),
+      category: String(raw.category || "").trim(),
+      message: String(raw.message || "").trim(),
+      match_preview: String(raw.match_preview || "").trim(),
+      harness: String(raw.harness || "").trim(),
+      repo: String(raw.repo || "").trim(),
+      created_at_unix: Number(raw.created_at_unix) || 0,
+      expires_at_unix: Number(raw.expires_at_unix) || 0,
+      downvotes: Math.max(0, Math.round(Number(raw.downvotes) || 0)),
+      upvotes: Math.max(0, Math.round(Number(raw.upvotes) || 0)),
+      acknowledged: raw.acknowledged === true,
+    };
+  }
+
+  function isWatchtowerAlertActive(alert) {
+    if (!alert || typeof alert !== "object") return false;
+    const action = String(alert.action || "").trim().toLowerCase();
+    const status = String(alert.status || "").trim().toLowerCase();
+    if (action === "ask") {
+      return status === "pending";
+    }
+    if (action === "deny" || action === "alert") {
+      if (alert.acknowledged === true) return false;
+      if (
+        status === "upvoted" ||
+        status === "approved" ||
+        status === "approved_downvoted"
+      ) {
+        return false;
+      }
+      return true;
+    }
+    return status === "pending" && alert.acknowledged !== true;
+  }
+
+  function formatWatchtowerSourcePill(alert) {
+    if (!alert) return "POLICY · policy.yaml";
+    const isNet = alert.source === "network";
+    const file = alert.config_file || (isNet ? "domains.yaml" : "policy.yaml");
+    return (isNet ? "NETWORK" : "POLICY") + " · " + file;
+  }
+
+  function getActiveWatchtowerAlerts() {
+    const out = [];
+    for (let i = 0; i < watchtowerAlerts.length; i++) {
+      const al = watchtowerAlerts[i];
+      if (isWatchtowerAlertActive(al)) out.push(al);
+    }
+    return out;
+  }
+
+  function watchtowerAlertMatchesAgent(alert, agent) {
+    if (!alert || !agent) return false;
+    if (agent.is_preview || agent.is_plugin_item) return false;
+    if (agent.is_watchtower_synthetic) {
+      return (
+        agent.watchtower_alert_id === alert.id ||
+        agent.run_id === "wt:" + alert.id
+      );
+    }
+    const aRun = String(alert.run_id || "").trim();
+    const gRun = String(agent.run_id || "").trim();
+    if (aRun && gRun && aRun === gRun) return true;
+    const aSess = String(alert.session_id || "").trim();
+    const gSess = String(agent.session_id || "").trim();
+    if (aSess && gSess && aSess === gSess) {
+      if (aRun && gRun && aRun !== gRun) {
+        if ((agentsByID && agentsByID[aRun]) || (doneByID && doneByID[aRun])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function getActiveWatchtowerAlertsForAgent(agent) {
+    if (!agent || agent.is_preview || agent.is_plugin_item) return [];
+    const out = [];
+    for (let i = 0; i < watchtowerAlerts.length; i++) {
+      const al = watchtowerAlerts[i];
+      if (isWatchtowerAlertActive(al) && watchtowerAlertMatchesAgent(al, agent)) {
+        out.push(al);
+      }
+    }
+    return out;
+  }
+
+  function hasActiveWatchtowerAlertForAgent(agent) {
+    if (!agent) return false;
+    if (agent.has_security_alert && !agent.is_watchtower_synthetic) return true;
+    return getActiveWatchtowerAlertsForAgent(agent).length > 0;
+  }
+
+  function hasActiveWatchtowerAskForAgent(agent) {
+    const alerts = getActiveWatchtowerAlertsForAgent(agent);
+    for (let i = 0; i < alerts.length; i++) {
+      if (alerts[i].action === "ask" && alerts[i].status === "pending") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getActiveWatchtowerAlertsForSession(group) {
+    if (!group || group.isPreview) return [];
+    if (group.isWatchtowerSynthetic && group.watchtowerAlert) {
+      return isWatchtowerAlertActive(group.watchtowerAlert)
+        ? [group.watchtowerAlert]
+        : [];
+    }
+    const seen = {};
+    const out = [];
+    const runs = (group.runningRuns || []).concat(group.doneRuns || []);
+    const groupKey = String(group.key || "").trim();
+    for (let i = 0; i < watchtowerAlerts.length; i++) {
+      const al = watchtowerAlerts[i];
+      if (!isWatchtowerAlertActive(al) || seen[al.id]) continue;
+      let matched = false;
+      for (let r = 0; r < runs.length; r++) {
+        if (watchtowerAlertMatchesAgent(al, runs[r])) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched && groupKey && al.session_id && al.session_id === groupKey) {
+        matched = true;
+      }
+      if (matched) {
+        seen[al.id] = true;
+        out.push(al);
+      }
+    }
+    return out;
+  }
+
+  function watchtowerAlertToRailAgent(alert) {
+    if (!alert) return null;
+    const isAsk = alert.action === "ask";
+    const isAlertOnly = alert.action === "alert";
+    const title = alert.rule_name || alert.rule_id || "Watchtower alert";
+    const badge = isAsk ? "ASK" : isAlertOnly ? "ALERT" : "DENIED";
+    const srcLabel = formatWatchtowerSourcePill(alert);
+    const createdMs =
+      alert.created_at_unix > 0 ? alert.created_at_unix * 1000 : Date.now();
+    return {
+      run_id: "wt:" + alert.id,
+      is_watchtower_synthetic: true,
+      watchtower_alert_id: alert.id,
+      has_security_alert: isWatchtowerAlertActive(alert),
+      session_id: alert.session_id || "wt:" + alert.id,
+      session_title: "Watchtower · " + title,
+      label: badge + " · " + title,
+      prompt: alert.message || title,
+      open_url: alert.open_url || "",
+      web_url: "",
+      run_url: alert.step_url || "",
+      step_url: alert.step_url || "",
+      visibility: "private",
+      is_mine: true,
+      running: true,
+      finalized: false,
+      status: "security_alert",
+      status_label: isAsk
+        ? "Approval required"
+        : isAlertOnly
+          ? "Security alert"
+          : "Denied",
+      stage: "security_alert",
+      stage_label: srcLabel,
+      stage_color: "#ef4444",
+      thinking_level: "high",
+      thinking_label: badge,
+      progress: 100,
+      progress_ceiling: 100,
+      activity: alert.message || alert.target || "",
+      created_unix_ms: createdMs,
+      live_start_ms: createdMs,
+      duration_ms: 0,
+      duration_label: "now",
+      token_summary: srcLabel,
+      token_detail: "",
+      harness_label: alert.harness || "",
+      repo: alert.repo || "",
+    };
+  }
+
+  function isShowingActiveSecurityAskPop() {
+    if (!shotPop || shotPop.hidden) return false;
+    if (shotPop.getAttribute("data-flash-kind") !== "security") return false;
+    if (!flashAlertID) return false;
+    const al = watchtowerAlertsByID[flashAlertID];
+    return !!(al && al.action === "ask" && isWatchtowerAlertActive(al));
+  }
+
+  function watchtowerLoadingLabel(decision) {
+    if (decision === "approve") return "Approving\u2026";
+    if (decision === "deny") return "Denying\u2026";
+    if (decision === "downvote" || decision === "upvote") return "Voting\u2026";
+    if (decision === "dismiss") return "Dismissing\u2026";
+    return "Saving\u2026";
+  }
+
+  function findWatchtowerActionBtnAnchor(tipKey) {
+    if (!tipKey) return null;
+    const safeKey = String(tipKey).replace(/"/g, "");
+    const roots = [];
+    if (shotPop && !shotPop.hidden) roots.push(shotPop);
+    if (dotPopover && !dotPopover.hidden) roots.push(dotPopover);
+    if (panel && !panel.hidden) roots.push(panel);
+    for (const root of roots) {
+      const btn = root.querySelector(`[data-wt-tip-id="${safeKey}"]`);
+      if (btn && !btn.hidden) return btn;
+    }
+    return null;
+  }
+
+  async function handleWatchtowerDecision(alert, decision) {
+    if (!alert || !alert.id) return;
+    const id = alert.id;
+    if (pendingWatchtowerActions[id]) return;
+    if (!bridge || typeof bridge.resolveWatchtowerAlert !== "function") return;
+    const allowed = {
+      approve: true,
+      deny: true,
+      downvote: true,
+      upvote: true,
+      dismiss: true,
+    };
+    if (!allowed[decision]) return;
+
+    pendingWatchtowerActions[id] = decision;
+    delete watchtowerActionErrors[id];
+    renderAll(true);
+    syncOpenWatchtowerShotPop();
+
+    let res = null;
+    try {
+      res = await bridge.resolveWatchtowerAlert({ id, decision });
+    } catch (err) {
+      res = { ok: false, error: (err && err.message) || "Request failed" };
+    }
+    delete pendingWatchtowerActions[id];
+
+    if (!res || !res.ok) {
+      watchtowerActionErrors[id] = {
+        msg: (res && res.error) || "Could not resolve security alert",
+        until: Date.now() + 8000,
+      };
+      renderAll(true);
+      syncOpenWatchtowerShotPop();
+      return;
+    }
+
+    const nextStatus =
+      decision === "approve"
+        ? "approved"
+        : decision === "deny"
+          ? "denied"
+          : decision === "downvote"
+            ? "approved_downvoted"
+            : decision === "upvote"
+              ? "upvoted"
+              : alert.status;
+    const nextDown =
+      decision === "downvote" ? (alert.downvotes || 0) + 1 : alert.downvotes || 0;
+    const nextUp =
+      decision === "upvote" ? (alert.upvotes || 0) + 1 : alert.upvotes || 0;
+    optimisticResolvedWatchtower[id] = {
+      decision,
+      status: nextStatus,
+      acknowledged: true,
+      downvotes: nextDown,
+      upvotes: nextUp,
+      until: Date.now() + 10000,
+    };
+    const stored = watchtowerAlertsByID[id];
+    if (stored) {
+      stored.status = nextStatus;
+      stored.acknowledged = true;
+      stored.downvotes = nextDown;
+      stored.upvotes = nextUp;
+    }
+    if (tipSlot === "action-tip" && String(tipRunID).endsWith(":" + id)) {
+      hidePromptTooltip(true);
+    }
+    if (flashAlertID === id) {
+      hideShotPop();
+    }
+    if (activeHoverRunID === "wt:" + id) {
+      hideDotPopover(true);
+    }
+    renderAll(true);
+    reportLayoutState();
+  }
+
+  function renderWatchtowerAlertCard(alert, opts) {
+    const context = (opts && opts.context) || "panel";
+    const now = Date.now();
+    const isAsk = alert.action === "ask";
+    const isAlertOnly = alert.action === "alert";
+    const pendingDecision = pendingWatchtowerActions[alert.id] || "";
+    const isBusy = !!pendingDecision;
+    const errObj = watchtowerActionErrors[alert.id];
+    const errMsg = errObj && errObj.until > now ? errObj.msg : "";
+
+    const card = document.createElement("div");
+    card.className =
+      "wt-alert-card " +
+      (isAsk ? "is-ask" : isAlertOnly ? "is-alert" : "is-deny") +
+      " is-source-" +
+      (alert.source === "network" ? "network" : "policy") +
+      (isBusy ? " is-busy" : "");
+    card.setAttribute("data-wt-alert-card", alert.id);
+    card.setAttribute("data-wt-action", alert.action);
+    card.setAttribute("data-wt-source", alert.source);
+    card.setAttribute("data-wt-config", alert.config_file);
+    card.setAttribute("data-wt-context", context);
+
+    const head = document.createElement("div");
+    head.className = "wt-alert-head";
+
+    const badges = document.createElement("div");
+    badges.className = "wt-alert-badges";
+
+    const actionBadge = document.createElement("span");
+    actionBadge.className =
+      "wt-action-badge " +
+      (isAsk ? "is-ask" : isAlertOnly ? "is-alert" : "is-deny");
+    actionBadge.setAttribute(
+      "data-wt-badge",
+      isAsk ? "ask" : isAlertOnly ? "alert" : "deny"
+    );
+    actionBadge.textContent = isAsk ? "ASK" : isAlertOnly ? "ALERT" : "DENIED";
+    badges.appendChild(actionBadge);
+
+    const srcPill = document.createElement("span");
+    srcPill.className =
+      "wt-source-pill " +
+      (alert.source === "network" ? "is-network" : "is-policy");
+    srcPill.setAttribute("data-wt-source-pill", alert.source);
+    srcPill.setAttribute("data-wt-config-file", alert.config_file);
+    srcPill.textContent = formatWatchtowerSourcePill(alert);
+    badges.appendChild(srcPill);
+
+    if (alert.severity) {
+      const sevPill = document.createElement("span");
+      sevPill.className = "wt-sev-pill";
+      sevPill.setAttribute("data-severity", alert.severity);
+      sevPill.textContent = alert.severity.toUpperCase();
+      badges.appendChild(sevPill);
+    }
+
+    if (isAsk && alert.downvotes > 0) {
+      const votePill = document.createElement("span");
+      votePill.className = "wt-vote-pill is-down";
+      votePill.setAttribute("data-wt-downvotes", String(alert.downvotes));
+      votePill.title = alert.downvotes + " downvote" + (alert.downvotes === 1 ? "" : "s") + " to remove this ASK rule";
+      votePill.textContent = "\uD83D\uDC4E " + String(alert.downvotes);
+      badges.appendChild(votePill);
+    } else if (!isAsk && alert.upvotes > 0) {
+      const votePill = document.createElement("span");
+      votePill.className = "wt-vote-pill is-up";
+      votePill.setAttribute("data-wt-upvotes", String(alert.upvotes));
+      votePill.title = alert.upvotes + " upvote" + (alert.upvotes === 1 ? "" : "s") + " to relax this DENY rule to ASK";
+      votePill.textContent = "\uD83D\uDC4D " + String(alert.upvotes);
+      badges.appendChild(votePill);
+    }
+
+    head.appendChild(badges);
+
+    if (!isAsk) {
+      const dismissBtn = document.createElement("button");
+      dismissBtn.type = "button";
+      dismissBtn.className = "wt-dismiss-btn";
+      dismissBtn.setAttribute("data-wt-decision", "dismiss");
+      dismissBtn.setAttribute("data-wt-alert-id", alert.id);
+      dismissBtn.setAttribute("aria-label", "Dismiss security alert");
+      dismissBtn.title = "Dismiss alert";
+      dismissBtn.disabled = isBusy;
+      dismissBtn.textContent = "\u00d7";
+      dismissBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        handleWatchtowerDecision(alert, "dismiss");
+      });
+      head.appendChild(dismissBtn);
+    }
+
+    card.appendChild(head);
+
+    const ruleName = alert.rule_name || alert.rule_id || "Security rule triggered";
+    const ruleRow = document.createElement("div");
+    ruleRow.className = "wt-rule-row";
+
+    const ruleNameEl = document.createElement("span");
+    ruleNameEl.className = "wt-rule-name";
+    ruleNameEl.textContent = ruleName;
+    ruleRow.appendChild(ruleNameEl);
+
+    if (alert.rule_id && alert.rule_id !== ruleName) {
+      const ruleIdEl = document.createElement("code");
+      ruleIdEl.className = "wt-rule-id";
+      ruleIdEl.textContent = alert.rule_id;
+      ruleRow.appendChild(ruleIdEl);
+    }
+    card.appendChild(ruleRow);
+
+    const metaParts = [];
+    if (alert.event_type) metaParts.push(alert.event_type);
+    if (alert.tool_name && alert.tool_name !== alert.event_type) {
+      metaParts.push(alert.tool_name);
+    }
+    if (metaParts.length > 0 || alert.target) {
+      const ctxRow = document.createElement("div");
+      ctxRow.className = "wt-context-row";
+      if (metaParts.length > 0) {
+        const metaSpan = document.createElement("span");
+        metaSpan.className = "wt-context-kind";
+        metaSpan.textContent = metaParts.join(" · ");
+        ctxRow.appendChild(metaSpan);
+      }
+      if (alert.target) {
+        const targetEl = document.createElement("code");
+        targetEl.className = "wt-context-target";
+        targetEl.textContent = alert.target;
+        targetEl.title = alert.target;
+        ctxRow.appendChild(targetEl);
+      }
+      card.appendChild(ctxRow);
+    }
+
+    if (alert.message) {
+      const msgEl = document.createElement("p");
+      msgEl.className = "wt-message";
+      msgEl.textContent = alert.message;
+      card.appendChild(msgEl);
+    }
+
+    if (alert.match_preview) {
+      const previewEl = document.createElement("pre");
+      previewEl.className = "wt-match-preview";
+      previewEl.textContent = alert.match_preview;
+      card.appendChild(previewEl);
+    }
+
+    if (alert.harness || alert.repo) {
+      const originParts = [];
+      if (alert.harness) originParts.push(alert.harness);
+      if (alert.repo) originParts.push(alert.repo);
+      const originEl = document.createElement("div");
+      originEl.className = "wt-origin-meta";
+      originEl.textContent = originParts.join(" · ");
+      card.appendChild(originEl);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "wt-actions";
+    actions.setAttribute("data-wt-actions", alert.id);
+
+    if (isAsk) {
+      const approveBtn = document.createElement("button");
+      approveBtn.type = "button";
+      approveBtn.className =
+        "wt-btn is-approve" + (pendingDecision === "approve" ? " is-loading" : "");
+      approveBtn.setAttribute("data-wt-decision", "approve");
+      approveBtn.setAttribute("data-wt-alert-id", alert.id);
+      approveBtn.disabled = isBusy;
+      approveBtn.textContent =
+        pendingDecision === "approve" ? watchtowerLoadingLabel("approve") : "Approve";
+      approveBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        handleWatchtowerDecision(alert, "approve");
+      });
+      actions.appendChild(approveBtn);
+
+      const denyBtn = document.createElement("button");
+      denyBtn.type = "button";
+      denyBtn.className =
+        "wt-btn is-deny" + (pendingDecision === "deny" ? " is-loading" : "");
+      denyBtn.setAttribute("data-wt-decision", "deny");
+      denyBtn.setAttribute("data-wt-alert-id", alert.id);
+      denyBtn.disabled = isBusy;
+      denyBtn.textContent =
+        pendingDecision === "deny" ? watchtowerLoadingLabel("deny") : "Deny";
+      denyBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        handleWatchtowerDecision(alert, "deny");
+      });
+      actions.appendChild(denyBtn);
+
+      const downTip = "Approve once & vote to remove this ASK rule";
+      const downTipID = "wt:" + context + ":downvote:" + alert.id;
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className =
+        "wt-btn is-downvote" + (pendingDecision === "downvote" ? " is-loading" : "");
+      downBtn.setAttribute("data-wt-decision", "downvote");
+      downBtn.setAttribute("data-wt-alert-id", alert.id);
+      downBtn.setAttribute("data-wt-tip-id", downTipID);
+      downBtn.setAttribute("data-action-tip", downTip);
+      downBtn.title = downTip;
+      downBtn.setAttribute("aria-label", "Downvote — " + downTip);
+      downBtn.disabled = isBusy;
+      downBtn.textContent =
+        pendingDecision === "downvote"
+          ? watchtowerLoadingLabel("downvote")
+          : "\uD83D\uDC4E Downvote";
+      bindPromptTooltipTarget(downBtn, downTipID, "action-tip");
+      downBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        handleWatchtowerDecision(alert, "downvote");
+      });
+      actions.appendChild(downBtn);
+
+      if (alert.open_url) {
+        const viewLink = document.createElement("button");
+        viewLink.type = "button";
+        viewLink.className = "wt-view-link";
+        viewLink.setAttribute("data-wt-view-link", alert.id);
+        viewLink.textContent = "View \u2192";
+        viewLink.title = "Open traced event in browser";
+        viewLink.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (bridge && typeof bridge.openExternal === "function") {
+            bridge.openExternal(alert.open_url);
+          }
+        });
+        actions.appendChild(viewLink);
+      }
+    } else {
+      const viewBtn = document.createElement("button");
+      viewBtn.type = "button";
+      viewBtn.className =
+        "wt-btn is-view" + (pendingDecision === "dismiss" ? " is-loading" : "");
+      viewBtn.setAttribute("data-wt-decision", "view");
+      viewBtn.setAttribute("data-wt-alert-id", alert.id);
+      viewBtn.disabled = isBusy;
+      viewBtn.textContent =
+        pendingDecision === "dismiss"
+          ? watchtowerLoadingLabel("dismiss")
+          : alert.open_url
+            ? "View \u2192"
+            : "Dismiss";
+      viewBtn.title = alert.open_url
+        ? "Open blocked event in browser and acknowledge alert"
+        : "Acknowledge alert";
+      viewBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (alert.open_url && bridge && typeof bridge.openExternal === "function") {
+          bridge.openExternal(alert.open_url);
+        }
+        handleWatchtowerDecision(alert, "dismiss");
+      });
+      actions.appendChild(viewBtn);
+
+      const upTip = "Vote to relax this DENY rule to ASK";
+      const upTipID = "wt:" + context + ":upvote:" + alert.id;
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className =
+        "wt-btn is-upvote" + (pendingDecision === "upvote" ? " is-loading" : "");
+      upBtn.setAttribute("data-wt-decision", "upvote");
+      upBtn.setAttribute("data-wt-alert-id", alert.id);
+      upBtn.setAttribute("data-wt-tip-id", upTipID);
+      upBtn.setAttribute("data-action-tip", upTip);
+      upBtn.title = upTip;
+      upBtn.setAttribute("aria-label", "Upvote — " + upTip);
+      upBtn.disabled = isBusy;
+      upBtn.textContent =
+        pendingDecision === "upvote"
+          ? watchtowerLoadingLabel("upvote")
+          : "\uD83D\uDC4D Upvote";
+      bindPromptTooltipTarget(upBtn, upTipID, "action-tip");
+      upBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        handleWatchtowerDecision(alert, "upvote");
+      });
+      actions.appendChild(upBtn);
+    }
+
+    card.appendChild(actions);
+
+    if (errMsg) {
+      const errEl = document.createElement("div");
+      errEl.className = "wt-error";
+      errEl.setAttribute("data-wt-error", alert.id);
+      errEl.setAttribute("role", "alert");
+      errEl.textContent = errMsg;
+      card.appendChild(errEl);
+    }
+
+    return card;
+  }
+
+  function showWatchtowerFlashPop(alert) {
+    if (!alert || !shotPop || !shotWatchtowerEl) return;
+    cancelShotFullUpgrade();
+    if (flashHideTimer) {
+      clearTimeout(flashHideTimer);
+      flashHideTimer = null;
+    }
+    const nextRunID = alert.run_id || "wt:" + alert.id;
+    if (flashRunID !== nextRunID || flashAlertID !== alert.id) {
+      clearShotPopExpanded();
+    }
+    flashAlertID = alert.id;
+    flashRunID = nextRunID;
+    flashOpenUrl = alert.open_url || "";
+    flashHarnessAction = null;
+    applyHarnessButton(shotHarnessBtn, null, true);
+    applyHarnessCliCopyBtn(shotHarnessCliBtn, null);
+
+    const isAsk = alert.action === "ask";
+    const isAlertOnly = alert.action === "alert";
+    shotPop.setAttribute("data-flash-kind", "security");
+    shotPop.setAttribute("data-wt-action", alert.action);
+    shotPop.classList.toggle(
+      "is-flash-red",
+      prefs.questionSurfaceFlashEnabled === true
+    );
+    const headTitle =
+      (isAsk
+        ? "Watchtower · Approval required"
+        : isAlertOnly
+          ? "Watchtower · Security alert"
+          : "Watchtower · Action denied") +
+      (alert.repo ? " · " + alert.repo : "");
+    shotTitle.removeAttribute("data-full-prompt");
+    configureExpandableText(shotTitle, shotTitleExpand, shotHead, {
+      key: "shot-title:wt:" + alert.id,
+      collapsedText: headTitle,
+      fullText: headTitle,
+      noun: "title",
+      slot: "shot-title",
+      isCommand: false,
+    });
+    shotDot.className = "agent-dot is-security-alert is-flash-red";
+    setDotStyle(shotDot, "#ef4444", 100);
+
+    shotThumbWrap.hidden = true;
+    if (shotFoot) shotFoot.hidden = true;
+    if (shotActionsEl) shotActionsEl.hidden = true;
+    shotWatchtowerEl.textContent = "";
+    shotWatchtowerEl.appendChild(
+      renderWatchtowerAlertCard(alert, { context: "shot-pop" })
+    );
+    shotWatchtowerEl.hidden = false;
+
+    shotPop.hidden = false;
+    syncExpandButtons(shotPop);
+    reportLayoutState();
+    if (!isAsk) {
+      scheduleShotPopHide("security");
+    }
+  }
+
+  function syncOpenWatchtowerShotPop() {
+    if (
+      !shotPop ||
+      shotPop.hidden ||
+      shotPop.getAttribute("data-flash-kind") !== "security" ||
+      !flashAlertID
+    ) {
+      return;
+    }
+    const al = watchtowerAlertsByID[flashAlertID];
+    if (!al || !isWatchtowerAlertActive(al)) {
+      hideShotPop();
+      return;
+    }
+    if (shotWatchtowerEl) {
+      shotWatchtowerEl.textContent = "";
+      shotWatchtowerEl.appendChild(
+        renderWatchtowerAlertCard(al, { context: "shot-pop" })
+      );
+      shotWatchtowerEl.hidden = false;
+    }
+    shotDot.className = "agent-dot is-security-alert is-flash-red";
+    setDotStyle(shotDot, "#ef4444", 100);
+    reportLayoutState();
+  }
+
+  function ingestWatchtowerAlerts(rawList, now) {
+    const incoming = Array.isArray(rawList) ? rawList : [];
+    const nextList = [];
+    const nextByID = {};
+    const presentIDs = {};
+    for (let i = 0; i < incoming.length; i++) {
+      const norm = normalizeWatchtowerAlert(incoming[i]);
+      if (!norm || presentIDs[norm.id]) continue;
+      presentIDs[norm.id] = true;
+      const opt = optimisticResolvedWatchtower[norm.id];
+      if (opt) {
+        if (!isWatchtowerAlertActive(norm) || opt.until <= now) {
+          delete optimisticResolvedWatchtower[norm.id];
+        } else {
+          norm.status = opt.status;
+          norm.acknowledged = true;
+          if (opt.downvotes > norm.downvotes) norm.downvotes = opt.downvotes;
+          if (opt.upvotes > norm.upvotes) norm.upvotes = opt.upvotes;
+        }
+      }
+      nextByID[norm.id] = norm;
+      nextList.push(norm);
+    }
+    nextList.sort((a, b) => {
+      const aAct = isWatchtowerAlertActive(a) ? 1 : 0;
+      const bAct = isWatchtowerAlertActive(b) ? 1 : 0;
+      if (aAct !== bAct) return bAct - aAct;
+      const aAsk = a.action === "ask" ? 1 : 0;
+      const bAsk = b.action === "ask" ? 1 : 0;
+      if (aAsk !== bAsk) return bAsk - aAsk;
+      return (b.created_at_unix || 0) - (a.created_at_unix || 0);
+    });
+    for (const id of Object.keys(optimisticResolvedWatchtower)) {
+      if (!presentIDs[id]) delete optimisticResolvedWatchtower[id];
+    }
+    for (const id of Object.keys(watchtowerActionErrors)) {
+      if (!presentIDs[id]) delete watchtowerActionErrors[id];
+    }
+    watchtowerAlerts = nextList;
+    watchtowerAlertsByID = nextByID;
+  }
+
+  function notifyNewWatchtowerAlerts(wasInitialized, now) {
+    let alertToPop = null;
+    for (let i = 0; i < watchtowerAlerts.length; i++) {
+      const al = watchtowerAlerts[i];
+      if (!isWatchtowerAlertActive(al)) {
+        seenWatchtowerAlertIDs[al.id] = true;
+        continue;
+      }
+      if (seenWatchtowerAlertIDs[al.id]) continue;
+      seenWatchtowerAlertIDs[al.id] = true;
+      const isRecentInitial =
+        al.action === "ask" ||
+        (al.created_at_unix > 0 && now - al.created_at_unix * 1000 < 15000);
+      if (wasInitialized || isRecentInitial) {
+        if (!alertToPop || (al.action === "ask" && alertToPop.action !== "ask")) {
+          alertToPop = al;
+        }
+      }
+    }
+    if (alertToPop) {
+      showWatchtowerFlashPop(alertToPop);
+    } else {
+      syncOpenWatchtowerShotPop();
+    }
+  }
+
   function progressDotColor(pct) {
     const p = Number(pct);
     if (Number.isFinite(p) && p >= 100) return "#38bdf8";
@@ -1566,6 +2399,9 @@
 
   function resolveDotIconKind(el) {
     if (!el || !el.classList) return "";
+    if (el.classList.contains("is-security-alert")) {
+      return "security";
+    }
     if (
       el.classList.contains("is-waiting") ||
       el.classList.contains("is-flash-red") ||
@@ -1614,6 +2450,16 @@
       dot.setAttribute("r", "0.95");
       dot.setAttribute("fill", "currentColor");
       svg.appendChild(dot);
+    } else if (kind === "security") {
+      path.setAttribute("d", "M7 3.35V7.75");
+      path.setAttribute("stroke-width", "1.95");
+      svg.appendChild(path);
+      const dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", "7");
+      dot.setAttribute("cy", "10.55");
+      dot.setAttribute("r", "1.0");
+      dot.setAttribute("fill", "currentColor");
+      svg.appendChild(dot);
     } else if (kind === "error") {
       path.setAttribute("d", "M4.45 4.45L9.55 9.55M9.55 4.45L4.45 9.55");
       path.setAttribute("stroke-width", "1.9");
@@ -1647,6 +2493,13 @@
   }
 
   function resolveAgentDotColor(agent, anim, now, pctOverride) {
+    if (
+      (agent && agent.has_security_alert) ||
+      (typeof hasActiveWatchtowerAlertForAgent === "function" &&
+        hasActiveWatchtowerAlertForAgent(agent))
+    ) {
+      return "#ef4444";
+    }
     if (isAgentWaitingForUser(agent)) return "#ef4444";
     if (isAgentError(agent)) return "#f87171";
     if (agent && (agent.finalized || agent.running === false)) return "#38bdf8";
@@ -1698,13 +2551,19 @@
     if (!dockRail) return;
     const ids = buildRailItemIDs(now);
     let anyFlash = false;
+    let anySecurity = false;
     for (let i = 0; i < ids.length; i++) {
       const ag = lookupAgent(ids[i]);
-      if (ag && isWaitingSurfaceFlashActive(ag, animByID[ids[i]])) {
+      if (!ag) continue;
+      if (hasActiveWatchtowerAlertForAgent(ag)) {
+        anySecurity = true;
+        if (prefs.questionSurfaceFlashEnabled === true) anyFlash = true;
+      }
+      if (isWaitingSurfaceFlashActive(ag, animByID[ids[i]])) {
         anyFlash = true;
-        break;
       }
     }
+    dockRail.classList.toggle("has-security-alert", anySecurity);
     dockRail.classList.toggle("is-flash-red", anyFlash);
   }
 
@@ -1725,7 +2584,10 @@
       if (!root) continue;
       const rowEl = root.querySelector(`[data-agent-row="${safeSel}"]`);
       if (rowEl) {
-        rowEl.classList.toggle("is-flash-red", isWaitingSurfaceFlashActive(ag, anim));
+        const secSurface =
+          hasActiveWatchtowerAlertForAgent(ag) &&
+          prefs.questionSurfaceFlashEnabled === true;
+        rowEl.classList.toggle("is-flash-red", isWaitingSurfaceFlashActive(ag, anim) || secSurface);
         const rowDot = rowEl.querySelector(".agent-dot");
         if (rowDot && ag) {
           applyDotClasses(rowDot, ag, anim, now);
@@ -2169,9 +3031,12 @@
 
   function scheduleShotPopHide(kind) {
     if (flashHideTimer) clearTimeout(flashHideTimer);
+    if (isShowingActiveSecurityAskPop()) return;
     if (flashHovered || isShotPopTextExpanded()) return;
     flashHideTimer = setTimeout(() => {
-      if (!flashHovered && !isShotPopTextExpanded()) hideShotPop();
+      if (!flashHovered && !isShotPopTextExpanded() && !isShowingActiveSecurityAskPop()) {
+        hideShotPop();
+      }
     }, popupDurationMs(kind));
   }
 
@@ -2264,16 +3129,27 @@
       clearTimeout(flashHideTimer);
       flashHideTimer = null;
     }
-    if (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-")) {
+    if (
+      (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-")) ||
+      (tipSlot === "action-tip" && String(tipRunID).startsWith("wt:shot-pop:"))
+    ) {
       hidePromptTooltip(true);
     }
     clearShotPopExpanded();
     flashHovered = false;
     flashRunID = "";
+    flashAlertID = "";
     flashOpenUrl = "";
     flashHarnessAction = null;
     applyHarnessButton(shotHarnessBtn, null, true);
     applyHarnessCliCopyBtn(shotHarnessCliBtn, null);
+    if (shotWatchtowerEl) {
+      shotWatchtowerEl.textContent = "";
+      shotWatchtowerEl.hidden = true;
+    }
+    if (shotFoot) shotFoot.hidden = false;
+    if (shotActionsEl) shotActionsEl.hidden = false;
+    shotPop.removeAttribute("data-wt-action");
     shotPop.classList.remove("is-flash-red");
     shotPop.hidden = true;
     reportLayoutState();
@@ -2330,11 +3206,20 @@
 
   function showFlashPop(agent, kind, shot) {
     if (!agent || !prefs.shotPopupEnabled) return;
+    if (isShowingActiveSecurityAskPop()) return;
     if (isPrivatePopupMuted(agent)) return;
     if (kind === "shot" && !canShowShotPopupForAgent(agent)) return;
     if (kind === "start" && !canShowStartPopup()) return;
     if (kind === "question" && !canShowQuestionPopup()) return;
     if (kind === "done" && !canShowDonePopup()) return;
+    flashAlertID = "";
+    if (shotWatchtowerEl) {
+      shotWatchtowerEl.textContent = "";
+      shotWatchtowerEl.hidden = true;
+    }
+    if (shotFoot) shotFoot.hidden = false;
+    if (shotActionsEl) shotActionsEl.hidden = false;
+    shotPop.removeAttribute("data-wt-action");
     if (flashRunID !== agent.run_id) {
       clearShotPopExpanded();
     }
@@ -2715,6 +3600,7 @@
 
   function showPluginFlashPop(p) {
     if (!p || !prefs.shotPopupEnabled || isPluginQuiet(p) || isPrivatePopupMuted(p)) return;
+    if (isShowingActiveSecurityAskPop()) return;
     const isReady = p.status === "ready";
     const isErr = p.status === "failed";
     if (isReady || isErr) {
@@ -2723,6 +3609,14 @@
       return;
     }
     cancelShotFullUpgrade();
+    flashAlertID = "";
+    if (shotWatchtowerEl) {
+      shotWatchtowerEl.textContent = "";
+      shotWatchtowerEl.hidden = true;
+    }
+    if (shotFoot) shotFoot.hidden = false;
+    if (shotActionsEl) shotActionsEl.hidden = false;
+    shotPop.removeAttribute("data-wt-action");
     const nextPluginFlashID = "plugin:" + pluginItemKey(p);
     if (flashRunID !== nextPluginFlashID) clearShotPopExpanded();
     flashRunID = nextPluginFlashID;
@@ -2793,7 +3687,16 @@
 
   function showQuotaFlashPop(quota) {
     if (!quota) return;
+    if (isShowingActiveSecurityAskPop()) return;
     cancelShotFullUpgrade();
+    flashAlertID = "";
+    if (shotWatchtowerEl) {
+      shotWatchtowerEl.textContent = "";
+      shotWatchtowerEl.hidden = true;
+    }
+    if (shotFoot) shotFoot.hidden = false;
+    if (shotActionsEl) shotActionsEl.hidden = false;
+    shotPop.removeAttribute("data-wt-action");
     if (flashRunID !== "__quota__") clearShotPopExpanded();
     flashRunID = "__quota__";
     flashOpenUrl = quota.open_url || quota.upgrade_url || "/app/billing";
@@ -2844,6 +3747,7 @@
 
   function syncOpenFlashPop(agent) {
     if (shotPop.hidden || !agent || flashRunID !== agent.run_id) return;
+    if (shotPop.getAttribute("data-flash-kind") === "security") return;
     if (isPrivatePopupMuted(agent)) {
       hideShotPop();
       return;
@@ -2991,6 +3895,11 @@
 
   function lookupAgent(runID) {
     if (previewAgent && previewAgent.run_id === runID) return previewAgent;
+    if (typeof runID === "string" && runID.startsWith("wt:")) {
+      const aID = runID.slice("wt:".length);
+      const al = watchtowerAlertsByID[aID];
+      return al && isWatchtowerAlertActive(al) ? watchtowerAlertToRailAgent(al) : null;
+    }
     if (typeof runID === "string" && runID.startsWith("plugin:")) {
       const pKey = runID.slice("plugin:".length);
       const pItem = pluginsRunningByID[pKey] || pluginsDoneByID[pKey];
@@ -3056,7 +3965,9 @@
     const rid = String(tipRunID || "");
     if (rid.startsWith("copy:pop-")) return true;
     if (dotPopover && !dotPopover.hidden && panel && panel.hidden) {
-      if (tipSlot === "action-tip" && rid.startsWith("bg:")) return true;
+      if (tipSlot === "action-tip" && (rid.startsWith("bg:") || rid.startsWith("wt:popover:"))) {
+        return true;
+      }
       if (tipSlot === "plugin-tip" && (rid.startsWith("pill:") || rid.startsWith("row-title:") || rid.startsWith("badge:"))) {
         return true;
       }
@@ -3065,6 +3976,29 @@
   }
 
   function resolvePopoverSession(runID, agent) {
+    if (typeof runID === "string" && runID.startsWith("wt:")) {
+      const aID = runID.slice("wt:".length);
+      const al = watchtowerAlertsByID[aID];
+      if (!al || !isWatchtowerAlertActive(al)) return null;
+      const synAgent = agent || watchtowerAlertToRailAgent(al);
+      const synTitle = "Watchtower · " + (al.rule_name || al.rule_id || "Security alert");
+      return {
+        kind: "agent",
+        tab: "live",
+        group: {
+          key: runID,
+          title: synTitle,
+          tooltip: al.message || synTitle,
+          openUrl: al.open_url || "",
+          harnessAction: null,
+          isPreview: false,
+          isWatchtowerSynthetic: true,
+          watchtowerAlert: al,
+          runningRuns: synAgent ? [synAgent] : [],
+          doneRuns: [],
+        },
+      };
+    }
     const allByID = buildAllKnownAgentsMap();
     if (typeof runID === "string" && runID.startsWith("plugin:")) {
       const pKey = runID.slice("plugin:".length);
@@ -3211,7 +4145,7 @@
       popSessionList.scrollTop = 0;
     }
     dotPopover.removeAttribute("data-pop-session-key");
-    dotPopover.classList.remove("is-waiting", "is-flash-red", "is-flash-blue", "is-flash-yellow");
+    dotPopover.classList.remove("is-waiting", "is-security-alert", "is-flash-red", "is-flash-blue", "is-flash-yellow");
   }
 
   function renderDotPopoverContent(agent) {
@@ -3245,6 +4179,7 @@
 
     dotPopover.setAttribute("data-pop-session-key", sessKeyAttr);
     dotPopover.classList.toggle("is-waiting", sessLi.classList.contains("is-waiting"));
+    dotPopover.classList.toggle("is-security-alert", sessLi.classList.contains("is-security-alert"));
     dotPopover.classList.toggle("is-flash-red", sessLi.classList.contains("is-flash-red"));
     dotPopover.classList.toggle("is-flash-blue", sessLi.classList.contains("is-flash-blue"));
     dotPopover.classList.toggle("is-flash-yellow", sessLi.classList.contains("is-flash-yellow"));
@@ -3747,6 +4682,8 @@
         nextAnchor = tipAnchorEl;
       } else if (tipRunID.startsWith("bg:")) {
         nextAnchor = findSessionBgBtnAnchor(tipRunID.slice(3));
+      } else if (tipRunID.startsWith("wt:")) {
+        nextAnchor = findWatchtowerActionBtnAnchor(tipRunID);
       }
       if (!nextAnchor) {
         hidePromptTooltip(true);
@@ -3844,7 +4781,10 @@
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = null;
     }
-    if (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-")) {
+    if (
+      (tipSlot === "copy-tip" && String(tipRunID).startsWith("copy:shot-")) ||
+      (tipSlot === "action-tip" && String(tipRunID).startsWith("wt:shot-pop:"))
+    ) {
       flashHovered = true;
       if (flashHideTimer) {
         clearTimeout(flashHideTimer);
@@ -3859,7 +4799,10 @@
     hidePromptTooltip(false);
     if (wasInPopover) {
       hideDotPopover(false);
-    } else if (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:shot-")) {
+    } else if (
+      (prevSlot === "copy-tip" && String(prevRunID).startsWith("copy:shot-")) ||
+      (prevSlot === "action-tip" && String(prevRunID).startsWith("wt:shot-pop:"))
+    ) {
       flashHovered = false;
       if (!shotPop.hidden) scheduleShotPopHide();
     }
@@ -4006,6 +4949,8 @@
     const reason = payload.reason || "";
     const targetRunID = payload.run_id || "";
     const now = Date.now();
+    const wasInitialized = initialized;
+    ingestWatchtowerAlerts(payload.watchtower_alerts, now);
     const yMs = flashYellowMs();
     if (reason === "quota_exceeded" && currentQuota) {
       quotaPulseUntil = now + Math.max(1200, yMs);
@@ -4403,6 +5348,7 @@
     agentsByID = nextByID;
     runningOrder = nextRunning;
     initialized = true;
+    notifyNewWatchtowerAlerts(wasInitialized, now);
     renderAll();
   }
 
@@ -4606,13 +5552,42 @@
         out.push(rKey);
       }
     }
+    const activeAlerts = getActiveWatchtowerAlerts();
+    if (activeAlerts.length > 0) {
+      const syntheticIDs = [];
+      for (let ai = 0; ai < activeAlerts.length; ai++) {
+        const al = activeAlerts[ai];
+        let matchedVisible = false;
+        for (let oi = 0; oi < out.length; oi++) {
+          const visAg = lookupAgent(out[oi]);
+          if (visAg && watchtowerAlertMatchesAgent(al, visAg)) {
+            matchedVisible = true;
+            break;
+          }
+        }
+        if (!matchedVisible) {
+          const synID = "wt:" + al.id;
+          if (!seen[synID]) {
+            seen[synID] = true;
+            syntheticIDs.push(synID);
+          }
+        }
+      }
+      if (syntheticIDs.length > 0) {
+        const insertAt = previewAgent && out[0] === previewAgent.run_id ? 1 : 0;
+        out.splice(insertAt, 0, ...syntheticIDs);
+      }
+    }
     return out;
   }
 
   function applyDotClasses(dotEl, agent, anim, now) {
     let cls = "agent-dot";
+    const securityAlert = hasActiveWatchtowerAlertForAgent(agent);
     const waitFlash = isWaitingFlashActive(agent, anim);
-    if (waitFlash) {
+    if (securityAlert) {
+      cls += " is-security-alert is-flash-red";
+    } else if (waitFlash) {
       cls += " is-waiting is-flash-red";
     } else if (isAgentWaitingForUser(agent)) {
       cls += " is-waiting";
@@ -4625,7 +5600,7 @@
     } else if (agent.finalized) {
       cls += " is-done";
     }
-    if (anim && anim.shotBlinkUntil > now && prefs.shotBlinkEnabled) {
+    if (!securityAlert && anim && anim.shotBlinkUntil > now && prefs.shotBlinkEnabled) {
       cls += " is-shot-blink";
     }
     if (dotEl.className !== cls) {
@@ -4733,8 +5708,14 @@
           btn.addEventListener("click", () => {
             acknowledgeWaitingFlash(id);
             acknowledgeDoneFlash(id);
-            if (!dotPopover.hidden && activeHoverRunID === id) {
-              const cur = lookupAgent(id);
+            const cur = lookupAgent(id);
+            const keepPopoverForSecurity = !!(
+              cur &&
+              (cur.is_watchtower_synthetic ||
+                hasActiveWatchtowerAskForAgent(cur) ||
+                hasActiveWatchtowerAlertForAgent(cur))
+            );
+            if (!dotPopover.hidden && activeHoverRunID === id && !keepPopoverForSecurity) {
               if (cur) openAgentStep(cur);
             } else {
               showDotPopover(id, btn);
@@ -4744,9 +5725,12 @@
           dotSpan = btn.firstChild;
         }
 
+        const hasSecDot = hasActiveWatchtowerAlertForAgent(agent);
         btn.setAttribute(
           "aria-label",
-          `${agent.label || "Agent"} — ${agent.stage_label || "Running"} (${agent.token_summary || "0 tokens"})`
+          hasSecDot
+            ? `Security alert: ${agent.label || "Agent"} — ${agent.stage_label || "Watchtower"}`
+            : `${agent.label || "Agent"} — ${agent.stage_label || "Running"} (${agent.token_summary || "0 tokens"})`
         );
         applyDotClasses(dotSpan, agent, anim, now);
 
@@ -5236,10 +6220,15 @@
     const quiet = isAgentQuiet(agent);
     const waitingForUser = isAgentWaitingForUser(agent);
     const waitSurfaceFlash = isWaitingSurfaceFlashActive(agent, anim);
+    const rowAlerts = getActiveWatchtowerAlertsForAgent(agent);
+    const hasSecurityAlert = rowAlerts.length > 0;
     const li = document.createElement("li");
     let rowCls = "agent-item";
+    if (hasSecurityAlert) rowCls += " is-security-alert";
     if (waitingForUser) rowCls += " is-waiting";
-    if (!quiet) {
+    if (hasSecurityAlert && prefs.questionSurfaceFlashEnabled === true) {
+      rowCls += " is-flash-red";
+    } else if (!quiet) {
       if (waitSurfaceFlash) {
         rowCls += " is-flash-red";
       } else if (anim.flashYellowUntil > now && prefs.startFlashEnabled) {
@@ -5250,6 +6239,9 @@
     }
     li.className = rowCls;
     li.setAttribute("data-agent-row", agent.run_id);
+    if (hasSecurityAlert) {
+      li.setAttribute("data-security-alert", "true");
+    }
     if (waitingForUser) {
       li.setAttribute("data-waiting-for-user", "true");
       li.addEventListener("click", () => acknowledgeWaitingFlash(agent.run_id));
@@ -5444,6 +6436,22 @@
 
     li.appendChild(foot);
 
+    if (rowAlerts.length > 0) {
+      const wtStack = document.createElement("div");
+      wtStack.className = "wt-alert-stack";
+      const renderedMap = opts && opts.renderedAlertIDs;
+      const panelRenderedMap = opts && opts.panelRenderedAlertIDs;
+      for (let wi = 0; wi < rowAlerts.length; wi++) {
+        const al = rowAlerts[wi];
+        if (renderedMap) renderedMap[al.id] = true;
+        if (panelRenderedMap) panelRenderedMap[al.id] = true;
+        wtStack.appendChild(
+          renderWatchtowerAlertCard(al, { context: inPopover ? "popover" : "panel" })
+        );
+      }
+      li.appendChild(wtStack);
+    }
+
     if (!agent.is_preview) {
       const rowActions = document.createElement("div");
       rowActions.className = "agent-pop-actions agent-item-actions";
@@ -5503,12 +6511,51 @@
     const textKeyPrefix = (opts && opts.keyPrefix) || "";
     const inPopover = !!(opts && opts.inPopover);
     const onTextExpandToggle = (opts && opts.onTextExpandToggle) || null;
+    if (group.isWatchtowerSynthetic && group.watchtowerAlert) {
+      const synAlert = group.watchtowerAlert;
+      const synLi = document.createElement("li");
+      synLi.className =
+        "agent-session is-running is-security-alert is-watchtower-synthetic" +
+        (prefs.questionSurfaceFlashEnabled === true ? " is-flash-red" : "");
+      synLi.setAttribute("data-session-card", group.key);
+      synLi.setAttribute("data-session-expanded", "true");
+      const synHead = document.createElement("div");
+      synHead.className = "agent-session-head";
+      const synDot = document.createElement("span");
+      synDot.className = "agent-dot is-security-alert is-flash-red";
+      setDotStyle(synDot, "#ef4444", 100);
+      synHead.appendChild(synDot);
+      const synTitle = document.createElement("span");
+      synTitle.className = "agent-session-title";
+      synTitle.textContent =
+        synAlert.action === "ask"
+          ? "Watchtower · Approval required"
+          : synAlert.action === "alert"
+            ? "Watchtower · Security alert"
+            : "Watchtower · Action denied";
+      synHead.appendChild(synTitle);
+      synLi.appendChild(synHead);
+      const synStack = document.createElement("div");
+      synStack.className = "wt-alert-stack is-session-level";
+      synStack.appendChild(
+        renderWatchtowerAlertCard(synAlert, { context: inPopover ? "popover" : "panel" })
+      );
+      synLi.appendChild(synStack);
+      if (opts && opts.panelRenderedAlertIDs) {
+        opts.panelRenderedAlertIDs[synAlert.id] = true;
+      }
+      return synLi;
+    }
     const isRunningSess = group.runningRuns.length > 0;
     const hasDone = group.doneRuns.length > 0;
     const sessExpanded = hasDone && isSessionExpanded(group.key, stateTab);
+    const sessAlerts = getActiveWatchtowerAlertsForSession(group);
+    const hasSecuritySess = sessAlerts.length > 0;
+    const renderedAlertIDs = {};
+    const rowOpts = opts ? { ...opts, renderedAlertIDs } : { renderedAlertIDs };
 
     let flashYellow = false;
-    let flashRed = false;
+    let flashRed = hasSecuritySess && prefs.questionSurfaceFlashEnabled === true;
     let flashBlue = false;
     let hasWaitingSess = false;
     for (const rAg of group.runningRuns) {
@@ -5534,11 +6581,12 @@
 
     const sessLi = document.createElement("li");
     let sessCls = "agent-session " + (isRunningSess ? "is-running" : "is-done");
+    if (hasSecuritySess) sessCls += " is-security-alert";
     if (hasWaitingSess) sessCls += " is-waiting";
     if (sessExpanded) sessCls += " is-expanded";
-    if (isRunningSess && flashRed) sessCls += " is-flash-red";
-    else if (!isRunningSess && flashBlue) sessCls += " is-flash-blue";
-    else if (isRunningSess && flashYellow) sessCls += " is-flash-yellow";
+    if ((isRunningSess || hasSecuritySess) && flashRed) sessCls += " is-flash-red";
+    else if (!isRunningSess && flashBlue && !hasSecuritySess) sessCls += " is-flash-blue";
+    else if (isRunningSess && flashYellow && !hasSecuritySess) sessCls += " is-flash-yellow";
     sessLi.className = sessCls;
     sessLi.setAttribute("data-session-card", group.key);
     sessLi.setAttribute("data-session-expanded", sessExpanded ? "true" : "false");
@@ -5580,12 +6628,17 @@
         const repDone = group.doneRuns[0];
         const repAnim = ensureAnim(repDone.run_id);
         const headDot = document.createElement("span");
-        applyDotClasses(
-          headDot,
-          repDone,
-          flashBlue ? { flashBlueUntil: now + 1000, doneFlashAcked: false } : repAnim,
-          now
-        );
+        if (hasSecuritySess) {
+          headDot.className = "agent-dot is-security-alert is-flash-red";
+          setDotStyle(headDot, "#ef4444", 100);
+        } else {
+          applyDotClasses(
+            headDot,
+            repDone,
+            flashBlue ? { flashBlueUntil: now + 1000, doneFlashAcked: false } : repAnim,
+            now
+          );
+        }
         toggle.appendChild(headDot);
       }
 
@@ -5794,7 +6847,7 @@
       runUl.className = "agent-session-runs";
       runUl.setAttribute("data-session-running-list", group.key);
       for (const ra of group.runningRuns) {
-        runUl.appendChild(renderAgentRow(ra, true, now, sessHarnessSig, opts));
+        runUl.appendChild(renderAgentRow(ra, true, now, sessHarnessSig, rowOpts));
       }
       sessLi.appendChild(runUl);
     }
@@ -5813,10 +6866,28 @@
       doneUl.className = "agent-session-runs agent-session-done-list";
       doneUl.setAttribute("data-session-done-list", group.key);
       for (const da of group.doneRuns) {
-        doneUl.appendChild(renderAgentRow(da, false, now, sessHarnessSig, opts));
+        doneUl.appendChild(renderAgentRow(da, false, now, sessHarnessSig, rowOpts));
       }
       doneWrap.appendChild(doneUl);
       sessLi.appendChild(doneWrap);
+    }
+
+    if (hasSecuritySess) {
+      const unrenderedSessAlerts = sessAlerts.filter((al) => !renderedAlertIDs[al.id]);
+      if (unrenderedSessAlerts.length > 0) {
+        const sessWtStack = document.createElement("div");
+        sessWtStack.className = "wt-alert-stack is-session-level";
+        const panelRenderedMap = opts && opts.panelRenderedAlertIDs;
+        for (let si = 0; si < unrenderedSessAlerts.length; si++) {
+          const al = unrenderedSessAlerts[si];
+          renderedAlertIDs[al.id] = true;
+          if (panelRenderedMap) panelRenderedMap[al.id] = true;
+          sessWtStack.appendChild(
+            renderWatchtowerAlertCard(al, { context: inPopover ? "popover" : "panel" })
+          );
+        }
+        sessLi.appendChild(sessWtStack);
+      }
     }
 
     return sessLi;
@@ -6311,7 +7382,14 @@
     for (const lr of liveRunning) {
       if (isAgentWaitingForUser(lr)) waitingLiveCount++;
     }
+    const activeWtAlerts = getActiveWatchtowerAlerts();
     const countParts = [];
+    if (activeWtAlerts.length > 0) {
+      countParts.push(
+        activeWtAlerts.length +
+          (activeWtAlerts.length === 1 ? " alert" : " alerts")
+      );
+    }
     if (liveRunning.length > 0) {
       const activeExecCount = liveRunning.length - waitingLiveCount;
       if (activeExecCount > 0) countParts.push(activeExecCount + " running");
@@ -6331,10 +7409,12 @@
     panelCounts.textContent = countParts.join(" · ");
 
     const prevPanelTop = panelBody ? panelBody.scrollTop : 0;
+    const panelRenderedAlertIDs = {};
+    const panelRenderOpts = { panelRenderedAlertIDs };
     const runningFrag = document.createDocumentFragment();
     if (runningGroups.length + runningPluginGroups.length > 0) {
       for (const rg of runningGroups) {
-        runningFrag.appendChild(renderSessionGroup(rg, now));
+        runningFrag.appendChild(renderSessionGroup(rg, now, panelRenderOpts));
       }
       for (const rpg of runningPluginGroups) {
         runningFrag.appendChild(renderPluginSessionGroup(rpg, now));
@@ -6348,7 +7428,7 @@
     const doneFrag = document.createDocumentFragment();
     if (doneGroups.length + donePluginGroups.length > 0) {
       for (const dg of doneGroups) {
-        doneFrag.appendChild(renderSessionGroup(dg, now));
+        doneFrag.appendChild(renderSessionGroup(dg, now, panelRenderOpts));
       }
       for (const dpg of donePluginGroups) {
         doneFrag.appendChild(renderPluginSessionGroup(dpg, now));
@@ -6360,11 +7440,35 @@
       clearDoneBtn.hidden = true;
     }
     doneList.replaceChildren(doneFrag);
+
+    const standaloneWtAlerts = activeWtAlerts.filter(
+      (al) => !panelRenderedAlertIDs[al.id]
+    );
+    if (watchtowerSection && watchtowerList) {
+      if (standaloneWtAlerts.length > 0) {
+        const wtFrag = document.createDocumentFragment();
+        for (let wi = 0; wi < standaloneWtAlerts.length; wi++) {
+          wtFrag.appendChild(
+            renderWatchtowerAlertCard(standaloneWtAlerts[wi], { context: "panel" })
+          );
+        }
+        watchtowerList.replaceChildren(wtFrag);
+        if (watchtowerCount) {
+          watchtowerCount.textContent = String(standaloneWtAlerts.length);
+        }
+        watchtowerSection.hidden = false;
+      } else {
+        watchtowerList.textContent = "";
+        if (watchtowerCount) watchtowerCount.textContent = "";
+        watchtowerSection.hidden = true;
+      }
+    }
     if (panelBody && prevPanelTop > 0) panelBody.scrollTop = prevPanelTop;
 
     syncPluginsTabTooltip();
     const hasVisibleItems =
-      runningGroups.length +
+      standaloneWtAlerts.length +
+        runningGroups.length +
         doneGroups.length +
         runningPluginGroups.length +
         donePluginGroups.length >
@@ -6538,6 +7642,19 @@
         needsRefresh = true;
       }
     }
+    for (const wtErrKey of Object.keys(watchtowerActionErrors)) {
+      const wtErrObj = watchtowerActionErrors[wtErrKey];
+      if (!wtErrObj || wtErrObj.until <= now) {
+        delete watchtowerActionErrors[wtErrKey];
+        needsRefresh = true;
+      }
+    }
+    for (const wtOptKey of Object.keys(optimisticResolvedWatchtower)) {
+      const wtOptObj = optimisticResolvedWatchtower[wtOptKey];
+      if (!wtOptObj || wtOptObj.until <= now) {
+        delete optimisticResolvedWatchtower[wtOptKey];
+      }
+    }
     for (const id of Object.keys(animByID)) {
       const an = animByID[id];
       if (an.pendingStartPopUntil > 0 && an.pendingStartPopUntil <= now) {
@@ -6567,6 +7684,7 @@
     }
     if (needsRefresh) {
       renderAll();
+      syncOpenWatchtowerShotPop();
       return;
     }
     if (runningOrder.length > 0) {
@@ -6581,7 +7699,7 @@
         if (rDotEl) setDotStyle(rDotEl, tickDotColor, tickPct);
         const openPopKind =
           !shotPop.hidden && flashRunID === rID ? shotPop.getAttribute("data-flash-kind") : "";
-        if (openPopKind && openPopKind !== "question") {
+        if (openPopKind && openPopKind !== "question" && openPopKind !== "security") {
           setDotStyle(
             shotDot,
             openPopKind === "start" && !isAgentWaitingForUser(ra) && !isAgentError(ra) && !ra.finalized
@@ -6728,6 +7846,7 @@
       }
       return out;
     },
+    getWatchtowerAlerts: () => watchtowerAlerts.map((a) => ({ ...a })),
     getPrefs: () => ({ ...prefs }),
     getNotifPreset: () => detectNotificationPreset(prefs),
     isNotifDrawerOpen: () => notifDrawerOpen,

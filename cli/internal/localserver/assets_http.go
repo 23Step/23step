@@ -66,6 +66,8 @@ var localAssets = map[string]*localAsset{
 	"nav.js":           newLocalAsset("nav.js", "text/javascript; charset=utf-8", viewer.NavJS),
 	"runs.js":          newLocalAsset("runs.js", "text/javascript; charset=utf-8", viewer.RunsJS),
 	"step.js":          newLocalAsset("step.js", "text/javascript; charset=utf-8", viewer.StepJS),
+	"watchtower.css":   newLocalAsset("watchtower.css", "text/css; charset=utf-8", viewer.WatchtowerCSS),
+	"watchtower.js":    newLocalAsset("watchtower.js", "text/javascript; charset=utf-8", viewer.WatchtowerJS),
 	"product_tour.js":  newLocalAsset("product_tour.js", "text/javascript; charset=utf-8", localProductTourJS),
 }
 

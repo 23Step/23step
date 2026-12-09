@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld("step23Desktop", {
   openHarness: (target) => ipcRenderer.invoke("open-harness", target),
   completeLiveSession: (payload) => ipcRenderer.invoke("complete-live-session", payload),
   setLiveSessionBackground: (payload) => ipcRenderer.invoke("set-live-session-background", payload),
+  resolveWatchtowerAlert: (payload) => ipcRenderer.invoke("resolve-watchtower-alert", payload),
   setInteractive: (interactive) => ipcRenderer.send("set-interactive", !!interactive),
   setLayoutState: (layout) => ipcRenderer.send("set-layout-state", layout),
 });

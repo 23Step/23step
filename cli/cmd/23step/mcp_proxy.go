@@ -16,9 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/23Step/23step/cli/internal/agent"
 	"github.com/23Step/23step/cli/internal/authstore"
-	"github.com/23Step/23step/cli/pkg/selfupdate"
 	"github.com/23Step/23step/cli/internal/tokenfile"
+	wtinternal "github.com/23Step/23step/cli/internal/watchtower"
+	"github.com/23Step/23step/cli/pkg/selfupdate"
 )
 
 const (
@@ -35,6 +37,10 @@ func mcpProxyCmd(args []string) int {
 	devFlag := fs.Bool("dev", false, "target https://dev.23step.com/mcp")
 	tokenFile := fs.String("token-file", "", "optional file containing a bearer token")
 	timeoutFlag := fs.Duration("timeout", 60*time.Second, "per-request HTTP timeout")
+	guardFlag := fs.Bool("guard", false, "enable Watchtower MCP JSON-RPC guard (RBAC, schema pinning, and DLP)")
+	serverNameFlag := fs.String("server-name", "", "logical MCP server name for Watchtower rules and inventory")
+	stateDirFlag := fs.String("state-dir", "", "optional state directory for Watchtower cache and schema pins")
+	apiFlag := fs.String("api", "", "optional Watchtower API base URL when --guard is enabled")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -50,17 +56,69 @@ func mcpProxyCmd(args []string) int {
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
-	client := &http.Client{Timeout: timeout}
+	httpClient := &http.Client{Timeout: timeout}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		wtGuard *wtinternal.MCPGuard
+		wtMgr   *wtinternal.Manager
+	)
+	if *guardFlag {
+		dir, derr := resolveWatchtowerStateDir(*stateDirFlag)
+		if derr != nil {
+			dir = ""
+		}
+		wtAPI := strings.TrimSpace(*apiFlag)
+		if wtAPI == "" {
+			wtAPI = resolveWatchtowerAPI("")
+		}
+		var apiClient wtinternal.APIClient
+		if cl, cerr := newOptionalWatchtowerClient(wtAPI, *tokenFile); cerr == nil {
+			apiClient = cl
+		}
+		wtMgr = wtinternal.NewManager(wtinternal.ManagerOptions{
+			Client:   apiClient,
+			StateDir: dir,
+			Hostname: agent.ResolveHostname(""),
+			CurrentRunFn: func() (string, string) {
+				if dir == "" {
+					return "", ""
+				}
+				if cur, ok := agent.ResolveCurrentRun(dir, os.Getenv("STEP23_SESSION"), wtAPI); ok {
+					return cur.RunID, cur.SessionID
+				}
+				return "", ""
+			},
+		})
+		if apiClient != nil {
+			sctx, scancel := context.WithTimeout(ctx, 3*time.Second)
+			_, _, _ = wtMgr.Sync(sctx)
+			scancel()
+			go wtMgr.RunSyncLoop(ctx, wtinternal.DefaultSyncInterval)
+		}
+		wtGuard = wtinternal.NewMCPGuard(wtMgr)
+		defer func() {
+			fctx, fcancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = wtMgr.Flush(fctx)
+			fcancel()
+		}()
+	}
+
 	proxy := &mcpStdioProxy{
-		mcpURL:    mcpURL,
-		tokenFile: strings.TrimSpace(*tokenFile),
-		client:    client,
+		mcpURL:      mcpURL,
+		tokenFile:   strings.TrimSpace(*tokenFile),
+		client:      httpClient,
+		guard:       wtGuard,
+		serverName:  strings.TrimSpace(*serverNameFlag),
+		wtSessionID: strings.TrimSpace(os.Getenv("STEP23_SESSION")),
+		wtRunID:     strings.TrimSpace(os.Getenv("STEP23_RUN_ID")),
 		resolveAuth: func() (authstore.ResolvedAuth, error) {
 			return resolveMCPProxyAuth(strings.TrimSpace(*tokenFile), mcpURL)
 		},
 	}
 
-	if err := proxy.run(context.Background(), os.Stdin, os.Stdout); err != nil {
+	if err := proxy.run(ctx, os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "23step mcp-proxy: %v\n", err)
 		return 1
 	}
@@ -256,7 +314,27 @@ type mcpStdioProxy struct {
 	tokenFile   string
 	client      *http.Client
 	sessionID   string
+	guard       *wtinternal.MCPGuard
+	serverName  string
+	wtSessionID string
+	wtRunID     string
 	resolveAuth func() (authstore.ResolvedAuth, error)
+}
+
+func (p *mcpStdioProxy) effectiveServerName() string {
+	if s := strings.TrimSpace(p.serverName); s != "" {
+		return s
+	}
+	if isStep23Host(p.mcpURL) {
+		return "23step"
+	}
+	if isLoopbackHTTPURL(p.mcpURL) {
+		return "23step-local"
+	}
+	if u, err := url.Parse(strings.TrimSpace(p.mcpURL)); err == nil && u.Hostname() != "" {
+		return strings.ToLower(u.Hostname())
+	}
+	return "mcp"
 }
 
 func (p *mcpStdioProxy) run(ctx context.Context, r io.Reader, w io.Writer) error {
@@ -312,6 +390,25 @@ func (p *mcpStdioProxy) forwardLine(ctx context.Context, rawLine []byte) [][]byt
 	}
 	reqID, hasID := parsed["id"]
 	isNotification := !hasID || len(bytes.TrimSpace(reqID)) == 0
+
+	var (
+		pendingMethod string
+		pendingTool   string
+	)
+	if p.guard != nil {
+		gres := p.guard.GuardJSONRPCRequest(ctx, p.effectiveServerName(), rawLine, p.wtSessionID, p.wtRunID)
+		pendingMethod = gres.Method
+		pendingTool = gres.ToolName
+		if !gres.Allowed {
+			if isNotification || len(gres.ErrorResponse) == 0 {
+				return nil
+			}
+			return [][]byte{gres.ErrorResponse}
+		}
+		if len(gres.ForwardLine) > 0 {
+			rawLine = gres.ForwardLine
+		}
+	}
 
 	auth, err := p.resolveAuth()
 	if err != nil {
@@ -374,14 +471,28 @@ func (p *mcpStdioProxy) forwardLine(ctx context.Context, rawLine []byte) [][]byt
 		return nil
 	}
 
+	var replies [][]byte
 	if strings.Contains(strings.ToLower(contentType), "text/event-stream") {
-		return parseSSEJSONPayloads(body)
+		replies = parseSSEJSONPayloads(body)
+	} else {
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, bytes.TrimSpace(body)); err != nil {
+			return [][]byte{makeMCPRPCError(reqID, -32000, "23step MCP invalid JSON response")}
+		}
+		replies = [][]byte{compact.Bytes()}
 	}
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, bytes.TrimSpace(body)); err != nil {
-		return [][]byte{makeMCPRPCError(reqID, -32000, "23step MCP invalid JSON response")}
+	if p.guard != nil && len(replies) > 0 {
+		srvName := p.effectiveServerName()
+		guarded := make([][]byte, 0, len(replies))
+		for _, rep := range replies {
+			respRes := p.guard.GuardJSONRPCResponse(ctx, srvName, pendingMethod, pendingTool, rep, p.wtSessionID, p.wtRunID)
+			if len(respRes.OutputLine) > 0 {
+				guarded = append(guarded, respRes.OutputLine)
+			}
+		}
+		return guarded
 	}
-	return [][]byte{compact.Bytes()}
+	return replies
 }
 
 func (p *mcpStdioProxy) postOnce(ctx context.Context, rawLine []byte, bearer string) (status int, contentType string, body []byte, sessionID string, err error) {

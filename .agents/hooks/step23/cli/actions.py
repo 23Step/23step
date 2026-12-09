@@ -49,12 +49,81 @@ from step23.core.transcript import (
 )
 from step23.core.utils import first_str
 from step23.core.watcher import finalize_unfinalized_turn
+from step23.core.watchtower import (
+    build_watchtower_eval_input,
+    discover_and_report_inventory,
+    eval_watchtower_event,
+    format_watchtower_deny_reason,
+    resolve_workspace_dir,
+)
 from step23.harnesses import can_inject_feedback, can_inject_step_link
 from step23.harnesses.claude.agents import close_claude_agents, handle_claude_agent_result
 from step23.harnesses.gemini.background import (
     flush_hydrated_posttool_backgrounds,
     handle_post_tool_background,
 )
+
+
+def _maybe_report_watchtower_inventory(ctx: dict) -> None:
+    """Best-effort throttled passive local inventory scan on session/turn start."""
+    if not ctx.get("is_turn_start_ev") and ctx.get("ev_lower") != "sessionstart":
+        return
+    try:
+        session_meta = ctx.get("session_meta") or {}
+        workspace_dir = resolve_workspace_dir(ctx.get("payload") or {}, session_meta)
+        discover_and_report_inventory(
+            workspace_dir,
+            harness=str(ctx.get("harness") or ""),
+            repo=str(session_meta.get("git_repo") or ""),
+            run_id=str(ctx.get("run_id") or ""),
+            api_base=str(ctx.get("api_base") or ""),
+            key=str(ctx.get("key") or ""),
+            state_dir=str(ctx.get("state_dir") or ""),
+        )
+    except Exception:
+        pass
+
+
+def _evaluate_watchtower_gate(ctx: dict) -> str:
+    """Evaluate inline Watchtower policy; return deny reason string when blocking, else ''."""
+    try:
+        ev_lower = str(ctx.get("ev_lower") or "")
+        eval_event = str(ctx.get("event_name") or "")
+        prompt_text = ""
+        if ev_lower == "preinvocation":
+            if not ctx.get("is_turn_start_ev"):
+                return ""
+            prompt_text = str(ctx.get("payload_user_text") or ctx.get("last_user_text") or "").strip()
+            if not prompt_text:
+                return ""
+            eval_event = "UserPromptSubmit"
+        elif ev_lower in ("beforeagent", "userpromptsubmit", "beforesubmitprompt", "userpromptsubmitted", "taskstart"):
+            prompt_text = str(ctx.get("payload_user_text") or "").strip()
+
+        session_meta = ctx.get("session_meta") or {}
+        eval_input, should_wait = build_watchtower_eval_input(
+            event_name=eval_event,
+            payload=ctx.get("payload") or {},
+            harness=str(ctx.get("harness") or ""),
+            session_id=str(ctx.get("session_id") or ""),
+            run_id=str(ctx.get("run_id") or ""),
+            repo=str(session_meta.get("git_repo") or ""),
+            initial_steps=ctx.get("initial_steps") or [],
+            prompt_text=prompt_text,
+        )
+        if not eval_input:
+            return ""
+        res = eval_watchtower_event(
+            eval_input,
+            wait=should_wait,
+            create_alert=True,
+            state_dir=str(ctx.get("state_dir") or ""),
+        )
+        if should_wait and str(res.get("decision") or "").strip().lower() == "deny":
+            return format_watchtower_deny_reason(res)
+    except Exception:
+        pass
+    return ""
 
 
 def _collect_agent_injections(ctx: dict, sent_prompt_in_batch: bool) -> str:

@@ -34,3 +34,9 @@ var FaviconPNG []byte
 //
 //go:embed assets/mark.png
 var MarkPNG []byte
+
+//go:embed assets/watchtower.css
+var WatchtowerCSS []byte
+
+//go:embed assets/watchtower.js
+var WatchtowerJS []byte

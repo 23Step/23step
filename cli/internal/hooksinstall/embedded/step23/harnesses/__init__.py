@@ -68,6 +68,23 @@ def detect_harness(payload: dict, argv: list) -> str:
     return "gemini"
 
 
+_CURSOR_DISTINCT_EVENTS = frozenset(
+    (
+        "beforesubmitprompt",
+        "beforeshellexecution",
+        "aftershellexecution",
+        "beforemcpexecution",
+        "aftermcpexecution",
+        "beforereadfile",
+        "afterreadfile",
+        "beforefileedit",
+        "afterfileedit",
+        "afteragentthought",
+        "afteragentresponse",
+    )
+)
+
+
 def _resolve_adapter_for_event(
     event_name: str,
     payload: dict = None,
@@ -75,19 +92,31 @@ def _resolve_adapter_for_event(
     argv: list = None,
 ) -> HarnessAdapter:
     ev = (event_name or "").strip().lower()
+    h = (harness or "").strip().lower()
     flags = parse_cli_flags(argv)
-    if is_cline_payload(event_name, payload, argv) or harness == "openrouter" or "openrouter" in flags:
+    if h == "cursor" or "cursor" in flags or ev in _CURSOR_DISTINCT_EVENTS:
+        return _CURSOR
+    if is_cline_payload(event_name, payload, argv) or h in ("openrouter", "cline") or "openrouter" in flags:
         return _CLINE
-    if harness == "copilot" or is_copilot_payload(event_name, payload, argv):
+    if h in ("copilot", "github-copilot", "copilot-cli") or is_copilot_payload(event_name, payload, argv):
         return _COPILOT
-    if is_gemini_cli_payload(payload, argv) or ev in ("beforeagent", "beforemodel", "beforetool", "afteragent", "aftermodel", "aftertool"):
+    if is_gemini_cli_payload(payload, argv) or ev in (
+        "beforeagent",
+        "beforemodel",
+        "beforetool",
+        "afteragent",
+        "aftermodel",
+        "aftertool",
+    ):
         return _GEMINI
-    if harness in ("claude", "codex"):
-        return get_harness(harness)
+    if h in ("claude", "codex"):
+        return get_harness(h)
     if flags & {"claude"}:
         return _CLAUDE
     if flags & {"codex", "gpt", "openai"}:
         return _CODEX
+    if h == "antigravity":
+        return _GEMINI
     detected = detect_harness(payload or {}, argv or [])
     return get_harness(detected)
 
@@ -127,6 +156,18 @@ def stdout_for_event(
 ) -> str:
     adapter = _resolve_adapter_for_event(event_name, payload=payload, harness=harness, argv=argv)
     return adapter.stdout_for_event(event_name, payload=payload, argv=argv, feedback_text=feedback_text)
+
+
+def deny_stdout_for_event(
+    event_name: str,
+    reason: str = "",
+    payload: dict = None,
+    argv: list = None,
+    harness: str = "",
+) -> str:
+    """Return the harness-native JSON stdout string blocking/denying an event."""
+    adapter = _resolve_adapter_for_event(event_name, payload=payload, harness=harness, argv=argv)
+    return adapter.deny_stdout_for_event(event_name, reason=reason, payload=payload, argv=argv)
 
 
 def read_harness_conv_summary(

@@ -5,6 +5,13 @@ import os
 import subprocess
 import sys
 
+from step23.core.watchtower import (
+    build_watchtower_eval_input,
+    discover_and_report_inventory,
+    eval_watchtower_event,
+    format_watchtower_deny_reason,
+    resolve_workspace_dir,
+)
 from step23.harnesses.cursor.auth import (
     _build_otel_fallback_env,
     _clean_cursor_session,
@@ -19,6 +26,59 @@ from step23.harnesses.cursor.auth import (
     resolve_otel_hostname,
 )
 from step23.harnesses.cursor.cli import drain_cursor_queue, run_cursor_main
+
+
+def deny_stdout_for_event(
+    event_name: str,
+    reason: str = "",
+    payload: dict = None,
+    argv: list = None,
+) -> str:
+    """Return Cursor-native JSON stdout blocking a prompt or pre-execution hook."""
+    ev = (event_name or "").strip().lower()
+    msg = str(reason or "").strip()
+    if ev in ("beforesubmitprompt", "userpromptsubmit"):
+        return json.dumps({"continue": False, "user_message": msg})
+    return json.dumps({"permission": "deny", "user_message": msg, "agent_message": msg})
+
+
+def _evaluate_cursor_watchtower(
+    event_name: str,
+    payload: dict,
+    session_id: str,
+    run_id: str,
+    state_dir: str,
+    repo: str = "",
+    emit_stdout: bool = True,
+) -> bool:
+    """Evaluate Watchtower policy for a Cursor hook event; return True if deny JSON was emitted."""
+    try:
+        eval_input, should_wait = build_watchtower_eval_input(
+            event_name=event_name,
+            payload=payload,
+            harness="cursor",
+            session_id=session_id,
+            run_id=run_id,
+            repo=repo,
+        )
+        if not eval_input:
+            return False
+        if should_wait and not emit_stdout:
+            return False
+        res = eval_watchtower_event(
+            eval_input,
+            wait=should_wait,
+            create_alert=True,
+            state_dir=state_dir,
+        )
+        if should_wait and emit_stdout and str(res.get("decision") or "").strip().lower() == "deny":
+            reason = format_watchtower_deny_reason(res)
+            sys.stdout.write(deny_stdout_for_event(event_name, reason=reason, payload=payload) + "\n")
+            sys.stdout.flush()
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _emit_cursor_feedback_and_step_link(
@@ -358,6 +418,7 @@ def process_hook_event(
         except Exception:
             already_covered_by_pretool = False
 
+    c_meta = {}
     exported_via_helper = False
     if helper is not None and event_name and (event_name != "sessionstart" or run_id):
         try:
@@ -582,7 +643,33 @@ def process_hook_event(
         try:
             if not run_id:
                 run_id = helper.read_last_run_id(state_dir, api_base=api_base)
-            if emit_stdout:
+            if event_name in ("sessionstart", "beforesubmitprompt", "userpromptsubmit") or implicit_new_turn:
+                try:
+                    discover_and_report_inventory(
+                        resolve_workspace_dir(payload, c_meta),
+                        harness="cursor",
+                        repo=str(c_meta.get("git_repo") or ""),
+                        run_id=run_id,
+                        api_base=api_base,
+                        key=key,
+                        state_dir=state_dir,
+                    )
+                except Exception:
+                    pass
+            wt_denied = False
+            if not already_covered_by_pretool:
+                wt_denied = _evaluate_cursor_watchtower(
+                    event_name=event_name,
+                    payload=payload,
+                    session_id=session_id,
+                    run_id=run_id,
+                    state_dir=state_dir,
+                    repo=str(c_meta.get("git_repo") or ""),
+                    emit_stdout=emit_stdout,
+                )
+                if wt_denied:
+                    wrote_stdout = True
+            if emit_stdout and not wt_denied:
                 try:
                     wrote_stdout = _emit_cursor_feedback_and_step_link(
                         helper,
@@ -647,6 +734,7 @@ def process_hook_event(
 
 
 __all__ = [
+    "deny_stdout_for_event",
     "drain_cursor_queue",
     "emit_default_cursor_json",
     "otel_hook_bin",

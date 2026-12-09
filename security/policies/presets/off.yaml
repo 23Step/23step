@@ -1,0 +1,10 @@
+# Watchtower Policy Preset: OFF
+# Passive MCP, tool & skill inventory continues to run; no ASK/DENY gates fire.
+version: 1
+mode: off
+description: Disabled — passive inventory only with zero inline blocking or prompts.
+ask_timeout_seconds: 120
+on_timeout: deny
+fail_closed: false
+gate_next_tool_on_post_match: false
+rules: []

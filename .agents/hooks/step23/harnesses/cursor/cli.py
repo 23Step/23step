@@ -4,6 +4,7 @@ import json
 import os
 import sys
 
+from step23.core.watchtower import has_active_watchtower_gate
 from step23.harnesses.cursor.auth import (
     _clean_cursor_session,
     _default_helper,
@@ -63,6 +64,8 @@ def _handle_live_pretool(
                 pass
 
     parts = []
+    state_dir = ""
+    cur_rid = ""
     try:
         state_dir = helper.daemon_state_dir(session_id)
         cinfo_cur = helper.load_conv_info(clean_sess, api_base=api_base) if clean_sess != "unknown" else {}
@@ -123,6 +126,20 @@ def _handle_live_pretool(
     except Exception:
         pass
 
+    if state_dir and has_active_watchtower_gate(state_dir):
+        from step23.harnesses.cursor.events import _evaluate_cursor_watchtower
+
+        if _evaluate_cursor_watchtower(
+            event_name=event_name,
+            payload=payload,
+            session_id=session_id,
+            run_id=cur_rid,
+            state_dir=state_dir,
+            emit_stdout=True,
+        ):
+            enqueue_cursor_event(qdir, raw, argv, script_path=script_path, helper=helper)
+            return 0
+
     enqueue_cursor_event(qdir, raw, argv, script_path=script_path, helper=helper)
     if parts:
         sys.stdout.write(json.dumps({"permission": "allow", "agent_message": "\n\n".join(parts)}) + "\n")
@@ -179,6 +196,45 @@ def run_cursor_main(argv: list = None, script_path: str = "", preloaded_helper=N
         need_sync_pretool = event_name == "pretooluse" and helper is not None
 
         if not need_sync_prompt and not need_sync_pretool:
+            if (
+                helper is not None
+                and event_name
+                in (
+                    "beforesubmitprompt",
+                    "userpromptsubmit",
+                    "beforeshellexecution",
+                    "beforemcpexecution",
+                    "beforereadfile",
+                    "beforefileedit",
+                )
+            ):
+                live_state_dir = helper.daemon_state_dir(session_id)
+                if has_active_watchtower_gate(live_state_dir):
+                    already_gated = False
+                    if event_name in ("beforeshellexecution", "beforemcpexecution", "beforereadfile"):
+                        try:
+                            _, live_tid, _ = helper.extract_tool_info(payload)
+                            already_gated = helper.has_turn_pre_tool(live_state_dir, live_tid)
+                        except Exception:
+                            already_gated = False
+                    if not already_gated:
+                        from step23.harnesses.cursor.events import _evaluate_cursor_watchtower
+
+                        live_rid = (
+                            helper.read_daemon_run_id(live_state_dir, api_base=api_base)
+                            or helper.read_active_run_id(live_state_dir, api_base=api_base)
+                            or helper.read_last_run_id(live_state_dir, api_base=api_base)
+                        )
+                        if _evaluate_cursor_watchtower(
+                            event_name=event_name,
+                            payload=payload,
+                            session_id=session_id,
+                            run_id=live_rid,
+                            state_dir=live_state_dir,
+                            emit_stdout=True,
+                        ):
+                            enqueue_cursor_event(qdir, raw, args, script_path=script_path, helper=helper)
+                            return 0
             if enqueue_cursor_event(qdir, raw, args, script_path=script_path, helper=helper):
                 emit_default_cursor_json(event_name)
                 return 0

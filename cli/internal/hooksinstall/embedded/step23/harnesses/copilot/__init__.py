@@ -185,3 +185,21 @@ class CopilotHarness(HarnessAdapter):
         if feedback_text and ev != "pretooluse":
             return json.dumps({"additionalContext": feedback_text})
         return "{}"
+
+    def deny_stdout_for_event(
+        self,
+        event_name: str,
+        reason: str = "",
+        payload: dict = None,
+        argv: list = None,
+    ) -> str:
+        ev = (event_name or "").strip().lower()
+        msg = str(reason or "").strip()
+        if ev == "pretooluse":
+            return json.dumps(
+                {
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": msg,
+                }
+            )
+        return json.dumps({"continue": False, "stopReason": msg})

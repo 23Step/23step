@@ -1,0 +1,32 @@
+version: 1
+enabled: true
+description: Balanced — scans outbound HTTP & MCP requests for secrets (including base64-encoded payloads) and scrubs secrets from MCP responses.
+scan_requests: true
+scan_responses: true
+scan_mcp: true
+use_builtin_secret_rules: true
+builtin_secret_action: deny
+entropy_enabled: false
+entropy_threshold: 4.7
+entropy_min_length: 28
+entropy_action: ask
+peek_base64: true
+redact_responses: true
+rules:
+  - id: wt-dlp-private-key
+    name: Private key egress
+    enabled: true
+    action: deny
+    direction: request
+    pattern: '-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY-----'
+    severity: critical
+    message: Blocked outbound transmission of raw PEM private key.
+
+  - id: wt-dlp-db-conn-string
+    name: Database connection URI with embedded password
+    enabled: true
+    action: ask
+    direction: request
+    pattern: '\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:/@\s]+:[^@\s]{6,}@[^/\s]+'
+    severity: high
+    message: Confirm sending a database URI with embedded credentials.

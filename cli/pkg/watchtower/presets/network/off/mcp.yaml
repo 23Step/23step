@@ -1,0 +1,13 @@
+version: 1
+enabled: false
+description: Disabled — MCP proxy enforcement is turned off (passive inventory only).
+default_action: allow
+pin_schemas: false
+on_schema_change: alert
+block_unpinned_npx: false
+block_lan_bind: false
+ask_timeout_seconds: 120
+on_timeout: deny
+allowed_servers: []
+denied_servers: []
+rules: []

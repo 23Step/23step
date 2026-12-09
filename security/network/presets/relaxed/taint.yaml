@@ -1,0 +1,7 @@
+version: 1
+enabled: false
+description: Relaxed — taint tracking is off by default in relaxed mode.
+ttl_minutes: 60
+sensitive_sources: []
+untrusted_sources: []
+flows: []

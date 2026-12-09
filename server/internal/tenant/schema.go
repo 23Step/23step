@@ -1249,6 +1249,114 @@ CREATE TABLE IF NOT EXISTS session_launch_requests (
 );
 CREATE INDEX IF NOT EXISTS session_launch_requests_claim ON session_launch_requests(org_id, owner_email, host_key, status, created_unix ASC);
 CREATE INDEX IF NOT EXISTS session_launch_requests_owner ON session_launch_requests(org_id, owner_email, created_unix DESC);
+
+CREATE TABLE IF NOT EXISTS watchtower_org_configs (
+  org_id TEXT PRIMARY KEY,
+  policy_preset TEXT NOT NULL DEFAULT 'off',
+  policy_yaml TEXT NOT NULL DEFAULT '',
+  policy_updated_at TEXT NOT NULL DEFAULT '',
+  policy_updated_by TEXT NOT NULL DEFAULT '',
+  network_preset TEXT NOT NULL DEFAULT 'off',
+  version BIGINT NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT '',
+  updated_unix BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS watchtower_network_files (
+  org_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'domains',
+  content TEXT NOT NULL DEFAULT '',
+  version BIGINT NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_unix BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (org_id, name)
+);
+CREATE INDEX IF NOT EXISTS watchtower_network_files_org ON watchtower_network_files(org_id, name);
+
+CREATE TABLE IF NOT EXISTS watchtower_inventory (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  server_name TEXT NOT NULL DEFAULT '',
+  source_path TEXT NOT NULL DEFAULT '',
+  endpoint TEXT NOT NULL DEFAULT '',
+  schema_hash TEXT NOT NULL DEFAULT '',
+  prev_schema_hash TEXT NOT NULL DEFAULT '',
+  hash_change_count INTEGER NOT NULL DEFAULT 0,
+  harness TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  call_count BIGINT NOT NULL DEFAULT 0,
+  first_seen_at TEXT NOT NULL,
+  first_seen_unix BIGINT NOT NULL DEFAULT 0,
+  last_seen_at TEXT NOT NULL,
+  last_seen_unix BIGINT NOT NULL DEFAULT 0,
+  last_run_id TEXT NOT NULL DEFAULT '',
+  last_share_id TEXT NOT NULL DEFAULT '',
+  last_user_email TEXT NOT NULL DEFAULT '',
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  UNIQUE (org_id, kind, server_name, name)
+);
+CREATE INDEX IF NOT EXISTS watchtower_inventory_org_kind ON watchtower_inventory(org_id, kind, last_seen_unix DESC);
+
+CREATE TABLE IF NOT EXISTS watchtower_alerts (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
+  share_id TEXT NOT NULL DEFAULT '',
+  trace_event_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'policy',
+  config_file TEXT NOT NULL DEFAULT 'policy.yaml',
+  rule_id TEXT NOT NULL,
+  rule_name TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  event_type TEXT NOT NULL DEFAULT '',
+  tool_name TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT 'medium',
+  category TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  match_preview TEXT NOT NULL DEFAULT '',
+  pattern TEXT NOT NULL DEFAULT '',
+  harness TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  user_email TEXT NOT NULL DEFAULT '',
+  resolved_by TEXT NOT NULL DEFAULT '',
+  resolved_at TEXT NOT NULL DEFAULT '',
+  acknowledged INTEGER NOT NULL DEFAULT 0,
+  taint_tags_json TEXT NOT NULL DEFAULT '[]',
+  schema_hash TEXT NOT NULL DEFAULT '',
+  prev_schema_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_unix BIGINT NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL DEFAULT '',
+  expires_unix BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS watchtower_alerts_org_created ON watchtower_alerts(org_id, created_unix DESC);
+CREATE INDEX IF NOT EXISTS watchtower_alerts_org_live ON watchtower_alerts(org_id, status, acknowledged, created_unix DESC);
+CREATE INDEX IF NOT EXISTS watchtower_alerts_org_rule ON watchtower_alerts(org_id, source, config_file, rule_id, created_unix DESC);
+
+CREATE TABLE IF NOT EXISTS watchtower_rule_votes (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  alert_id TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'policy',
+  config_file TEXT NOT NULL DEFAULT 'policy.yaml',
+  rule_id TEXT NOT NULL,
+  rule_name TEXT NOT NULL DEFAULT '',
+  vote TEXT NOT NULL,
+  user_email TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_unix BIGINT NOT NULL DEFAULT 0,
+  UNIQUE (org_id, alert_id, user_email, vote)
+);
+CREATE INDEX IF NOT EXISTS watchtower_rule_votes_org_rule ON watchtower_rule_votes(org_id, source, config_file, rule_id, vote);
 `
 
 // postgresSchema is applied by the migrator role under an advisory lock.
@@ -4153,4 +4261,180 @@ ALTER TABLE user_host_daemons ADD COLUMN IF NOT EXISTS machine_id TEXT NOT NULL 
 ALTER TABLE session_launch_requests ADD COLUMN IF NOT EXISTS target_machine_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE session_launch_requests ADD COLUMN IF NOT EXISTS claimed_by_machine_id TEXT NOT NULL DEFAULT '';
 `
+
+// postgresV65 adds Watchtower org security policy configs, modular network proxy
+// config files, passive MCP/tool/skill inventory, inline ASK/DENY alerts, rule
+// votes (downvotes on ASK, upvotes on DENY), and security_gate trace_events update RLS.
+const postgresV65 = `
+CREATE TABLE IF NOT EXISTS watchtower_org_configs (
+  org_id TEXT PRIMARY KEY,
+  policy_preset TEXT NOT NULL DEFAULT 'off',
+  policy_yaml TEXT NOT NULL DEFAULT '',
+  policy_updated_at TEXT NOT NULL DEFAULT '',
+  policy_updated_by TEXT NOT NULL DEFAULT '',
+  network_preset TEXT NOT NULL DEFAULT 'off',
+  version BIGINT NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT '',
+  updated_unix BIGINT NOT NULL DEFAULT 0
+);
+ALTER TABLE watchtower_org_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE watchtower_org_configs FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS watchtower_org_configs_org ON watchtower_org_configs;
+CREATE POLICY watchtower_org_configs_org ON watchtower_org_configs FOR ALL
+  USING (org_id = current_setting('app.org_id', true))
+  WITH CHECK (org_id = current_setting('app.org_id', true));
+DROP POLICY IF EXISTS admin_all ON watchtower_org_configs;
+CREATE POLICY admin_all ON watchtower_org_configs FOR ALL
+  USING (current_setting('app.admin_access', true) = '1')
+  WITH CHECK (current_setting('app.admin_access', true) = '1');
+
+CREATE TABLE IF NOT EXISTS watchtower_network_files (
+  org_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'domains',
+  content TEXT NOT NULL DEFAULT '',
+  version BIGINT NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_unix BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (org_id, name)
+);
+CREATE INDEX IF NOT EXISTS watchtower_network_files_org ON watchtower_network_files (org_id, name);
+ALTER TABLE watchtower_network_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE watchtower_network_files FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS watchtower_network_files_org ON watchtower_network_files;
+CREATE POLICY watchtower_network_files_org ON watchtower_network_files FOR ALL
+  USING (org_id = current_setting('app.org_id', true))
+  WITH CHECK (org_id = current_setting('app.org_id', true));
+DROP POLICY IF EXISTS admin_all ON watchtower_network_files;
+CREATE POLICY admin_all ON watchtower_network_files FOR ALL
+  USING (current_setting('app.admin_access', true) = '1')
+  WITH CHECK (current_setting('app.admin_access', true) = '1');
+
+CREATE TABLE IF NOT EXISTS watchtower_inventory (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  server_name TEXT NOT NULL DEFAULT '',
+  source_path TEXT NOT NULL DEFAULT '',
+  endpoint TEXT NOT NULL DEFAULT '',
+  schema_hash TEXT NOT NULL DEFAULT '',
+  prev_schema_hash TEXT NOT NULL DEFAULT '',
+  hash_change_count INTEGER NOT NULL DEFAULT 0,
+  harness TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  call_count BIGINT NOT NULL DEFAULT 0,
+  first_seen_at TEXT NOT NULL,
+  first_seen_unix BIGINT NOT NULL DEFAULT 0,
+  last_seen_at TEXT NOT NULL,
+  last_seen_unix BIGINT NOT NULL DEFAULT 0,
+  last_run_id TEXT NOT NULL DEFAULT '',
+  last_share_id TEXT NOT NULL DEFAULT '',
+  last_user_email TEXT NOT NULL DEFAULT '',
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  UNIQUE (org_id, kind, server_name, name)
+);
+CREATE INDEX IF NOT EXISTS watchtower_inventory_org_kind ON watchtower_inventory (org_id, kind, last_seen_unix DESC);
+ALTER TABLE watchtower_inventory ENABLE ROW LEVEL SECURITY;
+ALTER TABLE watchtower_inventory FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS watchtower_inventory_org ON watchtower_inventory;
+CREATE POLICY watchtower_inventory_org ON watchtower_inventory FOR ALL
+  USING (org_id = current_setting('app.org_id', true))
+  WITH CHECK (org_id = current_setting('app.org_id', true));
+DROP POLICY IF EXISTS admin_all ON watchtower_inventory;
+CREATE POLICY admin_all ON watchtower_inventory FOR ALL
+  USING (current_setting('app.admin_access', true) = '1')
+  WITH CHECK (current_setting('app.admin_access', true) = '1');
+
+CREATE TABLE IF NOT EXISTS watchtower_alerts (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
+  share_id TEXT NOT NULL DEFAULT '',
+  trace_event_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'policy',
+  config_file TEXT NOT NULL DEFAULT 'policy.yaml',
+  rule_id TEXT NOT NULL,
+  rule_name TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  event_type TEXT NOT NULL DEFAULT '',
+  tool_name TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT 'medium',
+  category TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  match_preview TEXT NOT NULL DEFAULT '',
+  pattern TEXT NOT NULL DEFAULT '',
+  harness TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  user_email TEXT NOT NULL DEFAULT '',
+  resolved_by TEXT NOT NULL DEFAULT '',
+  resolved_at TEXT NOT NULL DEFAULT '',
+  acknowledged INTEGER NOT NULL DEFAULT 0,
+  taint_tags_json TEXT NOT NULL DEFAULT '[]',
+  schema_hash TEXT NOT NULL DEFAULT '',
+  prev_schema_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_unix BIGINT NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL DEFAULT '',
+  expires_unix BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS watchtower_alerts_org_created ON watchtower_alerts (org_id, created_unix DESC);
+CREATE INDEX IF NOT EXISTS watchtower_alerts_org_live ON watchtower_alerts (org_id, status, acknowledged, created_unix DESC);
+CREATE INDEX IF NOT EXISTS watchtower_alerts_org_rule ON watchtower_alerts (org_id, source, config_file, rule_id, created_unix DESC);
+ALTER TABLE watchtower_alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE watchtower_alerts FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS watchtower_alerts_org ON watchtower_alerts;
+CREATE POLICY watchtower_alerts_org ON watchtower_alerts FOR ALL
+  USING (org_id = current_setting('app.org_id', true))
+  WITH CHECK (org_id = current_setting('app.org_id', true));
+DROP POLICY IF EXISTS admin_all ON watchtower_alerts;
+CREATE POLICY admin_all ON watchtower_alerts FOR ALL
+  USING (current_setting('app.admin_access', true) = '1')
+  WITH CHECK (current_setting('app.admin_access', true) = '1');
+
+CREATE TABLE IF NOT EXISTS watchtower_rule_votes (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  alert_id TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'policy',
+  config_file TEXT NOT NULL DEFAULT 'policy.yaml',
+  rule_id TEXT NOT NULL,
+  rule_name TEXT NOT NULL DEFAULT '',
+  vote TEXT NOT NULL,
+  user_email TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_unix BIGINT NOT NULL DEFAULT 0,
+  UNIQUE (org_id, alert_id, user_email, vote)
+);
+CREATE INDEX IF NOT EXISTS watchtower_rule_votes_org_rule ON watchtower_rule_votes (org_id, source, config_file, rule_id, vote);
+ALTER TABLE watchtower_rule_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE watchtower_rule_votes FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS watchtower_rule_votes_org ON watchtower_rule_votes;
+CREATE POLICY watchtower_rule_votes_org ON watchtower_rule_votes FOR ALL
+  USING (org_id = current_setting('app.org_id', true))
+  WITH CHECK (org_id = current_setting('app.org_id', true));
+DROP POLICY IF EXISTS admin_all ON watchtower_rule_votes;
+CREATE POLICY admin_all ON watchtower_rule_votes FOR ALL
+  USING (current_setting('app.admin_access', true) = '1')
+  WITH CHECK (current_setting('app.admin_access', true) = '1');
+
+DROP POLICY IF EXISTS trace_events_update_security_gate ON trace_events;
+CREATE POLICY trace_events_update_security_gate ON trace_events FOR UPDATE
+  USING (org_id = current_setting('app.org_id', true) AND kind = 'security_gate')
+  WITH CHECK (org_id = current_setting('app.org_id', true) AND kind = 'security_gate');
+`
+
+var v65Tables = []string{
+	"watchtower_org_configs",
+	"watchtower_network_files",
+	"watchtower_inventory",
+	"watchtower_alerts",
+	"watchtower_rule_votes",
+}
 

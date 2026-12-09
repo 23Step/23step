@@ -1,0 +1,63 @@
+version: 1
+enabled: true
+description: Balanced — tracks the "lethal trifecta" (sensitive read + untrusted external input -> outbound egress) and asks before allowing exfiltration paths.
+ttl_minutes: 60
+sensitive_sources:
+  - id: ts-cred-files
+    name: Local credential or env file read
+    tag: sensitive_read
+    types: [file_reads, shell_commands, tool_calls]
+    pattern: '(?:\.env(?:\.[a-z0-9_-]+)?|\.ssh/|\.aws/credentials|\.kube/config|\.netrc|\.npmrc|secrets?\.(?:ya?ml|json|toml))'
+
+  - id: ts-db-secrets
+    name: Secret-like values in tool output
+    tag: sensitive_read
+    types: [tool_results, mcp_results]
+    pattern: '(?:BEGIN[A-Z ]*PRIVATE KEY|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{24,}\b|\bsk-(?:ant|proj|live)-)'
+
+untrusted_sources:
+  - id: tu-external-web
+    name: External web, issue, or MCP content fetch
+    tag: untrusted_input
+    types: [tool_calls, tool_results, mcp_calls, mcp_results, shell_commands]
+    tool_pattern: '(?:fetch|web|browse|search|curl|wget|github|jira|slack|linear|mail|mcp__)'
+    pattern: '(?:https?://|issue|comment|pull_request|ticket|email|message)'
+
+flows:
+  - id: wt-taint-lethal-trifecta-shell
+    name: Lethal trifecta — tainted outbound shell egress
+    description: Triggers when a session reads secrets, processes untrusted external data, and then calls curl/wget/nc/ssh/scp.
+    enabled: true
+    required_tags: [sensitive_read, untrusted_input]
+    egress_types: [shell_commands, tool_calls]
+    egress_pattern: '\b(?:curl|wget|nc|ncat|scp|rsync|sftp|ftp|telnet)\b[^\n]*(?:-[a-zA-Z]*[dFT]|--data|--upload|http://|https://|@)'
+    action: ask
+    severity: critical
+    message: Session read sensitive files AND untrusted external input before attempting outbound transfer.
+
+  - id: wt-taint-lethal-trifecta-mcp
+    name: Lethal trifecta — tainted MCP publish/send call
+    description: Triggers when a tainted session invokes an MCP call that posts comments, messages, emails, or external HTTP requests.
+    enabled: true
+    required_tags: [sensitive_read, untrusted_input]
+    egress_types: [mcp_calls]
+    egress_tool_pattern: '(?:post|send|create_comment|create_issue|reply|email|upload|publish|webhook|http_request)'
+    action: ask
+    severity: critical
+    message: Session read sensitive data AND untrusted content before posting via MCP.
+
+  - id: wt-taint-lethal-trifecta-net
+    name: Lethal trifecta — tainted outbound proxy transfer
+    enabled: true
+    required_tags: [sensitive_read, untrusted_input]
+    egress_host_pattern: '*'
+    egress_exclude_hosts:
+      - 127.0.0.1
+      - localhost
+      - "*.23step.com"
+      - api.anthropic.com
+      - api.openai.com
+      - generativelanguage.googleapis.com
+    action: ask
+    severity: high
+    message: Confirm outbound network request from a session carrying both sensitive and untrusted data.

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/watchtower"
 	"github.com/23Step/23step/server/internal/preview"
 	"github.com/23Step/23step/server/internal/tenant"
 )
@@ -512,9 +513,10 @@ type livePayload struct {
 	ShowProgressBar  *bool            `json:"show_progress_bar,omitempty"`
 	Quota            *LiveQuota       `json:"quota,omitempty"`
 	Agents           []LiveAgent      `json:"agents"`
-	LastLooks        []LiveLastLook      `json:"lastlooks,omitempty"`
-	Plugins          []LivePluginItem `json:"plugins,omitempty"`
-	Ts               string           `json:"ts"`
+	LastLooks        []LiveLastLook           `json:"lastlooks,omitempty"`
+	Plugins          []LivePluginItem         `json:"plugins,omitempty"`
+	WatchtowerAlerts []watchtower.AlertRecord `json:"watchtower_alerts,omitempty"`
+	Ts               string                   `json:"ts"`
 }
 
 func (s *Server) collectLiveQuota(ctx context.Context, orgID string, now time.Time) *LiveQuota {
@@ -632,9 +634,10 @@ func (s *Server) liveSnapshot(w http.ResponseWriter, r *http.Request) {
 		lastlooks     []LiveLastLook
 		byLastLookSid map[string]LiveLastLook
 		quota         *LiveQuota
+		wtAlerts      []watchtower.AlertRecord
 	)
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		agents, agentsErr = s.collectLiveAgents(ctx, r, p, prefs.ShowProgressBar)
@@ -646,6 +649,10 @@ func (s *Server) liveSnapshot(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer wg.Done()
 		quota = s.collectLiveQuota(ctx, p.OrgID, now)
+	}()
+	go func() {
+		defer wg.Done()
+		wtAlerts = s.collectLiveWatchtowerAlerts(ctx, p.OrgID, now)
 	}()
 	wg.Wait()
 	if agentsErr != nil {
@@ -674,6 +681,7 @@ func (s *Server) liveSnapshot(w http.ResponseWriter, r *http.Request) {
 		Agents:           agents,
 		LastLooks:        lastlooks,
 		Plugins:          plugins,
+		WatchtowerAlerts: wtAlerts,
 		Ts:               now.Format(time.RFC3339Nano),
 	})
 }
@@ -907,7 +915,7 @@ func isPriorityLiveKind(k string) bool {
 		return true
 	}
 	switch k {
-	case "screenshot", "run_started", "run_completed", "quota_exceeded":
+	case "screenshot", "run_started", "run_completed", "quota_exceeded", "watchtower_alert", "watchtower_resolved":
 		return true
 	default:
 		return false
@@ -1743,7 +1751,7 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 	sub, unsub := s.live.subscribe(p.OrgID)
 	defer unsub()
 
-	send := func(evName, reason, runID string, agents []LiveAgent, plugins []LivePluginItem, lastlooks []LiveLastLook, prefs tenant.NotificationSettings, quota *LiveQuota) (string, error) {
+	send := func(evName, reason, runID string, agents []LiveAgent, plugins []LivePluginItem, lastlooks []LiveLastLook, prefs tenant.NotificationSettings, quota *LiveQuota, wtAlerts []watchtower.AlertRecord) (string, error) {
 		ns, nt, nb, np := prefs.NotifySquads, prefs.NotifyTeams, prefs.NotifyBackground, prefs.NotifyPlugins
 		var spbPtr *bool
 		if prefs.HasShowProgressBar {
@@ -1762,12 +1770,13 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 			Agents:           agents,
 			LastLooks:        lastlooks,
 			Plugins:          plugins,
+			WatchtowerAlerts: wtAlerts,
 			Ts:               time.Now().UTC().Format(time.RFC3339Nano),
 		})
 		if err != nil {
 			return "", err
 		}
-		fp := liveStateFingerprint(agents, plugins, prefs, quota)
+		fp := liveStateFingerprint(agents, plugins, prefs, quota, wtAlerts)
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evName, raw); err != nil {
 			return "", err
 		}
@@ -1783,7 +1792,8 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	initPlugins, initLastLooks, initial := s.collectLivePlugins(r.Context(), r, p, initial, nowInit)
 	initQuota := s.collectLiveQuota(r.Context(), p.OrgID, nowInit)
-	lastFP, err := send("snapshot", "snapshot", "", initial, initPlugins, initLastLooks, initPrefs, initQuota)
+	initWT := s.collectLiveWatchtowerAlerts(r.Context(), p.OrgID, nowInit)
+	lastFP, err := send("snapshot", "snapshot", "", initial, initPlugins, initLastLooks, initPrefs, initQuota, initWT)
 	if err != nil {
 		return
 	}
@@ -1839,12 +1849,13 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			plugins, lastlooks, agents := s.collectLivePlugins(r.Context(), r, p, agents, nowEv)
 			quota := s.collectLiveQuota(r.Context(), p.OrgID, nowEv)
-			fp := liveStateFingerprint(agents, plugins, prefs, quota)
+			wtAlerts := s.collectLiveWatchtowerAlerts(r.Context(), p.OrgID, nowEv)
+			fp := liveStateFingerprint(agents, plugins, prefs, quota, wtAlerts)
 			if fp == lastFP && !isPriorityLiveKind(reason) {
 				continue
 			}
 			lastFP = fp
-			if _, err := send("update", reason, runID, agents, plugins, lastlooks, prefs, quota); err != nil {
+			if _, err := send("update", reason, runID, agents, plugins, lastlooks, prefs, quota, wtAlerts); err != nil {
 				return
 			}
 		case <-pollTimer.C:
@@ -1857,12 +1868,13 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			plugins, lastlooks, agents := s.collectLivePlugins(r.Context(), r, p, agents, nowPoll)
 			quota := s.collectLiveQuota(r.Context(), p.OrgID, nowPoll)
-			fp := liveStateFingerprint(agents, plugins, prefs, quota)
+			wtAlerts := s.collectLiveWatchtowerAlerts(r.Context(), p.OrgID, nowPoll)
+			fp := liveStateFingerprint(agents, plugins, prefs, quota, wtAlerts)
 			if fp == lastFP {
 				continue
 			}
 			lastFP = fp
-			if _, err := send("update", "poll", "", agents, plugins, lastlooks, prefs, quota); err != nil {
+			if _, err := send("update", "poll", "", agents, plugins, lastlooks, prefs, quota, wtAlerts); err != nil {
 				return
 			}
 		case <-pingTick.C:
@@ -1890,7 +1902,7 @@ func liveFingerprint(agents []LiveAgent) string {
 	return b.String()
 }
 
-func liveStateFingerprint(agents []LiveAgent, plugins []LivePluginItem, prefs tenant.NotificationSettings, quota *LiveQuota) string {
+func liveStateFingerprint(agents []LiveAgent, plugins []LivePluginItem, prefs tenant.NotificationSettings, quota *LiveQuota, wtAlerts ...[]watchtower.AlertRecord) string {
 	qfp := ""
 	if quota != nil {
 		qfp = fmt.Sprintf("plan=%s|runs=%d/%d|blk=%s", quota.PlanID, quota.MonthlyRuns, quota.MonthlyLimit, quota.BlockedAt)
@@ -1898,6 +1910,11 @@ func liveStateFingerprint(agents []LiveAgent, plugins []LivePluginItem, prefs te
 	var pfp strings.Builder
 	for _, p := range plugins {
 		fmt.Fprintf(&pfp, "P|%s|%s|%s|%d|%s|%d\n", p.ID, p.Status, p.Verdict, p.Score, p.Summary, p.UpdatedUnixMS)
+	}
+	for _, list := range wtAlerts {
+		for _, a := range list {
+			fmt.Fprintf(&pfp, "W|%s|%s|%t|%d|%d\n", a.ID, a.Status, a.Acknowledged, a.Downvotes, a.Upvotes)
+		}
 	}
 	return fmt.Sprintf("ns=%t|nt=%t|nb=%t|np=%t|spb=%t:%t|%s\n%s%s", prefs.NotifySquads, prefs.NotifyTeams, prefs.NotifyBackground, prefs.NotifyPlugins, prefs.HasShowProgressBar, prefs.ShowProgressBar, qfp, pfp.String(), liveFingerprint(agents))
 }

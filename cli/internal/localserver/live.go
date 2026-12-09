@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/watchtower"
 )
 
 const progressCalibrationTTL = 45 * time.Second
@@ -120,7 +121,8 @@ type LiveSnapshot struct {
 	NotifyBackground *bool          `json:"notify_background,omitempty"`
 	ShowProgressBar  *bool          `json:"show_progress_bar,omitempty"`
 	UIPrefs          map[string]any `json:"ui_prefs,omitempty"`
-	Agents           []LiveAgent    `json:"agents"`
+	Agents           []LiveAgent              `json:"agents"`
+	WatchtowerAlerts []watchtower.AlertRecord `json:"watchtower_alerts,omitempty"`
 }
 
 type liveHub struct {
@@ -984,6 +986,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		ShowProgressBar:  spbPtr,
 		UIPrefs:          prefs,
 		Agents:           agents,
+		WatchtowerAlerts: s.store.ListLiveWatchtowerAlerts(ctx, now.Add(-15*time.Minute).Unix()),
 	}, nil
 }
 

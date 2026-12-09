@@ -132,6 +132,7 @@ func navLinksAdmin(active string, _ bool) string {
 		{"runs", "/app/runs", "Runs"},
 		{"launch", "/app/launch", "Launch"},
 		{"brain", "/app/brain", "Brain"},
+		{"watchtower", "/app/watchtower", "Watchtower"},
 		{"plugins", "/app/plugins", "Plugins"},
 	}
 	for _, item := range items {

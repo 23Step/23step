@@ -1,0 +1,322 @@
+package viewer
+
+// WatchtowerBodyHTML is the shared open-source Watchtower security tab body
+// rendered by both the Go server (Cloud / Self-Hosted) and `23step serve --open`.
+// All dynamic values are rendered safely via watchtower.js using textContent.
+const WatchtowerBodyHTML = `<main class="wrap stack wt-page" data-wt-root>
+  <section class="card wt-hero">
+    <div class="wt-hero-head">
+      <div>
+        <span class="kicker">Open-source agentic security</span>
+        <h1 class="wt-title">Watchtower</h1>
+        <p class="muted wt-subtitle">Passive MCP, tool &amp; skill inventory, org-level <code>ASK</code> / <code>DENY</code> policy files, and modular daemon network proxy configs.</p>
+      </div>
+      <div class="wt-hero-meta">
+        <span class="wt-badge" data-wt-policy-badge>Policy: off</span>
+        <span class="wt-badge" data-wt-network-badge>Network proxy: off</span>
+        <span class="wt-badge wt-badge-role" data-wt-role-badge>Loading…</span>
+      </div>
+    </div>
+    <div class="wt-banner wt-banner-info" data-wt-readonly-banner hidden>
+      <strong>Read-only view:</strong> All organization members can inspect Watchtower inventory, policy files, network proxy configs, and rule votes. Only an <strong>org admin</strong> can modify policies or configs.
+    </div>
+    <div class="wt-banner" data-wt-toast hidden role="status"></div>
+    <div class="wt-kpis" data-wt-kpis>
+      <div class="wt-kpi"><span class="wt-kpi-label">MCP servers</span><strong data-kpi="mcp_server">0</strong></div>
+      <div class="wt-kpi"><span class="wt-kpi-label">MCP tools</span><strong data-kpi="mcp_tool">0</strong></div>
+      <div class="wt-kpi"><span class="wt-kpi-label">Built-in tools</span><strong data-kpi="tool">0</strong></div>
+      <div class="wt-kpi"><span class="wt-kpi-label">Skills &amp; rules</span><strong data-kpi="skills_rules">0</strong></div>
+      <div class="wt-kpi"><span class="wt-kpi-label">Schema drifts</span><strong data-kpi="drifted">0</strong></div>
+      <div class="wt-kpi"><span class="wt-kpi-label">Pending ASK</span><strong data-kpi="pending_ask">0</strong></div>
+    </div>
+    <div class="wt-tabs" role="tablist" aria-label="Watchtower sections">
+      <button type="button" class="wt-tab is-active" role="tab" aria-selected="true" data-wt-tab="inventory">Inventory</button>
+      <button type="button" class="wt-tab" role="tab" aria-selected="false" data-wt-tab="policy">Policy File <span class="wt-tab-pill" data-wt-tab-policy-count>0</span></button>
+      <button type="button" class="wt-tab" role="tab" aria-selected="false" data-wt-tab="network">Network Proxy Configs <span class="wt-tab-pill" data-wt-tab-network-count>4</span></button>
+      <button type="button" class="wt-tab" role="tab" aria-selected="false" data-wt-tab="alerts">Alerts &amp; Decisions <span class="wt-tab-pill wt-tab-pill-alert" data-wt-tab-alert-count hidden>0</span></button>
+    </div>
+  </section>
+
+  <!-- TAB 1: PASSIVE INVENTORY -->
+  <section class="stack" data-wt-panel="inventory">
+    <div class="card stack">
+      <div class="wt-section-head">
+        <div>
+          <h2>Passive MCP, Tool &amp; Skill Inventory</h2>
+          <p class="muted">Automatically populated from trace ingestion, local coding-agent hook discovery, and Watchtower MCP proxy <code>tools/list</code> schema hashing.</p>
+        </div>
+        <div class="wt-actions">
+          <button type="button" class="btn ghost" data-wt-refresh-inv>Refresh</button>
+          <a class="btn ghost" href="https://github.com/23Step/23step-scanner" target="_blank" rel="noopener noreferrer">23step-scanner skill ↗</a>
+        </div>
+      </div>
+      <div class="wt-filters">
+        <select data-wt-inv-kind aria-label="Filter by kind">
+          <option value="all">All kinds</option>
+          <option value="mcp_server">MCP servers</option>
+          <option value="mcp_tool">MCP tools</option>
+          <option value="tool">Built-in tools</option>
+          <option value="skill">Skills (SKILL.md)</option>
+          <option value="rule_file">Rule files (AGENTS.md / CLAUDE.md)</option>
+          <option value="hook">Hooks</option>
+        </select>
+        <input type="search" placeholder="Search name, MCP server, path, repo…" data-wt-inv-search />
+      </div>
+      <div class="wt-table-wrap">
+        <table class="wt-table">
+          <thead>
+            <tr>
+              <th>Kind</th>
+              <th>Name</th>
+              <th>Server / Path</th>
+              <th>Schema Hash</th>
+              <th>Harness / Repo</th>
+              <th>Calls</th>
+              <th>Last Seen</th>
+              <th>Context</th>
+            </tr>
+          </thead>
+          <tbody data-wt-inv-tbody>
+            <tr><td colspan="8" class="muted">Loading inventory…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: ORG POLICY FILE (policy.yaml) -->
+  <section class="stack" data-wt-panel="policy" hidden>
+    <div class="card stack">
+      <div class="wt-section-head">
+        <div>
+          <h2>Policy Safety Preset (<code>policy.yaml</code>)</h2>
+          <p class="muted">Synced automatically into the local <code>23step</code> daemon. Select a built-in open-source safety level or turn enforcement <strong>Off</strong>.</p>
+        </div>
+        <div class="wt-meta-right">
+          <span class="muted" data-wt-policy-meta></span>
+        </div>
+      </div>
+      <div class="wt-preset-grid" data-wt-policy-presets></div>
+    </div>
+
+    <div class="card stack">
+      <div class="wt-section-head">
+        <div>
+          <h2>Configured Rules &amp; Developer Votes</h2>
+          <p class="muted"><strong>Downvotes</strong> on <code>ASK</code> rules indicate developers want the rule removed. <strong>Upvotes</strong> on <code>DENY</code> rules indicate developers want it relaxed to <code>ASK</code>.</p>
+        </div>
+        <button type="button" class="btn ghost" data-wt-toggle-add-rule data-wt-admin-only>+ Add rule</button>
+      </div>
+
+      <form class="wt-rule-form" data-wt-add-rule-form hidden>
+        <div class="wt-form-grid">
+          <label>Rule ID<input name="id" required placeholder="wt-custom-rule" pattern="^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$" /></label>
+          <label>Name<input name="name" required placeholder="Block prod deploy flag" /></label>
+          <label>Action
+            <select name="action">
+              <option value="ask">ASK (prompt via live widget)</option>
+              <option value="deny">DENY (block immediately)</option>
+            </select>
+          </label>
+          <label>Severity
+            <select name="severity">
+              <option value="low">low</option>
+              <option value="medium" selected>medium</option>
+              <option value="high">high</option>
+              <option value="critical">critical</option>
+            </select>
+          </label>
+        </div>
+        <div class="wt-type-checks" data-wt-type-checks></div>
+        <div class="wt-form-grid">
+          <label>Regex Pattern (RE2)<input name="pattern" required placeholder="\bprod-secret\b" class="wt-mono" /></label>
+          <label>Tool Name Pattern (optional)<input name="tool_pattern" placeholder="^(?:Bash|run_command)$" class="wt-mono" /></label>
+        </div>
+        <label>Message shown on match<input name="message" placeholder="Explain why this action requires review or is blocked." /></label>
+        <div class="wt-actions">
+          <button type="submit" class="btn">Append &amp; save rule</button>
+          <button type="button" class="btn ghost" data-wt-cancel-add-rule>Cancel</button>
+        </div>
+      </form>
+
+      <div class="wt-table-wrap">
+        <table class="wt-table">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Rule</th>
+              <th>Types</th>
+              <th>Regex Pattern</th>
+              <th>Severity</th>
+              <th>Hits &amp; Votes</th>
+              <th>Latest Step</th>
+              <th data-wt-admin-only>Admin</th>
+            </tr>
+          </thead>
+          <tbody data-wt-policy-rules-tbody>
+            <tr><td colspan="8" class="muted">No rules configured (mode: off).</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card stack">
+      <div class="wt-section-head">
+        <div>
+          <h2>Raw <code>policy.yaml</code></h2>
+          <p class="muted">Supports YAML or JSON. All regexes are validated with Go RE2 (ReDoS-safe) before saving. Open-source presets live in <code>security/policies/presets/</code>.</p>
+        </div>
+        <div class="wt-actions">
+          <button type="button" class="btn" data-wt-save-policy data-wt-admin-only>Save policy.yaml</button>
+        </div>
+      </div>
+      <textarea class="wt-editor wt-mono" rows="18" spellcheck="false" data-wt-policy-editor aria-label="policy.yaml editor"></textarea>
+    </div>
+
+    <div class="card stack">
+      <h2>Dry-Run Policy Tester</h2>
+      <div class="wt-form-grid">
+        <label>Event type
+          <select data-wt-test-type>
+            <option value="shell_commands">shell_commands</option>
+            <option value="prompts">prompts</option>
+            <option value="thoughts">thoughts</option>
+            <option value="tool_calls">tool_calls</option>
+            <option value="tool_results">tool_results</option>
+            <option value="file_reads">file_reads</option>
+            <option value="file_edits">file_edits</option>
+            <option value="mcp_calls">mcp_calls</option>
+            <option value="mcp_results">mcp_results</option>
+          </select>
+        </label>
+        <label>Tool name (optional)<input type="text" data-wt-test-tool placeholder="Bash" /></label>
+      </div>
+      <label>Sample input<textarea rows="3" class="wt-mono" data-wt-test-input placeholder="git push --force origin main"></textarea></label>
+      <div class="wt-actions">
+        <button type="button" class="btn ghost" data-wt-run-test>Test against draft policy</button>
+        <span class="wt-test-result" data-wt-test-result></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: SEPARATE MODULAR NETWORK PROXY CONFIG FILES -->
+  <section class="stack" data-wt-panel="network" hidden>
+    <div class="card stack">
+      <div class="wt-section-head">
+        <div>
+          <h2>Network Proxy Safety Preset</h2>
+          <p class="muted">Managed separately from <code>policy.yaml</code>. Controls the daemon's local explicit HTTP/HTTPS <code>CONNECT</code> forward proxy, MCP <code>stdio</code>/HTTP proxy, DLP/entropy scanner, and stateful lethal-trifecta taint tracker. Uses the same live widget approval alerts.</p>
+        </div>
+      </div>
+      <div class="wt-preset-grid" data-wt-network-presets></div>
+      <div class="wt-cli-hint">
+        <code>23step watchtower proxy --listen 127.0.0.1:18787</code>
+        <span class="muted">· Wrap local stdio MCP:</span>
+        <code>23step watchtower mcp-wrap --server github -- npx -y @modelcontextprotocol/server-github@0.6.2</code>
+      </div>
+    </div>
+
+    <div class="wt-net-layout">
+      <aside class="card stack wt-net-sidebar">
+        <div class="wt-section-head">
+          <h3>Config Files</h3>
+          <button type="button" class="btn ghost wt-btn-sm" data-wt-new-net-file data-wt-admin-only>+ New</button>
+        </div>
+        <ul class="wt-file-list" data-wt-net-file-list></ul>
+        <form class="stack wt-new-file-form" data-wt-new-net-form hidden>
+          <input name="name" placeholder="domains-team.yaml" required class="wt-mono" />
+          <select name="kind">
+            <option value="domains">domains</option>
+            <option value="mcp">mcp</option>
+            <option value="dlp">dlp</option>
+            <option value="taint">taint</option>
+          </select>
+          <div class="wt-actions">
+            <button type="submit" class="btn wt-btn-sm">Create</button>
+            <button type="button" class="btn ghost wt-btn-sm" data-wt-cancel-net-file>Cancel</button>
+          </div>
+        </form>
+      </aside>
+
+      <div class="card stack wt-net-main">
+        <div class="wt-section-head">
+          <div>
+            <h2 class="wt-mono" data-wt-net-active-name>domains.yaml</h2>
+            <p class="muted" data-wt-net-active-meta></p>
+          </div>
+          <div class="wt-actions">
+            <button type="button" class="btn ghost wt-btn-danger" data-wt-delete-net-file data-wt-admin-only hidden>Delete</button>
+            <button type="button" class="btn" data-wt-save-net-file data-wt-admin-only>Save file</button>
+          </div>
+        </div>
+        <textarea class="wt-editor wt-mono" rows="20" spellcheck="false" data-wt-net-editor aria-label="Network config YAML editor"></textarea>
+        <div class="stack" data-wt-net-votes-wrap hidden>
+          <h3>Rule Hits &amp; Votes in <span class="wt-mono" data-wt-net-votes-file></span></h3>
+          <div class="wt-table-wrap">
+            <table class="wt-table">
+              <thead>
+                <tr>
+                  <th>Rule</th>
+                  <th>Hits</th>
+                  <th>Downvotes (ASK)</th>
+                  <th>Upvotes (DENY → ASK)</th>
+                  <th>Latest Step</th>
+                  <th data-wt-admin-only>Admin</th>
+                </tr>
+              </thead>
+              <tbody data-wt-net-votes-tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: LIVE ALERTS & DECISIONS -->
+  <section class="stack" data-wt-panel="alerts" hidden>
+    <div class="card stack">
+      <div class="wt-section-head">
+        <div>
+          <h2>Security Gate Alerts &amp; Decisions</h2>
+          <p class="muted">Every <code>ASK</code> and <code>DENY</code> trigger records a <code>security_gate</code> step linked below for full run context.</p>
+        </div>
+        <div class="wt-actions">
+          <select data-wt-alert-source aria-label="Filter by source">
+            <option value="all">All sources</option>
+            <option value="policy">Policy (policy.yaml)</option>
+            <option value="network">Network proxy configs</option>
+          </select>
+          <select data-wt-alert-status aria-label="Filter by status">
+            <option value="all">All statuses</option>
+            <option value="pending">Pending ASK</option>
+            <option value="approved">Approved</option>
+            <option value="approved_downvoted">Approved + Downvoted</option>
+            <option value="denied">Denied</option>
+            <option value="upvoted">Upvoted (DENY → ASK)</option>
+            <option value="timed_out">Timed out</option>
+          </select>
+          <button type="button" class="btn ghost" data-wt-refresh-alerts>Refresh</button>
+        </div>
+      </div>
+      <div class="wt-table-wrap">
+        <table class="wt-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Source / File</th>
+              <th>Action / Status</th>
+              <th>Rule</th>
+              <th>Type / Target</th>
+              <th>Preview</th>
+              <th>Votes</th>
+              <th>Actions &amp; Step</th>
+            </tr>
+          </thead>
+          <tbody data-wt-alerts-tbody>
+            <tr><td colspan="8" class="muted">No Watchtower alerts recorded yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>`

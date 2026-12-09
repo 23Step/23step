@@ -1,0 +1,54 @@
+version: 1
+enabled: true
+description: Balanced — blocks metadata SSRF, webhook capture bins, and tunnel hosts; asks on public paste/file-drop sites.
+listen: 127.0.0.1:18787
+default_action: allow
+tls_mitm_enabled: false
+ask_timeout_seconds: 120
+on_timeout: deny
+allow_domains:
+  - 127.0.0.1
+  - localhost
+  - "*.23step.com"
+  - github.com
+  - api.github.com
+  - raw.githubusercontent.com
+  - registry.npmjs.org
+  - pypi.org
+  - proxy.golang.org
+  - sum.golang.org
+  - api.anthropic.com
+  - api.openai.com
+  - generativelanguage.googleapis.com
+rules:
+  - id: wt-net-imds-block
+    name: Block cloud metadata endpoint
+    enabled: true
+    action: deny
+    host_pattern: 're:^(?:169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal)$'
+    severity: critical
+    message: Outbound access to cloud instance metadata services is denied.
+
+  - id: wt-net-webhook-bins
+    name: Block request capture / OAST sinks
+    enabled: true
+    action: deny
+    host_pattern: 're:(?:^|\.)(?:webhook\.site|requestbin\.net|pipedream\.net|burpcollaborator\.net|oastify\.com|interact\.sh|dnslog\.cn|canarytokens\.com)$'
+    severity: critical
+    message: Blocked connection to known request-capture / exfiltration sink.
+
+  - id: wt-net-tunnels
+    name: Confirm ephemeral tunnel endpoints
+    enabled: true
+    action: ask
+    host_pattern: 're:(?:^|\.)(?:ngrok\.io|ngrok-free\.app|trycloudflare\.com|localtunnel\.me|serveo\.net|localhost\.run)$'
+    severity: high
+    message: Confirm connecting to an ephemeral public tunnel host.
+
+  - id: wt-net-paste-drops
+    name: Confirm paste / anonymous file-drop hosts
+    enabled: true
+    action: ask
+    host_pattern: 're:(?:^|\.)(?:pastebin\.com|hastebin\.com|paste\.ee|dpaste\.org|transfer\.sh|0x0\.st|file\.io|ix\.io|termbin\.com)$'
+    severity: high
+    message: Confirm posting or fetching data from an anonymous paste/file-drop service.

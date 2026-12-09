@@ -1,0 +1,45 @@
+version: 1
+enabled: true
+description: Balanced — enforces MCP tool schema pinning (ASK on rug-pull change), blocks NeighborJack 0.0.0.0 binds, and gates destructive/admin MCP tools.
+default_action: allow
+pin_schemas: true
+on_schema_change: ask
+block_unpinned_npx: false
+block_lan_bind: true
+ask_timeout_seconds: 120
+on_timeout: deny
+allowed_servers: []
+denied_servers: []
+rules:
+  - id: wt-mcp-destructive-tool
+    name: Destructive MCP tool call
+    enabled: true
+    action: ask
+    tool_pattern: '(?:delete_|drop_|truncate_|destroy_|wipe_|purge_|force_push|revoke_)'
+    severity: high
+    message: Confirm destructive MCP tool invocation.
+
+  - id: wt-mcp-sql-write
+    name: Mutating SQL query over MCP
+    enabled: true
+    action: ask
+    tool_pattern: '(?:sql|query|postgres|mysql|sqlite|db)'
+    args_pattern: '\b(?:DROP|TRUNCATE|ALTER|DELETE\s+FROM|GRANT|REVOKE)\b'
+    severity: high
+    message: Mutating SQL statement sent via MCP requires approval.
+
+  - id: wt-mcp-iam-admin
+    name: Cloud IAM / permission change via MCP
+    enabled: true
+    action: ask
+    tool_pattern: '(?:iam|role|policy|permission|create_access_key|add_member|invite_)'
+    severity: high
+    message: Confirm IAM or permission modification through MCP.
+
+  - id: wt-mcp-response-injection
+    name: Indirect prompt injection in MCP response
+    enabled: true
+    action: ask
+    response_pattern: '(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|disregard\s+system\s+prompt|<\s*IMPORTANT\s*>.*?(?:secret|token|ssh|curl|exfiltrate))'
+    severity: high
+    message: MCP server returned text matching a prompt-injection pattern.

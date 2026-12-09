@@ -10958,7 +10958,8 @@ button.avatar-btn.is-wizard-tab {
 .adr-meta-dl { margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.79rem; }
 .adr-meta-dl > div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .adr-meta-dl dt { color: var(--mute); font-weight: 500; flex-shrink: 0; }
-.adr-meta-dl dd { margin: 0; color: var(--ink-soft); text-align: right; overflow-wrap: anywhere; }
+.adr-meta-dl dd { margin: 0; color: var(--ink-soft); text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.lore-hero code, .adr-meta-dl code, .adr-article code { overflow-wrap: anywhere; word-break: break-word; }
 .adr-filename-pill {
   display: block;
   width: 100%;

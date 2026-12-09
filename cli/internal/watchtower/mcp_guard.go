@@ -860,10 +860,10 @@ func RunStdioWrapper(ctx context.Context, opt StdioWrapOptions) error {
 		}
 		outMu.Lock()
 		defer outMu.Unlock()
-		buf := make([]byte, len(trimmed)+1)
-		copy(buf, trimmed)
-		buf[len(trimmed)] = '\n'
-		_, werr := stdout.Write(buf)
+		if _, werr := stdout.Write(trimmed); werr != nil {
+			return werr
+		}
+		_, werr := stdout.Write([]byte{'\n'})
 		return werr
 	}
 
@@ -945,10 +945,11 @@ func RunStdioWrapper(ctx context.Context, opt StdioWrapOptions) error {
 					}
 					trimmed = gres.ForwardLine
 				}
-				buf := make([]byte, len(trimmed)+1)
-				copy(buf, trimmed)
-				buf[len(trimmed)] = '\n'
-				if _, werr := childIn.Write(buf); werr != nil {
+				if _, werr := childIn.Write(trimmed); werr != nil {
+					inErrCh <- werr
+					return
+				}
+				if _, werr := childIn.Write([]byte{'\n'}); werr != nil {
 					inErrCh <- werr
 					return
 				}

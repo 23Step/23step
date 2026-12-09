@@ -764,3 +764,55 @@ func TestLocalLaunchSecurityHardening(t *testing.T) {
 		t.Fatalf("expected redacted output_tail, got %q", upd.OutputTail)
 	}
 }
+
+func TestLocalLaunchObservedModelsPerHarness(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := New(Config{DataDir: filepath.Join(dir, "data"), Version: "v0.4.15-local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.localHostname = "dev-mac.local"
+
+	ctx := context.Background()
+	seed := func(sid, harness, model string, ts int64) {
+		t.Helper()
+		r, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+			SessionID: sid,
+			Hostname:  "dev-mac.local",
+			Workspace: dir,
+			Prompt:    "run " + sid,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = ?, model = ?, updated_unix = ? WHERE id = ?`, harness, model, ts, r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("claude-agent-m1", "claude", "claude-sonnet-4-5", 1730000100)
+	seed("claude-agent-m2", "claude", "claude-opus-4-6", 1730000300)
+	seed("claude-agent-m3", "claude", "claude-sonnet-4-5", 1730000200)
+	seed("claude-agent-bad", "claude", "-bad model with spaces", 1730000400)
+	seed("codex-agent-m1", "codex", "gpt-5.2-codex", 1730000500)
+
+	hosts, err := srv.store.ListHostHarnesses(ctx, "dev-mac", "v0.4.15-local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hosts) != 1 {
+		t.Fatalf("expected 1 host, got %+v", hosts)
+	}
+	byHarness := map[string]contract.HostHarnessRecord{}
+	for _, h := range hosts[0].Harnesses {
+		byHarness[h.Harness] = h
+	}
+	claudeModels := byHarness["claude"].Models
+	if len(claudeModels) != 2 || claudeModels[0] != "claude-opus-4-6" || claudeModels[1] != "claude-sonnet-4-5" {
+		t.Fatalf("expected deduplicated newest-first valid claude models, got %+v", claudeModels)
+	}
+	codexModels := byHarness["codex"].Models
+	if len(codexModels) != 1 || codexModels[0] != "gpt-5.2-codex" {
+		t.Fatalf("expected codex models [gpt-5.2-codex], got %+v", codexModels)
+	}
+}

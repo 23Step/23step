@@ -442,6 +442,7 @@
   let deferredRenderPending = false;
   let previewAgent = null;
   let previewExpireTimer = null;
+  let previewStageTimer = null;
 
   function clearPanelPointerHold() {
     panelPointerDown = false;
@@ -505,6 +506,7 @@
   let flashHarnessAction = null;
   let flashHideTimer = null;
   let flashHovered = false;
+  let popTransitionTimer = null;
 
   let tipRunID = "";
   let tipSlot = "";
@@ -1250,26 +1252,9 @@
       hideShotPop();
       return;
     }
-    if (curKind === "question" && curAgent) {
-      const curAnim = ensureAnim(curAgent.run_id);
-      const qFlash = isWaitingFlashActive(curAgent, curAnim);
-      const qSurfaceFlash = isWaitingSurfaceFlashActive(curAgent, curAnim);
-      shotDot.classList.toggle("is-flash-red", qFlash);
-      shotPop.classList.toggle("is-flash-red", qSurfaceFlash);
-      setDotStyle(shotDot, "#ef4444", computeLiveProgressPct(curAgent, curAnim, Date.now()));
-    }
-    if (curKind === "done") {
-      if (!canShowDonePopup()) {
-        hideShotPop();
-        return;
-      }
-      if (curAgent && !isAgentError(curAgent)) {
-        const curDoneAnim = ensureAnim(curAgent.run_id);
-        const dFlash = isDoneFlashActive(curAgent, curDoneAnim, Date.now());
-        shotDot.classList.toggle("is-flash-blue", dFlash);
-        shotDot.classList.toggle("is-done", !dFlash);
-        setDotStyle(shotDot, "#38bdf8", 100);
-      }
+    if (curKind === "done" && !canShowDonePopup()) {
+      hideShotPop();
+      return;
     }
     if (curKind === "shot") {
       if (
@@ -1277,8 +1262,13 @@
         (curAgent && !canShowShotPopupForAgent(curAgent))
       ) {
         hideShotPop();
+        return;
       }
+      if (curAgent) syncShotPopDot(curAgent, Date.now(), { opening: false });
       return;
+    }
+    if (curAgent) {
+      syncShotPopDot(curAgent, Date.now(), { opening: false });
     }
     if (
       curAgent &&
@@ -2238,6 +2228,9 @@
   function showWatchtowerFlashPop(alert) {
     if (!alert || !shotPop || !shotWatchtowerEl) return;
     cancelShotFullUpgrade();
+    clearPopToneTransition();
+    clearDotToneTransition(shotDot);
+    if (shotDot) shotDot.setAttribute("data-dot-tone", "security");
     if (flashHideTimer) {
       clearTimeout(flashHideTimer);
       flashHideTimer = null;
@@ -2256,6 +2249,7 @@
     const isAsk = alert.action === "ask";
     const isAlertOnly = alert.action === "alert";
     shotPop.setAttribute("data-flash-kind", "security");
+    shotPop.setAttribute("data-pop-tone", "security");
     shotPop.setAttribute("data-wt-action", alert.action);
     shotPop.classList.toggle(
       "is-flash-red",
@@ -2319,6 +2313,8 @@
       shotWatchtowerEl.hidden = false;
     }
     shotDot.className = "agent-dot is-security-alert is-flash-red";
+    shotDot.setAttribute("data-dot-tone", "security");
+    shotPop.setAttribute("data-pop-tone", "security");
     setDotStyle(shotDot, "#ef4444", 100);
     reportLayoutState();
   }
@@ -2512,6 +2508,118 @@
     return progressDotColor(pct);
   }
 
+  function resolveDotTone(agent, anim, now) {
+    if (!agent) return "active";
+    const t = typeof now === "number" ? now : Date.now();
+    if (
+      (agent && agent.has_security_alert) ||
+      (typeof hasActiveWatchtowerAlertForAgent === "function" &&
+        hasActiveWatchtowerAlertForAgent(agent))
+    ) {
+      return "security";
+    }
+    if (isWaitingFlashActive(agent, anim) || isAgentWaitingForUser(agent)) return "waiting";
+    if (isAgentError(agent)) return "error";
+    if (anim && anim.flashYellowUntil > t && prefs.startFlashEnabled) return "starting";
+    if (isDoneFlashActive(agent, anim, t) || agent.finalized || agent.running === false) return "done";
+    if (isAgentStarting(agent)) return "starting";
+    return "active";
+  }
+
+  function clearDotToneTransition(dotEl) {
+    if (!dotEl) return;
+    if (dotEl._dotTransTimer) {
+      clearTimeout(dotEl._dotTransTimer);
+      dotEl._dotTransTimer = null;
+    }
+    dotEl.removeAttribute("data-dot-transition");
+  }
+
+  function triggerDotToneTransition(dotEl, prevTone, nextTone) {
+    if (!dotEl || !prevTone || prevTone === nextTone) return;
+    let trans = "";
+    if (prevTone === "starting" && nextTone === "active") {
+      trans = "starting-to-active";
+    } else if (nextTone === "active") {
+      trans = "to-active";
+    }
+    if (!trans) {
+      clearDotToneTransition(dotEl);
+      return;
+    }
+    if (dotEl._dotTransTimer) {
+      clearTimeout(dotEl._dotTransTimer);
+      dotEl._dotTransTimer = null;
+    }
+    if (dotEl.hasAttribute("data-dot-transition")) {
+      dotEl.removeAttribute("data-dot-transition");
+      void dotEl.offsetWidth;
+    }
+    dotEl.setAttribute("data-dot-transition", trans);
+    dotEl._dotTransTimer = setTimeout(() => {
+      dotEl._dotTransTimer = null;
+      dotEl.removeAttribute("data-dot-transition");
+    }, 760);
+  }
+
+  function clearPopToneTransition() {
+    if (popTransitionTimer) {
+      clearTimeout(popTransitionTimer);
+      popTransitionTimer = null;
+    }
+    if (shotPop) shotPop.removeAttribute("data-pop-transition");
+  }
+
+  function triggerPopToneTransition(prevTone, nextTone) {
+    if (!shotPop || !prevTone || prevTone === nextTone) return;
+    const trans =
+      prevTone === "starting" && nextTone === "active"
+        ? "starting-to-active"
+        : "to-" + nextTone;
+    if (popTransitionTimer) {
+      clearTimeout(popTransitionTimer);
+      popTransitionTimer = null;
+    }
+    if (shotPop.hasAttribute("data-pop-transition")) {
+      shotPop.removeAttribute("data-pop-transition");
+      void shotPop.offsetWidth;
+    }
+    shotPop.setAttribute("data-pop-transition", trans);
+    popTransitionTimer = setTimeout(() => {
+      popTransitionTimer = null;
+      shotPop.removeAttribute("data-pop-transition");
+    }, 880);
+  }
+
+  function syncShotPopDot(agent, now, opts) {
+    if (!shotPop || !shotDot || !agent) return;
+    const opening = !!(opts && opts.opening);
+    if (!opening && shotPop.hidden) return;
+    const curKind = shotPop.getAttribute("data-flash-kind");
+    if (curKind === "quota" || curKind === "security") return;
+    const t = typeof now === "number" ? now : Date.now();
+    const anim = ensureAnim(agent.run_id);
+    const prevTone = opening ? "" : shotPop.getAttribute("data-pop-tone") || "";
+    const nextTone = resolveDotTone(agent, anim, t);
+    applyDotClasses(shotDot, agent, anim, t, { resetTransition: opening });
+    shotPop.classList.toggle("is-flash-red", isWaitingSurfaceFlashActive(agent, anim));
+    shotPop.setAttribute("data-pop-tone", nextTone);
+    if (opening) {
+      clearPopToneTransition();
+    } else if (prevTone && prevTone !== nextTone) {
+      triggerPopToneTransition(prevTone, nextTone);
+    }
+  }
+
+  function syncOpenFlashPopDot(now) {
+    if (!shotPop || shotPop.hidden || !flashRunID) return;
+    const curKind = shotPop.getAttribute("data-flash-kind");
+    if (curKind === "quota" || curKind === "security") return;
+    const ag = lookupAgent(flashRunID);
+    if (!ag) return;
+    syncShotPopDot(ag, now, { opening: false });
+  }
+
   function resolvePluginDotProgress(p) {
     if (!p) return 0;
     if (p.status === "failed") return 100;
@@ -2602,16 +2710,8 @@
         }
       }
     }
-    if (
-      !shotPop.hidden &&
-      flashRunID === runID &&
-      shotPop.getAttribute("data-flash-kind") === "question"
-    ) {
-      const waitFlash = isWaitingFlashActive(ag, anim);
-      const waitSurfaceFlash = isWaitingSurfaceFlashActive(ag, anim);
-      shotDot.classList.toggle("is-flash-red", waitFlash);
-      shotPop.classList.toggle("is-flash-red", waitSurfaceFlash);
-      setDotStyle(shotDot, "#ef4444", computeLiveProgressPct(ag, anim, now));
+    if (!shotPop.hidden && flashRunID === runID && ag) {
+      syncShotPopDot(ag, now, { opening: false });
     }
   }
 
@@ -2780,17 +2880,8 @@
         }
       }
     }
-    if (
-      !shotPop.hidden &&
-      flashRunID === runID &&
-      shotPop.getAttribute("data-flash-kind") === "done" &&
-      ag &&
-      !isAgentError(ag)
-    ) {
-      const popDoneFlash = isDoneFlashActive(ag, anim, now);
-      shotDot.classList.toggle("is-flash-blue", popDoneFlash);
-      shotDot.classList.toggle("is-done", !popDoneFlash);
-      setDotStyle(shotDot, "#38bdf8", 100);
+    if (!shotPop.hidden && flashRunID === runID && ag) {
+      syncShotPopDot(ag, now, { opening: false });
     }
   }
 
@@ -2870,14 +2961,8 @@
         }
       }
     }
-    if (!shotPop.hidden && flashRunID === runID) {
-      const fKind = shotPop.getAttribute("data-flash-kind");
-      if (hadYellow && fKind === "start") {
-        shotDot.classList.remove("is-flash-yellow");
-      }
-      if (hadShot && fKind === "shot") {
-        shotDot.classList.remove("is-shot-blink");
-      }
+    if (!shotPop.hidden && flashRunID === runID && ag) {
+      syncShotPopDot(ag, now, { opening: false });
     }
   }
 
@@ -3223,6 +3308,9 @@
 
   function hideShotPop() {
     cancelShotFullUpgrade();
+    clearPopToneTransition();
+    clearDotToneTransition(shotDot);
+    if (shotDot) shotDot.removeAttribute("data-dot-tone");
     if (flashHideTimer) {
       clearTimeout(flashHideTimer);
       flashHideTimer = null;
@@ -3248,6 +3336,7 @@
     if (shotFoot) shotFoot.hidden = false;
     if (shotActionsEl) shotActionsEl.hidden = false;
     shotPop.removeAttribute("data-wt-action");
+    shotPop.removeAttribute("data-pop-tone");
     shotPop.classList.remove("is-flash-red");
     shotPop.hidden = true;
     reportLayoutState();
@@ -3326,6 +3415,7 @@
     if (shotFoot) shotFoot.hidden = false;
     if (shotActionsEl) shotActionsEl.hidden = false;
     shotPop.removeAttribute("data-wt-action");
+    const sameOpenRun = !shotPop.hidden && flashRunID === agent.run_id;
     if (flashRunID !== agent.run_id) {
       clearShotPopExpanded();
     }
@@ -3352,37 +3442,7 @@
     applyHarnessButton(shotHarnessBtn, flashHarnessAction, true);
     applyHarnessCliCopyBtn(shotHarnessCliBtn, flashHarnessAction);
 
-    const popNow = Date.now();
-    const popAnim = ensureAnim(agent.run_id);
-    const shotPct = kind === "done" ? 100 : computeLiveProgressPct(agent, popAnim, popNow);
-    let dotColor = resolveAgentDotColor(agent, popAnim, popNow, shotPct);
-    shotDot.className = "agent-dot";
-    shotPop.classList.remove("is-flash-red");
-    if (kind === "question" || isAgentWaitingForUser(agent)) {
-      const waitFlash = isWaitingFlashActive(agent, popAnim);
-      const waitSurfaceFlash = isWaitingSurfaceFlashActive(agent, popAnim);
-      shotDot.classList.add("is-waiting");
-      if (waitFlash) {
-        shotDot.classList.add("is-flash-red");
-      }
-      if (waitSurfaceFlash) {
-        shotPop.classList.add("is-flash-red");
-      }
-      dotColor = "#ef4444";
-    } else if (isAgentError(agent)) {
-      shotDot.classList.add("is-error");
-      dotColor = "#f87171";
-    } else if (kind === "start") {
-      dotColor = "#facc15";
-      if (prefs.startFlashEnabled) shotDot.classList.add("is-flash-yellow");
-    } else if (kind === "done") {
-      dotColor = "#38bdf8";
-      if (prefs.doneFlashEnabled) shotDot.classList.add("is-flash-blue");
-      else shotDot.classList.add("is-done");
-    } else if (agent.finalized) {
-      shotDot.classList.add("is-done");
-    }
-    setDotStyle(shotDot, dotColor, shotPct);
+    syncShotPopDot(agent, Date.now(), { opening: !sameOpenRun });
 
     const effectiveShot = canShowShotPopupForAgent(agent) ? shot : null;
     const shotPrimary = effectiveShot ? effectiveShot.thumb_url || effectiveShot.image_url : "";
@@ -3690,7 +3750,7 @@
       finalized: !isPend,
       status: isPend ? "running" : isErr ? "error" : "completed",
       status_label: p.status_label || (isPend ? "Processing" : "Ready"),
-      stage: isPend ? "responding" : isErr ? "error" : "completed",
+      stage: p.status === "queued" ? "starting" : isPend ? "responding" : isErr ? "error" : "completed",
       stage_label: p.stage_label || p.plugin_name,
       stage_color: resolvePluginDotColor(p),
       thinking_level: "medium",
@@ -3724,6 +3784,7 @@
     if (shotActionsEl) shotActionsEl.hidden = false;
     shotPop.removeAttribute("data-wt-action");
     const nextPluginFlashID = "plugin:" + pluginItemKey(p);
+    const sameOpenPlugin = !shotPop.hidden && flashRunID === nextPluginFlashID;
     if (flashRunID !== nextPluginFlashID) clearShotPopExpanded();
     flashRunID = nextPluginFlashID;
     flashOpenUrl =
@@ -3732,7 +3793,7 @@
     applyHarnessButton(shotHarnessBtn, null, true);
     applyHarnessCliCopyBtn(shotHarnessCliBtn, null);
     shotPop.classList.remove("is-flash-red");
-    shotPop.setAttribute("data-flash-kind", isReady ? "done" : "start");
+    shotPop.setAttribute("data-flash-kind", isReady || isErr ? "done" : "start");
     const pTitleText =
       (isReady
         ? (p.plugin_icon || "✦") + " " + p.plugin_name + " ready: "
@@ -3754,18 +3815,7 @@
         ? "Inspect \u2192"
         : "Ready soon\u2026";
     shotLinkBtn.hidden = false;
-    shotDot.className =
-      "agent-dot" +
-      (isErr
-        ? " is-error"
-        : isReady
-          ? prefs.doneFlashEnabled
-            ? " is-flash-blue"
-            : " is-done"
-          : prefs.startFlashEnabled
-            ? " is-flash-yellow"
-            : "");
-    setDotStyle(shotDot, isErr ? "#f87171" : isReady ? "#38bdf8" : "#facc15", resolvePluginDotProgress(p));
+    syncShotPopDot(pluginToRailAgent(p), Date.now(), { opening: !sameOpenPlugin });
     shotThumbWrap.hidden = true;
     const vs = formatPluginVerdictSummary(p);
     const pCapText = isReady
@@ -3791,10 +3841,57 @@
     scheduleShotPopHide();
   }
 
+  function syncOpenPluginFlashPop(p, now) {
+    if (!p || !shotPop || shotPop.hidden) return;
+    if (shotPop.getAttribute("data-flash-kind") === "security") return;
+    const railID = "plugin:" + pluginItemKey(p);
+    if (flashRunID !== railID) return;
+    if (isPluginQuiet(p) || isPrivatePopupMuted(p)) {
+      hideShotPop();
+      return;
+    }
+    const isReady = p.status === "ready";
+    const isErr = p.status === "failed";
+    if (shotPop.getAttribute("data-flash-kind") === "done" && isPluginRunning(p)) {
+      hideShotPop();
+      return;
+    }
+    flashOpenUrl =
+      p.open_url || p.plugin_web_url || p.plugin_url || "/app/marketplace";
+    shotLinkBtn.textContent = isReady
+      ? p.plugin_name + " \u2192"
+      : isErr
+        ? "Inspect \u2192"
+        : "Ready soon\u2026";
+    const vs = formatPluginVerdictSummary(p);
+    const pCapText = isReady
+      ? (vs ? vs + (p.summary ? " · " : "") : "") +
+        (p.summary || p.plugin_name + " " + (p.unit_label || "report") + " is ready to review")
+      : isErr
+        ? p.summary || p.plugin_name + " failed"
+        : p.stage_label + " — it will be ready soon";
+    configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+      key: "shot-caption:" + railID,
+      collapsedText: pCapText,
+      fullText: pCapText,
+      noun: "details",
+      slot: "shot-caption",
+      isCommand: false,
+    });
+    shotCaption.removeAttribute("title");
+    shotTokens.textContent = isReady ? vs || p.plugin_name : p.stage_label;
+    shotTokens.title = "";
+    syncShotPopDot(pluginToRailAgent(p), now, { opening: false });
+    syncExpandButtons(shotPop);
+  }
+
   function showQuotaFlashPop(quota) {
     if (!quota) return;
     if (isShowingActiveSecurityAskPop()) return;
     cancelShotFullUpgrade();
+    clearPopToneTransition();
+    clearDotToneTransition(shotDot);
+    if (shotDot) shotDot.removeAttribute("data-dot-tone");
     flashAlertID = "";
     if (shotWatchtowerEl) {
       shotWatchtowerEl.textContent = "";
@@ -3803,6 +3900,7 @@
     if (shotFoot) shotFoot.hidden = false;
     if (shotActionsEl) shotActionsEl.hidden = false;
     shotPop.removeAttribute("data-wt-action");
+    shotPop.removeAttribute("data-pop-tone");
     if (flashRunID !== "__quota__") clearShotPopExpanded();
     flashRunID = "__quota__";
     flashOpenUrl = quota.open_url || quota.upgrade_url || "/app/billing";
@@ -3880,26 +3978,14 @@
       applyHarnessCliCopyBtn(shotHarnessCliBtn, flashHarnessAction);
     }
     const syncNow = Date.now();
-    const syncAnim = ensureAnim(agent.run_id);
-    const syncPct = computeLiveProgressPct(agent, syncAnim, syncNow);
-    const syncDotColor = resolveAgentDotColor(agent, syncAnim, syncNow, syncPct);
     const curFlashKind = shotPop.getAttribute("data-flash-kind");
     if (curFlashKind === "done" && agent.running && !agent.finalized) {
       hideShotPop();
       return;
     }
-    const openDotColor =
-      curFlashKind === "start" && !isAgentWaitingForUser(agent) && !isAgentError(agent) && !agent.finalized
-        ? "#facc15"
-        : syncDotColor;
-    setDotStyle(shotDot, openDotColor, syncPct);
+    syncShotPopDot(agent, syncNow, { opening: false });
     if (curFlashKind === "question") {
       if (isAgentWaitingForUser(agent)) {
-        const waitFlashQ = isWaitingFlashActive(agent, syncAnim);
-        const waitSurfaceFlashQ = isWaitingSurfaceFlashActive(agent, syncAnim);
-        shotDot.classList.toggle("is-flash-red", waitFlashQ);
-        shotPop.classList.toggle("is-flash-red", waitSurfaceFlashQ);
-        setDotStyle(shotDot, "#ef4444", syncPct);
         const qCap = agent.activity
           ? "Waiting for user · " + agent.activity
           : "Agent asked a question — waiting for your answer";
@@ -3917,39 +4003,51 @@
         shotCaption.removeAttribute("title");
       } else {
         shotPop.classList.remove("is-flash-red");
-        if (!canShowStartPopup()) {
-          hideShotPop();
-          return;
+        if (agent.finalized) {
+          if (canShowDonePopupForAgent(agent)) {
+            shotPop.setAttribute("data-flash-kind", "done");
+          } else if (!canShowStartPopup()) {
+            hideShotPop();
+            return;
+          }
+          shotLinkBtn.textContent = "Open run \u2192";
+          const doneFromQCap =
+            (agent.status_label || "Completed") + " in " + (agent.duration_label || "0s");
+          configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+            key: "shot-caption:" + agent.run_id,
+            collapsedText: doneFromQCap,
+            fullText: doneFromQCap,
+            noun: "details",
+            slot: "shot-caption",
+            isCommand: false,
+          });
+          shotCaption.removeAttribute("title");
+          scheduleShotPopHide();
+        } else {
+          if (!canShowStartPopup()) {
+            hideShotPop();
+            return;
+          }
+          shotPop.setAttribute("data-flash-kind", "start");
+          shotLinkBtn.textContent = "Open run \u2192";
+          const startCap = formatStartCaption(agent);
+          configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+            key: "shot-caption:" + agent.run_id,
+            collapsedText: startCap,
+            fullText: formatStartCaptionFull(agent, startCap),
+            noun: activityExpandNoun(agent),
+            slot: "shot-caption",
+            isCommand: agent.stage === "command" && !!agent.activity,
+          });
+          shotCaption.removeAttribute("title");
+          scheduleShotPopHide();
         }
-        shotPop.setAttribute("data-flash-kind", "start");
-        shotLinkBtn.textContent = "Open run \u2192";
-        shotDot.className =
-          "agent-dot" + (isAgentError(agent) ? " is-error" : agent.finalized ? " is-done" : "");
-        setDotStyle(shotDot, syncDotColor, syncPct);
-        const startCap = formatStartCaption(agent);
-        configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
-          key: "shot-caption:" + agent.run_id,
-          collapsedText: startCap,
-          fullText: formatStartCaptionFull(agent, startCap),
-          noun: activityExpandNoun(agent),
-          slot: "shot-caption",
-          isCommand: agent.stage === "command" && !!agent.activity,
-        });
-        shotCaption.removeAttribute("title");
-        scheduleShotPopHide();
       }
     } else if (curFlashKind === "start" && shotThumbWrap.hidden) {
       if (isAgentWaitingForUser(agent)) {
         if (canShowQuestionPopup()) {
-          const upAnim = ensureAnim(agent.run_id);
-          const waitFlashUp = isWaitingFlashActive(agent, upAnim);
-          const waitSurfaceFlashUp = isWaitingSurfaceFlashActive(agent, upAnim);
           shotPop.setAttribute("data-flash-kind", "question");
           shotLinkBtn.textContent = "Answer \u2192";
-          shotDot.className =
-            "agent-dot is-waiting" + (waitFlashUp ? " is-flash-red" : "");
-          shotPop.classList.toggle("is-flash-red", waitSurfaceFlashUp);
-          setDotStyle(shotDot, "#ef4444", syncPct);
           const upCap = agent.activity
             ? "Waiting for user · " + agent.activity
             : "Agent asked a question — waiting for your answer";
@@ -3967,6 +4065,18 @@
           shotCaption.removeAttribute("title");
           scheduleShotPopHide();
         }
+      } else if (agent.finalized) {
+        const finCap =
+          (agent.status_label || "Completed") + " in " + (agent.duration_label || "0s");
+        configureExpandableText(shotCaption, shotCaptionExpand, shotFoot, {
+          key: "shot-caption:" + agent.run_id,
+          collapsedText: finCap,
+          fullText: finCap,
+          noun: "details",
+          slot: "shot-caption",
+          isCommand: false,
+        });
+        shotCaption.removeAttribute("title");
       } else {
         const prevCfg = shotCaption._expandCfg;
         const prevCap = prevCfg ? prevCfg.collapsedText : shotCaption.textContent || "";
@@ -5367,6 +5477,9 @@
             oldAnim.railDoneUntil = now + DONE_RAIL_LINGER_MS;
           }
           addOrUpdateDone(oldAgent);
+          if (!shotPop.hidden && flashRunID === oldID) {
+            syncOpenFlashPop(oldAgent);
+          }
         }
       }
     }
@@ -5445,8 +5558,11 @@
           pAnim.railDoneUntil = now + DONE_RAIL_LINGER_MS;
           if (canShowDonePopup()) showPluginFlashPop(pObj);
         }
+        syncOpenPluginFlashPop(pObj, now);
       } else if (pQuiet && flashRunID === railID) {
         hideShotPop();
+      } else if (!pQuiet && flashRunID === railID) {
+        syncOpenPluginFlashPop(pObj, now);
       }
     }
     pluginsRunningByID = nextPlugRunByID;
@@ -5463,6 +5579,10 @@
     const now = Date.now();
     const id = "__preview__";
     if (previewExpireTimer) clearTimeout(previewExpireTimer);
+    if (previewStageTimer) {
+      clearTimeout(previewStageTimer);
+      previewStageTimer = null;
+    }
 
     const anim = ensureAnim(id);
     anim.flashYellowUntil = 0;
@@ -5561,8 +5681,20 @@
     if (kind === "start") {
       const dur = Math.max(1200, flashYellowMs());
       if (prefs.startFlashEnabled) anim.flashYellowUntil = now + dur;
-      holdMs = dur + 600;
+      holdMs = dur + 1600;
       showFlashPop(previewAgent, "start", null);
+      previewStageTimer = setTimeout(() => {
+        previewStageTimer = null;
+        if (!previewAgent || previewAgent.run_id !== id) return;
+        anim.flashYellowUntil = 0;
+        previewAgent.stage = "thinking";
+        previewAgent.stage_label = "Thinking";
+        previewAgent.stage_color = "#34d399";
+        previewAgent.progress = 34;
+        previewAgent.progress_ceiling = 48;
+        syncOpenFlashPop(previewAgent);
+        renderAll();
+      }, dur);
     } else if (kind === "question") {
       const dur = Math.max(2400, (prefs.flashCount || 3) * (prefs.flashSpeedMs || 560) + 400);
       anim.waitingFlashAcked = false;
@@ -5688,7 +5820,7 @@
     return out;
   }
 
-  function applyDotClasses(dotEl, agent, anim, now) {
+  function applyDotClasses(dotEl, agent, anim, now, opts) {
     let cls = "agent-dot";
     const securityAlert = hasActiveWatchtowerAlertForAgent(agent);
     const waitFlash = isWaitingFlashActive(agent, anim);
@@ -5715,6 +5847,15 @@
     }
     const dotPct = computeLiveProgressPct(agent, anim, now);
     setDotStyle(dotEl, resolveAgentDotColor(agent, anim, now, dotPct), dotPct);
+    const resetTrans = !!(opts && opts.resetTransition);
+    const prevTone = resetTrans ? "" : dotEl.getAttribute("data-dot-tone") || "";
+    const nextTone = resolveDotTone(agent, anim, now);
+    dotEl.setAttribute("data-dot-tone", nextTone);
+    if (resetTrans) {
+      clearDotToneTransition(dotEl);
+    } else if (prevTone && prevTone !== nextTone) {
+      triggerDotToneTransition(dotEl, prevTone, nextTone);
+    }
   }
 
   function renderRail(now) {
@@ -7731,6 +7872,7 @@
     }
     const now = Date.now();
     renderRail(now);
+    syncOpenFlashPopDot(now);
     renderPanel(now);
     renderQuota(now);
     if (!dotPopover.hidden && activeHoverRunID) {
@@ -7815,17 +7957,6 @@
         const tickDotColor = resolveAgentDotColor(ra, rAnim, now, tickPct);
         const rDotEl = railDots.querySelector(`[data-run-id="${safeSel}"] .agent-dot`);
         if (rDotEl) setDotStyle(rDotEl, tickDotColor, tickPct);
-        const openPopKind =
-          !shotPop.hidden && flashRunID === rID ? shotPop.getAttribute("data-flash-kind") : "";
-        if (openPopKind && openPopKind !== "question" && openPopKind !== "security") {
-          setDotStyle(
-            shotDot,
-            openPopKind === "start" && !isAgentWaitingForUser(ra) && !isAgentError(ra) && !ra.finalized
-              ? "#facc15"
-              : tickDotColor,
-            tickPct
-          );
-        }
         const tickAgentRowInContainer = (root) => {
           if (!root) return;
           const rowDotEl = root.querySelector(`[data-agent-row="${safeSel}"] .agent-dot`);
@@ -7856,6 +7987,7 @@
         if (!dotPopover.hidden) tickAgentRowInContainer(dotPopover);
       }
     }
+    syncOpenFlashPopDot(now);
   }, 450);
 
   bridge.onPayload((payload) => {

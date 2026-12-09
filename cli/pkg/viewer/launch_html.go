@@ -32,13 +32,14 @@ __APP_HEAD__
 @keyframes l23pulse{0%,100%{box-shadow:0 0 0 0 rgba(56,189,248,.45);opacity:1}50%{box-shadow:0 0 0 5px rgba(56,189,248,0);opacity:.72}}
 
 .launch-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;min-height:32px;border-radius:999px;border:1px solid var(--line-strong,rgba(255,255,255,.14));background:rgba(255,255,255,.04);color:var(--ink,#f3f4f6);font-size:.78rem;font-weight:500;cursor:pointer;white-space:nowrap;max-width:100%;transition:border-color .14s,background .14s,color .14s}
-.launch-pill:hover{background:rgba(255,255,255,.085);border-color:rgba(255,255,255,.24);color:#fff}
+.launch-pill:hover,.launch-pill[aria-expanded="true"]{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.26);color:#fff}
 .launch-pill.is-active{border-color:var(--accent-border,rgba(52,211,153,.45));background:var(--accent-soft,rgba(52,211,153,.12));color:var(--accent,#34d399)}
 .launch-pill.is-tuned{border-color:rgba(56,189,248,.45);background:rgba(56,189,248,.12);color:#7dd3fc}
 .launch-pill-mono{font-family:var(--mono,monospace);max-width:200px;overflow:hidden;text-overflow:ellipsis}
 .launch-host-pill{background:var(--paper,#111827);padding:5px 12px}
 .launch-host-pill-ver{color:var(--mute,#9ca3af);font-family:var(--mono,monospace);font-size:.72rem}
-.launch-chev{width:12px;height:12px;opacity:.65;flex-shrink:0}
+.launch-chev{width:12px;height:12px;opacity:.68;flex-shrink:0;transition:transform .15s ease,opacity .15s ease}
+.launch-pill[aria-expanded="true"] .launch-chev{transform:rotate(180deg);opacity:.96}
 
 .launch-daemon-tip{padding:10px 13px;border-radius:12px;border:1px solid rgba(245,158,11,.36);background:rgba(245,158,11,.1);font-size:.79rem;color:#fef3c7;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .launch-daemon-tip code{font-family:var(--mono,monospace);font-size:.74rem;padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.35);color:#fde68a;word-break:break-all}
@@ -75,13 +76,16 @@ __APP_HEAD__
 .launch-prompt-tip kbd{font-family:var(--mono,monospace);font-size:.69rem;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:var(--mute,#9ca3af)}
 
 /* Inline @mention floating popover */
-.launch-mentions{position:absolute;left:14px;right:14px;top:calc(100% - 2px);z-index:45;border-radius:12px;border:1px solid rgba(52,211,153,.42);background:#0f1623;box-shadow:0 20px 50px rgba(0,0,0,.72);padding:6px;display:flex;flex-direction:column;gap:2px;max-height:260px;overflow-y:auto}
-.launch-mentions-head{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;font-size:.71rem;font-family:var(--mono,monospace);color:var(--mute,#9ca3af)}
-.launch-mention-row{width:100%;text-align:left;border:1px solid transparent;background:transparent;color:var(--ink,#f3f4f6);border-radius:8px;padding:7px 9px;min-height:0;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-size:.79rem;font-weight:500}
-.launch-mention-row:hover,.launch-mention-row.is-active{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.1);color:#fff}
-.launch-mention-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
-.launch-mention-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.launch-mention-sub{font-size:.7rem;font-family:var(--mono,monospace);color:var(--mute,#9ca3af);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.launch-mentions{position:absolute;left:14px;right:14px;top:calc(100% + 4px);z-index:45;border-radius:12px;border:1px solid rgba(52,211,153,.48);background:#162032;box-shadow:0 22px 54px -8px rgba(0,0,0,.86),0 0 0 1px rgba(0,0,0,.45);overflow:hidden;display:flex;flex-direction:column;isolation:isolate}
+.launch-mentions-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;font-size:.71rem;font-family:var(--mono,monospace);color:var(--mute,#9ca3af);background:#111927;border-bottom:1px solid rgba(255,255,255,.09);flex:0 0 auto}
+.launch-mentions-list{display:flex;flex-direction:column;gap:3px;padding:6px;max-height:280px;overflow-y:auto;overscroll-behavior:contain;background:#162032}
+button.launch-mention-row{width:100%;flex:0 0 auto;text-align:left;border:1px solid transparent;background:transparent;color:var(--ink,#f3f4f6);border-radius:8px;padding:8px 10px;min-height:0;line-height:1.35;display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-size:.8rem;font-weight:500;transition:background .1s,border-color .1s}
+button.launch-mention-row:hover{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.12);color:#fff}
+button.launch-mention-row.is-active,button.launch-mention-row.is-active:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.45);box-shadow:inset 3px 0 0 #34d399;color:#fff}
+.launch-mention-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.launch-mention-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#f3f4f6;line-height:1.35}
+.launch-mention-sub{font-size:.71rem;font-family:var(--mono,monospace);color:var(--mute,#9ca3af);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3}
+.launch-mention-badges{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
 
 .launch-hint{margin:0 14px 10px;padding:9px 11px;border-radius:10px;font-size:.77rem;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.34);color:#fde68a;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;overflow-wrap:anywhere}
 .launch-hint.info{background:rgba(59,130,246,.1);border-color:rgba(59,130,246,.34);color:#bfdbfe}
@@ -93,7 +97,7 @@ __APP_HEAD__
 .launch-allowlist-note{margin:8px 0 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.025);font-size:.73rem;line-height:1.48;color:var(--mute,#9ca3af);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .launch-allowlist-note strong{color:var(--ink-soft,#d1d5db);font-weight:600}
 .launch-allowlist-note code{font-family:var(--mono,monospace);font-size:.7rem;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);color:#e5e7eb}
-.launch-pop-foot{margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.08);font-size:.69rem;line-height:1.38;color:var(--mute,#9ca3af)}
+.launch-pop-foot{flex:0 0 auto;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.08);font-size:.69rem;line-height:1.38;color:var(--mute,#9ca3af)}
 .launch-pop-foot code{font-family:var(--mono,monospace);font-size:.67rem;color:#d1d5db}
 .launch-perm-note{margin:5px 0 0;font-size:.69rem;line-height:1.38;color:var(--mute,#9ca3af)}
 .launch-daemon-sub{margin-top:4px;font-size:.72rem;opacity:.88;line-height:1.4}
@@ -105,28 +109,58 @@ __APP_HEAD__
 .launch-btn-claude{background:#3b82f6;color:#fff;border-color:transparent}
 .launch-btn-claude:hover{background:#60a5fa;color:#06090f}
 
-/* Popovers anchored to toolbar pills */
-.launch-popover{position:absolute;bottom:calc(100% + 8px);left:0;z-index:40;min-width:276px;max-width:min(360px,calc(100vw - 32px));max-height:360px;overflow-y:auto;border-radius:12px;border:1px solid rgba(255,255,255,.16);background:#0f1623;box-shadow:0 22px 52px -12px rgba(0,0,0,.78);padding:8px;display:flex;flex-direction:column;gap:6px}
-.launch-popover.is-down{bottom:auto;top:calc(100% + 8px);left:auto;right:0}
-.launch-pop-label{font-size:.7rem;font-weight:600;color:var(--mute,#9ca3af);padding:2px 6px;display:flex;align-items:center;justify-content:space-between}
-.launch-pop-sep{height:1px;background:rgba(255,255,255,.08);margin:4px 0}
-.launch-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+/* Popovers anchored to toolbar and header pills (open downward by default) */
+.launch-popover{position:absolute;top:calc(100% + 8px);bottom:auto;left:0;right:auto;z-index:40;min-width:292px;max-width:min(380px,calc(100vw - 24px));max-height:min(380px,calc(100vh - 140px));overflow-y:auto;overscroll-behavior:contain;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:#162032;box-shadow:0 22px 54px -10px rgba(0,0,0,.86),0 0 0 1px rgba(0,0,0,.45);padding:8px;display:flex;flex-direction:column;gap:6px;isolation:isolate}
+.launch-popover.is-right{left:auto;right:0}
+.launch-popover.is-up{top:auto;bottom:calc(100% + 8px)}
+.launch-popover.is-opt{overflow:visible;max-height:none;min-width:320px}
+.launch-pop-label{flex:0 0 auto;font-size:.7rem;font-weight:600;color:var(--mute,#9ca3af);padding:2px 6px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.launch-pop-sep{flex:0 0 auto;height:1px;background:rgba(255,255,255,.09);margin:4px 0}
+.launch-field{flex:0 0 auto;display:flex;flex-direction:column;gap:5px;min-width:0}
 .launch-field label{font-size:.74rem;font-weight:600;color:var(--ink,#f3f4f6)}
-.launch-input,.launch-select{width:100%;box-sizing:border-box;background:var(--surface,#0d131f);border:1px solid var(--line-strong,rgba(255,255,255,.14));color:var(--ink,#f3f4f6);border-radius:8px;padding:7px 10px;min-height:34px;font-size:.8rem;font-family:inherit}
-.launch-input:focus,.launch-select:focus{outline:none;border-color:var(--accent,#34d399)}
-.launch-host-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.73rem;color:var(--mute,#9ca3af);padding:2px 4px}
-.launch-harnesses{display:flex;flex-direction:column;gap:3px;min-width:0}
-.launch-hbtn{width:100%;text-align:left;padding:7px 9px;min-height:0;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--ink,#f3f4f6);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;transition:background .12s,border-color .12s}
-.launch-hbtn:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.1)}
-.launch-hbtn.active{border-color:var(--accent-border,rgba(52,211,153,.42));background:var(--accent-soft,rgba(52,211,153,.13))}
-.launch-hbtn.ui-only{opacity:.72}
+.launch-input,.launch-select{width:100%;box-sizing:border-box;background:#0e1523;border:1px solid var(--line-strong,rgba(255,255,255,.16));color:var(--ink,#f3f4f6);border-radius:8px;padding:7px 10px;min-height:34px;font-size:.8rem;font-family:inherit}
+.launch-input:focus,.launch-select:focus{outline:none;border-color:var(--accent,#34d399);box-shadow:0 0 0 2px rgba(52,211,153,.18)}
+.launch-select option{background:#162032;color:#f3f4f6}
+.launch-select option:disabled{color:#6b7280}
+.launch-host-meta{flex:0 0 auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.73rem;color:var(--mute,#9ca3af);padding:4px 6px 2px;border-top:1px solid rgba(255,255,255,.08)}
+.launch-harnesses{display:flex;flex-direction:column;gap:3px;min-width:0;flex:0 0 auto}
+button.launch-hbtn{width:100%;flex:0 0 auto;text-align:left;padding:7px 9px;min-height:0;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--ink,#f3f4f6);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;transition:background .12s,border-color .12s}
+button.launch-hbtn:hover,button.launch-hbtn:focus-visible{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);color:#fff;outline:none}
+button.launch-hbtn.active{border-color:var(--accent-border,rgba(52,211,153,.45));background:rgba(52,211,153,.14);color:#fff}
+button.launch-hbtn.active:hover,button.launch-hbtn.active:focus-visible{border-color:rgba(52,211,153,.72);background:rgba(52,211,153,.2);color:#fff;outline:none}
+button.launch-hbtn.ui-only{opacity:.76}
 .launch-hbtn-info{min-width:0;display:flex;flex-direction:column;gap:1px}
 .launch-hbtn-name{font-weight:600;font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .launch-hbtn-sub{font-size:.69rem;color:var(--mute,#9ca3af);font-family:var(--mono,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.launch-ws-chips{display:flex;flex-direction:column;gap:2px;min-width:0}
-.launch-ws-chip{width:100%;text-align:left;font-family:var(--mono,monospace);font-size:.72rem;padding:6px 8px;min-height:0;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--ink-soft,#d1d5db);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.launch-ws-chip:hover{background:rgba(255,255,255,.07);color:#fff}
-.launch-ws-chip.is-active{background:var(--accent-soft,rgba(52,211,153,.12));color:var(--accent,#34d399)}
+.launch-ws-chips{display:flex;flex-direction:column;gap:2px;min-width:0;max-height:210px;overflow-y:auto;overscroll-behavior:contain}
+button.launch-ws-chip{width:100%;flex:0 0 auto;text-align:left;font-family:var(--mono,monospace);font-size:.73rem;padding:7px 9px;min-height:0;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--ink-soft,#d1d5db);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;overflow:hidden}
+.launch-ws-chip-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+button.launch-ws-chip:hover,button.launch-ws-chip.is-kbd{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#fff}
+button.launch-ws-chip.is-active{background:rgba(52,211,153,.14);border-color:rgba(52,211,153,.4);color:#6ee7b7}
+button.launch-ws-chip.is-active:hover,button.launch-ws-chip.is-active.is-kbd{background:rgba(52,211,153,.22);border-color:rgba(52,211,153,.62);color:#fff}
+
+/* Combobox for model selection (dropdown + free text) & clearable inputs */
+.launch-combo{position:relative;display:flex;align-items:center;min-width:0}
+.launch-combo-input{padding-right:56px!important}
+.launch-input-clearable{padding-right:32px!important}
+.launch-combo-actions{position:absolute;right:5px;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;gap:2px}
+button.launch-combo-clear,button.launch-combo-toggle{border:0;background:transparent;color:var(--mute,#9ca3af);padding:0;min-height:0;width:24px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:.92rem;line-height:1}
+button.launch-combo-clear:hover,button.launch-combo-toggle:hover{background:rgba(255,255,255,.11);color:#fff}
+button.launch-combo-toggle[aria-expanded="true"] .launch-chev{transform:rotate(180deg);opacity:.96}
+.launch-combo-menu{position:absolute;left:0;right:0;top:calc(100% + 5px);z-index:55;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:#1b263b;box-shadow:0 18px 44px -8px rgba(0,0,0,.88),0 0 0 1px rgba(0,0,0,.45);padding:5px;display:flex;flex-direction:column;gap:2px;max-height:248px;overflow-y:auto;overscroll-behavior:contain;isolation:isolate}
+.launch-combo-group{flex:0 0 auto;font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute,#9ca3af);padding:6px 8px 3px}
+.launch-combo-group:first-child{padding-top:3px}
+button.launch-combo-item{width:100%;flex:0 0 auto;text-align:left;border:1px solid transparent;background:transparent;color:var(--ink,#f3f4f6);border-radius:7px;padding:7px 9px;min-height:0;line-height:1.32;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;font-size:.78rem;font-weight:500}
+button.launch-combo-item:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);color:#fff}
+button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.45);box-shadow:inset 3px 0 0 #34d399;color:#fff}
+.launch-combo-item-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.launch-combo-item-val{font-family:var(--mono,monospace);font-size:.76rem;font-weight:600;color:#f3f4f6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.launch-combo-item-val.is-plain{font-family:inherit}
+.launch-combo-item-sub{font-size:.68rem;color:var(--mute,#9ca3af);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.launch-combo-item-right{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
+.launch-combo-check{color:#34d399;font-weight:700;font-size:.78rem}
+.launch-model-hint{margin:4px 0 0;font-size:.69rem;line-height:1.38;color:var(--mute,#9ca3af)}
+.launch-model-hint.is-err{color:#fca5a5}
 
 /* Badges */
 .launch-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:.69rem;font-weight:600;line-height:1.35;white-space:nowrap;border:1px solid transparent}
@@ -221,8 +255,9 @@ __APP_HEAD__
   .launch-shell{padding-top:14px}
   .launch-input,.launch-select,.launch-textarea{font-size:16px}
   .launch-kbd-hint,.launch-job-host{display:none}
-  .launch-popover{position:fixed;left:12px;right:12px;bottom:14px;top:auto;max-width:none;min-width:0}
-  .launch-popover.is-down{top:68px;bottom:auto;left:12px;right:12px}
+  .launch-popover,.launch-popover.is-right,.launch-popover.is-up{position:fixed;top:64px;bottom:auto;left:12px;right:12px;max-width:none;min-width:0;max-height:calc(100dvh - 84px)}
+  .launch-popover.is-opt{overflow:visible;max-height:none}
+  .launch-combo-menu{max-height:210px}
 }
 </style>
 </head>
@@ -242,13 +277,13 @@ __APP_HEAD__
           <span class="launch-host-pill-ver" id="launch-host-ver"></span>
           <svg class="launch-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
         </button>
-        <div class="launch-popover is-down" id="launch-pop-host" role="dialog" aria-label="Select target host" hidden>
+        <div class="launch-popover is-right" id="launch-pop-host" role="dialog" aria-label="Select target host" hidden>
           <div class="launch-pop-label"><span>Target host</span><span id="launch-host-count"></span></div>
-          <div class="launch-field">
-            <label for="launch-host" class="sr-only-sync">Host</label>
-            <select id="launch-host" class="launch-select"></select>
+          <div class="sr-only-sync">
+            <label for="launch-host">Host</label>
+            <select id="launch-host" class="launch-select" tabindex="-1"></select>
           </div>
-          <div id="launch-host-list" class="launch-harnesses"></div>
+          <div id="launch-host-list" class="launch-harnesses" role="listbox" aria-label="Target hosts"></div>
           <div id="launch-host-meta" class="launch-host-meta"></div>
         </div>
       </div>
@@ -317,8 +352,8 @@ __APP_HEAD__
               <svg class="launch-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
             </button>
             <div class="launch-popover" id="launch-pop-harness" role="dialog" aria-label="Select harness" hidden>
-              <div class="launch-pop-label"><span>Harness on host</span></div>
-              <div id="launch-harnesses" class="launch-harnesses"></div>
+              <div class="launch-pop-label"><span>Harness on host</span><span>↑↓ · Enter</span></div>
+              <div id="launch-harnesses" class="launch-harnesses" role="listbox" aria-label="Harnesses on host"></div>
               <div class="launch-pop-foot">Hardcoded allowlist only (no shell): <code>agy</code>, <code>claude</code>, <code>codex</code>, <code>cursor-agent</code>, <code>gemini</code>, <code>opencode</code>.</div>
             </div>
           </div>
@@ -326,25 +361,42 @@ __APP_HEAD__
           <div class="launch-rel">
             <button type="button" class="launch-pill" id="launch-ws-trigger" aria-haspopup="dialog" aria-expanded="false" title="Workspace directory">
               <span class="launch-pill-mono" id="launch-ws-label">Default dir</span>
+              <svg class="launch-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
             </button>
             <div class="launch-popover" id="launch-pop-ws" role="dialog" aria-label="Workspace directory" hidden>
               <div class="launch-field">
                 <label for="launch-workspace">Workspace directory</label>
-                <input id="launch-workspace" class="launch-input" list="launch-workspace-list" placeholder="/path/to/repo">
+                <div class="launch-combo">
+                  <input id="launch-workspace" class="launch-input launch-input-clearable" autocomplete="off" spellcheck="false" placeholder="/path/to/repo">
+                  <div class="launch-combo-actions">
+                    <button type="button" class="launch-combo-clear" id="launch-ws-clear" aria-label="Use default directory" hidden>×</button>
+                  </div>
+                </div>
                 <datalist id="launch-workspace-list"></datalist>
               </div>
-              <div id="launch-ws-chips" class="launch-ws-chips"></div>
+              <div id="launch-ws-chips" class="launch-ws-chips" role="listbox" aria-label="Recorded host workspaces"></div>
             </div>
           </div>
 
           <div class="launch-rel">
             <button type="button" class="launch-pill" id="launch-opt-trigger" aria-haspopup="dialog" aria-expanded="false">
               <span id="launch-opt-label">Options</span>
+              <svg class="launch-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
             </button>
-            <div class="launch-popover" id="launch-pop-opt" role="dialog" aria-label="Model and permission options" hidden>
+            <div class="launch-popover is-opt" id="launch-pop-opt" role="dialog" aria-label="Model and permission options" hidden>
               <div class="launch-field">
                 <label for="launch-model">Model (optional)</label>
-                <input id="launch-model" class="launch-input" placeholder="Harness default">
+                <div class="launch-combo" id="launch-model-combo">
+                  <input id="launch-model" class="launch-input launch-combo-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="launch-model-menu" autocomplete="off" spellcheck="false" placeholder="Harness default">
+                  <div class="launch-combo-actions">
+                    <button type="button" class="launch-combo-clear" id="launch-model-clear" aria-label="Clear model (use harness default)" hidden>×</button>
+                    <button type="button" class="launch-combo-toggle" id="launch-model-toggle" aria-label="Show model options" aria-expanded="false" tabindex="-1">
+                      <svg class="launch-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </div>
+                  <div class="launch-combo-menu" id="launch-model-menu" role="listbox" aria-label="Model options" hidden></div>
+                </div>
+                <p id="launch-model-hint" class="launch-model-hint">Pick a model or type any custom model ID.</p>
               </div>
               <div class="launch-field">
                 <label for="launch-perm">Permission mode</label>
@@ -495,12 +547,81 @@ __APP_HEAD__
     mentionItems: [],
     mentionIdx: 0,
     mentionTimer: null,
+    mentionPointer: { x: -1, y: -1 },
+    modelMenuOpen: false,
+    modelShowAll: true,
+    modelItems: [],
+    modelIdx: 0,
+    modelPointer: { x: -1, y: -1 },
+    wsItems: [],
+    wsIdx: -1,
     searchTimer: null,
     pollTimer: null,
     initialized: false,
     hadInitialSelection: false,
     installCmd: '',
   };
+
+  const HARNESS_MODELS = {
+    'claude': [
+      { value: 'sonnet', sub: 'Claude Sonnet (alias)' },
+      { value: 'opus', sub: 'Claude Opus (alias)' },
+      { value: 'haiku', sub: 'Claude Haiku (alias)' },
+      { value: 'claude-sonnet-4-6', sub: 'Claude Sonnet 4.6' },
+      { value: 'claude-opus-4-6', sub: 'Claude Opus 4.6' },
+      { value: 'claude-sonnet-4-5', sub: 'Claude Sonnet 4.5' },
+      { value: 'claude-opus-4-5', sub: 'Claude Opus 4.5' },
+      { value: 'claude-haiku-4-5', sub: 'Claude Haiku 4.5' },
+    ],
+    'codex': [
+      { value: 'gpt-5.3-codex', sub: 'OpenAI GPT-5.3 Codex' },
+      { value: 'gpt-5.2-codex', sub: 'OpenAI GPT-5.2 Codex' },
+      { value: 'gpt-5.1-codex', sub: 'OpenAI GPT-5.1 Codex' },
+      { value: 'gpt-5.1-codex-mini', sub: 'OpenAI GPT-5.1 Codex Mini' },
+      { value: 'gpt-5', sub: 'OpenAI GPT-5' },
+      { value: 'o3', sub: 'OpenAI o3' },
+      { value: 'o4-mini', sub: 'OpenAI o4-mini' },
+    ],
+    'gemini-cli': [
+      { value: 'gemini-2.5-pro', sub: 'Gemini 2.5 Pro' },
+      { value: 'gemini-2.5-flash', sub: 'Gemini 2.5 Flash' },
+      { value: 'gemini-3-pro-preview', sub: 'Gemini 3 Pro Preview' },
+      { value: 'gemini-3-flash-preview', sub: 'Gemini 3 Flash Preview' },
+    ],
+    'antigravity-cli': [
+      { value: 'gemini-3-pro', sub: 'Gemini 3 Pro' },
+      { value: 'gemini-3-flash', sub: 'Gemini 3 Flash' },
+      { value: 'gemini-2.5-pro', sub: 'Gemini 2.5 Pro' },
+      { value: 'claude-sonnet-4-6', sub: 'Claude Sonnet 4.6' },
+      { value: 'claude-opus-4-6', sub: 'Claude Opus 4.6' },
+    ],
+    'antigravity-app': [
+      { value: 'gemini-3-pro', sub: 'Gemini 3 Pro' },
+      { value: 'gemini-3-flash', sub: 'Gemini 3 Flash' },
+      { value: 'gemini-2.5-pro', sub: 'Gemini 2.5 Pro' },
+      { value: 'claude-sonnet-4-6', sub: 'Claude Sonnet 4.6' },
+      { value: 'claude-opus-4-6', sub: 'Claude Opus 4.6' },
+    ],
+    'cursor': [
+      { value: 'auto', sub: 'Cursor Auto' },
+      { value: 'sonnet-4.6', sub: 'Claude Sonnet 4.6' },
+      { value: 'opus-4.6', sub: 'Claude Opus 4.6' },
+      { value: 'gpt-5.2-codex', sub: 'GPT-5.2 Codex' },
+      { value: 'gemini-2.5-pro', sub: 'Gemini 2.5 Pro' },
+    ],
+    'opencode': [
+      { value: 'anthropic/claude-sonnet-4-6', sub: 'Anthropic Claude Sonnet 4.6' },
+      { value: 'anthropic/claude-opus-4-6', sub: 'Anthropic Claude Opus 4.6' },
+      { value: 'openai/gpt-5.2-codex', sub: 'OpenAI GPT-5.2 Codex' },
+      { value: 'google/gemini-2.5-pro', sub: 'Google Gemini 2.5 Pro' },
+    ],
+  };
+
+  function isValidModelSyntax(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return true;
+    return /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(s);
+  }
 
   function parseStepParam(raw) {
     const s = String(raw || '').trim();
@@ -935,18 +1056,99 @@ __APP_HEAD__
       state.harness = firstCLI ? firstCLI.harness : '';
     }
   }
-  function setOpenPop(name) {
-    state.openPop = state.openPop === name ? '' : name;
-    const map = [
-      ['host', 'launch-pop-host', 'launch-host-trigger'],
-      ['harness', 'launch-pop-harness', 'launch-harness-trigger'],
-      ['ws', 'launch-pop-ws', 'launch-ws-trigger'],
-      ['opt', 'launch-pop-opt', 'launch-opt-trigger'],
-    ];
-    for (const [k, pid, tid] of map) {
+  const POP_META = [
+    ['host', 'launch-pop-host', 'launch-host-trigger', true],
+    ['harness', 'launch-pop-harness', 'launch-harness-trigger', false],
+    ['ws', 'launch-pop-ws', 'launch-ws-trigger', false],
+    ['opt', 'launch-pop-opt', 'launch-opt-trigger', false],
+  ];
+  function positionPopover(pid, tid, defaultRight) {
+    const pop = $(pid);
+    const trig = $(tid);
+    if (!pop || !trig || pop.hidden) return;
+    pop.classList.remove('is-up');
+    pop.classList.toggle('is-right', !!defaultRight);
+    pop.style.maxHeight = '';
+    pop.style.left = '';
+    pop.style.right = '';
+    if (window.innerWidth <= 640) return;
+
+    const tr = trig.getBoundingClientRect();
+    const navEl = document.querySelector('.topbar');
+    const navBottom = navEl ? Math.max(0, navEl.getBoundingClientRect().bottom) : 0;
+    const spaceBelow = Math.floor(window.innerHeight - tr.bottom - 16);
+    const spaceAbove = Math.floor(tr.top - navBottom - 16);
+    const isOpt = pop.classList.contains('is-opt');
+
+    // Always prefer opening downward; flip up only when below space is tiny and room above below the navbar is clearly better.
+    if (!isOpt && spaceBelow < 180 && spaceAbove > spaceBelow + 40) {
+      pop.classList.add('is-up');
+      pop.style.maxHeight = Math.min(380, Math.max(120, spaceAbove)) + 'px';
+    } else if (!isOpt) {
+      pop.style.maxHeight = Math.min(380, Math.max(180, spaceBelow)) + 'px';
+    }
+
+    // Clamp horizontally inside viewport so popovers never clip off left/right edges.
+    let pr = pop.getBoundingClientRect();
+    if (!defaultRight && pr.right > window.innerWidth - 12) {
+      pop.classList.add('is-right');
+      pr = pop.getBoundingClientRect();
+    }
+    if (pr.left < 12) {
+      pop.classList.remove('is-right');
+      const shift = Math.ceil(12 - pr.left);
+      pop.style.left = shift + 'px';
+      pop.style.right = 'auto';
+    } else if (pr.right > window.innerWidth - 12) {
+      const shift = Math.ceil(pr.right - (window.innerWidth - 12));
+      pop.style.left = (-shift) + 'px';
+      pop.style.right = 'auto';
+    }
+  }
+  function closeMentions() {
+    if (!state.mentionOpen) return;
+    state.mentionOpen = false;
+    renderMentions();
+  }
+  function closeModelMenu() {
+    if (!state.modelMenuOpen) return;
+    state.modelMenuOpen = false;
+    renderModelMenu();
+  }
+  function setOpenPop(name, opts) {
+    const prev = state.openPop;
+    const force = opts && opts.force;
+    const next = (!force && state.openPop === name) ? '' : (name || '');
+    state.openPop = next;
+    if (next) closeMentions();
+    if (next !== 'opt') closeModelMenu();
+    for (const [k, pid, tid, defRight] of POP_META) {
       const open = state.openPop === k;
       $(pid).hidden = !open;
       $(tid).setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) positionPopover(pid, tid, defRight);
+    }
+    if (next === 'ws') {
+      state.wsIdx = -1;
+      renderWorkspaceChips();
+      $('launch-workspace').focus();
+    } else if (next === 'host') {
+      focusListOption($('launch-host-list'), '.launch-hbtn.active', '.launch-hbtn');
+    } else if (next === 'harness') {
+      focusListOption($('launch-harnesses'), '.launch-hbtn.active', '.launch-hbtn');
+    } else if (next === 'opt') {
+      if (opts && opts.focusModel) $('launch-model').focus();
+    } else if (!next && opts && opts.restoreFocus && prev) {
+      const found = POP_META.find((x) => x[0] === prev);
+      if (found && $(found[2])) $(found[2]).focus();
+    }
+  }
+  function focusListOption(container, activeSel, itemSel) {
+    if (!container) return;
+    const target = container.querySelector(activeSel) || container.querySelector(itemSel);
+    if (target) {
+      target.focus();
+      try { target.scrollIntoView({ block: 'nearest' }); } catch (e) {}
     }
   }
   function setDrawerOpen(open) {
@@ -955,8 +1157,253 @@ __APP_HEAD__
     $('launch-ctx-trigger').setAttribute('aria-expanded', state.drawerOpen ? 'true' : 'false');
     if (state.drawerOpen) {
       setOpenPop('');
+      closeMentions();
       $('launch-search').focus();
     }
+  }
+
+  function renderWorkspaceChips() {
+    const hObj = currentHost();
+    const chips = $('launch-ws-chips');
+    const curWS = $('launch-workspace').value.trim();
+    const q = curWS.toLowerCase();
+    const clearBtn = $('launch-ws-clear');
+    if (clearBtn) clearBtn.hidden = !curWS;
+    chips.textContent = '';
+    const allWS = (hObj && hObj.workspaces) || [];
+    const exactMatch = allWS.some((ws) => ws === curWS);
+    const filtered = (!q || exactMatch)
+      ? allWS
+      : allWS.filter((ws) => ws.toLowerCase().includes(q) || shortPath(ws).toLowerCase().includes(q));
+    state.wsItems = filtered;
+    if (state.wsIdx >= filtered.length) state.wsIdx = filtered.length - 1;
+    if (!filtered.length) {
+      if (allWS.length && q) {
+        chips.appendChild(el('div', 'launch-empty', 'Press Enter to use custom path.'));
+      }
+      return;
+    }
+    filtered.forEach((ws, idx) => {
+      const isCur = ws === curWS;
+      const b = el('button', 'launch-ws-chip' + (isCur ? ' is-active' : '') + (idx === state.wsIdx ? ' is-kbd' : ''));
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', isCur ? 'true' : 'false');
+      b.title = ws;
+      b.appendChild(el('span', 'launch-ws-chip-txt', shortPath(ws)));
+      if (isCur) b.appendChild(el('span', 'launch-combo-check', '✓'));
+      b.addEventListener('click', () => {
+        state.workspaceTouched = true;
+        $('launch-workspace').value = ws;
+        setOpenPop('', { restoreFocus: true });
+        renderHosts();
+        renderPlan();
+      });
+      chips.appendChild(b);
+    });
+  }
+  function syncWorkspaceActive(scroll) {
+    const chips = $('launch-ws-chips');
+    const btns = chips ? chips.querySelectorAll('button.launch-ws-chip') : [];
+    btns.forEach((b, i) => {
+      const on = i === state.wsIdx;
+      b.classList.toggle('is-kbd', on);
+      if (on && scroll) {
+        try { b.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+      }
+    });
+  }
+
+  // ---------- MODEL COMBOBOX (DROPDOWN + FREE TEXT) ----------
+  function collectModelOptions(query, showAll) {
+    const har = currentHarness();
+    const hid = har ? canonHarness(har.harness).id : '';
+    const hLabel = (har && har.label) || (hid ? canonHarness(hid).label : '') || 'Harness';
+    const qRaw = String(query || '').trim();
+    const q = showAll ? '' : qRaw.toLowerCase();
+
+    const recent = [];
+    const seen = new Set();
+    const addRecent = (m) => {
+      const clean = String(m || '').trim();
+      if (!clean || !isValidModelSyntax(clean)) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      recent.push(clean);
+    };
+    if (har) {
+      for (const m of (har.models || [])) addRecent(m);
+      if (har.last_model) addRecent(har.last_model);
+    }
+    if (hid) {
+      for (const host of state.hosts) {
+        for (const other of (host.harnesses || [])) {
+          if (canonHarness(other.harness).id !== hid) continue;
+          for (const m of (other.models || [])) addRecent(m);
+          if (other.last_model) addRecent(other.last_model);
+        }
+      }
+    }
+
+    const presets = HARNESS_MODELS[hid] || [];
+    const presetSubByKey = new Map();
+    for (const p of presets) presetSubByKey.set(p.value.toLowerCase(), p.sub);
+
+    const out = [];
+    const matchText = (val, sub) => !q || String(val || '').toLowerCase().includes(q) || String(sub || '').toLowerCase().includes(q);
+    if (!q || 'harness default'.includes(q) || (har && har.last_model && har.last_model.toLowerCase().includes(q))) {
+      out.push({
+        value: '',
+        label: 'Harness default',
+        sub: (har && har.last_model) ? ('Last observed: ' + har.last_model) : ('Use ' + hLabel + ' default model'),
+        group: '',
+        plain: true,
+      });
+    }
+
+    for (const m of recent) {
+      const sub = presetSubByKey.get(m.toLowerCase()) || 'Observed on your host';
+      if (matchText(m, sub)) {
+        out.push({ value: m, label: m, sub, group: 'Recent on host', tag: 'recent' });
+      }
+    }
+
+    for (const p of presets) {
+      if (seen.has(p.value.toLowerCase())) continue;
+      if (matchText(p.value, p.sub)) {
+        out.push({ value: p.value, label: p.value, sub: p.sub, group: 'Suggested for ' + hLabel });
+      }
+    }
+
+    if (qRaw) {
+      const exact = out.some((it) => it.value.toLowerCase() === qRaw.toLowerCase());
+      if (!exact) {
+        const valid = isValidModelSyntax(qRaw);
+        out.push({
+          value: qRaw,
+          label: 'Use "' + qRaw + '"',
+          sub: valid ? 'Custom model flag' : 'Use letters, digits, . _ : / - (no spaces or leading -)',
+          group: 'Custom',
+          custom: true,
+          invalid: !valid,
+        });
+      }
+    }
+    return out;
+  }
+  function syncModelActive(scroll) {
+    const menu = $('launch-model-menu');
+    const inp = $('launch-model');
+    if (!menu) return;
+    const btns = menu.querySelectorAll('button.launch-combo-item');
+    btns.forEach((b, i) => {
+      const on = i === state.modelIdx;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) {
+        if (inp) inp.setAttribute('aria-activedescendant', b.id);
+        if (scroll) {
+          try { b.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+        }
+      }
+    });
+    if (!btns.length && inp) inp.removeAttribute('aria-activedescendant');
+  }
+  function renderModelMenu() {
+    const menu = $('launch-model-menu');
+    const inp = $('launch-model');
+    const tog = $('launch-model-toggle');
+    if (!menu || !inp) return;
+    menu.textContent = '';
+    const open = !!state.modelMenuOpen;
+    menu.hidden = !open;
+    inp.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (tog) tog.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) {
+      inp.removeAttribute('aria-activedescendant');
+      return;
+    }
+
+    const curVal = inp.value.trim();
+    const items = collectModelOptions(curVal, state.modelShowAll);
+    state.modelItems = items;
+    if (!items.length) {
+      state.modelIdx = -1;
+      menu.appendChild(el('div', 'launch-empty', 'Type any custom model ID.'));
+      return;
+    }
+    if (state.modelIdx < 0 || state.modelIdx >= items.length) {
+      const curIdx = items.findIndex((it) => it.value.toLowerCase() === curVal.toLowerCase());
+      state.modelIdx = curIdx >= 0 ? curIdx : 0;
+    }
+
+    let lastGroup = '';
+    items.forEach((it, idx) => {
+      if (it.group && it.group !== lastGroup) {
+        lastGroup = it.group;
+        menu.appendChild(el('div', 'launch-combo-group', it.group));
+      }
+      const isSelected = it.value.toLowerCase() === curVal.toLowerCase();
+      const btn = el('button', 'launch-combo-item' + (idx === state.modelIdx ? ' is-active' : ''));
+      btn.type = 'button';
+      btn.id = 'launch-model-opt-' + idx;
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', idx === state.modelIdx ? 'true' : 'false');
+      if (it.invalid) btn.disabled = true;
+
+      const main = el('span', 'launch-combo-item-main');
+      main.appendChild(el('span', 'launch-combo-item-val' + (it.plain ? ' is-plain' : ''), it.label));
+      if (it.sub) main.appendChild(el('span', 'launch-combo-item-sub', it.sub));
+      btn.appendChild(main);
+
+      const right = el('span', 'launch-combo-item-right');
+      if (it.tag === 'recent') right.appendChild(el('span', 'launch-badge cli', 'recent'));
+      else if (it.custom) right.appendChild(el('span', 'launch-badge mcp', 'custom'));
+      if (isSelected) right.appendChild(el('span', 'launch-combo-check', '✓'));
+      if (right.childNodes.length) btn.appendChild(right);
+
+      btn.addEventListener('mousemove', (ev) => {
+        if (ev.clientX === state.modelPointer.x && ev.clientY === state.modelPointer.y) return;
+        state.modelPointer = { x: ev.clientX, y: ev.clientY };
+        if (state.modelIdx !== idx) {
+          state.modelIdx = idx;
+          syncModelActive(false);
+        }
+      });
+      btn.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+      });
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (!it.invalid) pickModel(it.value);
+      });
+      menu.appendChild(btn);
+    });
+    syncModelActive(true);
+    menu.style.maxHeight = '';
+    const mr = menu.getBoundingClientRect();
+    const avail = Math.floor(window.innerHeight - mr.top - 16);
+    if (avail > 100 && avail < 248) {
+      menu.style.maxHeight = avail + 'px';
+    }
+  }
+  function openModelMenu(showAll) {
+    state.modelShowAll = !!showAll;
+    state.modelMenuOpen = true;
+    const curVal = $('launch-model').value.trim();
+    const items = collectModelOptions(curVal, state.modelShowAll);
+    const curIdx = items.findIndex((it) => it.value.toLowerCase() === curVal.toLowerCase());
+    state.modelIdx = curIdx >= 0 ? curIdx : 0;
+    renderModelMenu();
+  }
+  function pickModel(val) {
+    const inp = $('launch-model');
+    inp.value = String(val || '').trim();
+    state.modelMenuOpen = false;
+    renderModelMenu();
+    renderPlan();
+    inp.focus();
   }
 
   function renderHosts() {
@@ -984,6 +1431,8 @@ __APP_HEAD__
 
       const hb = el('button', 'launch-hbtn' + (h.host_key === state.hostKey ? ' active' : ''));
       hb.type = 'button';
+      hb.setAttribute('role', 'option');
+      hb.setAttribute('aria-selected', h.host_key === state.hostKey ? 'true' : 'false');
       const info = el('div', 'launch-hbtn-info');
       info.appendChild(el('span', 'launch-hbtn-name', h.hostname));
       info.appendChild(el('span', 'launch-hbtn-sub', (h.daemon_online ? ('online' + (h.daemon_cli_version ? ' · ' + h.daemon_cli_version : '')) : (h.daemon_last_seen_at ? 'seen ' + fmtTime(h.daemon_last_seen_at) : 'offline')) + ' · ' + h.run_count + 'r'));
@@ -995,7 +1444,7 @@ __APP_HEAD__
         state.workspaceTouched = false;
         pickDefaultSelection();
         maybeAutofillWorkspace();
-        setOpenPop('');
+        setOpenPop('', { restoreFocus: true });
         renderAll();
       });
       listWrap.appendChild(hb);
@@ -1030,28 +1479,14 @@ __APP_HEAD__
     }
 
     const dl = $('launch-workspace-list');
-    const chips = $('launch-ws-chips');
     dl.textContent = '';
-    chips.textContent = '';
     const curWS = $('launch-workspace').value.trim();
     for (const ws of (hObj.workspaces || [])) {
       const o = el('option');
       o.value = ws;
       dl.appendChild(o);
     }
-    for (const ws of (hObj.workspaces || []).slice(0, 6)) {
-      const b = el('button', 'launch-ws-chip' + (ws === curWS ? ' is-active' : ''), shortPath(ws));
-      b.type = 'button';
-      b.title = ws;
-      b.addEventListener('click', () => {
-        state.workspaceTouched = true;
-        $('launch-workspace').value = ws;
-        setOpenPop('');
-        renderHosts();
-        renderPlan();
-      });
-      chips.appendChild(b);
-    }
+    renderWorkspaceChips();
     $('launch-ws-label').textContent = shortPath(curWS);
     $('launch-ws-trigger').title = curWS || 'Workspace directory (defaults to recent or home)';
   }
@@ -1080,6 +1515,8 @@ __APP_HEAD__
       const isDim = !har.cli_launchable && !uiUrl;
       const btn = el('button', 'launch-hbtn' + (har.harness === state.harness ? ' active' : '') + (isDim ? ' ui-only' : ''));
       btn.type = 'button';
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', har.harness === state.harness ? 'true' : 'false');
       const info = el('div', 'launch-hbtn-info');
       info.appendChild(el('span', 'launch-hbtn-name', har.label || har.harness));
       const subParts = [har.run_count + 'r'];
@@ -1097,7 +1534,7 @@ __APP_HEAD__
       btn.addEventListener('click', () => {
         state.harness = har.harness;
         maybeAutofillWorkspace();
-        setOpenPop('');
+        setOpenPop('', { restoreFocus: true });
         renderAll();
       });
       wrap.appendChild(btn);
@@ -1386,7 +1823,20 @@ __APP_HEAD__
 
     const curWS = $('launch-workspace').value.trim();
     $('launch-ws-label').textContent = shortPath(curWS);
+    if ($('launch-ws-clear')) $('launch-ws-clear').hidden = !curWS;
     const model = $('launch-model').value.trim();
+    if ($('launch-model-clear')) $('launch-model-clear').hidden = !model;
+    const modelHint = $('launch-model-hint');
+    if (modelHint) {
+      if (model && !isValidModelSyntax(model)) {
+        modelHint.className = 'launch-model-hint is-err';
+        modelHint.textContent = 'Model must start with a letter/digit and only use letters, digits, . _ : / -';
+      } else {
+        modelHint.className = 'launch-model-hint';
+        modelHint.textContent = 'Pick a model from the dropdown or type any custom model ID.';
+      }
+    }
+    if (state.modelMenuOpen) renderModelMenu();
     const perm = permSel.value;
     const permNames = {default:'', plan:'Plan', 'auto-edit':'Auto-edit', 'full-auto':'Full auto'};
     const optParts = [];
@@ -1523,6 +1973,9 @@ __APP_HEAD__
   }
 
   // ---------- @MENTION AUTOCOMPLETE ----------
+  function mentionItemKey(it) {
+    return (it && it.kind === 'run' ? 'r:' : 's:') + String((it && it.id) || '');
+  }
   function buildLocalMentionCandidates(q) {
     const low = String(q || '').toLowerCase();
     const out = [];
@@ -1531,46 +1984,121 @@ __APP_HEAD__
     for (const s of state.knownSessions.values()) {
       if (seen.has('s:' + s.id)) continue;
       if (match(s)) { seen.add('s:' + s.id); out.push(s); }
-      if (out.length >= 5) break;
+      if (out.length >= 6) break;
     }
     for (const r of state.knownRuns.values()) {
       if (seen.has('r:' + r.id)) continue;
       if (match(r)) { seen.add('r:' + r.id); out.push(r); }
-      if (out.length >= 8) break;
+      if (out.length >= 12) break;
     }
     return out;
   }
+  function syncMentionActive(scroll) {
+    const wrap = $('launch-mentions');
+    const ta = $('launch-prompt');
+    if (!wrap) return;
+    const rows = wrap.querySelectorAll('button.launch-mention-row');
+    rows.forEach((btn, idx) => {
+      const on = idx === state.mentionIdx;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) {
+        if (ta) ta.setAttribute('aria-activedescendant', btn.id);
+        if (scroll) {
+          try { btn.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+        }
+      }
+    });
+    if (!rows.length && ta) ta.removeAttribute('aria-activedescendant');
+  }
   function renderMentions() {
     const wrap = $('launch-mentions');
+    const ta = $('launch-prompt');
     wrap.textContent = '';
-    if (!state.mentionOpen) { wrap.hidden = true; return; }
+    if (!state.mentionOpen) {
+      wrap.hidden = true;
+      if (ta) ta.removeAttribute('aria-activedescendant');
+      return;
+    }
     wrap.hidden = false;
     const head = el('div', 'launch-mentions-head');
     head.appendChild(el('span', '', 'Attach context (@' + state.mentionQuery + ')'));
     head.appendChild(el('span', '', '↑↓ · Enter · Esc'));
+    head.addEventListener('mousedown', (ev) => ev.preventDefault());
     wrap.appendChild(head);
+    const list = el('div', 'launch-mentions-list');
     if (!state.mentionItems.length) {
-      wrap.appendChild(el('div', 'launch-empty', 'No matching sessions or runs.'));
+      const empty = el('div', 'launch-empty', 'No matching sessions or runs.');
+      empty.addEventListener('mousedown', (ev) => ev.preventDefault());
+      list.appendChild(empty);
+      wrap.appendChild(list);
+      if (ta) ta.removeAttribute('aria-activedescendant');
       return;
+    }
+    if (state.mentionIdx < 0 || state.mentionIdx >= state.mentionItems.length) {
+      state.mentionIdx = 0;
     }
     const hostObj = currentHost();
     const harObj = currentHarness();
     state.mentionItems.forEach((it, idx) => {
       const btn = el('button', 'launch-mention-row' + (idx === state.mentionIdx ? ' is-active' : ''));
       btn.type = 'button';
+      btn.id = 'launch-mention-opt-' + idx;
       btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', idx === state.mentionIdx ? 'true' : 'false');
       const main = el('span', 'launch-mention-main');
       main.appendChild(el('span', 'launch-mention-title', it.title || it.id));
       main.appendChild(el('span', 'launch-mention-sub', it.id + (it.harness ? ' · ' + it.harness : '') + (it.hostname ? ' · ' + it.hostname : (it.owner_email ? ' · shared by ' + it.owner_email : ''))));
       btn.appendChild(main);
+      const badges = el('span', 'launch-mention-badges');
+      const alreadySel = it.kind === 'run' ? state.selectedRuns.has(it.id) : state.selectedSessions.has(it.id);
+      if (alreadySel) badges.appendChild(el('span', 'launch-badge step', 'Attached'));
       const isRes = it.kind !== 'run' && totalSelectedCount() === 0 && !state.forceMCP && canResumeSession(it, hostObj, harObj).ok;
-      btn.appendChild(el('span', 'launch-badge ' + (isRes ? 'resume' : (it.kind === 'run' ? 'mcp' : 'new')), isRes ? 'Resume' : it.kind));
+      badges.appendChild(el('span', 'launch-badge ' + (isRes ? 'resume' : (it.kind === 'run' ? 'mcp' : 'new')), isRes ? 'Resume' : it.kind));
+      btn.appendChild(badges);
+      btn.addEventListener('mousemove', (ev) => {
+        if (ev.clientX === state.mentionPointer.x && ev.clientY === state.mentionPointer.y) return;
+        state.mentionPointer = { x: ev.clientX, y: ev.clientY };
+        if (state.mentionIdx !== idx) {
+          state.mentionIdx = idx;
+          syncMentionActive(false);
+        }
+      });
       btn.addEventListener('mousedown', (ev) => {
         ev.preventDefault();
+      });
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         pickMention(it);
       });
-      wrap.appendChild(btn);
+      list.appendChild(btn);
     });
+    wrap.appendChild(list);
+    syncMentionActive(true);
+  }
+  function handleMentionKeydown(e) {
+    if (!state.mentionOpen || !state.mentionItems.length || e.isComposing || e._s23MentionHandled) return false;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e._s23MentionHandled = true;
+      state.mentionIdx = (state.mentionIdx + 1) % state.mentionItems.length;
+      syncMentionActive(true);
+      return true;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e._s23MentionHandled = true;
+      state.mentionIdx = (state.mentionIdx - 1 + state.mentionItems.length) % state.mentionItems.length;
+      syncMentionActive(true);
+      return true;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      e._s23MentionHandled = true;
+      pickMention(state.mentionItems[state.mentionIdx]);
+      return true;
+    }
+    return false;
   }
   function pickMention(it) {
     if (!it) return;
@@ -1597,15 +2125,18 @@ __APP_HEAD__
   }
   async function queryServerMentions(q) {
     try {
-      const p = new URLSearchParams({q, limit: '8', sessions_page: '1', runs_page: '1'});
+      const p = new URLSearchParams({q, limit: '10', sessions_page: '1', runs_page: '1'});
       const resp = await fetch('/app/launch/data?' + p.toString(), {headers:{'Accept':'application/json'}});
       if (!resp.ok) return;
       const data = await resp.json();
       for (const s of (data.sessions || [])) state.knownSessions.set(s.id, s);
       for (const r of (data.runs || [])) state.knownRuns.set(r.id, r);
       if (state.mentionOpen && state.mentionQuery === q) {
+        const prevItem = state.mentionItems[state.mentionIdx];
+        const prevKey = prevItem ? mentionItemKey(prevItem) : '';
         state.mentionItems = buildLocalMentionCandidates(q);
-        state.mentionIdx = 0;
+        const keepIdx = prevKey ? state.mentionItems.findIndex((it) => mentionItemKey(it) === prevKey) : -1;
+        state.mentionIdx = keepIdx >= 0 ? keepIdx : Math.min(state.mentionIdx, Math.max(0, state.mentionItems.length - 1));
         renderMentions();
       }
     } catch (e) {}
@@ -1620,14 +2151,25 @@ __APP_HEAD__
       return;
     }
     const q = m[1];
+    const sameQuery = state.mentionOpen && state.mentionQuery === q;
+    if (state.openPop) setOpenPop('');
     state.mentionOpen = true;
     state.mentionQuery = q;
+    const prevItem = sameQuery ? state.mentionItems[state.mentionIdx] : null;
+    const prevKey = prevItem ? mentionItemKey(prevItem) : '';
     state.mentionItems = buildLocalMentionCandidates(q);
-    state.mentionIdx = 0;
+    if (sameQuery && prevKey) {
+      const keepIdx = state.mentionItems.findIndex((it) => mentionItemKey(it) === prevKey);
+      state.mentionIdx = keepIdx >= 0 ? keepIdx : 0;
+    } else {
+      state.mentionIdx = 0;
+    }
     renderMentions();
-    if (state.mentionTimer) clearTimeout(state.mentionTimer);
-    if (q.length >= 1) {
-      state.mentionTimer = setTimeout(() => queryServerMentions(q), 200);
+    if (!sameQuery) {
+      if (state.mentionTimer) clearTimeout(state.mentionTimer);
+      if (q.length >= 1) {
+        state.mentionTimer = setTimeout(() => queryServerMentions(q), 200);
+      }
     }
   }
 
@@ -1796,6 +2338,8 @@ __APP_HEAD__
     const prompt = $('launch-prompt').value.trim();
     if (!host) { setFeedback('Select a host first.', true); return; }
     if (!har || !har.cli_launchable) { setFeedback((har && har.hint) || 'Select a CLI-launchable harness.', true); return; }
+    const modelVal = $('launch-model').value.trim();
+    if (modelVal && !isValidModelSyntax(modelVal)) { setFeedback('Invalid model name. Use letters, digits, and . _ : / - only.', true); setOpenPop('opt', { force: true, focusModel: true }); return; }
     if (!prompt) { setFeedback('Enter a prompt to run.', true); $('launch-prompt').focus(); return; }
     const btn = $('launch-submit');
     btn.disabled = true;
@@ -1845,23 +2389,79 @@ __APP_HEAD__
   }
 
   // ---------- EVENTS ----------
-  $('launch-host-trigger').addEventListener('click', (e) => { e.stopPropagation(); setOpenPop('host'); });
-  $('launch-harness-trigger').addEventListener('click', (e) => { e.stopPropagation(); setOpenPop('harness'); });
-  $('launch-ws-trigger').addEventListener('click', (e) => { e.stopPropagation(); setOpenPop('ws'); if (state.openPop === 'ws') $('launch-workspace').focus(); });
-  $('launch-opt-trigger').addEventListener('click', (e) => { e.stopPropagation(); setOpenPop('opt'); });
+  function bindPopTrigger(tid, popName, opts) {
+    const trig = $(tid);
+    if (!trig) return;
+    trig.addEventListener('click', (e) => { e.stopPropagation(); setOpenPop(popName, opts); });
+    trig.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setOpenPop(popName, Object.assign({ force: true }, opts || {}));
+      }
+    });
+  }
+  bindPopTrigger('launch-host-trigger', 'host');
+  bindPopTrigger('launch-harness-trigger', 'harness');
+  bindPopTrigger('launch-ws-trigger', 'ws');
+  bindPopTrigger('launch-opt-trigger', 'opt', { focusModel: false });
+
+  function bindListPopKeyboard(popId, listId) {
+    const pop = $(popId);
+    if (!pop) return;
+    pop.addEventListener('keydown', (e) => {
+      const list = $(listId);
+      const items = list ? Array.from(list.querySelectorAll('button.launch-hbtn:not(:disabled)')) : [];
+      if (!items.length) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        const curBtn = document.activeElement;
+        if (curBtn && items.includes(curBtn)) {
+          e.preventDefault();
+          curBtn.click();
+        }
+        return;
+      }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      const cur = items.indexOf(document.activeElement);
+      let next = 0;
+      if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = items.length - 1;
+      else if (e.key === 'ArrowDown') next = cur < 0 ? 0 : (cur + 1) % items.length;
+      else next = cur <= 0 ? items.length - 1 : cur - 1;
+      items[next].focus();
+      try { items[next].scrollIntoView({ block: 'nearest' }); } catch (err) {}
+    });
+  }
+  bindListPopKeyboard('launch-pop-host', 'launch-host-list');
+  bindListPopKeyboard('launch-pop-harness', 'launch-harnesses');
+
+  window.addEventListener('resize', () => {
+    if (!state.openPop) return;
+    const found = POP_META.find((x) => x[0] === state.openPop);
+    if (found) positionPopover(found[1], found[2], found[3]);
+  }, { passive: true });
+
   $('launch-ctx-trigger').addEventListener('click', () => setDrawerOpen(true));
   $('launch-drawer-close').addEventListener('click', () => setDrawerOpen(false));
   $('launch-drawer-done').addEventListener('click', () => setDrawerOpen(false));
   $('launch-drawer-bg').addEventListener('click', (e) => { if (e.target === $('launch-drawer-bg')) setDrawerOpen(false); });
 
   document.addEventListener('click', (e) => {
+    if (state.mentionOpen && !e.target.closest('.launch-prompt-wrap')) closeMentions();
+    if (state.modelMenuOpen && !e.target.closest('#launch-model-combo')) closeModelMenu();
     if (state.openPop && !e.target.closest('.launch-rel')) setOpenPop('');
   });
   document.addEventListener('keydown', (e) => {
+    if (state.mentionOpen && state.mentionItems.length) {
+      const tag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
+      const inPromptOrMentions = document.activeElement === $('launch-prompt') || (document.activeElement && document.activeElement.closest && document.activeElement.closest('#launch-mentions')) || tag === 'BODY';
+      if (inPromptOrMentions && handleMentionKeydown(e)) return;
+    }
     if (e.key === 'Escape') {
-      if (state.mentionOpen) { state.mentionOpen = false; renderMentions(); return; }
-      if (state.openPop) { setOpenPop(''); return; }
-      if (state.drawerOpen) { setDrawerOpen(false); return; }
+      if (state.mentionOpen) { e.preventDefault(); closeMentions(); $('launch-prompt').focus(); return; }
+      if (state.modelMenuOpen) { e.preventDefault(); closeModelMenu(); $('launch-model').focus(); return; }
+      if (state.openPop) { e.preventDefault(); setOpenPop('', { restoreFocus: true }); return; }
+      if (state.drawerOpen) { e.preventDefault(); setDrawerOpen(false); return; }
     }
   });
 
@@ -1873,8 +2473,116 @@ __APP_HEAD__
     maybeAutofillWorkspace();
     renderAll();
   });
-  $('launch-workspace').addEventListener('input', () => { state.workspaceTouched = true; renderPlan(); });
-  $('launch-model').addEventListener('input', renderPlan);
+
+  const wsEl = $('launch-workspace');
+  wsEl.addEventListener('input', () => {
+    state.workspaceTouched = true;
+    state.wsIdx = -1;
+    renderWorkspaceChips();
+    renderPlan();
+  });
+  wsEl.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && state.wsItems.length) {
+      e.preventDefault();
+      state.wsIdx = (state.wsIdx + 1) % state.wsItems.length;
+      syncWorkspaceActive(true);
+      return;
+    }
+    if (e.key === 'ArrowUp' && state.wsItems.length) {
+      e.preventDefault();
+      state.wsIdx = state.wsIdx <= 0 ? state.wsItems.length - 1 : state.wsIdx - 1;
+      syncWorkspaceActive(true);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (state.wsIdx >= 0 && state.wsItems[state.wsIdx]) {
+        state.workspaceTouched = true;
+        wsEl.value = state.wsItems[state.wsIdx];
+      }
+      setOpenPop('', { restoreFocus: true });
+      renderHosts();
+      renderPlan();
+    }
+  });
+  $('launch-ws-clear').addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.workspaceTouched = true;
+    wsEl.value = '';
+    state.wsIdx = -1;
+    renderWorkspaceChips();
+    renderPlan();
+    wsEl.focus();
+  });
+
+  const modelEl = $('launch-model');
+  modelEl.addEventListener('click', () => {
+    if (!state.modelMenuOpen) openModelMenu(true);
+  });
+  modelEl.addEventListener('input', () => {
+    state.modelShowAll = false;
+    state.modelMenuOpen = true;
+    state.modelIdx = 0;
+    renderPlan();
+  });
+  modelEl.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!state.modelMenuOpen) { openModelMenu(true); return; }
+      if (state.modelItems.length) {
+        state.modelIdx = (state.modelIdx + 1) % state.modelItems.length;
+        syncModelActive(true);
+      }
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!state.modelMenuOpen) {
+        openModelMenu(true);
+        if (state.modelItems.length) {
+          state.modelIdx = state.modelItems.length - 1;
+          syncModelActive(true);
+        }
+        return;
+      }
+      if (state.modelItems.length) {
+        state.modelIdx = (state.modelIdx - 1 + state.modelItems.length) % state.modelItems.length;
+        syncModelActive(true);
+      }
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (state.modelMenuOpen && state.modelIdx >= 0 && state.modelItems[state.modelIdx]) {
+        const picked = state.modelItems[state.modelIdx];
+        if (!picked.invalid) pickModel(picked.value);
+      } else {
+        setOpenPop('', { restoreFocus: true });
+      }
+      return;
+    }
+    if (e.key === 'Tab') {
+      closeModelMenu();
+    }
+  });
+  $('launch-model-toggle').addEventListener('mousedown', (e) => { e.preventDefault(); });
+  $('launch-model-toggle').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (state.modelMenuOpen) {
+      closeModelMenu();
+    } else {
+      openModelMenu(true);
+      modelEl.focus();
+    }
+  });
+  $('launch-model-clear').addEventListener('mousedown', (e) => { e.preventDefault(); });
+  $('launch-model-clear').addEventListener('click', (e) => {
+    e.stopPropagation();
+    pickModel('');
+  });
+
+  $('launch-perm').addEventListener('focus', () => closeModelMenu());
   $('launch-perm').addEventListener('change', renderPlan);
 
   const promptEl = $('launch-prompt');
@@ -1882,12 +2590,16 @@ __APP_HEAD__
     renderPlan();
     updateMentionFromPrompt();
   });
-  promptEl.addEventListener('keydown', (e) => {
-    if (state.mentionOpen && state.mentionItems.length) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); state.mentionIdx = (state.mentionIdx + 1) % state.mentionItems.length; renderMentions(); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); state.mentionIdx = (state.mentionIdx - 1 + state.mentionItems.length) % state.mentionItems.length; renderMentions(); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickMention(state.mentionItems[state.mentionIdx]); return; }
+  promptEl.addEventListener('click', () => {
+    updateMentionFromPrompt();
+  });
+  promptEl.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+      updateMentionFromPrompt();
     }
+  });
+  promptEl.addEventListener('keydown', (e) => {
+    if (handleMentionKeydown(e)) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       submitLaunch();

@@ -65,8 +65,9 @@ type HostHarnessRecord struct {
 	RunCount        int    `json:"run_count"`
 	FirstSeenAt     string `json:"first_seen_at,omitempty"`
 	LastSeenAt      string `json:"last_seen_at,omitempty"`
-	LastWorkspace   string `json:"last_workspace,omitempty"`
-	LastModel       string `json:"last_model,omitempty"`
+	LastWorkspace   string   `json:"last_workspace,omitempty"`
+	LastModel       string   `json:"last_model,omitempty"`
+	Models          []string `json:"models,omitempty"`
 }
 
 // UserHostSummary summarizes a host the caller has run from, its observed harnesses, and daemon heartbeat.
@@ -708,8 +709,9 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 	var out []UserHostSummary
 	err := d.withFlags(ctx, p.OrgID, nil, func(qx sqlExec) error {
 		type harnessAgg struct {
-			rec      HostHarnessRecord
-			lastUnix int64
+			rec        HostHarnessRecord
+			lastUnix   int64
+			modelsSeen map[string]int64
 		}
 		type hostAgg struct {
 			summary    UserHostSummary
@@ -745,7 +747,7 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 			}
 			return h
 		}
-		mergeHarness := func(h *hostAgg, rawHarness string, count int, firstAt, lastAt string, lastUnix int64, ws, model string, isLive bool) {
+		mergeHarness := func(h *hostAgg, rawHarness string, count int, firstAt, lastAt string, lastUnix int64, ws, model string, extraModels map[string]int64, isLive bool) {
 			info := CanonicalLaunchHarness(rawHarness)
 			if info.ID == "" {
 				return
@@ -762,6 +764,7 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 						UILaunchURL:     info.UILaunchURL,
 						Hint:            info.Hint,
 					},
+					modelsSeen: map[string]int64{},
 				}
 				h.harnesses[info.ID] = ha
 			}
@@ -793,6 +796,21 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 				if ha.rec.LastModel == "" && model != "" {
 					ha.rec.LastModel = model
 				}
+			}
+			recordModel := func(m string, ts int64) {
+				m = strings.TrimSpace(m)
+				if m == "" || !IsValidLaunchModel(m) {
+					return
+				}
+				if prev, exists := ha.modelsSeen[m]; !exists || ts > prev {
+					ha.modelsSeen[m] = ts
+				}
+			}
+			if model != "" {
+				recordModel(model, lastUnix)
+			}
+			for m, ts := range extraModels {
+				recordModel(m, ts)
 			}
 			if ws != "" {
 				if prev, exists := h.wsSeen[ws]; !exists || lastUnix > prev {
@@ -826,18 +844,19 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 			}
 			sec := normalizeUnixSec(lastUnix)
 			h := getHost(key, contract.CleanHostname(hn), sec, lastAt)
-			mergeHarness(h, harness, cnt, firstAt, lastAt, sec, contract.CleanLocalWorkspacePath(ws), strings.TrimSpace(model), false)
+			mergeHarness(h, harness, cnt, firstAt, lastAt, sec, contract.CleanLocalWorkspacePath(ws), strings.TrimSpace(model), nil, false)
 		}
 		_ = rows.Close()
 
 		// 2. Live runs strictly owned by caller (backfills pre-v63 runs & unsynced trace summaries).
 		type livePair struct {
-			count    int
-			firstAt  string
-			lastAt   string
-			lastUnix int64
-			ws       string
-			model    string
+			count      int
+			firstAt    string
+			lastAt     string
+			lastUnix   int64
+			ws         string
+			model      string
+			modelsSeen map[string]int64
 		}
 		liveByHostHarness := map[string]map[string]*livePair{}
 		rRows, err := qx.QueryContext(ctx, d.rebind(`
@@ -890,12 +909,18 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 			}
 			lp, ok := byH[info.ID]
 			if !ok {
-				lp = &livePair{}
+				lp = &livePair{modelsSeen: map[string]int64{}}
 				byH[info.ID] = lp
 			}
 			lp.count++
 			if createdAt != "" && (lp.firstAt == "" || createdAt < lp.firstAt) {
 				lp.firstAt = createdAt
+			}
+			cleanModel := strings.TrimSpace(model)
+			if cleanModel != "" && IsValidLaunchModel(cleanModel) {
+				if prev, exists := lp.modelsSeen[cleanModel]; !exists || sec > prev {
+					lp.modelsSeen[cleanModel] = sec
+				}
 			}
 			if sec >= lp.lastUnix {
 				lp.lastUnix = sec
@@ -905,15 +930,15 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 				if cleanWS != "" {
 					lp.ws = cleanWS
 				}
-				if strings.TrimSpace(model) != "" {
-					lp.model = strings.TrimSpace(model)
+				if cleanModel != "" {
+					lp.model = cleanModel
 				}
 			} else {
 				if lp.ws == "" && cleanWS != "" {
 					lp.ws = cleanWS
 				}
-				if lp.model == "" && strings.TrimSpace(model) != "" {
-					lp.model = strings.TrimSpace(model)
+				if lp.model == "" && cleanModel != "" {
+					lp.model = cleanModel
 				}
 			}
 		}
@@ -925,7 +950,7 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 				continue
 			}
 			for hid, lp := range byH {
-				mergeHarness(h, hid, lp.count, lp.firstAt, lp.lastAt, lp.lastUnix, lp.ws, lp.model, true)
+				mergeHarness(h, hid, lp.count, lp.firstAt, lp.lastAt, lp.lastUnix, lp.ws, lp.model, lp.modelsSeen, true)
 			}
 		}
 
@@ -963,7 +988,30 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 			}
 			hList := make([]HostHarnessRecord, 0, len(h.harnesses))
 			totalRuns := 0
+			type modelPair struct {
+				m  string
+				ts int64
+			}
 			for _, ha := range h.harnesses {
+				if len(ha.modelsSeen) > 0 {
+					mps := make([]modelPair, 0, len(ha.modelsSeen))
+					for m, ts := range ha.modelsSeen {
+						mps = append(mps, modelPair{m: m, ts: ts})
+					}
+					sort.Slice(mps, func(i, j int) bool {
+						if mps[i].ts != mps[j].ts {
+							return mps[i].ts > mps[j].ts
+						}
+						return mps[i].m < mps[j].m
+					})
+					if len(mps) > 20 {
+						mps = mps[:20]
+					}
+					ha.rec.Models = make([]string, len(mps))
+					for i, mp := range mps {
+						ha.rec.Models[i] = mp.m
+					}
+				}
 				hList = append(hList, ha.rec)
 				totalRuns += ha.rec.RunCount
 			}

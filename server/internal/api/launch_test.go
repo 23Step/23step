@@ -1287,3 +1287,277 @@ func TestCloudLaunchSecurityAndOrgAdminDisable(t *testing.T) {
 		t.Fatalf("POST /app/launch after re-enable got %d: %s", c, b)
 	}
 }
+
+func TestCloudLaunchDropdownsModelsAndKeyboardUX(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   dir,
+		OwnerEmail: testOwner,
+		ServeMCP:   "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+	ctx := context.Background()
+
+	aliceP, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "alice-dd", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seedRun := func(harness, sid, conv, title, model, ws string) {
+		t.Helper()
+		b, _ := json.Marshal(contract.ReconcileRequest{
+			Hostname: "alice-studio",
+			Sessions: []contract.ReconcileSession{{
+				Harness: harness, SessionID: sid, ConversationID: conv, SessionTitle: title,
+				Workspace: ws, Hostname: "alice-studio", CreateMissingRuns: true,
+				Runs: []contract.ReconcileRun{{
+					Prompt: title, Model: model, CreateIfMissing: true, Finalized: true,
+					Steps: []contract.ReconcileStep{{Key: "s1", Kind: "thought", Text: "ok", Status: "ok"}},
+				}},
+			}},
+		})
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/runs/reconcile", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+aliceKey)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("seed %s got %d: %s", sid, resp.StatusCode, body)
+		}
+	}
+
+	// Seed enough sessions & multiple harnesses + models so @mention scrolls and harness/model dropdowns are populated.
+	for i := 1; i <= 7; i++ {
+		model := "claude-sonnet-4-6"
+		if i == 7 {
+			model = "claude-opus-4-6"
+		}
+		seedRun("claude", fmt.Sprintf("claude-agent-u-%02d", i), fmt.Sprintf("u-%02d", i), fmt.Sprintf("Task Alpha #%02d", i), model, "/Users/alice/repo-a")
+	}
+	seedRun("codex", "codex-agent-c-01", "c-01", "Codex refactor", "gpt-5.2-codex", "/Users/alice/repo-b")
+	seedRun("gemini-cli", "gemini-agent-g-01", "g-01", "Gemini check", "gemini-2.5-pro", "/Users/alice/repo-a")
+	seedRun("cursor", "cursor-agent-cur-01", "cur-01", "Cursor run", "sonnet-4.6", "/Users/alice/repo-b")
+	seedRun("antigravity-cli", "agy-agent-a-01", "a-01", "Agy run", "gemini-3-pro", "/Users/alice/repo-a")
+
+	// 1. Verify /app/launch/data exposes observed models per harness.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/launch/data", nil)
+	req.AddCookie(stepCookie(testOwner))
+	req.Header.Set("Accept", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /app/launch/data got %d: %s", resp.StatusCode, raw)
+	}
+	var payload struct {
+		Hosts []tenant.UserHostSummary `json:"hosts"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Hosts) != 1 {
+		t.Fatalf("expected 1 host, got %+v", payload.Hosts)
+	}
+	var claudeRec *tenant.HostHarnessRecord
+	for i := range payload.Hosts[0].Harnesses {
+		if payload.Hosts[0].Harnesses[i].Harness == "claude" {
+			claudeRec = &payload.Hosts[0].Harnesses[i]
+			break
+		}
+	}
+	if claudeRec == nil {
+		t.Fatalf("missing claude harness in %+v", payload.Hosts[0].Harnesses)
+	}
+	hasOpus, hasSonnet := false, false
+	for _, m := range claudeRec.Models {
+		if m == "claude-opus-4-6" {
+			hasOpus = true
+		}
+		if m == "claude-sonnet-4-6" {
+			hasSonnet = true
+		}
+	}
+	if !hasOpus || !hasSonnet {
+		t.Fatalf("expected both observed claude models in host harness record, got %+v", claudeRec.Models)
+	}
+
+	// 2. Real Chrome E2E verifying @mention background & arrow-key scroll/selection,
+	// downward harness/workspace/options popovers without overlapping .topbar, and model combobox + free text.
+	t.Run("browser_e2e", func(t *testing.T) {
+		requireChrome(t)
+		port, ws, logBuf := launchChrome(t, append([]string{"--force-device-scale-factor=1"}, devToolsLoopbackArgs()...)...)
+		setChromeWindow(t, port, ws, 1366, 900)
+		cdpCall(t, ws, "Network.setCookie", map[string]any{
+			"name": sessionCookie, "value": stepCookie(testOwner).Value, "url": ts.URL,
+		})
+
+		cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/launch"})
+		time.Sleep(250 * time.Millisecond)
+		ws = waitPage(t, port, logBuf)
+		waitJS(t, ws, `document.getElementById("launch-host-label").textContent === "alice-studio"`)
+
+		dispatchKey := func(k string, vk int) {
+			cdpCall(t, ws, "Input.dispatchKeyEvent", map[string]any{
+				"type": "keyDown", "key": k, "code": k, "windowsVirtualKeyCode": vk,
+			})
+			cdpCall(t, ws, "Input.dispatchKeyEvent", map[string]any{
+				"type": "keyUp", "key": k, "code": k, "windowsVirtualKeyCode": vk,
+			})
+		}
+
+		// A. @mention dropdown: solid opaque background, non-overlapping rows, ArrowDown scrolls & Enter selects active item.
+		evalJS(t, ws, `(() => {
+			const ta = document.getElementById("launch-prompt");
+			ta.focus();
+			ta.value = "Inspect @";
+			ta.setSelectionRange(ta.value.length, ta.value.length);
+			ta.dispatchEvent(new Event("input", {bubbles:true}));
+		})()`)
+		waitJS(t, ws, `!document.getElementById("launch-mentions").hidden && document.querySelectorAll("#launch-mentions button.launch-mention-row").length >= 8`)
+
+		for i := 0; i < 6; i++ {
+			dispatchKey("ArrowDown", 40)
+		}
+		dispatchKey("ArrowUp", 38) // should land on index 5
+
+		mentionCheck := evalJS(t, ws, `JSON.stringify((() => {
+			const m = document.getElementById("launch-mentions");
+			const list = m.querySelector(".launch-mentions-list");
+			const rows = Array.from(m.querySelectorAll("button.launch-mention-row"));
+			const rects = rows.map((r) => r.getBoundingClientRect());
+			let anyOverlap = false;
+			for (let i = 1; i < rects.length; i++) {
+				if (rects[i].top < rects[i - 1].bottom - 0.5) anyOverlap = true;
+			}
+			const active = m.querySelector("button.launch-mention-row.is-active");
+			const activeIdx = rows.indexOf(active);
+			const aRect = active ? active.getBoundingClientRect() : null;
+			const lRect = list ? list.getBoundingClientRect() : null;
+			return {
+				bg: getComputedStyle(m).backgroundColor,
+				rowHeight: rects[0] ? rects[0].height : 0,
+				anyOverlap,
+				activeIdx,
+				activeTitle: active ? active.querySelector(".launch-mention-title").textContent : "",
+				activeInView: !!(aRect && lRect && aRect.top >= lRect.top - 1 && aRect.bottom <= lRect.bottom + 1),
+			};
+		})())`)
+		var mc struct {
+			BG           string  `json:"bg"`
+			RowHeight    float64 `json:"rowHeight"`
+			AnyOverlap   bool    `json:"anyOverlap"`
+			ActiveIdx    int     `json:"activeIdx"`
+			ActiveTitle  string  `json:"activeTitle"`
+			ActiveInView bool    `json:"activeInView"`
+		}
+		if err := json.Unmarshal([]byte(mentionCheck), &mc); err != nil {
+			t.Fatal(err)
+		}
+		if mc.BG == "" || mc.BG == "rgba(0, 0, 0, 0)" || mc.BG == "transparent" {
+			t.Fatalf("expected opaque @mention background, got %q", mc.BG)
+		}
+		if mc.AnyOverlap || mc.RowHeight < 36 {
+			t.Fatalf("expected non-overlapping @mention rows >= 36px, got height=%.1f overlap=%v", mc.RowHeight, mc.AnyOverlap)
+		}
+		if mc.ActiveIdx != 5 || !mc.ActiveInView {
+			t.Fatalf("expected arrow-key nav to land visibly on idx 5, got %+v", mc)
+		}
+		dispatchKey("Enter", 13)
+		waitJS(t, ws, `document.getElementById("launch-mentions").hidden && document.getElementById("launch-selected-tray").textContent.includes(`+fmt.Sprintf("%q", mc.ActiveTitle)+`)`)
+
+		// B. Harness dropdown opens DOWN below trigger, never overlaps .topbar, and supports ArrowDown + Enter.
+		evalJS(t, ws, `document.getElementById("launch-harness-trigger").click()`)
+		waitJS(t, ws, `!document.getElementById("launch-pop-harness").hidden`)
+		harnessGeom := evalJS(t, ws, `JSON.stringify((() => {
+			const pop = document.getElementById("launch-pop-harness").getBoundingClientRect();
+			const trig = document.getElementById("launch-harness-trigger").getBoundingClientRect();
+			const nav = document.querySelector(".topbar").getBoundingClientRect();
+			return {
+				opensDown: pop.top >= trig.bottom,
+				overlapsNav: pop.top < nav.bottom,
+				clippedTop: pop.top < 0,
+				initialHarness: document.getElementById("launch-harness-label").textContent,
+			};
+		})())`)
+		var hg struct {
+			OpensDown      bool   `json:"opensDown"`
+			OverlapsNav    bool   `json:"overlapsNav"`
+			ClippedTop     bool   `json:"clippedTop"`
+			InitialHarness string `json:"initialHarness"`
+		}
+		if err := json.Unmarshal([]byte(harnessGeom), &hg); err != nil {
+			t.Fatal(err)
+		}
+		if !hg.OpensDown || hg.OverlapsNav || hg.ClippedTop {
+			t.Fatalf("harness dropdown must open downward without overlapping menu: %+v", hg)
+		}
+		dispatchKey("ArrowDown", 40)
+		dispatchKey("Enter", 13)
+		waitJS(t, ws, `document.getElementById("launch-pop-harness").hidden && document.getElementById("launch-harness-label").textContent !== `+fmt.Sprintf("%q", hg.InitialHarness))
+
+		// Switch back to Claude Code to test observed + curated model options.
+		evalJS(t, ws, `(() => {
+			document.getElementById("launch-harness-trigger").click();
+			const btn = Array.from(document.querySelectorAll("#launch-harnesses button.launch-hbtn")).find((b) => b.textContent.includes("Claude Code"));
+			if (btn) btn.click();
+		})()`)
+		waitJS(t, ws, `document.getElementById("launch-harness-label").textContent === "Claude Code"`)
+
+		// C. Workspace dropdown opens DOWN below trigger.
+		evalJS(t, ws, `document.getElementById("launch-ws-trigger").click()`)
+		waitJS(t, ws, `!document.getElementById("launch-pop-ws").hidden`)
+		if evalJS(t, ws, `(() => { const p = document.getElementById("launch-pop-ws").getBoundingClientRect(); const tr = document.getElementById("launch-ws-trigger").getBoundingClientRect(); return String(p.top >= tr.bottom); })()`) != "true" {
+			t.Fatalf("workspace dropdown should open downward below trigger")
+		}
+
+		// D. Options popover opens DOWN, allows selecting model from dropdown (keyboard & click) AND free text, with layered Escape.
+		evalJS(t, ws, `document.getElementById("launch-opt-trigger").click()`)
+		waitJS(t, ws, `!document.getElementById("launch-pop-opt").hidden`)
+		if evalJS(t, ws, `(() => { const p = document.getElementById("launch-pop-opt").getBoundingClientRect(); const tr = document.getElementById("launch-opt-trigger").getBoundingClientRect(); return String(p.top >= tr.bottom); })()`) != "true" {
+			t.Fatalf("options popover should open downward below trigger")
+		}
+		evalJS(t, ws, `document.getElementById("launch-model-toggle").click()`)
+		waitJS(t, ws, `!document.getElementById("launch-model-menu").hidden && document.getElementById("launch-model-menu").textContent.includes("claude-opus-4-6") && document.getElementById("launch-model-menu").textContent.includes("sonnet")`)
+
+		// ArrowDown from Harness default (idx 0) -> first observed model (idx 1), Enter selects it.
+		dispatchKey("ArrowDown", 40)
+		dispatchKey("Enter", 13)
+		waitJS(t, ws, `document.getElementById("launch-model-menu").hidden && document.getElementById("launch-model").value !== "" && document.getElementById("launch-cmd-preview").textContent.includes("--model " + document.getElementById("launch-model").value)`)
+
+		// Free text custom model typing updates command preview immediately.
+		evalJS(t, ws, `(() => {
+			const m = document.getElementById("launch-model");
+			m.focus();
+			m.value = "claude-custom-preview-99";
+			m.dispatchEvent(new Event("input", {bubbles:true}));
+		})()`)
+		waitJS(t, ws, `!document.getElementById("launch-model-menu").hidden && document.getElementById("launch-model-menu").textContent.includes('Use "claude-custom-preview-99"') && document.getElementById("launch-cmd-preview").textContent.includes("--model claude-custom-preview-99")`)
+
+		// First Escape closes only the model dropdown (Options popover stays open); second Escape closes Options popover.
+		dispatchKey("Escape", 27)
+		waitJS(t, ws, `document.getElementById("launch-model-menu").hidden && !document.getElementById("launch-pop-opt").hidden`)
+		dispatchKey("Escape", 27)
+		waitJS(t, ws, `document.getElementById("launch-pop-opt").hidden`)
+
+		// Re-open Options and clear model back to Harness default.
+		evalJS(t, ws, `document.getElementById("launch-opt-trigger").click(); document.getElementById("launch-model-clear").click()`)
+		waitJS(t, ws, `document.getElementById("launch-model").value === "" && document.getElementById("launch-opt-label").textContent === "Options"`)
+	})
+}

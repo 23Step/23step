@@ -122,8 +122,9 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 	defer s.mu.Unlock()
 
 	type harnessAgg struct {
-		rec      contract.HostHarnessRecord
-		lastUnix int64
+		rec        contract.HostHarnessRecord
+		lastUnix   int64
+		modelsSeen map[string]int64
 	}
 	type hostAgg struct {
 		summary    contract.UserHostSummary
@@ -159,7 +160,7 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 		}
 		return h
 	}
-	mergeHarness := func(h *hostAgg, rawHarness string, count int, firstAt, lastAt string, lastUnix int64, ws, model string, isLive bool) {
+	mergeHarness := func(h *hostAgg, rawHarness string, count int, firstAt, lastAt string, lastUnix int64, ws, model string, extraModels map[string]int64, isLive bool) {
 		info := contract.CanonicalLaunchHarness(rawHarness)
 		if info.ID == "" {
 			return
@@ -176,6 +177,7 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 					UILaunchURL:     info.UILaunchURL,
 					Hint:            info.Hint,
 				},
+				modelsSeen: map[string]int64{},
 			}
 			h.harnesses[info.ID] = ha
 		}
@@ -208,6 +210,21 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 				ha.rec.LastModel = model
 			}
 		}
+		recordModel := func(m string, ts int64) {
+			m = strings.TrimSpace(m)
+			if m == "" || !contract.IsValidLaunchModel(m) {
+				return
+			}
+			if prev, exists := ha.modelsSeen[m]; !exists || ts > prev {
+				ha.modelsSeen[m] = ts
+			}
+		}
+		if model != "" {
+			recordModel(model, lastUnix)
+		}
+		for m, ts := range extraModels {
+			recordModel(m, ts)
+		}
 		if ws != "" {
 			if prev, exists := h.wsSeen[ws]; !exists || lastUnix > prev {
 				h.wsSeen[ws] = lastUnix
@@ -238,19 +255,20 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 			continue
 		}
 		h := getHost(key, contract.CleanHostname(hn), toUnixSeconds(lastUnix), lastAt)
-		mergeHarness(h, harness, cnt, firstAt, lastAt, toUnixSeconds(lastUnix), contract.CleanLocalWorkspacePath(ws), strings.TrimSpace(model), false)
+		mergeHarness(h, harness, cnt, firstAt, lastAt, toUnixSeconds(lastUnix), contract.CleanLocalWorkspacePath(ws), strings.TrimSpace(model), nil, false)
 	}
 	_ = rows.Close()
 
 	// 2. Live runs rows so pre-existing records before schema creation are reflected accurately.
 	type livePair struct {
-		count    int
-		firstAt  string
-		lastAt   string
-		lastUnix int64
-		ws       string
-		model    string
-		display  string
+		count      int
+		firstAt    string
+		lastAt     string
+		lastUnix   int64
+		ws         string
+		model      string
+		modelsSeen map[string]int64
+		display    string
 	}
 	liveByHostHarness := map[string]map[string]*livePair{}
 	runRows, err := s.db.QueryContext(ctx, `
@@ -293,12 +311,18 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 		}
 		lp, ok := byH[info.ID]
 		if !ok {
-			lp = &livePair{display: cleanHost}
+			lp = &livePair{display: cleanHost, modelsSeen: map[string]int64{}}
 			byH[info.ID] = lp
 		}
 		lp.count++
 		if createdAt != "" && (lp.firstAt == "" || createdAt < lp.firstAt) {
 			lp.firstAt = createdAt
+		}
+		cleanModel := strings.TrimSpace(model)
+		if cleanModel != "" && contract.IsValidLaunchModel(cleanModel) {
+			if prev, exists := lp.modelsSeen[cleanModel]; !exists || sec > prev {
+				lp.modelsSeen[cleanModel] = sec
+			}
 		}
 		if sec >= lp.lastUnix {
 			lp.lastUnix = sec
@@ -308,15 +332,15 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 			if cleanWS != "" {
 				lp.ws = cleanWS
 			}
-			if strings.TrimSpace(model) != "" {
-				lp.model = strings.TrimSpace(model)
+			if cleanModel != "" {
+				lp.model = cleanModel
 			}
 		} else {
 			if lp.ws == "" && cleanWS != "" {
 				lp.ws = cleanWS
 			}
-			if lp.model == "" && strings.TrimSpace(model) != "" {
-				lp.model = strings.TrimSpace(model)
+			if lp.model == "" && cleanModel != "" {
+				lp.model = cleanModel
 			}
 		}
 	}
@@ -328,7 +352,7 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 			continue
 		}
 		for hid, lp := range byH {
-			mergeHarness(h, hid, lp.count, lp.firstAt, lp.lastAt, lp.lastUnix, lp.ws, lp.model, true)
+			mergeHarness(h, hid, lp.count, lp.firstAt, lp.lastAt, lp.lastUnix, lp.ws, lp.model, lp.modelsSeen, true)
 		}
 	}
 
@@ -368,7 +392,30 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 		}
 		hList := make([]contract.HostHarnessRecord, 0, len(h.harnesses))
 		totalRuns := 0
+		type modelPair struct {
+			m  string
+			ts int64
+		}
 		for _, ha := range h.harnesses {
+			if len(ha.modelsSeen) > 0 {
+				mps := make([]modelPair, 0, len(ha.modelsSeen))
+				for m, ts := range ha.modelsSeen {
+					mps = append(mps, modelPair{m: m, ts: ts})
+				}
+				sort.Slice(mps, func(i, j int) bool {
+					if mps[i].ts != mps[j].ts {
+						return mps[i].ts > mps[j].ts
+					}
+					return mps[i].m < mps[j].m
+				})
+				if len(mps) > 20 {
+					mps = mps[:20]
+				}
+				ha.rec.Models = make([]string, len(mps))
+				for i, mp := range mps {
+					ha.rec.Models[i] = mp.m
+				}
+			}
 			hList = append(hList, ha.rec)
 			totalRuns += ha.rec.RunCount
 		}

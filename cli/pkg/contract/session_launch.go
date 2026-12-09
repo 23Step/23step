@@ -61,8 +61,9 @@ type HostHarnessRecord struct {
 	RunCount        int    `json:"run_count"`
 	FirstSeenAt     string `json:"first_seen_at,omitempty"`
 	LastSeenAt      string `json:"last_seen_at,omitempty"`
-	LastWorkspace   string `json:"last_workspace,omitempty"`
-	LastModel       string `json:"last_model,omitempty"`
+	LastWorkspace   string   `json:"last_workspace,omitempty"`
+	LastModel       string   `json:"last_model,omitempty"`
+	Models          []string `json:"models,omitempty"`
 }
 
 // UserHostSummary summarizes a host the caller has run from, its observed harnesses, and daemon status.

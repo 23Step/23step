@@ -326,7 +326,7 @@ func (s *Server) lookupCommercialStepPluginDoc(
 						SessionID:    d.SessionID,
 						Status:       d.Status,
 						ErrorMessage: d.ErrorMessage,
-						URL:          "/app/marketplace/lore/" + url.PathEscape(d.SessionID),
+						URL:          "/app/marketplace/adr/" + url.PathEscape(d.SessionID),
 					}
 					break
 				}

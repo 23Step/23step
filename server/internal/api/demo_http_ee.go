@@ -62,7 +62,7 @@ var (
 		{
 			Value:       "plugins_docs",
 			Label:       "AI Session Plugins — Docs & Changelogs",
-			Description: "ShipLog, GuideCraft, Lore, and TechRadar.",
+			Description: "ShipLog, GuideCraft, ADR, and TechRadar.",
 		},
 		{
 			Value:       "finops_analytics",

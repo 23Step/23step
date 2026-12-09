@@ -412,11 +412,11 @@ func TestPluginsMobileLayout(t *testing.T) {
 		{name: "shiplog-settings", path: "/app/marketplace/shiplog/settings"},
 		// CodeStamp
 		{name: "codestamp-home", path: "/app/marketplace/codestamp", shot: true},
-		// Lore
-		{name: "lore-home", path: "/app/marketplace/lore", shot: true},
-		{name: "lore-syncs", path: "/app/marketplace/lore?tab=syncs"},
-		{name: "lore-doc", path: "/app/marketplace/lore/" + sessID, shot: true},
-		{name: "lore-settings", path: "/app/marketplace/lore/settings", shot: true},
+		// ADR (with legacy /lore alias)
+		{name: "adr-home", path: "/app/marketplace/adr", shot: true},
+		{name: "adr-doc", path: "/app/marketplace/adr/" + sessID, shot: true},
+		{name: "adr-settings", path: "/app/marketplace/adr/settings", shot: true},
+		{name: "lore-alias", path: "/app/marketplace/lore"},
 		// Stride
 		{name: "stride-feed", path: "/app/marketplace/stride"},
 		{name: "stride-doc", path: "/app/marketplace/stride/" + sessID, shot: true},

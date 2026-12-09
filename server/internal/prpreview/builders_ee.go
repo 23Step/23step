@@ -54,8 +54,8 @@ func identityFor(pid string) pluginIdentity {
 		return pluginIdentity{Name: "23step ShipLog", Mark: "SL", AvatarColor: "#ec4899", PendingVerb: "Drafting…", FailedVerb: "Draft failed", Noun: "ShipLog brief"}
 	case "guidecraft":
 		return pluginIdentity{Name: "23step GuideCraft", Mark: "GC", AvatarColor: "#6366f1", PendingVerb: "Crafting…", FailedVerb: "Craft failed", Noun: "GuideCraft guide"}
-	case "lore":
-		return pluginIdentity{Name: "23step Lore", Mark: "LR", AvatarColor: "#8b5cf6", PendingVerb: "Syncing…", FailedVerb: "Sync failed", Noun: "Lore wiki sync"}
+	case "lore", "adr":
+		return pluginIdentity{Name: "23step ADR", Mark: "AD", AvatarColor: "#8b5cf6", PendingVerb: "Drafting…", FailedVerb: "Draft failed", Noun: "ADR"}
 	case "techradar":
 		return pluginIdentity{Name: "23step TechRadar", Mark: "TR", AvatarColor: "#14b8a6", PendingVerb: "Sweeping…", FailedVerb: "Sweep failed", Noun: "TechRadar sweep"}
 	default:
@@ -1875,133 +1875,134 @@ func buildGuideCraftCard(id pluginIdentity, in PluginInput, opts Options) Previe
 	}
 }
 
-// --- 10. Lore ---
+// --- 10. ADR (formerly Lore) ---
 
 func buildLoreCard(id pluginIdentity, in PluginInput, opts Options) PreviewCard {
 	var sl lore.StructuredLoreSync
 	_ = json.Unmarshal([]byte(in.SectionsJSON), &sl)
 
-	created := in.PrimaryCount
-	updated := in.SecondaryCount
-	if created == 0 && updated == 0 && len(sl.Pages) > 0 {
-		for _, p := range sl.Pages {
-			if strings.EqualFold(p.Operation, "created") {
-				created++
-			} else {
-				updated++
-			}
+	rec := lore.ExtractEffectiveADR(sl, in.Title, nonEmpty(sl.RepoKey, ""), "", "", "")
+	statusLabel := lore.ADRStatusProposed
+	tone := ToneInfo
+	if rec != nil {
+		statusLabel = lore.NormalizeADRStatus(rec.Status, lore.ADRStatusProposed)
+		switch statusLabel {
+		case lore.ADRStatusAccepted:
+			tone = ToneSafe
+		case lore.ADRStatusNeedsVerification:
+			tone = ToneWarn
+		case lore.ADRStatusDeprecated:
+			tone = ToneDanger
 		}
 	}
 
-	tone := ToneSafe
-	var statusPill string
-	switch {
-	case created > 0 && updated > 0:
-		statusPill = fmt.Sprintf("%d created · %d updated", created, updated)
-	case created > 0:
-		statusPill = fmt.Sprintf("%d %s created", created, plural(created, "page", "pages"))
-	case updated > 0:
-		statusPill = fmt.Sprintf("%d %s updated", updated, plural(updated, "page", "pages"))
-	default:
-		statusPill = "Up to date"
-		tone = ToneInfo
-	}
-
-	decisionCount, gapCount := 0, 0
-	for _, p := range sl.Pages {
-		decisionCount += len(p.Decisions)
-		gapCount += len(p.Gaps)
+	optCount, rejectedCount, qCount := 0, 0, 0
+	if rec != nil {
+		optCount = len(rec.Options)
+		for _, o := range rec.Options {
+			if !o.Chosen {
+				rejectedCount++
+			}
+		}
+		qCount = len(rec.OpenQuestions)
 	}
 	headerMeta := joinParts(
-		countIfPositive(decisionCount, "decision", "decisions"),
-		countIfPositive(gapCount, "open gap", "open gaps"),
+		countIfPositive(optCount, "option", "options"),
+		countIfPositive(rejectedCount, "rejected", "rejected"),
+		countIfPositive(qCount, "open question", "open questions"),
 	)
 	if headerMeta == "" {
-		headerMeta = "Evergreen team wiki"
+		headerMeta = "Architecture Decision Record"
 	}
 
-	headline := "Lore Living Documentation Sync"
-	if !opts.HidePaths && strings.TrimSpace(in.Title) != "" {
-		headline += " — " + strings.TrimSpace(in.Title)
+	headline := "Architecture Decision Record"
+	if !opts.HidePaths {
+		t := strings.TrimSpace(in.Title)
+		if rec != nil && strings.TrimSpace(rec.Title) != "" {
+			t = strings.TrimSpace(rec.Title)
+		}
+		if t != "" {
+			headline += " — " + t
+		}
 	}
 	summary := nonEmpty(sl.Summary, in.Summary)
+	if rec != nil && strings.TrimSpace(rec.TLDR) != "" {
+		summary = strings.TrimSpace(rec.TLDR)
+	}
 	if opts.HidePaths {
-		summary = fmt.Sprintf("Synced repository documentation: %d pages created, %d pages updated, %d decisions, %d open gaps.",
-			created, updated, decisionCount, gapCount)
+		summary = fmt.Sprintf("Architecture Decision Record (%s): %d options evaluated (%d rejected), %d open questions.",
+			statusLabel, optCount, rejectedCount, qCount)
 	}
 
 	var chips []ChipItem
-	if created > 0 {
-		chips = append(chips, ChipItem{Label: fmt.Sprintf("%d created", created), Tone: ToneSafe, Mono: true})
+	chips = append(chips, ChipItem{Label: statusLabel, Tone: tone, Mono: true})
+	if optCount > 0 {
+		chips = append(chips, ChipItem{Label: fmt.Sprintf("%d %s", optCount, plural(optCount, "option", "options")), Mono: true})
 	}
-	if updated > 0 {
-		chips = append(chips, ChipItem{Label: fmt.Sprintf("%d updated", updated), Tone: ToneInfo, Mono: true})
+	if rejectedCount > 0 {
+		chips = append(chips, ChipItem{Label: fmt.Sprintf("%d rejected", rejectedCount), Mono: true})
 	}
-	if decisionCount > 0 {
-		chips = append(chips, ChipItem{Label: fmt.Sprintf("%d decisions recorded", decisionCount), Mono: true})
-	}
-	if gapCount > 0 {
-		chips = append(chips, ChipItem{Label: fmt.Sprintf("%d open %s", gapCount, plural(gapCount, "gap", "gaps")), Tone: ToneWarn, Mono: true})
+	if qCount > 0 {
+		chips = append(chips, ChipItem{Label: fmt.Sprintf("%d open %s", qCount, plural(qCount, "question", "questions")), Tone: ToneWarn, Mono: true})
 	}
 
 	var sections []CardSection
-	if len(sl.Pages) > 0 && !opts.HidePaths {
-		limit := minInt(len(sl.Pages), 4)
+	if rec != nil && len(rec.Options) > 0 && !opts.HidePaths {
+		limit := minInt(len(rec.Options), 4)
 		rows := make([]TableRow, 0, limit)
-		for _, p := range sl.Pages[:limit] {
-			op := strings.ToLower(nonEmpty(p.Operation, "updated"))
-			opTone := ToneInfo
-			if op == "created" {
-				opTone = ToneSafe
+		for _, o := range rec.Options[:limit] {
+			tag := "rejected"
+			tagTone := TonePending
+			if o.Chosen {
+				tag = "chosen"
+				tagTone = ToneSafe
 			}
+			trade := nonEmpty(o.WhyNot, nonEmpty(firstSliceStr(o.Cons), nonEmpty(firstSliceStr(o.Pros), "—")))
 			rows = append(rows, TableRow{Cells: []TableCell{
-				{Text: op, Kind: "pill", Tone: opTone},
-				{Text: nonEmpty(p.Category, "Docs"), Kind: "muted"},
-				{Text: p.Title, Kind: "bold"},
-				{Text: p.Summary},
+				{Text: tag, Kind: "pill", Tone: tagTone},
+				{Text: o.Name, Kind: "bold"},
+				{Text: o.Summary},
+				{Text: trade},
 			}})
 		}
 		sections = append(sections, CardSection{
-			Title: "Synced Wiki Pages",
+			Title: "Options Considered",
 			Kind:  "table",
 			Columns: []TableColumn{
-				{Label: "Action", Width: 92},
-				{Label: "Category", Width: 122},
-				{Label: "Page", Width: 224},
-				{Label: "Summary", Width: 338},
+				{Label: "Outcome", Width: 92},
+				{Label: "Option", Width: 180},
+				{Label: "Summary", Width: 260},
+				{Label: "Trade-off / Why Not", Width: 244},
 			},
 			Rows: rows,
 		})
-
-		// Highlight top open gap or engineering decision
+	}
+	if rec != nil && !opts.HidePaths {
 		var bullets []BulletItem
-		for _, p := range sl.Pages {
-			for _, g := range p.Gaps {
-				if len(bullets) >= 2 {
-					break
-				}
-				bullets = append(bullets, BulletItem{
-					Tag:      "OPEN GAP",
-					TagTone:  severityTone(nonEmpty(g.Severity, "medium")),
-					BoldLead: g.Title,
-					Text:     nonEmpty(g.NextStep, g.Detail),
-				})
+		for _, q := range rec.OpenQuestions {
+			if len(bullets) >= 2 {
+				break
 			}
-			for _, d := range p.Decisions {
-				if len(bullets) >= 2 {
-					break
-				}
-				bullets = append(bullets, BulletItem{
-					Tag:      "DECISION",
-					TagTone:  ToneInfo,
-					BoldLead: d.Decision,
-					Text:     d.Rationale,
-				})
+			bullets = append(bullets, BulletItem{
+				Tag:      "QUESTION",
+				TagTone:  severityTone(nonEmpty(q.Severity, "medium")),
+				BoldLead: q.Title,
+				Text:     nonEmpty(q.NextStep, q.Detail),
+			})
+		}
+		for _, inv := range rec.Invariants {
+			if len(bullets) >= 3 {
+				break
 			}
+			bullets = append(bullets, BulletItem{
+				Tag:     "INVARIANT",
+				TagTone: ToneInfo,
+				Text:    inv,
+			})
 		}
 		if len(bullets) > 0 {
 			sections = append(sections, CardSection{
-				Title:   "Decisions & Follow-ups",
+				Title:   "Invariants & Follow-ups",
 				Kind:    "bullets",
 				Bullets: bullets,
 			})
@@ -2014,14 +2015,21 @@ func buildLoreCard(id pluginIdentity, in PluginInput, opts Options) PreviewCard 
 		Mark:        id.Mark,
 		AvatarColor: id.AvatarColor,
 		Tone:        tone,
-		StatusPill:  statusPill,
+		StatusPill:  statusLabel,
 		HeaderMeta:  headerMeta,
 		Headline:    headline,
 		Summary:     summary,
 		Chips:       chips,
 		Sections:    sections,
-		FooterCTA:   "Open full Lore wiki sync →",
+		FooterCTA:   "Open full ADR →",
 	}
+}
+
+func firstSliceStr(ss []string) string {
+	if len(ss) == 0 {
+		return ""
+	}
+	return ss[0]
 }
 
 // --- 11. TechRadar ---
@@ -2443,15 +2451,23 @@ func SamplePluginInput(pluginID string) PluginInput {
 
 	case "lore":
 		raw, _ := json.Marshal(lore.StructuredLoreSync{
-			Summary: "Documented mobile sessions layout architecture, responsive grid breakpoints, and popover clamp rules.",
-			Pages: []lore.LorePageDraft{
-				{Operation: "created", Category: "Architecture", Title: "Mobile Sessions Responsive Grid", Summary: "Breakpoint rules, card clamping, and ellipsis truncation guarantees"},
-				{Operation: "updated", Category: "Features", Title: "Session Share Popover", Summary: "Viewport-safe positioning on 360px and 390px screens"},
+			Summary: "Use CSS Grid auto-fit clamping instead of JS viewport listeners for the mobile sessions layout.",
+			ADR: &lore.ADRRecord{
+				Slug:     "css-grid-mobile-sessions",
+				Filename: "docs/adr/2026-12-08-css-grid-mobile-sessions.md",
+				Title:    "Use CSS Grid clamping for mobile sessions",
+				Status:   lore.ADRStatusAccepted,
+				TLDR:     "We switched the sessions feed to minmax(min(100%, 280px), 1fr) instead of JS resize listeners; zero layout jank on 360px screens.",
+				Options: []lore.ADROption{
+					{Name: "CSS Grid minmax clamping", Chosen: true, Summary: "Pure CSS responsive layout with overflow-wrap guards", Pros: []string{"Zero runtime JS resize cost"}},
+					{Name: "JS ResizeObserver breakpoints", Chosen: false, Summary: "Compute column counts on window resize", WhyNot: "Causes flash of overflowing cards before hydration"},
+				},
+				Invariants: []string{"Every card container inside sessions grid must keep min-width: 0."},
 			},
 		})
 		return PluginInput{
-			PluginID: "lore", Status: "ready", Title: "Fix Sessions View On Mobile",
-			PrimaryCount: 1, SecondaryCount: 1,
+			PluginID: "lore", Status: "ready", Title: "Use CSS Grid clamping for mobile sessions",
+			PrimaryCount: 1,
 			SectionsJSON: string(raw),
 		}
 

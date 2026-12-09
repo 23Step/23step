@@ -771,7 +771,7 @@ func (s *Server) probeMarketplace(ctx context.Context) statusComponent {
 		ID:          "marketplace",
 		Name:        "AI Plugins & Workflows",
 		Group:       "infrastructure",
-		Description: "Session Marketplace orchestration for LastLook, Aegis, Lore, Stride, and sibling plugins",
+		Description: "Session Marketplace orchestration for LastLook, Aegis, ADR, Stride, and sibling plugins",
 		Status:      statusOperational,
 		Detail:      "Plugin workflows ready",
 		Critical:    false,

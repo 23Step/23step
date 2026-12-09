@@ -34,7 +34,7 @@ var oauthScopeDescriptions = map[string]string{
 	tenant.ScopeRead:           "Read recorded agent runs, logs, diffs, and screenshots",
 	tenant.ScopeWrite:          "Upload agent runs, telemetry traces, commands, screenshots, and annotations",
 	tenant.ScopeLaunch:         "Enqueue, claim, and update status for remote CLI session launches (agy, claude, codex, cursor-agent, gemini, opencode)",
-	tenant.ScopePluginsRead:    "Read Session Marketplace reports (LastLook, Lore, Stride, SchemaWatch, TestForge, ShipLog, Aegis)",
+	tenant.ScopePluginsRead:    "Read Session Marketplace reports (LastLook, ADR, Stride, SchemaWatch, TestForge, ShipLog, Aegis)",
 	tenant.ScopePluginsComment: "Post comments on Session Marketplace documents and tasks",
 	tenant.ScopePluginsTasks:   "Mark Session Marketplace review and audit tasks complete",
 	tenant.ScopePluginsWrite:   "Trigger on-demand Session Marketplace synthesis",

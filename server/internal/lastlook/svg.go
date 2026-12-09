@@ -303,8 +303,8 @@ func pluginBadgeCopy(pluginID string) (leftText, pendingText, failedText string)
 		return "23step ShipLog", "Drafting...", "Draft failed"
 	case "guidecraft":
 		return "23step GuideCraft", "Crafting...", "Craft failed"
-	case "lore":
-		return "23step Lore", "Syncing...", "Sync failed"
+	case "lore", "adr":
+		return "23step ADR", "Drafting...", "Draft failed"
 	case "techradar":
 		return "23step TechRadar", "Sweeping...", "Sweep failed"
 	default:
@@ -551,19 +551,14 @@ func formatReadyPluginBadge(pid string, in PluginBadgeInput) (string, PluginBadg
 			return joinBadgeParts(scoreStr, stepsLabel), BadgeToneInfo
 		}
 
-	case "lore":
-		created := in.PrimaryCount
-		updated := in.SecondaryCount
-		switch {
-		case created > 0 && updated > 0:
-			return fmt.Sprintf("%d created · %d updated", created, updated), BadgeToneSafe
-		case created > 0:
-			return fmt.Sprintf("%d %s created", created, pluralWord(created, "page", "pages")), BadgeToneSafe
-		case updated > 0:
-			return fmt.Sprintf("%d %s updated", updated, pluralWord(updated, "page", "pages")), BadgeToneSafe
-		default:
-			return "Up to date", BadgeToneInfo
+	case "lore", "adr":
+		if v := strings.TrimSpace(in.Verdict); v != "" {
+			return v, BadgeToneSafe
 		}
+		if in.PrimaryCount > 0 {
+			return "ADR ready", BadgeToneSafe
+		}
+		return "ADR", BadgeToneInfo
 
 	case "techradar":
 		blips := in.PrimaryCount

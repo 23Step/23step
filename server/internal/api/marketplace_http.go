@@ -5415,8 +5415,8 @@ __APP_HEAD__</head><body>
         <ul class="mp-cost-breakdown">
           <li><span class="mp-cost-tag is-free">0 cr</span><span>CodeStamp, turning plugins on/off, viewing &amp; sharing reports</span></li>
           <li><span class="mp-cost-tag">1 cr</span><span>LastLook, DebtRadar, Polygraph, SchemaWatch, Stride, ShipLog, GuideCraft, TechRadar</span></li>
-          <li><span class="mp-cost-tag is-deep">2 cr</span><span>Aegis (security), TestForge (E2E suites), Lore (wiki sync), Skilled (reusable skills)</span></li>
-          <li><span class="mp-cost-tag is-deep">2× cr</span><span>Optional Deep analysis mode on LastLook, Aegis, TestForge, Lore, and Skilled (switchable anytime)</span></li>
+          <li><span class="mp-cost-tag is-deep">2 cr</span><span>Aegis (security), TestForge (E2E suites), Skilled (reusable skills)</span></li>
+          <li><span class="mp-cost-tag is-deep">2× cr</span><span>Optional Deep analysis mode on LastLook, Aegis, TestForge, ADR, and Skilled (switchable anytime)</span></li>
         </ul>
       </div>
     </div>

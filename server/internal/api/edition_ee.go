@@ -359,7 +359,7 @@ func (s *Server) registerCommercialRoutes(mux *http.ServeMux) {
 	memoryGated := !s.eeHas(licensing.FeatureMemory)
 	if pluginsGated {
 		for _, p := range []string{
-			"/app/marketplace/lore", "/app/marketplace/stride", "/app/marketplace/debtradar",
+			"/app/marketplace/adr", "/app/marketplace/lore", "/app/marketplace/stride", "/app/marketplace/debtradar",
 			"/app/marketplace/polygraph", "/app/marketplace/aegis",
 			"/app/marketplace/schemawatch", "/app/marketplace/guidecraft",
 			"/app/marketplace/shiplog", "/app/marketplace/techradar", "/app/marketplace/testforge",
@@ -382,16 +382,22 @@ func (s *Server) registerCommercialRoutes(mux *http.ServeMux) {
 		})
 	}
 	if !pluginsGated {
-		mux.HandleFunc("GET /app/marketplace/lore", s.loreHomePage)
-		mux.HandleFunc("GET /app/marketplace/lore/settings", s.loreSettingsPage)
-		mux.HandleFunc("POST /app/marketplace/lore/request", s.loreRequestOnDemand)
-		mux.HandleFunc("GET /app/marketplace/lore/{id}", s.loreDocPage)
-		mux.HandleFunc("PATCH /app/marketplace/lore/{id}", s.patchLoreDoc)
-		mux.HandleFunc("GET /app/marketplace/lore/{id}/thumb/{run}/{seq}", s.loreDocThumb)
-		mux.HandleFunc("GET /app/marketplace/lore/{id}/frames/{run}/{seq}", s.loreDocFrame)
-		mux.HandleFunc("POST /app/marketplace/lore/{id}/generate", s.loreGenerateNow)
+		for _, pfx := range []string{"/app/marketplace/adr", "/app/marketplace/lore"} {
+			mux.HandleFunc("GET "+pfx, s.loreHomePage)
+			mux.HandleFunc("GET "+pfx+"/settings", s.loreSettingsPage)
+			mux.HandleFunc("POST "+pfx+"/request", s.loreRequestOnDemand)
+			mux.HandleFunc("GET "+pfx+"/{id}", s.loreDocPage)
+			mux.HandleFunc("GET "+pfx+"/{id}/download", s.loreDownloadMarkdown)
+			mux.HandleFunc("PATCH "+pfx+"/{id}", s.patchLoreDoc)
+			mux.HandleFunc("DELETE "+pfx+"/{id}", s.deleteLoreDoc)
+			mux.HandleFunc("GET "+pfx+"/{id}/thumb/{run}/{seq}", s.loreDocThumb)
+			mux.HandleFunc("GET "+pfx+"/{id}/frames/{run}/{seq}", s.loreDocFrame)
+			mux.HandleFunc("POST "+pfx+"/{id}/generate", s.loreGenerateNow)
+		}
 		mux.HandleFunc("GET /l/{id}", s.loreDocPage)
+		mux.HandleFunc("GET /l/{id}/download", s.loreDownloadMarkdown)
 		mux.HandleFunc("PATCH /l/{id}", s.patchLoreDoc)
+		mux.HandleFunc("DELETE /l/{id}", s.deleteLoreDoc)
 		mux.HandleFunc("GET /l/{id}/thumb/{run}/{seq}", s.loreDocThumb)
 		mux.HandleFunc("GET /l/{id}/frames/{run}/{seq}", s.loreDocFrame)
 		mux.HandleFunc("GET /app/marketplace/stride", s.strideFeedPage)

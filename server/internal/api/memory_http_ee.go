@@ -407,7 +407,7 @@ __APP_HEAD__</head><body>
 <div>
 <p class="brain-kicker">Shared Team Brain · Hybrid Semantic + Keyword RAG</p>
 <h1>Ask your team’s engineering memory</h1>
-<p class="muted">Search and synthesize past coding sessions, error-to-fix paths, review notes, Lore wiki pages, LastLook verdicts, DebtRadar shortcuts, and Stride lessons across every agent harness—enforcing org, team, squad, and private visibility.</p>
+<p class="muted">Search and synthesize past coding sessions, error-to-fix paths, review notes, ADR records, LastLook verdicts, DebtRadar shortcuts, and Stride lessons across every agent harness—enforcing org, team, squad, and private visibility.</p>
 </div>
 <div class="brain-actions">
 <form method="POST" action="/app/brain/sync">
@@ -438,7 +438,7 @@ __APP_HEAD__</head><body>
 <option value=""{{if eq .Source ""}} selected{{end}}>All memory</option>
 <option value="run"{{if eq .Source "run"}} selected{{end}}>Runs &amp; sessions</option>
 <option value="plugin"{{if eq .Source "plugin"}} selected{{end}}>All plugin docs</option>
-<option value="lore"{{if eq .Source "lore"}} selected{{end}}>Lore wiki</option>
+<option value="lore"{{if or (eq .Source "lore") (eq .Source "adr")}} selected{{end}}>ADR records</option>
 <option value="lastlook"{{if eq .Source "lastlook"}} selected{{end}}>LastLook reviews</option>
 <option value="debtradar"{{if eq .Source "debtradar"}} selected{{end}}>DebtRadar</option>
 <option value="stride"{{if eq .Source "stride"}} selected{{end}}>Stride</option>
@@ -514,7 +514,7 @@ __APP_HEAD__</head><body>
 <div class="brain-pillars">
 <div class="brain-pillar">
 <h3>1. Selective, zero-noise indexing</h3>
-<p class="muted">As runs finish and plugins complete, 23step selectively indexes prompts, outcomes, error-to-fix paths, modified files, review notes, Lore wikis, and LastLook/DebtRadar/Stride findings—never raw stdout floods.</p>
+<p class="muted">As runs finish and plugins complete, 23step selectively indexes prompts, outcomes, error-to-fix paths, modified files, review notes, ADR records, and LastLook/DebtRadar/Stride findings—never raw stdout floods.</p>
 </div>
 <div class="brain-pillar">
 <h3>2. Instant MCP recall for every coding agent</h3>

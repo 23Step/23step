@@ -32,17 +32,18 @@
   window.__step23CloudNav = {
     enablePluginsTab: true,
     enableMutedTab: true,
-    pluginsTabTitle: "Plugins \u2014 View live and completed Session Marketplace plugin runs (LastLook, Aegis, Polygraph, Attest, Lore, Stride, DebtRadar, SchemaWatch, GuideCraft, ShipLog, TechRadar, TestForge, Skilled)",
+    pluginsTabTitle: "Plugins \u2014 View live and completed Session Marketplace plugin runs (LastLook, Aegis, Polygraph, Attest, ADR, Stride, DebtRadar, SchemaWatch, GuideCraft, ShipLog, TechRadar, TestForge, Skilled)",
     pluginPathPrefix: "/app/marketplace/",
     billingUrl: "/app/billing",
     settingsHref: "/app/settings#live-overlay-settings",
-    pluginsEmptyText: "No plugin activity right now. LastLook, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog runs appear here.",
+    pluginsEmptyText: "No plugin activity right now. LastLook, Aegis, Attest, ADR, Stride, SchemaWatch, TestForge, and ShipLog runs appear here.",
     skipInlineScript: function (code) {
       return code.indexOf("smartlook") >= 0;
     },
     pluginPurpose: {
       lastlook: "One last look before merge — merge verdict, triaged diffs, risk findings, and visual proof",
-      lore: "Syncs completed sessions into a living, step-cited engineering wiki with architecture guides and runbooks",
+      lore: "Drafts concise, illustrative Architecture Decision Records on demand (context, diagram, rejected options, trade-offs)",
+      adr: "Drafts concise, illustrative Architecture Decision Records on demand (context, diagram, rejected options, trade-offs)",
       stride: "Scores session execution efficiency (0\u2013100), spots retry loops & file churn, and generates AGENTS.md rules",
       debtradar: "Scans reasoning traces and diffs for silent workarounds, weakened tests, and hidden pre-merge shortcuts",
       polygraph: "Independently audits sessions for silent sabotage, say-vs-do contradictions, ML/eval tampering, and sandbagging loops",
@@ -59,7 +60,8 @@
       lastlook: { name: "LastLook", icon: "\u2726", unit: "lastlook", verb: "Running" },
       aegis: { name: "Aegis", icon: "\ud83d\udee1", unit: "scan", verb: "Scanning" },
       attest: { name: "Attest", icon: "\u2713", unit: "attestation", verb: "Auditing" },
-      lore: { name: "Lore", icon: "\ud83d\udcda", unit: "sync", verb: "Syncing" },
+      lore: { name: "ADR", icon: "\u2696", unit: "record", verb: "Drafting" },
+      adr: { name: "ADR", icon: "\u2696", unit: "record", verb: "Drafting" },
       stride: { name: "Stride", icon: "\u26a1", unit: "audit", verb: "Auditing" },
       schemawatch: { name: "SchemaWatch", icon: "\u25c7", unit: "check", verb: "Checking" },
       testforge: { name: "TestForge", icon: "\ud83e\uddea", unit: "suite", verb: "Forging" },
@@ -91,7 +93,7 @@
       if (p === "/app/plugins") return "Loading Plugins\u2026";
       if (p === "/app/marketplace" || p === "/app/marketplace/catalog") return "Loading Marketplace\u2026";
       if (p.indexOf("/app/marketplace/lastlook") === 0 || p.indexOf("/c/") === 0) return "Loading LastLook\u2026";
-      if (p.indexOf("/app/marketplace/lore") === 0 || p.indexOf("/l/") === 0) return "Loading Lore\u2026";
+      if (p.indexOf("/app/marketplace/adr") === 0 || p.indexOf("/app/marketplace/lore") === 0 || p.indexOf("/l/") === 0) return "Loading ADR\u2026";
       if (p.indexOf("/app/marketplace/stride") === 0 || p.indexOf("/t/") === 0) return "Loading Stride\u2026";
       if (p.indexOf("/app/marketplace/aegis") === 0 || p.indexOf("/e/") === 0) return "Loading Aegis\u2026";
       if (p.indexOf("/app/marketplace/attest") === 0 || p.indexOf("/a/") === 0) return "Loading Attest\u2026";

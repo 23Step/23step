@@ -478,8 +478,8 @@ func sourceDisplayLabel(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "run":
 		return "Run"
-	case "lore":
-		return "Lore wiki"
+	case "lore", "adr":
+		return "ADR"
 	case "lastlook":
 		return "LastLook review"
 	case "debtradar":

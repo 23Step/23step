@@ -1113,7 +1113,7 @@ __APP_HEAD__</head><body>
 <main class="wrap stack">
 {{if .Error}}<div class="card settings-alert" role="alert">{{.Error}}</div>{{end}}
 <section class="card"><h1>Retention</h1>
-<p class="muted">Screenshot media and text history are decoupled by tier: Free keeps screenshots for 14 days and step text, diffs, MCP history, and Lore citations for 30 days; Pro up to 30d screenshots / 180d text; Team up to 90d screenshots / 365d text; Enterprise 365+ days or forever. Saving a shorter period shows how many steps that would delete before it happens.</p>
+<p class="muted">Screenshot media and text history are decoupled by tier: Free keeps screenshots for 14 days and step text, diffs, MCP history, and ADR citations for 30 days; Pro up to 30d screenshots / 180d text; Team up to 90d screenshots / 365d text; Enterprise 365+ days or forever. Saving a shorter period shows how many steps that would delete before it happens.</p>
 {{if .Free}}
 <p>Free plans keep screenshots for 14 days and step text/metadata for 30 days.</p>
 {{if .GraceUntil}}<p>You changed to Free recently, so nothing is deleted until {{.GraceUntil}}. After that, {{.Impact}} steps will be deleted.</p>{{else}}<p>{{.Impact}} steps are older than 30 days.</p>{{end}}
@@ -1245,7 +1245,7 @@ __APP_HEAD__</head><body>
 <div class="overlay-setting-row">
   <div class="overlay-setting-info">
     <span class="overlay-setting-title">Plugin notifications</span>
-    <span class="overlay-setting-desc">Blink, pop up previews, and show rail dots for Session Marketplace plugins (LastLook, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog). Plugin runs always appear in the separate Plugins tab.</span>
+    <span class="overlay-setting-desc">Blink, pop up previews, and show rail dots for Session Marketplace plugins (LastLook, Aegis, Attest, ADR, Stride, SchemaWatch, TestForge, and ShipLog). Plugin runs always appear in the separate Plugins tab.</span>
   </div>
   <label class="overlay-switch">
     <input id="pref-notify-plugins" type="checkbox" name="notify_plugins" value="1"{{if .NotifyPlugins}} checked{{end}} aria-label="Plugin notifications">

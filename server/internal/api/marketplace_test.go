@@ -1438,8 +1438,8 @@ func TestConsolidatedMarketplaceFreeAllowanceTiersHardCapAndBundle(t *testing.T)
 		if gerr != nil || !childSub.Active(time.Now().UTC()) || childSub.IncludedMonthlyDocs != 600 {
 			t.Fatalf("expected bundle to activate %s with 600 Team AI credits, got %+v err=%v", pid, childSub, gerr)
 		}
-		if pid == tenant.PluginSkilled && childSub.TriggerMode != tenant.TriggerModeOnDemand {
-			t.Fatalf("expected Skilled to stay on_demand when enabled via bundle, got %q", childSub.TriggerMode)
+		if (pid == tenant.PluginSkilled || pid == tenant.PluginLore) && childSub.TriggerMode != tenant.TriggerModeOnDemand {
+			t.Fatalf("expected on-demand plugin %s to stay on_demand when enabled via bundle, got %q", pid, childSub.TriggerMode)
 		}
 	}
 	if attestSub, gerr := srv.accounts.GetPluginSubscription(ctx, pOwner.OrgID, tenant.PluginAttest); gerr == nil && attestSub.Active(time.Now().UTC()) {
@@ -1449,8 +1449,9 @@ func TestConsolidatedMarketplaceFreeAllowanceTiersHardCapAndBundle(t *testing.T)
 	bundleCatRes := sessionReq(t, http.MethodGet, ts.URL+"/app/marketplace/catalog", "", testOwner)
 	bundleCatHTML := readBody(t, bundleCatRes)
 	for _, pid := range selfServe12 {
-		if !strings.Contains(bundleCatHTML, `data-plugin-tile="`+pid+`"`) {
-			t.Fatalf("catalog directory missing plugin tile %q", pid)
+		slug := billing.PluginSlug(pid)
+		if !strings.Contains(bundleCatHTML, `data-plugin-tile="`+slug+`"`) {
+			t.Fatalf("catalog directory missing plugin tile %q (plugin %q)", slug, pid)
 		}
 	}
 	if strings.Contains(bundleCatHTML, `data-plugin-tile="attest"`) {

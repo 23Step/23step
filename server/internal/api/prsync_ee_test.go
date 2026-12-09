@@ -979,7 +979,7 @@ func TestPRSyncAllPluginsLiveSVGBadgesLazyQueueAndSettings(t *testing.T) {
 		tenant.PluginAttest:      "95/100 · Compliant",
 		tenant.PluginShipLog:     "4 highlights · 1 breaking",
 		tenant.PluginGuideCraft:  "92/100 · 6 steps",
-		tenant.PluginLore:        "2 created · 3 updated",
+		tenant.PluginLore:        "ADR ready",
 		tenant.PluginTechRadar:   "4 blips · 1 migration",
 	}
 	for _, sp := range tenant.AllPRSyncPlugins() {

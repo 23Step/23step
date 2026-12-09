@@ -247,9 +247,9 @@ var demoWizardPluginCatalog = []demoWizardPluginSpec{
 	},
 	{
 		ID:          tenant.PluginLore,
-		Name:        "Lore",
-		Icon:        "📚",
-		Tagline:     "Evergreen wiki",
+		Name:        "ADR",
+		Icon:        "⚖",
+		Tagline:     "On-demand ADRs",
 		ShortPrefix: "/l/",
 		FallbackURL: "https://app.23step.com/l/65bfd94ec205197847cb4a0dc6dc92cc",
 	},

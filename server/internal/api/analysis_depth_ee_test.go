@@ -103,18 +103,16 @@ func TestAnalysisDepthToggleRoutingCreditsAndModelHiding(t *testing.T) {
 			}
 			b, _ := json.Marshal(tf)
 			outJSON = string(b)
-		case strings.Contains(bodyStr, "You are Lore"):
+		case strings.Contains(bodyStr, "You are 23step ADR"):
 			ls := lore.StructuredLoreSync{
-				Summary: "Documented analysis depth settings.",
-				Pages: []lore.LorePageDraft{
-					{
-						Slug:      "analysis-depth",
-						Category:  "Features",
-						Title:     "Analysis Depth",
-						Operation: "created",
-						Summary:   "Supports Standard and Deep plugin runs.",
-						Overview:  "Organizations can switch analysis depth per plugin.",
-					},
+				Summary: "Added configurable Standard and Deep analysis depth per plugin.",
+				ADR: &lore.ADRRecord{
+					Slug:     "analysis-depth",
+					Title:    "Support Standard and Deep analysis depth per plugin",
+					Status:   lore.ADRStatusAccepted,
+					TLDR:     "Expose an org-level and per-run Standard vs Deep depth switch costing 1× or 2× credits.",
+					Context:  "Teams wanted fast default runs while keeping deeper reasoning available on demand.",
+					Decision: "Store default analysis_depth per plugin subscription with per-request override.",
 				},
 			}
 			b, _ := json.Marshal(ls)
@@ -347,7 +345,8 @@ func TestAnalysisDepthToggleRoutingCreditsAndModelHiding(t *testing.T) {
 		{"lastlook doc HTML", "/app/marketplace/lastlook/" + sessionID, []string{"✦ Deep", "Standard re-run (1 cr)", "Depth", "Deep · 2 credits / review"}},
 		{"lastlook settings HTML", "/app/marketplace/lastlook/settings", []string{"Analysis Depth", "Current: Deep", "Deep (2 credits / review"}},
 		{"aegis settings HTML", "/app/marketplace/aegis/settings", []string{"Analysis Depth", "Deep (4 credits"}},
-		{"lore settings HTML", "/app/marketplace/lore/settings", []string{"Analysis Depth", "Deep (4 credits / sync"}},
+		{"adr settings HTML", "/app/marketplace/adr/settings", []string{"Analysis Depth", "On-demand only", "Deep (2 credits / record"}},
+		{"lore settings alias HTML", "/app/marketplace/lore/settings", []string{"Analysis Depth", "Deep (2 credits / record"}},
 		{"testforge settings HTML", "/app/marketplace/testforge/settings", []string{"Analysis Depth", "Deep (4 credits / suite"}},
 		{"catalog HTML", "/app/marketplace/catalog", []string{"Optional Deep analysis mode"}},
 	} {
@@ -411,28 +410,28 @@ func TestAnalysisDepthToggleRoutingCreditsAndModelHiding(t *testing.T) {
 		t.Fatalf("expected Aegis multimodal mediaResolution=MEDIA_RESOLUTION_MEDIUM, got %q", aegisCall.MediaResolution)
 	}
 
-	// 7. Deep Lore run: routes to gemini-4-neon, debits 4 credits (11 -> 15).
-	res = doAuthed(http.MethodPost, "/app/marketplace/lore/"+sessionID+"/generate", url.Values{"analysis_depth": {"deep"}}, "application/json")
+	// 7. Deep ADR run: routes to gemini-4-neon, debits 2 credits (11 -> 13).
+	res = doAuthed(http.MethodPost, "/app/marketplace/adr/"+sessionID+"/generate", url.Values{"analysis_depth": {"deep"}}, "application/json")
 	raw, _ = io.ReadAll(res.Body)
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		t.Fatalf("deep lore generate: want 200, got %d (%s)", res.StatusCode, string(raw))
+		t.Fatalf("deep adr generate: want 200, got %d (%s)", res.StatusCode, string(raw))
 	}
-	assertNoModelExposure(t, "deep lore generate JSON", string(raw))
+	assertNoModelExposure(t, "deep adr generate JSON", string(raw))
 	org, _ = srv.accounts.Org(ctx, pOwner.OrgID)
-	if got := org.EffectiveAICreditsUsed(time.Now().UTC()); got != 15 {
-		t.Fatalf("expected 15 AI credits used after deep Lore (+4), got %d", got)
+	if got := org.EffectiveAICreditsUsed(time.Now().UTC()); got != 13 {
+		t.Fatalf("expected 13 AI credits used after deep ADR (+2), got %d", got)
 	}
 	mu.Lock()
 	loreCall := vertexCalls[len(vertexCalls)-1]
 	mu.Unlock()
 	if !strings.Contains(loreCall.Path, "/models/gemini-4-neon:generateContent") {
-		t.Fatalf("expected deep Lore to call gemini-4-neon, got %s", loreCall.Path)
+		t.Fatalf("expected deep ADR to call gemini-4-neon, got %s", loreCall.Path)
 	}
 
 	// 8. Quota boundary: exhaust org to 149/150 credits; Deep LastLook (2 cr) must be rejected (402),
 	// while Standard LastLook (1 cr) succeeds!
-	_, _, _, _ = srv.accounts.RecordOrgAICreditUsage(ctx, pOwner.OrgID, 134, time.Now().UTC()) // 15 + 134 = 149
+	_, _, _, _ = srv.accounts.RecordOrgAICreditUsage(ctx, pOwner.OrgID, 136, time.Now().UTC()) // 13 + 136 = 149
 	res = doAuthed(http.MethodPost, "/app/marketplace/lastlook/"+sessionID+"/generate", url.Values{"analysis_depth": {"deep"}}, "application/json")
 	res.Body.Close()
 	if res.StatusCode != http.StatusPaymentRequired {

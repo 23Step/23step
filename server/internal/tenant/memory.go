@@ -447,6 +447,9 @@ func appendMemoryFilterClauses(q *strings.Builder, args *[]any, f MemorySearchFi
 		*args = append(*args, sid)
 	}
 	sk := strings.ToLower(strings.TrimSpace(f.SourceKind))
+	if sk == "adr" {
+		sk = PluginLore
+	}
 	switch sk {
 	case "", "all":
 	case "plugin", "plugins":
@@ -857,7 +860,25 @@ func (d *DB) ListPluginDocsForMemory(ctx context.Context, orgID string, limitPer
 	}
 	var out []MemoryPluginRow
 	err := d.queryOrg(ctx, orgID, func(qx sqlExec) error {
-		// 1. Lore evergreen wiki pages (org-discoverable by default when ready).
+		// 1. ADR records (on-demand Architecture Decision Records in plugin_lore_syncs)
+		// plus any legacy Lore pages retained for historical recall.
+		if rows, err := qx.QueryContext(ctx, d.rebind(`
+			SELECT session_id, share_id, owner_email, visibility, discoverability, repo_key, git_branch, harness, model_name, title, summary, markdown, created_at, updated_unix
+			FROM plugin_lore_syncs
+			WHERE org_id = ? AND status = 'ready'
+			ORDER BY updated_unix DESC LIMIT ?`), orgID, limitPerPlugin); err == nil {
+			for rows.Next() {
+				var r MemoryPluginRow
+				r.PluginID = "lore"
+				if rows.Scan(&r.SessionID, &r.ShareID, &r.OwnerEmail, &r.Visibility, &r.Discoverability, &r.GitRepo, &r.GitBranch, &r.Harness, &r.Model, &r.Title, &r.Summary, &r.Markdown, &r.CreatedAt, &r.UpdatedUnix) == nil {
+					r.SourceID = r.SessionID
+					r.Verdict = "ADR"
+					r.Href = "/app/marketplace/adr/" + r.SessionID
+					out = append(out, r)
+				}
+			}
+			rows.Close()
+		}
 		if rows, err := qx.QueryContext(ctx, d.rebind(`
 			SELECT repo_key, slug, share_id, owner_email, visibility, discoverability, title, category, summary, markdown, created_at, updated_unix
 			FROM plugin_lore_pages
@@ -867,9 +888,9 @@ func (d *DB) ListPluginDocsForMemory(ctx context.Context, orgID string, limitPer
 				var repoKey, slug, shareID, owner, vis, disc, title, cat, summary, md, createdAt string
 				var upd int64
 				if rows.Scan(&repoKey, &slug, &shareID, &owner, &vis, &disc, &title, &cat, &summary, &md, &createdAt, &upd) == nil {
-					href := "/app/marketplace/lore/" + slug
+					href := "/app/marketplace/adr?repo=" + repoKey + "&page=" + slug
 					if shareID != "" {
-						href = "/app/marketplace/lore/" + shareID
+						href = "/app/marketplace/adr/" + shareID
 					}
 					out = append(out, MemoryPluginRow{
 						PluginID: "lore", SourceID: repoKey + "/" + slug, ShareID: shareID,
@@ -1039,7 +1060,18 @@ func (d *DB) GetPluginDocForMemory(ctx context.Context, orgID, pluginID, targetI
 	var out []MemoryPluginRow
 	err := d.queryOrg(ctx, orgID, func(qx sqlExec) error {
 		switch pluginID {
-		case "lore":
+		case "lore", "adr":
+			var syncRow MemoryPluginRow
+			syncRow.PluginID = "lore"
+			if serr := qx.QueryRowContext(ctx, d.rebind(`
+				SELECT session_id, share_id, owner_email, visibility, discoverability, repo_key, git_branch, harness, model_name, title, summary, markdown, created_at, updated_unix
+				FROM plugin_lore_syncs WHERE org_id = ? AND (session_id = ? OR share_id = ?) AND status = 'ready' LIMIT 1`), orgID, targetID, targetID).Scan(
+				&syncRow.SessionID, &syncRow.ShareID, &syncRow.OwnerEmail, &syncRow.Visibility, &syncRow.Discoverability, &syncRow.GitRepo, &syncRow.GitBranch, &syncRow.Harness, &syncRow.Model, &syncRow.Title, &syncRow.Summary, &syncRow.Markdown, &syncRow.CreatedAt, &syncRow.UpdatedUnix); serr == nil {
+				syncRow.SourceID = syncRow.SessionID
+				syncRow.Verdict = "ADR"
+				syncRow.Href = "/app/marketplace/adr/" + syncRow.SessionID
+				out = append(out, syncRow)
+			}
 			rows, err := qx.QueryContext(ctx, d.rebind(`
 				SELECT repo_key, slug, share_id, owner_email, visibility, discoverability, title, category, summary, markdown, created_at, updated_unix
 				FROM plugin_lore_pages
@@ -1053,9 +1085,9 @@ func (d *DB) GetPluginDocForMemory(ctx context.Context, orgID, pluginID, targetI
 				var repoKey, slug, shareID, owner, vis, disc, title, cat, summary, md, createdAt string
 				var upd int64
 				if rows.Scan(&repoKey, &slug, &shareID, &owner, &vis, &disc, &title, &cat, &summary, &md, &createdAt, &upd) == nil {
-					href := "/app/marketplace/lore/" + slug
+					href := "/app/marketplace/adr?repo=" + repoKey + "&page=" + slug
 					if shareID != "" {
-						href = "/app/marketplace/lore/" + shareID
+						href = "/app/marketplace/adr/" + shareID
 					}
 					out = append(out, MemoryPluginRow{
 						PluginID: "lore", SourceID: repoKey + "/" + slug, SessionID: targetID, ShareID: shareID,

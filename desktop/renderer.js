@@ -2492,7 +2492,8 @@
     lastlook: { name: "LastLook", icon: "✦", unit: "brief", verb: "Synthesizing" },
     aegis: { name: "Aegis", icon: "🛡", unit: "scan", verb: "Scanning" },
     attest: { name: "Attest", icon: "✓", unit: "attestation", verb: "Auditing" },
-    lore: { name: "Lore", icon: "📚", unit: "sync", verb: "Syncing" },
+    lore: { name: "ADR", icon: "⚖", unit: "record", verb: "Drafting" },
+    adr: { name: "ADR", icon: "⚖", unit: "record", verb: "Drafting" },
     stride: { name: "Stride", icon: "⚡", unit: "audit", verb: "Auditing" },
     schemawatch: { name: "SchemaWatch", icon: "◇", unit: "check", verb: "Checking" },
     debtradar: { name: "DebtRadar", icon: "📡", unit: "scan", verb: "Scanning" },
@@ -2628,7 +2629,8 @@
 
   const PLUGIN_PURPOSE_BY_ID = {
     lastlook: "Synthesizes AI engineering briefs with merge verdict, triaged diffs, risk findings, and visual proof",
-    lore: "Syncs completed sessions into a living, step-cited engineering wiki with architecture guides and runbooks",
+    lore: "Drafts concise, illustrative Architecture Decision Records on demand (context, diagram, rejected options, trade-offs)",
+    adr: "Drafts concise, illustrative Architecture Decision Records on demand (context, diagram, rejected options, trade-offs)",
     stride: "Scores session execution efficiency (0–100), spots retry loops & file churn, and generates AGENTS.md rules",
     debtradar: "Scans reasoning traces and diffs for silent workarounds, weakened tests, and hidden pre-merge shortcuts",
     aegis: "Audits application security, secret leaks, and attack surface across OWASP ASVS & ISO 27001:2022",
@@ -6378,7 +6380,7 @@
         : activeTab === "background"
           ? "No background agents right now. Subagents and background tasks appear here."
           : activeTab === "plugins"
-            ? "No plugin activity right now. LastLook, Aegis, Attest, Lore, Stride, SchemaWatch, TestForge, and ShipLog runs appear here."
+            ? "No plugin activity right now. LastLook, Aegis, Attest, ADR, Stride, SchemaWatch, TestForge, and ShipLog runs appear here."
             : "No active agents right now. Cloud & local runs flash here live.";
     emptyEl.hidden = hasVisibleItems || showPluginsUpsell;
     if (!panel.hidden) {

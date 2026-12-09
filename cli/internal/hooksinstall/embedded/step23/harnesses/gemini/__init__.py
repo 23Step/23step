@@ -144,6 +144,15 @@ class GeminiHarness(HarnessAdapter):
             return '{"decision": "allow"}'
         return "{}"
 
+    def deny_stdout_for_event(
+        self,
+        event_name: str,
+        reason: str = "",
+        payload: dict = None,
+        argv: list = None,
+    ) -> str:
+        return json.dumps({"decision": "deny", "reason": str(reason or "").strip()})
+
     def read_conv_summary(
         self,
         conv_id: str,

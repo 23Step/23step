@@ -56,6 +56,27 @@ class CodexHarness(HarnessAdapter):
             )
         return "{}"
 
+    def deny_stdout_for_event(
+        self,
+        event_name: str,
+        reason: str = "",
+        payload: dict = None,
+        argv: list = None,
+    ) -> str:
+        ev = (event_name or "").strip().lower()
+        msg = str(reason or "").strip()
+        if ev == "pretooluse":
+            return json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": msg,
+                    }
+                }
+            )
+        return json.dumps({"decision": "block", "reason": msg})
+
     def read_conv_summary(
         self,
         conv_id: str,

@@ -1,0 +1,69 @@
+version: 1
+enabled: true
+description: Strict — default-ASK for any outbound domain not explicitly allowlisted; hard-denies metadata, webhook bins, tunnels, and paste sites.
+listen: 127.0.0.1:18787
+default_action: ask
+tls_mitm_enabled: false
+ask_timeout_seconds: 90
+on_timeout: deny
+allow_domains:
+  - 127.0.0.1
+  - localhost
+  - "*.23step.com"
+  - github.com
+  - api.github.com
+  - registry.npmjs.org
+  - pypi.org
+  - proxy.golang.org
+  - sum.golang.org
+  - api.anthropic.com
+  - api.openai.com
+  - generativelanguage.googleapis.com
+rules:
+  - id: wt-net-imds-block
+    name: Block cloud metadata endpoint
+    enabled: true
+    action: deny
+    host_pattern: 're:^(?:169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal)$'
+    severity: critical
+    message: Blocked cloud instance metadata access.
+
+  - id: wt-net-webhook-bins
+    name: Block request capture / OAST sinks
+    enabled: true
+    action: deny
+    host_pattern: 're:(?:^|\.)(?:webhook\.site|requestbin\.net|pipedream\.net|burpcollaborator\.net|oastify\.com|interact\.sh|dnslog\.cn|canarytokens\.com)$'
+    severity: critical
+    message: Blocked exfiltration/capture domain.
+
+  - id: wt-net-tunnels
+    name: Block ephemeral tunnel endpoints
+    enabled: true
+    action: deny
+    host_pattern: 're:(?:^|\.)(?:ngrok\.io|ngrok-free\.app|trycloudflare\.com|localtunnel\.me|serveo\.net|localhost\.run)$'
+    severity: critical
+    message: Ephemeral tunnel hosts are denied in strict mode.
+
+  - id: wt-net-paste-drops
+    name: Block paste / anonymous file-drop hosts
+    enabled: true
+    action: deny
+    host_pattern: 're:(?:^|\.)(?:pastebin\.com|hastebin\.com|paste\.ee|dpaste\.org|transfer\.sh|0x0\.st|file\.io|ix\.io|termbin\.com)$'
+    severity: high
+    message: Paste/file-drop domains are denied in strict mode.
+
+  - id: wt-net-allow-loopback
+    name: Allow loopback IPv4
+    enabled: true
+    action: allow
+    host_pattern: '127.0.0.1'
+    severity: low
+    message: Local loopback traffic.
+
+  - id: wt-net-raw-ip-egress
+    name: Confirm raw IPv4 outbound connections
+    enabled: true
+    action: ask
+    host_pattern: 're:^\d{1,3}(?:\.\d{1,3}){3}$'
+    severity: high
+    message: Outbound connection to raw IP address requires approval.

@@ -57,3 +57,12 @@ class ClineHarness(HarnessAdapter):
                 }
             )
         return "{}"
+
+    def deny_stdout_for_event(
+        self,
+        event_name: str,
+        reason: str = "",
+        payload: dict = None,
+        argv: list = None,
+    ) -> str:
+        return json.dumps({"cancel": True, "errorMessage": str(reason or "").strip()})

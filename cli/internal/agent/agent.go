@@ -241,6 +241,23 @@ func StartContext(parent context.Context, opt Options) error {
 	})
 	fbTracker := NewFeedbackTracker(cl, opt.StateDir, info.ID, info.StepURL, strings.TrimSpace(opt.SessionID) != "")
 	noteLn.SetFeedback(fbTracker)
+	wtMgr, stopWT := startWatchtower(ctx, cl, opt, host, func() (string, string) {
+		runID := ctrl.info().ID
+		sessID := strings.TrimSpace(opt.SessionID)
+		if runID == "" || sessID == "" {
+			if cur, ok := ResolveCurrentRun(opt.StateDir, sessID, opt.API); ok {
+				if runID == "" {
+					runID = cur.RunID
+				}
+				if sessID == "" {
+					sessID = cur.SessionID
+				}
+			}
+		}
+		return runID, sessID
+	})
+	defer stopWT()
+	noteLn.SetWatchtower(wtMgr)
 	flushCh := make(chan chan struct{})
 	noteLn.SetFinalize(func(prompt string) error {
 		ack := make(chan struct{})

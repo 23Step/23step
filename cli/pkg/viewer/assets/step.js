@@ -2954,6 +2954,7 @@
     if (k === "frame") return 1;
     if (k === "command") return 2;
     if (k === "thought") return 3;
+    if (k === "security_gate") return 3.5;
     if (k === "tool_call") return 4;
     if (k === "tool_result") return 5;
     if (k === "assistant_response") return 6;
@@ -3557,6 +3558,7 @@
   var canonicalEventFilterOrder = [
     "user_prompt",
     "thought",
+    "security_gate",
     "command",
     "tool_call",
     "tool_result",
@@ -3568,6 +3570,7 @@
   var eventFilterLabels = {
     "user_prompt": "Prompts",
     "thought": "Thoughts",
+    "security_gate": "Security gates",
     "command": "Commands",
     "tool_call": "Tool calls",
     "tool_result": "Tool results",
@@ -5793,9 +5796,68 @@
     if (ek === "tool_result") return {label: isErr ? "TOOL ERROR" : "TOOL RESULT", err: isErr};
     if (ek === "assistant_response") return {label: "RESPONSE", err: isErr};
     if (ek === "subagent") return {label: "SUBAGENT", err: isErr};
+    if (ek === "security_gate") {
+      var stLow = trimStr(status).toLowerCase();
+      var sgErr = stLow === "denied" || stLow === "timed_out" || stLow === "upvoted" || stLow === "pending";
+      var sgLabel = "SECURITY GATE";
+      if (stLow === "pending") sgLabel = "SECURITY ASK";
+      else if (stLow === "denied" || stLow === "upvoted") sgLabel = "SECURITY DENIED";
+      else if (stLow === "approved") sgLabel = "SECURITY APPROVED";
+      else if (stLow === "approved_downvoted") sgLabel = "APPROVED · DOWNVOTED";
+      else if (stLow === "timed_out") sgLabel = "SECURITY TIMED OUT";
+      return {label: sgLabel, err: sgErr};
+    }
     return {label: String(ek || "EVENT").replace(/_/g, " ").toUpperCase(), err: isErr};
   }
+  function renderSecurityGateHTML(f) {
+    var meta = {};
+    var res = {};
+    try { if (f.args) meta = JSON.parse(f.args) || {}; } catch (_) {}
+    try { if (f.result) res = JSON.parse(f.result) || {}; } catch (_) {}
+    var action = String(meta.action || "ask").toLowerCase();
+    var status = String(res.status || f.status || meta.status || "pending").toLowerCase();
+    var source = String(meta.source || "policy").toLowerCase();
+    var cfgFile = String(meta.config_file || (source === "network" ? "domains.yaml" : "policy.yaml"));
+    var ruleID = String(meta.rule_id || f.tool_name || "");
+    var ruleName = String(meta.rule_name || ruleID || "Watchtower gate");
+    var severity = String(meta.severity || "medium").toLowerCase();
+    var resolvedBy = String(res.resolved_by || meta.resolved_by || "");
+    var down = Number(res.downvotes != null ? res.downvotes : (meta.downvotes || 0));
+    var up = Number(res.upvotes != null ? res.upvotes : (meta.upvotes || 0));
+    var tone = (status === "approved" || status === "approved_downvoted") ? "is-approved" : (action === "ask" ? "is-ask" : "is-deny");
+    var srcLabel = source === "network" ? ("NETWORK · " + cfgFile) : ("POLICY · " + cfgFile);
+    var wtHash = source === "network" ? "#network" : "#policy";
+    var pills = [
+      "<span class=\"wt-sg-badge " + escapeAttr(tone) + "\">! " + escapeText(action.toUpperCase()) + "</span>",
+      "<span class=\"wt-sg-pill\">" + escapeText(status.replace(/_/g, " ")) + "</span>",
+      "<span class=\"wt-sg-pill " + (source === "network" ? "is-net" : "is-pol") + "\">" + escapeText(srcLabel) + "</span>",
+      "<span class=\"wt-sg-pill\">" + escapeText(severity) + "</span>"
+    ];
+    if (meta.event_type) pills.push("<code class=\"trace-pill\">" + escapeText(meta.event_type) + "</code>");
+    if (meta.tool_name) pills.push("<code class=\"trace-pill\">" + escapeText(meta.tool_name) + "</code>");
+    if (down > 0) pills.push("<span class=\"wt-sg-pill is-vote\">👎 " + escapeText(String(down)) + " remove</span>");
+    if (up > 0) pills.push("<span class=\"wt-sg-pill is-vote\">👍 " + escapeText(String(up)) + " → ASK</span>");
+    var out = "<div class=\"wt-sg-card " + escapeAttr(tone) + "\" data-security-gate=\"" + escapeAttr(meta.alert_id || f.id || "") + "\">";
+    out += "<div class=\"trace-head\">" + pills.join("") + "<a class=\"wt-sg-link\" href=\"/app/watchtower" + wtHash + "\">Watchtower →</a></div>";
+    out += "<div class=\"wt-sg-title\"><strong>" + highlightHTML(ruleName, activeTerms) + "</strong>" + (ruleID ? (" <code class=\"wt-sg-id\">" + escapeText(ruleID) + "</code>") : "") + "</div>";
+    if (meta.message || f.text) out += "<p class=\"wt-sg-msg\">" + highlightHTML(meta.message || f.text, activeTerms) + "</p>";
+    if (meta.target) out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Target</span><code>" + escapeText(meta.target) + "</code></div>";
+    if (meta.pattern) out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Pattern</span><code>" + escapeText(meta.pattern) + "</code></div>";
+    if (meta.match_preview) out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Matched</span><pre class=\"wt-sg-pre\">" + highlightHTML(meta.match_preview, activeTerms) + "</pre></div>";
+    if (Array.isArray(meta.taint_tags) && meta.taint_tags.length) {
+      out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Taint tags</span><code>" + escapeText(meta.taint_tags.join(", ")) + "</code></div>";
+    }
+    if (meta.schema_hash) {
+      out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Schema hash</span><code>" + escapeText(meta.schema_hash.slice(0, 16)) + (meta.prev_schema_hash ? (" (prev " + meta.prev_schema_hash.slice(0, 16) + ")") : "") + "</code></div>";
+    }
+    if (resolvedBy) out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Resolved by</span><span>" + escapeText(resolvedBy) + "</span></div>";
+    out += "</div>";
+    return out;
+  }
   function renderTelemetry(f) {
+    if (f && f.event_kind === "security_gate") {
+      return renderSecurityGateHTML(f);
+    }
     var b = telemetryBadge(f.event_kind, f.status);
     var pills = [];
     var toolName = f.tool_name || ((f.event_kind === "tool_call" || f.event_kind === "tool_result") ? f.text : "");

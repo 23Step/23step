@@ -26,6 +26,7 @@
           </button>
           <button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss">&times;</button>
         </div>
+        <div class="agent-shot-watchtower" data-shot-watchtower hidden></div>
         <div class="agent-shot-thumb-wrap" data-shot-thumb-wrap hidden>
           <img class="agent-shot-img" data-shot-img alt="" decoding="async">
           <span class="agent-shot-seq" data-shot-seq></span>
@@ -119,6 +120,13 @@
               <span data-quota-banner-detail></span>
             </div>
             <button type="button" class="agent-quota-upgrade" data-quota-banner-cta>Upgrade &rarr;</button>
+          </div>
+          <div class="agent-section agent-watchtower-section" data-watchtower-section hidden>
+            <div class="agent-section-head">
+              <span class="agent-section-label wt-section-label">Security Alerts</span>
+              <span class="wt-section-count" data-watchtower-count></span>
+            </div>
+            <div class="wt-alert-stack" data-watchtower-list></div>
           </div>
           <div class="agent-section" data-running-section hidden>
             <div class="agent-section-label">Running</div>

@@ -1,0 +1,23 @@
+version: 1
+enabled: true
+description: Relaxed — alerts on built-in secret leaks in MCP/HTTP requests without blocking normal traffic.
+scan_requests: true
+scan_responses: false
+scan_mcp: true
+use_builtin_secret_rules: true
+builtin_secret_action: alert
+entropy_enabled: false
+entropy_threshold: 4.8
+entropy_min_length: 28
+entropy_action: alert
+peek_base64: false
+redact_responses: false
+rules:
+  - id: wt-dlp-private-key
+    name: Private key over network or MCP
+    enabled: true
+    action: deny
+    direction: request
+    pattern: '-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP)?\s*PRIVATE\s+KEY-----'
+    severity: critical
+    message: Blocked outbound transmission of raw PEM private key.

@@ -292,6 +292,7 @@ func (s *Server) storeTraceEvents(ctx context.Context, p tenant.Principal, event
 		if err := s.accounts.InsertTraceEvents(ctx, p, g.evs); err != nil {
 			return stored, rejected, planLimited, runID, shareID, err
 		}
+		s.recordPassiveInventoryFromTraceEvents(ctx, p.OrgID, p.Email, g.run, g.evs)
 		if s.live != nil {
 			if g.thinkingLevel != "" {
 				s.live.setThinkingLevel(g.run.ID, g.thinkingLevel)

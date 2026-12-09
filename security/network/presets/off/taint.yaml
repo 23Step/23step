@@ -1,0 +1,7 @@
+version: 1
+enabled: false
+description: Disabled — stateful toxic-flow taint tracking is turned off.
+ttl_minutes: 60
+sensitive_sources: []
+untrusted_sources: []
+flows: []

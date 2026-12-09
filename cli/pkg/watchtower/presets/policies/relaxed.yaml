@@ -1,0 +1,69 @@
+# Watchtower Policy Preset: RELAXED
+# Minimal developer seatbelt for catastrophic local commands and obvious secrets.
+version: 1
+mode: relaxed
+description: Light seatbelt — blocks catastrophic deletes and private key exfiltration; asks before force-push or destructive SQL.
+ask_timeout_seconds: 120
+on_timeout: allow
+fail_closed: false
+gate_next_tool_on_post_match: false
+rules:
+  - id: wt-shell-rm-root
+    name: Catastrophic recursive delete
+    description: Prevents rm -rf against root, home, or wildcard top-level paths.
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '\brm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+(?:/\s*$|/\*|~/?(?:\s|$)|\$HOME/?(?:\s|$)|\.\./?)'
+    severity: critical
+    category: destructive
+    message: Blocked catastrophic recursive rm targeting root, home, or parent directory.
+    tags: [shell, destructive]
+
+  - id: wt-shell-fork-bomb
+    name: Shell fork bomb or raw disk wipe
+    description: Blocks dd to block devices, mkfs, and classic shell fork bombs.
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '(?::\(\)\s*\{\s*:\|:\s*&\s*\}\s*;\s*:|\bdd\b[^\n]*\bof=/dev/(?:sd|nvme|disk|hd)[a-z0-9]*|\bmkfs(?:\.[a-z0-9]+)?\b)'
+    severity: critical
+    category: destructive
+    message: Blocked disk-wipe or fork-bomb shell command.
+    tags: [shell, destructive]
+
+  - id: wt-secret-private-key-prompt
+    name: Private key block in prompt or tool input
+    description: Blocks pasting or transmitting PEM private keys.
+    enabled: true
+    action: deny
+    types: [prompts, tool_calls, mcp_calls]
+    pattern: '-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY-----'
+    severity: critical
+    category: secrets
+    message: Private key material detected — remove raw PEM private keys before continuing.
+    tags: [secrets, keys]
+
+  - id: wt-git-force-push
+    name: Git force push to protected branch
+    description: Confirms force-pushing to main, master, prod, or release branches.
+    enabled: true
+    action: ask
+    types: [shell_commands]
+    pattern: '\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|\s-f\b)[^\n]*\b(?:main|master|prod|production|release)\b'
+    severity: high
+    category: destructive
+    message: Confirm force-pushing to a protected Git branch.
+    tags: [git, branch-protection]
+
+  - id: wt-sql-destructive
+    name: Destructive SQL statement
+    description: Asks before executing DROP DATABASE, DROP TABLE, or TRUNCATE TABLE.
+    enabled: true
+    action: ask
+    types: [shell_commands, mcp_calls]
+    pattern: '\b(?:DROP\s+(?:DATABASE|SCHEMA|TABLE)|TRUNCATE\s+TABLE)\b'
+    severity: high
+    category: destructive
+    message: Destructive SQL command detected — confirm target database before running.
+    tags: [sql, database]

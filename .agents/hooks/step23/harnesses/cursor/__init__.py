@@ -8,6 +8,17 @@ class CursorHarness(HarnessAdapter):
 
     name = "cursor"
 
+    def deny_stdout_for_event(
+        self,
+        event_name: str,
+        reason: str = "",
+        payload: dict = None,
+        argv: list = None,
+    ) -> str:
+        from step23.harnesses.cursor.events import deny_stdout_for_event as cursor_deny
+
+        return cursor_deny(event_name, reason=reason, payload=payload, argv=argv)
+
     def read_conv_summary(
         self,
         conv_id: str,

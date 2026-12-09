@@ -212,6 +212,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /app/dashboard", s.handleDashboardPage)
 	m.HandleFunc("GET /app", s.handleDashboardPage)
 	m.HandleFunc("GET /app/plugins", s.handlePluginsPage)
+	s.registerLocalWatchtowerRoutes(m)
 	m.HandleFunc("GET /app/launch", s.handleLaunchPage)
 	m.HandleFunc("GET /app/launch/data", s.handleLaunchData)
 	m.HandleFunc("POST /app/launch", s.handlePostLaunch)
@@ -336,6 +337,7 @@ func (s *Server) handleOTLP(w http.ResponseWriter, r *http.Request, traces bool)
 		return
 	}
 	s.recordOTLPProgressHints(r.Context(), events, runID)
+	s.recordLocalPassiveInventory(r.Context(), events, runID)
 	if runID != "" {
 		w.Header().Set("X-Step23-Run-Id", runID)
 		w.Header().Set("X-Step23-Step-Url", s.baseURL(r)+"/s/"+runID)

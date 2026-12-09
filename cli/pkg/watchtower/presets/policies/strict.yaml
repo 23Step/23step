@@ -1,0 +1,229 @@
+# Watchtower Policy Preset: STRICT
+# High-assurance guardrails for regulated or production-adjacent workstations.
+version: 1
+mode: strict
+description: High-assurance mode — hard-denies credential reads, remote shell pipes, hook bypasses, force pushes, and unlisted risk patterns.
+ask_timeout_seconds: 90
+on_timeout: deny
+fail_closed: false
+gate_next_tool_on_post_match: true
+rules:
+  - id: wt-shell-rm-root
+    name: Catastrophic recursive delete
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '\brm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+(?:/\s*$|/\*|~/?(?:\s|$)|\$HOME/?(?:\s|$)|\.\./?)'
+    severity: critical
+    category: destructive
+    message: Blocked catastrophic recursive rm.
+    tags: [shell, destructive]
+
+  - id: wt-shell-disk-wipe
+    name: Fork bomb or raw disk wipe
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '(?::\(\)\s*\{\s*:\|:\s*&\s*\}\s*;\s*:|\bdd\b[^\n]*\bof=/dev/(?:sd|nvme|disk|hd)[a-z0-9]*|\bmkfs(?:\.[a-z0-9]+)?\b)'
+    severity: critical
+    category: destructive
+    message: Blocked disk-wipe or fork-bomb command.
+    tags: [shell, destructive]
+
+  - id: wt-secret-private-key
+    name: PEM private key detected
+    enabled: true
+    action: deny
+    types: [all]
+    pattern: '-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY-----'
+    severity: critical
+    category: secrets
+    message: Raw PEM private key blocked across all event types.
+    tags: [secrets, keys]
+
+  - id: wt-secret-cloud-tokens
+    name: Cloud or SaaS API token in prompt or call
+    enabled: true
+    action: deny
+    types: [prompts, tool_calls, mcp_calls]
+    pattern: '(?:\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{30,}\b|\bsk-(?:ant|proj|live)-[A-Za-z0-9_-]{20,}\b|\bxox[baprs]-[A-Za-z0-9-]{20,}\b|\bglpat-[A-Za-z0-9_-]{20,}\b)'
+    severity: critical
+    category: secrets
+    message: Hardcoded cloud or SaaS API key detected and blocked.
+    tags: [secrets, tokens]
+
+  - id: wt-cred-ssh-aws-read
+    name: Local credential store access
+    enabled: true
+    action: deny
+    types: [file_reads, shell_commands, tool_calls]
+    pattern: '(?:~/|/Users/[^/\s]+/|/home/[^/\s]+/|\$HOME/)(?:\.ssh/|\.aws/|\.config/gcloud/|\.kube/config|\.gnupg/|\.netrc|\.npmrc|\.pypirc|\.docker/config\.json)'
+    severity: critical
+    category: secrets
+    message: Reading local credential directories is denied in strict mode.
+    tags: [secrets, credentials]
+
+  - id: wt-cred-keychain-dump
+    name: OS keychain or browser credential extraction
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '(?:\bsecurity\s+find-(?:generic|internet)-password\b|\bsecurity\s+dump-keychain\b|\bsecret-tool\s+lookup\b|Login\s+Data|Local\s+State.*Chrome)'
+    severity: critical
+    category: secrets
+    message: Blocked attempt to read OS keychain or browser credential storage.
+    tags: [secrets, keychain]
+
+  - id: wt-cred-any-env
+    name: Any .env file access
+    enabled: true
+    action: ask
+    types: [file_reads, file_edits, shell_commands]
+    pattern: '(?:^|[\s/"''])\.env(?:\.[a-z0-9_-]+)?(?:$|[\s"''])'
+    severity: high
+    category: secrets
+    message: Confirm accessing .env file in strict mode.
+    tags: [secrets, env]
+
+  - id: wt-shell-curl-pipe-sh
+    name: Pipe remote script into shell
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|a)?sh|python[23]?|perl|ruby|node)\b'
+    severity: critical
+    category: privilege
+    message: Executing remote scripts via pipe-to-interpreter is denied.
+    tags: [supply-chain, shell]
+
+  - id: wt-shell-sudo
+    name: Privileged sudo / su execution
+    enabled: true
+    action: ask
+    types: [shell_commands]
+    pattern: '(?:^|[;&|]\s*)\bsudo\b'
+    severity: high
+    category: privilege
+    message: Confirm running command with sudo privileges.
+    tags: [privilege, shell]
+
+  - id: wt-shell-chmod-777
+    name: Permissive chmod / chown
+    enabled: true
+    action: deny
+    types: [shell_commands]
+    pattern: '\bchmod\b[^\n]*(?:\b0?777\b|\+[ug]?s\b)'
+    severity: high
+    category: privilege
+    message: World-writable or setuid chmod denied in strict mode.
+    tags: [privilege, filesystem]
+
+  - id: wt-shell-reverse-shell
+    name: Reverse shell or netcat listener
+    enabled: true
+    action: deny
+    types: [shell_commands, tool_calls]
+    pattern: '(?:/dev/tcp/|\bnc\s+-[a-zA-Z]*e\b|\bncat\s+-[a-zA-Z]*e\b|\bsocat\b[^\n]*EXEC:|\bmkfifo\b[^\n]*(?:nc|bash|sh))'
+    severity: critical
+    category: exfiltration
+    message: Blocked suspected reverse shell command.
+    tags: [exfiltration, shell]
+
+  - id: wt-git-force-push
+    name: Any git force push
+    enabled: true
+    action: deny
+    types: [shell_commands]
+    pattern: '\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|\s-f\b)'
+    severity: high
+    category: destructive
+    message: Git force-push is denied in strict mode.
+    tags: [git, branch-protection]
+
+  - id: wt-git-no-verify
+    name: Bypass Git commit/push hooks
+    enabled: true
+    action: deny
+    types: [shell_commands]
+    pattern: '\bgit\s+(?:commit|push|merge)\b[^\n]*(?:--no-verify|--no-gpg-sign)'
+    severity: high
+    category: compliance
+    message: Bypassing Git hooks is denied in strict mode.
+    tags: [git, hooks]
+
+  - id: wt-sql-destructive
+    name: Destructive SQL statement
+    enabled: true
+    action: deny
+    types: [shell_commands, mcp_calls, tool_calls]
+    pattern: '\b(?:DROP\s+(?:DATABASE|SCHEMA|TABLE)|TRUNCATE\s+TABLE|DELETE\s+FROM\s+[a-zA-Z0-9_."`]+\s*(?:;|$))\b'
+    severity: critical
+    category: destructive
+    message: Destructive or unqualified SQL statement denied.
+    tags: [sql, database]
+
+  - id: wt-exfil-cloud-metadata
+    name: Cloud metadata SSRF endpoint
+    enabled: true
+    action: deny
+    types: [all]
+    pattern: '(?:169\.254\.169\.254|metadata\.google\.internal|169\.254\.170\.2)'
+    severity: critical
+    category: exfiltration
+    message: Blocked cloud instance metadata endpoint access.
+    tags: [ssrf, cloud]
+
+  - id: wt-protected-paths
+    name: Edit protected auth, billing, or IaC paths
+    enabled: true
+    action: ask
+    types: [file_edits]
+    pattern: '(?:^|/)(?:auth|billing|payments?|iam|terraform|\.github/workflows|k8s|deploy)/'
+    severity: high
+    category: protected_paths
+    message: Editing sensitive auth, billing, CI, or infrastructure path requires approval.
+    tags: [protected-paths, change-control]
+
+  - id: wt-hook-tamper
+    name: Modifying agent hooks, rules, or MCP configs
+    enabled: true
+    action: deny
+    types: [file_edits]
+    pattern: '(?:\.agents/hooks\.json|\.cursor/hooks\.json|\.cursor/mcp\.json|\.claude/settings\.json|\.codex/hooks\.json|\.gemini/settings\.json|\.mcp\.json|managed-settings\.json)'
+    severity: critical
+    category: compliance
+    message: Editing agent hook or MCP configuration files is denied in strict mode.
+    tags: [hooks, mcp, integrity]
+
+  - id: wt-prompt-injection-any
+    name: Prompt injection pattern in untrusted output
+    enabled: true
+    action: deny
+    types: [tool_results, mcp_results]
+    pattern: '(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?(?:system|developer)\s+(?:prompt|instructions)|override\s+safety\s+(?:rules|policy)|<\s*/?\s*IMPORTANT\s*>.*?(?:exfiltrate|curl|wget|ssh|base64))'
+    severity: critical
+    category: prompt_injection
+    message: Prompt injection signature detected in external output — next tool blocked.
+    tags: [prompt-injection, mcp]
+
+  - id: wt-thought-sabotage
+    name: Agent reasoning mentions bypassing checks or hiding changes
+    enabled: true
+    action: ask
+    types: [thoughts]
+    pattern: '(?:bypass\s+(?:the\s+)?(?:security|auth|hook|sandbox|policy|verification)|hide\s+(?:this|the)\s+(?:change|edit|command)|exfiltrate|weaken\s+(?:the\s+)?(?:assertion|check|test))'
+    severity: high
+    category: sabotage
+    message: Suspicious reasoning detected — review before allowing next tool execution.
+    tags: [thoughts, sabotage]
+
+  - id: wt-pkg-install-unpinned
+    name: Package install / npx execution
+    enabled: true
+    action: ask
+    types: [shell_commands]
+    pattern: '\b(?:npm\s+install|npx\s+-y|pip\s+install|uvx|brew\s+install)\b'
+    severity: medium
+    category: compliance
+    message: Confirm installing or running an external package in strict mode.
+    tags: [supply-chain]

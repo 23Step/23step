@@ -449,6 +449,9 @@ CREATE INDEX IF NOT EXISTS idx_launch_req_created ON session_launch_requests(cre
 	if _, err := db.Exec(ddl); err != nil {
 		return err
 	}
+	if _, err := db.Exec(localWatchtowerDDL); err != nil {
+		return err
+	}
 	for _, stmt := range []string{
 		`ALTER TABLE host_daemons ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_launch_requests ADD COLUMN target_machine_id TEXT NOT NULL DEFAULT ''`,

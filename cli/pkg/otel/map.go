@@ -425,6 +425,8 @@ func kindOf(name string, a map[string]string) string {
 	}
 	hasOutput := first(a, "gen_ai.output.messages", "gen_ai.response.text", "gen_ai.completion", "prompt_response", "response") != ""
 	switch {
+	case strings.Contains(ev, "security_gate") || strings.Contains(ev, "watchtower_gate") || strings.ToLower(a["gen_ai.operation.name"]) == "security_gate" || a["step23.security.rule_id"] != "":
+		return "security_gate"
 	case strings.Contains(ev, "userprompt"),
 		strings.Contains(ev, "user_prompt"),
 		strings.Contains(ev, "beforesubmitprompt"),
@@ -519,6 +521,10 @@ func messageText(s string) string {
 
 func payload(kind string, a map[string]string) (text, args, result string) {
 	switch kind {
+	case "security_gate":
+		text = first(a, "step23.security.message", "step23.security.summary", "body")
+		args = first(a, "step23.security.payload", "gen_ai.tool.call.arguments", "arguments")
+		result = first(a, "step23.security.result", "gen_ai.tool.call.result", "result")
 	case "user_prompt":
 		text = contract.CleanUserPrompt(messageText(first(a, "gen_ai.client.prompt.text", "gen_ai.input.messages", "gen_ai.prompt", "gen_ai.system_instructions", "prompt", "lastUserInput", "last_user_input", "body")))
 	case "assistant_response":

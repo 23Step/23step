@@ -6,8 +6,10 @@ import sys
 
 from step23.cli.actions import (
     _collect_agent_injections,
+    _evaluate_watchtower_gate,
     _handle_post_tool_and_artifact_actions,
     _handle_stop_finalization,
+    _maybe_report_watchtower_inventory,
 )
 from step23.cli.turn import (
     _export_event_spans,
@@ -46,7 +48,7 @@ from step23.core.subagents import (
 from step23.core.transcript import read_transcript_head, read_transcript_tail
 from step23.core.utils import _parse_invocation_num, first_str, sanitize_id
 from step23.core.watcher import sweep_idle_conversations
-from step23.harnesses import detect_harness, stdout_for_event
+from step23.harnesses import deny_stdout_for_event, detect_harness, stdout_for_event
 from step23.harnesses.claude import is_cursor_caller_in_claude_hook
 from step23.harnesses.claude.agents import handle_claude_agent_event
 from step23.harnesses.claude.tasks import claude_turn_open, parse_task_notifications
@@ -410,9 +412,20 @@ def main() -> int:
         prompt_already_sent, sent_prompt_in_batch = _export_event_spans(ctx, is_waiting_transition)
         _persist_active_conv_and_watcher(ctx, prompt_already_sent, sent_prompt_in_batch)
 
-        combined_inject = _collect_agent_injections(ctx, sent_prompt_in_batch)
-        if combined_inject:
-            out_json = stdout_for_event(event_name, ctx["payload"], argv, combined_inject, harness=harness)
+        _maybe_report_watchtower_inventory(ctx)
+        deny_reason = _evaluate_watchtower_gate(ctx)
+        if deny_reason:
+            out_json = deny_stdout_for_event(
+                event_name,
+                reason=deny_reason,
+                payload=ctx["payload"],
+                argv=argv,
+                harness=harness,
+            )
+        else:
+            combined_inject = _collect_agent_injections(ctx, sent_prompt_in_batch)
+            if combined_inject:
+                out_json = stdout_for_event(event_name, ctx["payload"], argv, combined_inject, harness=harness)
 
         _handle_post_tool_and_artifact_actions(ctx)
     except Exception:

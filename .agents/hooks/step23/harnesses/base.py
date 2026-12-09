@@ -41,6 +41,15 @@ class HarnessAdapter:
     ) -> str:
         return "{}"
 
+    def deny_stdout_for_event(
+        self,
+        event_name: str,
+        reason: str = "",
+        payload: dict = None,
+        argv: list = None,
+    ) -> str:
+        return "{}"
+
     def read_conv_summary(
         self,
         conv_id: str,

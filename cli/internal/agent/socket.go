@@ -8,13 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	wtinternal "github.com/23Step/23step/cli/internal/watchtower"
 	"github.com/23Step/23step/cli/pkg/contract"
+	wt "github.com/23Step/23step/cli/pkg/watchtower"
 )
 
 // SocketPath is the daemon's note socket. The directory is 0700 and the socket is 0600.
@@ -29,13 +32,35 @@ func SocketPath(stateDir string) string {
 	return filepath.Join(socketFallbackDir(), fmt.Sprintf("s23-%s-%s.sock", socketUserTag(), hex.EncodeToString(sum[:])[:12]))
 }
 
-// NoteListener accepts one JSON line per connection for notes or live feedback queries.
+// NoteListener accepts one JSON line per connection for notes, live feedback, or Watchtower IPC.
 type NoteListener struct {
 	ln         *net.UnixListener
+	ctx        context.Context
+	cancel     context.CancelFunc
 	mu         sync.RWMutex
 	fb         *FeedbackTracker
+	wt         *wtinternal.Manager
 	onFinalize func(prompt string) error
 	onStop     func()
+}
+
+// SetWatchtower attaches a Watchtower manager to the socket listener.
+func (l *NoteListener) SetWatchtower(m *wtinternal.Manager) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.wt = m
+	l.mu.Unlock()
+}
+
+func (l *NoteListener) watchtower() *wtinternal.Manager {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.wt
 }
 
 // SetFeedback attaches a live feedback tracker to the socket listener.
@@ -111,7 +136,8 @@ func ListenNotes(stateDir string, q *NoteQueue) (*NoteListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &NoteListener{ln: ln}
+	ctx, cancel := context.WithCancel(context.Background())
+	l := &NoteListener{ln: ln, ctx: ctx, cancel: cancel}
 	go l.loop(q)
 	return l, nil
 }
@@ -119,6 +145,9 @@ func ListenNotes(stateDir string, q *NoteQueue) (*NoteListener, error) {
 func (l *NoteListener) Close() error {
 	if l == nil || l.ln == nil {
 		return nil
+	}
+	if l.cancel != nil {
+		l.cancel()
 	}
 	path := l.ln.Addr().String()
 	err := l.ln.Close()
@@ -142,15 +171,125 @@ func (l *NoteListener) serveConn(conn *net.UnixConn, q *NoteQueue) {
 		writeNoteResult(conn, false, "forbidden")
 		return
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var req struct {
-		Action  string `json:"action"`
-		Text    string `json:"text"`
-		Prompt  string `json:"prompt"`
-		Consume *bool  `json:"consume"`
+		Action      string                   `json:"action"`
+		Text        string                   `json:"text"`
+		Prompt      string                   `json:"prompt"`
+		Consume     *bool                    `json:"consume"`
+		Input       wt.EvalInput             `json:"input"`
+		Wait        *bool                    `json:"wait"`
+		CreateAlert *bool                    `json:"create_alert"`
+		Items       []wt.InventoryReportItem `json:"items"`
 	}
-	if err := json.NewDecoder(bufio.NewReaderSize(conn, 8192)).Decode(&req); err != nil {
+	if err := json.NewDecoder(bufio.NewReaderSize(io.LimitReader(conn, 2<<20), 16*1024)).Decode(&req); err != nil {
 		writeNoteResult(conn, false, "invalid json")
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	switch req.Action {
+	case "watchtower_eval":
+		mgr := l.watchtower()
+		if mgr == nil {
+			writeNoteResult(conn, false, "watchtower unavailable")
+			return
+		}
+		wait := true
+		if req.Wait != nil {
+			wait = *req.Wait
+		}
+		createAlert := true
+		if req.CreateAlert != nil {
+			createAlert = *req.CreateAlert
+		}
+		baseCtx := l.ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		timeout := 10 * time.Second
+		if wait {
+			timeout = 10*time.Minute + 5*time.Second
+		}
+		ectx, cancel := context.WithTimeout(baseCtx, timeout)
+		defer cancel()
+		outcome := mgr.EvaluateAndEnforce(ectx, req.Input, wait, createAlert)
+		_ = json.NewEncoder(conn).Encode(struct {
+			OK       bool         `json:"ok"`
+			Decision string       `json:"decision"`
+			Status   string       `json:"status,omitempty"`
+			Match    wt.EvalMatch `json:"match"`
+			AlertID  string       `json:"alert_id,omitempty"`
+			StepURL  string       `json:"step_url,omitempty"`
+			Message  string       `json:"message,omitempty"`
+			Warning  string       `json:"warning,omitempty"`
+		}{
+			OK:       true,
+			Decision: outcome.Decision,
+			Status:   outcome.Status,
+			Match:    outcome.Match,
+			AlertID:  outcome.AlertID,
+			StepURL:  outcome.StepURL,
+			Message:  outcome.Message,
+			Warning:  outcome.Warning,
+		})
+		return
+	case "watchtower_sync":
+		mgr := l.watchtower()
+		if mgr == nil {
+			writeNoteResult(conn, false, "watchtower unavailable")
+			return
+		}
+		baseCtx := l.ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		sctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+		defer cancel()
+		b, changed, err := mgr.Sync(sctx)
+		if err != nil {
+			writeNoteResult(conn, false, err.Error())
+			return
+		}
+		_ = json.NewEncoder(conn).Encode(WatchtowerSyncResponse{
+			OK:            true,
+			Version:       b.Version,
+			ETag:          b.ETag,
+			PolicyPreset:  b.PolicyPreset,
+			NetworkPreset: b.NetworkPreset,
+			Changed:       changed,
+		})
+		return
+	case "watchtower_status":
+		mgr := l.watchtower()
+		if mgr == nil {
+			writeNoteResult(conn, false, "watchtower unavailable")
+			return
+		}
+		_ = json.NewEncoder(conn).Encode(struct {
+			OK bool `json:"ok"`
+			wtinternal.ManagerStatus
+		}{
+			OK:            true,
+			ManagerStatus: mgr.Status(),
+		})
+		return
+	case "watchtower_inventory":
+		mgr := l.watchtower()
+		if mgr == nil {
+			writeNoteResult(conn, false, "watchtower unavailable")
+			return
+		}
+		baseCtx := l.ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		ictx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
+		defer cancel()
+		if err := mgr.ReportInventory(ictx, req.Items); err != nil {
+			writeNoteResult(conn, false, err.Error())
+			return
+		}
+		_ = json.NewEncoder(conn).Encode(map[string]any{"ok": true, "count": len(req.Items)})
 		return
 	}
 	if req.Action == "stop" {

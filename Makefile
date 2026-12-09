@@ -9,7 +9,7 @@ else
 EE_LDFLAGS := $(LDFLAGS)
 endif
 
-.PHONY: build build-server build-server-ee dev sync-hooks check-ee-boundary \
+.PHONY: build build-server build-server-ee dev sync-hooks sync-security check-ee-boundary \
 	test test-cli test-desktop test-hooks test-docs test-packaging test-server test-server-ee \
 	docker-build docker-build-ee
 
@@ -31,12 +31,16 @@ dev: build
 sync-hooks:
 	PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-hooks.py
 
+sync-security:
+	PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-security.py
+
 check-ee-boundary:
 	bash scripts/check-ee-boundary.sh
 
 test: check-ee-boundary test-cli test-desktop test-hooks test-docs test-packaging
 
 test-cli:
+	PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-security.py --check
 	cd cli && go test ./...
 
 test-server:
@@ -50,7 +54,7 @@ test-server-ee:
 	cd server && go test -tags ee ./...
 
 test-desktop:
-	cd desktop && node --test test/security.test.js test/updater.test.js test/preferences.test.js test/login-item.test.js
+	cd desktop && node --test test/security.test.js test/updater.test.js test/preferences.test.js test/login-item.test.js test/watchtower.test.js
 
 test-hooks:
 	PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-hooks.py --check

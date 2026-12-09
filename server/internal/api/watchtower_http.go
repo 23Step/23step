@@ -1,0 +1,882 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/23Step/23step/cli/pkg/contract"
+	otelmap "github.com/23Step/23step/cli/pkg/otel"
+	"github.com/23Step/23step/cli/pkg/viewer"
+	"github.com/23Step/23step/cli/pkg/watchtower"
+	"github.com/23Step/23step/server/internal/tenant"
+)
+
+func (s *Server) registerWatchtowerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /app/watchtower", s.watchtowerPage)
+	mux.HandleFunc("GET /api/watchtower/config", s.watchtowerGetConfig)
+	mux.HandleFunc("PUT /api/watchtower/policy", s.watchtowerSavePolicy)
+	mux.HandleFunc("POST /api/watchtower/policy/preset", s.watchtowerApplyPolicyPreset)
+	mux.HandleFunc("PUT /api/watchtower/network/{name}", s.watchtowerSaveNetworkFile)
+	mux.HandleFunc("DELETE /api/watchtower/network/{name}", s.watchtowerDeleteNetworkFile)
+	mux.HandleFunc("POST /api/watchtower/network/preset", s.watchtowerApplyNetworkPreset)
+	mux.HandleFunc("POST /api/watchtower/rule-action", s.watchtowerRuleAction)
+	mux.HandleFunc("POST /api/watchtower/test", s.watchtowerTestEval)
+	mux.HandleFunc("GET /api/watchtower/inventory", s.watchtowerListInventory)
+	mux.HandleFunc("POST /api/watchtower/inventory", s.watchtowerUpsertInventory)
+	mux.HandleFunc("GET /api/watchtower/alerts", s.watchtowerListAlerts)
+	mux.HandleFunc("POST /api/watchtower/alerts", s.watchtowerCreateAlert)
+	mux.HandleFunc("GET /api/watchtower/alerts/{id}", s.watchtowerGetAlert)
+	mux.HandleFunc("POST /api/watchtower/alerts/{id}/resolve", s.watchtowerResolveAlert)
+	mux.HandleFunc("GET /api/watchtower/votes", s.watchtowerListVotes)
+}
+
+func (s *Server) watchtowerPage(w http.ResponseWriter, r *http.Request) {
+	if s.checkDisabledSession(w, r) {
+		return
+	}
+	p, ok := s.optionalPrincipal(r)
+	if !ok {
+		if s.beginBrowserLogin(w, r, accountReturnPath(r, "/app/watchtower")) {
+			return
+		}
+		if wantsJSON(r) {
+			writeErr(w, http.StatusUnauthorized, "sign in required")
+			return
+		}
+		s.writeGate(w, r, http.StatusUnauthorized, "Sign in to open Watchtower")
+		return
+	}
+	if !p.Session {
+		if wantsJSON(r) {
+			writeErr(w, http.StatusForbidden, "a signed-in session is required to open Watchtower")
+			return
+		}
+		s.writeGate(w, r, http.StatusForbidden, s.humanSignInRequired("open Watchtower"))
+		return
+	}
+	ctx := r.Context()
+	org, err := s.accounts.Org(ctx, p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	canManage := s.accounts.CanManageOrg(ctx, p.OrgID, p.Email)
+	role, _ := s.accounts.MemberRole(ctx, p.OrgID, p.Email)
+	csrfTok := s.csrfToken(p.Email)
+
+	bootstrapJSON, _ := json.Marshal(map[string]any{
+		"org_id":     org.ID,
+		"org_name":   org.Name,
+		"user_email": p.Email,
+		"user_role":  role,
+		"can_manage": canManage,
+		"csrf":       csrfTok,
+		"local_mode": false,
+		"event_types": watchtower.AllEventTypes,
+		"presets":    watchtower.ListPresetInfos(),
+	})
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", appPageCSP())
+	if err := watchtowerPageTmpl.Execute(w, map[string]any{
+		"Header":        s.pageHeader(r, "watchtower"),
+		"WatchtowerCSS": assetURL("watchtower.css"),
+		"WatchtowerJS":  assetURL("watchtower.js"),
+		"Body":          template.HTML(viewer.WatchtowerBodyHTML),
+		"Bootstrap":     template.HTML(strings.ReplaceAll(string(bootstrapJSON), "</", `<\/`)),
+	}); err != nil {
+		log.Printf("watchtower page: %v", err)
+	}
+}
+
+var watchtowerPageTmpl = template.Must(template.New("watchtower").Parse(insertSmartlook(strings.Replace(`<!DOCTYPE html><html lang="en"><head>__SMARTLOOK__<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png"><title>Watchtower · 23step</title>
+__APP_HEAD__<link rel="stylesheet" href="{{.WatchtowerCSS}}"></head><body>
+{{.Header}}
+{{.Body}}
+<script id="watchtower-bootstrap" type="application/json">{{.Bootstrap}}</script>
+<script src="{{.WatchtowerJS}}" defer></script>
+</body></html>`, "__APP_HEAD__", appHeadLinks, 1))))
+
+func (s *Server) requireWatchtowerRead(w http.ResponseWriter, r *http.Request) (tenant.Principal, bool) {
+	if !s.requireAny(w, r, tenant.ScopeRead, tenant.ScopeWrite) {
+		return tenant.Principal{}, false
+	}
+	p := s.caller(r)
+	if p.OrgID == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return tenant.Principal{}, false
+	}
+	return p, true
+}
+
+func (s *Server) requireWatchtowerWrite(w http.ResponseWriter, r *http.Request) (tenant.Principal, bool) {
+	if !s.requireAny(w, r, tenant.ScopeWrite) {
+		return tenant.Principal{}, false
+	}
+	p := s.caller(r)
+	if p.OrgID == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return tenant.Principal{}, false
+	}
+	if p.Session {
+		tok := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+		if !s.csrfOK(p.Email, tok) {
+			writeErr(w, http.StatusForbidden, "invalid csrf")
+			return tenant.Principal{}, false
+		}
+	}
+	return p, true
+}
+
+func (s *Server) requireWatchtowerAdmin(w http.ResponseWriter, r *http.Request) (tenant.Principal, bool) {
+	p, ok := s.optionalPrincipal(r)
+	if !ok || p.OrgID == "" {
+		writeErr(w, http.StatusUnauthorized, "sign in required")
+		return tenant.Principal{}, false
+	}
+	if p.Session {
+		tok := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+		if !s.csrfOK(p.Email, tok) {
+			writeErr(w, http.StatusForbidden, "invalid csrf")
+			return tenant.Principal{}, false
+		}
+	} else {
+		if !p.Has(tenant.ScopeWrite) {
+			writeErr(w, http.StatusForbidden, "runs:write scope required")
+			return tenant.Principal{}, false
+		}
+	}
+	if p.Email == "" || !s.accounts.CanManageOrg(r.Context(), p.OrgID, p.Email) {
+		writeErr(w, http.StatusForbidden, "organization admin role required to modify Watchtower configuration")
+		return tenant.Principal{}, false
+	}
+	return p, true
+}
+
+func readLimitedJSON(r *http.Request, maxBytes int64, dst any) error {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(body)) > maxBytes {
+		return fmt.Errorf("request body too large")
+	}
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return fmt.Errorf("empty JSON body")
+	}
+	return json.Unmarshal(body, dst)
+}
+
+type watchtowerConfigResponse struct {
+	watchtower.ConfigBundle
+	ParsedPolicy *watchtower.PolicyFile `json:"parsed_policy,omitempty"`
+}
+
+func withParsedPolicy(b watchtower.ConfigBundle) watchtowerConfigResponse {
+	resp := watchtowerConfigResponse{ConfigBundle: b}
+	if p, err := watchtower.ParsePolicy(b.PolicyYAML); err == nil {
+		resp.ParsedPolicy = &p
+	}
+	return resp
+}
+
+func (s *Server) watchtowerGetConfig(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	b, err := s.accounts.WatchtowerConfigBundle(r.Context(), p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	b.CanManage = p.Email != "" && s.accounts.CanManageOrg(r.Context(), p.OrgID, p.Email)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", b.ETag)
+	if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" && inm == b.ETag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeJSON(w, http.StatusOK, withParsedPolicy(b))
+}
+
+func (s *Server) watchtowerSavePolicy(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Preset     string `json:"preset"`
+		PolicyYAML string `json:"policy_yaml"`
+	}
+	if err := readLimitedJSON(r, watchtower.MaxConfigBytes+8192, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// If the caller sent JSON from the quick-add UI rule builder, normalize cleanly to YAML.
+	trimmed := strings.TrimSpace(req.PolicyYAML)
+	if strings.HasPrefix(trimmed, "{") {
+		if parsed, err := watchtower.ParsePolicy(trimmed); err == nil {
+			if y, yerr := watchtower.MarshalPolicyYAML(parsed); yerr == nil {
+				req.PolicyYAML = y
+			}
+		}
+	}
+	b, err := s.accounts.SaveWatchtowerPolicy(r.Context(), p, req.Preset, req.PolicyYAML)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b.CanManage = true
+	w.Header().Set("ETag", b.ETag)
+	writeJSON(w, http.StatusOK, withParsedPolicy(b))
+}
+
+func (s *Server) watchtowerApplyPolicyPreset(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Preset string `json:"preset"`
+	}
+	if err := readLimitedJSON(r, 8192, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	norm := watchtower.NormalizePreset(req.Preset)
+	raw, err := watchtower.PolicyPresetYAML(norm)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b, err := s.accounts.SaveWatchtowerPolicy(r.Context(), p, norm, raw)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b.CanManage = true
+	w.Header().Set("ETag", b.ETag)
+	writeJSON(w, http.StatusOK, withParsedPolicy(b))
+}
+
+func (s *Server) watchtowerSaveNetworkFile(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	var req struct {
+		Kind    string `json:"kind"`
+		Content string `json:"content"`
+	}
+	if err := readLimitedJSON(r, watchtower.MaxConfigBytes+8192, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b, err := s.accounts.SaveWatchtowerNetworkFile(r.Context(), p, name, req.Kind, req.Content)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b.CanManage = true
+	w.Header().Set("ETag", b.ETag)
+	writeJSON(w, http.StatusOK, withParsedPolicy(b))
+}
+
+func (s *Server) watchtowerDeleteNetworkFile(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	b, err := s.accounts.DeleteWatchtowerNetworkFile(r.Context(), p, name)
+	if err != nil {
+		if errors.Is(err, tenant.ErrWatchtowerNotFound) {
+			writeErr(w, http.StatusNotFound, "network config file not found")
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b.CanManage = true
+	writeJSON(w, http.StatusOK, withParsedPolicy(b))
+}
+
+func (s *Server) watchtowerApplyNetworkPreset(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Preset string `json:"preset"`
+	}
+	if err := readLimitedJSON(r, 8192, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b, err := s.accounts.ApplyWatchtowerNetworkPreset(r.Context(), p, req.Preset)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	b.CanManage = true
+	w.Header().Set("ETag", b.ETag)
+	writeJSON(w, http.StatusOK, withParsedPolicy(b))
+}
+
+func (s *Server) watchtowerRuleAction(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Source     string `json:"source"`
+		ConfigFile string `json:"config_file"`
+		RuleID     string `json:"rule_id"`
+		Action     string `json:"action"`
+	}
+	if err := readLimitedJSON(r, 8192, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	bundle, err := s.accounts.WatchtowerConfigBundle(r.Context(), p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if req.Source == "" || req.Source == watchtower.SourcePolicy || req.ConfigFile == "policy.yaml" {
+		updated, err := watchtower.MutatePolicyRule(bundle.PolicyYAML, req.RuleID, req.Action)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		next, err := s.accounts.SaveWatchtowerPolicy(r.Context(), p, watchtower.PresetCustom, updated)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		next.CanManage = true
+		writeJSON(w, http.StatusOK, withParsedPolicy(next))
+		return
+	}
+	for _, f := range bundle.NetworkFiles {
+		if f.Name == req.ConfigFile {
+			updated, err := watchtower.MutateNetworkRule(f.Kind, f.Content, req.RuleID, req.Action)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			next, err := s.accounts.SaveWatchtowerNetworkFile(r.Context(), p, f.Name, f.Kind, updated)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			next.CanManage = true
+			writeJSON(w, http.StatusOK, withParsedPolicy(next))
+			return
+		}
+	}
+	writeErr(w, http.StatusNotFound, "config file not found")
+}
+
+func (s *Server) watchtowerTestEval(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	if p.Session {
+		tok := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+		if !s.csrfOK(p.Email, tok) {
+			writeErr(w, http.StatusForbidden, "invalid csrf")
+			return
+		}
+	}
+	var req struct {
+		Mode       string `json:"mode"` // policy | domain | mcp | dlp
+		EventType  string `json:"event_type"`
+		ToolName   string `json:"tool_name"`
+		Text       string `json:"text"`
+		Target     string `json:"target"`
+		Host       string `json:"host"`
+		Method     string `json:"method"`
+		Path       string `json:"path"`
+		Server     string `json:"server"`
+		Args       string `json:"args"`
+		Response   string `json:"response"`
+		Direction  string `json:"direction"`
+		PolicyYAML string `json:"policy_yaml"`
+		NetName    string `json:"network_file"`
+		NetContent string `json:"network_content"`
+	}
+	if err := readLimitedJSON(r, watchtower.MaxConfigBytes+65536, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	bundle, err := s.accounts.WatchtowerConfigBundle(r.Context(), p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if strings.TrimSpace(req.PolicyYAML) != "" {
+		bundle.PolicyYAML = req.PolicyYAML
+		bundle.PolicyPreset = watchtower.PresetCustom
+	}
+	if req.NetName != "" && strings.TrimSpace(req.NetContent) != "" {
+		replaced := false
+		for i := range bundle.NetworkFiles {
+			if bundle.NetworkFiles[i].Name == req.NetName {
+				bundle.NetworkFiles[i].Content = req.NetContent
+				replaced = true
+			}
+		}
+		if !replaced {
+			bundle.NetworkFiles = append(bundle.NetworkFiles, watchtower.NetworkFileDoc{
+				Name:    req.NetName,
+				Kind:    watchtower.InferNetworkFileKind(req.NetName),
+				Content: req.NetContent,
+			})
+		}
+		if bundle.NetworkPreset == watchtower.PresetOff {
+			bundle.NetworkPreset = watchtower.PresetCustom
+		}
+	}
+	eng := watchtower.NewEngine()
+	if err := eng.CompileBundle(bundle); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var m watchtower.EvalMatch
+	switch strings.ToLower(strings.TrimSpace(req.Mode)) {
+	case "domain":
+		m = eng.EvaluateDomain("dry-run", req.Method, req.Host, req.Path)
+	case "mcp":
+		m = eng.EvaluateMCPCall(req.Server, req.ToolName, req.Args, req.Response)
+	case "dlp":
+		dir := req.Direction
+		if dir == "" {
+			dir = "request"
+		}
+		m = eng.EvaluateDLP(dir, req.Target, req.Text, false)
+	default:
+		m = eng.EvaluateEvent(watchtower.EvalInput{
+			SessionID: "dry-run",
+			EventType: req.EventType,
+			ToolName:  req.ToolName,
+			Text:      req.Text,
+			Target:    req.Target,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"match": m})
+}
+
+func (s *Server) watchtowerListInventory(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	items, counts, err := s.accounts.ListWatchtowerInventory(r.Context(), p.OrgID, tenant.WatchtowerInventoryFilter{
+		Kind:    q.Get("kind"),
+		Harness: q.Get("harness"),
+		Repo:    q.Get("repo"),
+		Query:   q.Get("q"),
+		Limit:   limit,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":  items,
+		"counts": counts,
+	})
+}
+
+func (s *Server) watchtowerUpsertInventory(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerWrite(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Items []watchtower.InventoryReportItem `json:"items"`
+	}
+	if err := readLimitedJSON(r, 512*1024, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	upserted, drifted, err := s.accounts.UpsertWatchtowerInventory(r.Context(), p.OrgID, p.Email, req.Items)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"upserted": upserted,
+		"drifted":  drifted,
+	})
+}
+
+func (s *Server) watchtowerListAlerts(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	alerts, err := s.accounts.ListWatchtowerAlerts(r.Context(), p.OrgID, tenant.WatchtowerAlertFilter{
+		Status: q.Get("status"),
+		Source: q.Get("source"),
+		RuleID: q.Get("rule_id"),
+		Limit:  limit,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"alerts": alerts})
+}
+
+func (s *Server) watchtowerCreateAlert(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerWrite(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		RunID          string   `json:"run_id"`
+		SessionID      string   `json:"session_id"`
+		Source         string   `json:"source"`
+		ConfigFile     string   `json:"config_file"`
+		RuleID         string   `json:"rule_id"`
+		RuleName       string   `json:"rule_name"`
+		Action         string   `json:"action"`
+		EventType      string   `json:"event_type"`
+		ToolName       string   `json:"tool_name"`
+		Target         string   `json:"target"`
+		Severity       string   `json:"severity"`
+		Category       string   `json:"category"`
+		Message        string   `json:"message"`
+		MatchPreview   string   `json:"match_preview"`
+		Pattern        string   `json:"pattern"`
+		Harness        string   `json:"harness"`
+		Repo           string   `json:"repo"`
+		Hostname       string   `json:"hostname"`
+		TimeoutSeconds int      `json:"timeout_seconds"`
+		TaintTags      []string `json:"taint_tags"`
+		SchemaHash     string   `json:"schema_hash"`
+		PrevSchemaHash string   `json:"prev_schema_hash"`
+	}
+	if err := readLimitedJSON(r, 128*1024, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.RuleID = strings.TrimSpace(req.RuleID)
+	req.Action = strings.ToLower(strings.TrimSpace(req.Action))
+	if req.RuleID == "" {
+		writeErr(w, http.StatusBadRequest, "rule_id is required")
+		return
+	}
+	if req.Action != watchtower.ActionAsk && req.Action != watchtower.ActionDeny && req.Action != watchtower.ActionAlert {
+		writeErr(w, http.StatusBadRequest, "action must be ask, deny, or alert")
+		return
+	}
+	if req.Source == "" {
+		req.Source = watchtower.SourcePolicy
+	}
+	if req.ConfigFile == "" {
+		req.ConfigFile = "policy.yaml"
+	}
+	if req.RuleName == "" {
+		req.RuleName = req.RuleID
+	}
+
+	ctx := r.Context()
+	now := time.Now().UTC()
+	var rb [10]byte
+	_, _ = rand.Read(rb[:])
+	alertID := "wta_" + hex.EncodeToString(rb[:])
+
+	status := watchtower.StatusDenied
+	if req.Action == watchtower.ActionAsk {
+		status = watchtower.StatusPending
+	} else if req.Action == watchtower.ActionAlert {
+		status = watchtower.StatusAlertOnly
+	}
+
+	// Ensure every Watchtower alert links to a real step & security_gate trace event.
+	runID := strings.TrimSpace(req.RunID)
+	shareID := ""
+	if runID != "" && contract.ValidRunID(runID) {
+		shareID = s.accounts.ShareIDForRun(ctx, p.OrgID, runID)
+	} else {
+		runID = ""
+	}
+	if runID == "" && req.SessionID != "" {
+		runID, shareID = s.accounts.LatestRunForSession(ctx, p.OrgID, req.SessionID)
+	}
+	if runID == "" {
+		owner := p.Email
+		if owner == "" {
+			if org, err := s.accounts.Org(ctx, p.OrgID); err == nil {
+				owner = org.OwnerEmail
+			}
+		}
+		sessID := strings.TrimSpace(req.SessionID)
+		if !contract.ValidSessionID(sessID) {
+			sessID = "watchtower-" + alertID
+		}
+		createdRun, err := s.createWatchtowerRun(ctx, p, owner, sessID, req.Harness, req.Hostname, req.Repo, req.RuleName, now)
+		if err == nil {
+			runID = createdRun.ID
+			shareID = createdRun.ShareID
+			if shareID == "" {
+				shareID = s.accounts.ShareIDForRun(ctx, p.OrgID, runID)
+			}
+		}
+	}
+
+	safePreview := watchtower.SafeMatchPreview(req.MatchPreview, 240)
+	traceEventID := ""
+	if runID != "" {
+		traceEventID = "sg_" + hex.EncodeToString(rb[:])
+		gateArgs := watchtower.SecurityGateEventArgs{
+			AlertID:        alertID,
+			Source:         req.Source,
+			ConfigFile:     req.ConfigFile,
+			RuleID:         req.RuleID,
+			RuleName:       req.RuleName,
+			Action:         req.Action,
+			Status:         status,
+			EventType:      req.EventType,
+			ToolName:       req.ToolName,
+			Target:         req.Target,
+			Severity:       req.Severity,
+			Category:       req.Category,
+			Message:        req.Message,
+			MatchPreview:   safePreview,
+			Pattern:        req.Pattern,
+			TaintTags:      req.TaintTags,
+			SchemaHash:     req.SchemaHash,
+			PrevSchemaHash: req.PrevSchemaHash,
+			Timestamp:      now.Format(time.RFC3339),
+		}
+		argsJSON, _ := json.Marshal(gateArgs)
+		summary := fmt.Sprintf("[%s] %s", strings.ToUpper(req.Action), req.RuleName)
+		if req.Message != "" {
+			summary += " — " + req.Message
+		}
+		ev := tenant.TraceEvent{
+			ID:       traceEventID,
+			OrgID:    p.OrgID,
+			RunID:    runID,
+			Kind:     "security_gate",
+			Ts:       now.Format(time.RFC3339Nano),
+			TsUnix:   now.UnixNano(),
+			ToolName: req.RuleID,
+			Harness:  req.Harness,
+			Hostname: req.Hostname,
+			Status:   status,
+			Text:     summary,
+			Args:     string(argsJSON),
+			SpanID:   alertID,
+		}
+		if err := s.accounts.InsertTraceEvents(ctx, p, []tenant.TraceEvent{ev}); err != nil {
+			log.Printf("watchtower insert security_gate event: %v", err)
+			traceEventID = ""
+		}
+	}
+
+	var expUnix int64
+	if req.Action == watchtower.ActionAsk {
+		sec := req.TimeoutSeconds
+		if sec <= 0 {
+			sec = watchtower.DefaultAskTimeoutSeconds
+		}
+		if sec > 600 {
+			sec = 600
+		}
+		expUnix = now.Add(time.Duration(sec) * time.Second).Unix()
+	}
+
+	rec, err := s.accounts.CreateWatchtowerAlert(ctx, watchtower.AlertRecord{
+		ID:             alertID,
+		OrgID:          p.OrgID,
+		RunID:          runID,
+		ShareID:        shareID,
+		TraceEventID:   traceEventID,
+		SessionID:      req.SessionID,
+		Source:         req.Source,
+		ConfigFile:     req.ConfigFile,
+		RuleID:         req.RuleID,
+		RuleName:       req.RuleName,
+		Action:         req.Action,
+		Status:         status,
+		EventType:      req.EventType,
+		ToolName:       req.ToolName,
+		Target:         req.Target,
+		Severity:       req.Severity,
+		Category:       req.Category,
+		Message:        req.Message,
+		MatchPreview:   safePreview,
+		Pattern:        req.Pattern,
+		Harness:        req.Harness,
+		Repo:           req.Repo,
+		Hostname:       req.Hostname,
+		UserEmail:      p.Email,
+		TaintTags:      req.TaintTags,
+		SchemaHash:     req.SchemaHash,
+		PrevSchemaHash: req.PrevSchemaHash,
+		ExpiresAtUnix:  expUnix,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if s.live != nil {
+		s.live.notify(p.OrgID, "watchtower_alert", runID)
+	}
+	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (s *Server) createWatchtowerRun(ctx context.Context, p tenant.Principal, owner, sessionID, harness, hostname, repo, ruleName string, now time.Time) (tenant.RunMeta, error) {
+	ev := otelmap.Event{
+		Kind:      "security_gate",
+		Ts:        now.Format(time.RFC3339Nano),
+		TsUnix:    now.UnixNano(),
+		ToolName:  ruleName,
+		Harness:   harness,
+		Hostname:  hostname,
+		SessionID: sessionID,
+		GitRepo:   repo,
+		Text:      "Watchtower: " + ruleName,
+	}
+	if harness == "" {
+		ev.Harness = "watchtower"
+	}
+	return s.createTraceRun(ctx, p, owner, ev, true)
+}
+
+func (s *Server) watchtowerGetAlert(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	rec, err := s.accounts.GetWatchtowerAlert(r.Context(), p.OrgID, id)
+	if err != nil {
+		if errors.Is(err, tenant.ErrWatchtowerNotFound) {
+			writeErr(w, http.StatusNotFound, "alert not found")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) watchtowerResolveAlert(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	if p.Session {
+		tok := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+		if !s.csrfOK(p.Email, tok) {
+			writeErr(w, http.StatusForbidden, "invalid csrf")
+			return
+		}
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	var req struct {
+		Decision string `json:"decision"`
+	}
+	if err := readLimitedJSON(r, 8192, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Only the alert owner, org admin, or same-org desktop/API user key (when user_email unset) may resolve.
+	existing, err := s.accounts.GetWatchtowerAlert(r.Context(), p.OrgID, id)
+	if err != nil {
+		if errors.Is(err, tenant.ErrWatchtowerNotFound) {
+			writeErr(w, http.StatusNotFound, "alert not found")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	isAdmin := p.Email != "" && s.accounts.CanManageOrg(r.Context(), p.OrgID, p.Email)
+	isOwner := existing.UserEmail == "" || p.Email == "" || strings.EqualFold(existing.UserEmail, p.Email)
+	if !isAdmin && !isOwner {
+		writeErr(w, http.StatusForbidden, "only the session owner or an org admin can resolve this alert")
+		return
+	}
+
+	rec, err := s.accounts.ResolveWatchtowerAlert(r.Context(), p, id, req.Decision)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.live != nil {
+		s.live.notify(p.OrgID, "watchtower_resolved", rec.RunID)
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) watchtowerListVotes(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	votes, err := s.accounts.ListWatchtowerRuleVotes(r.Context(), p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"votes": votes})
+}
+
+func (s *Server) collectLiveWatchtowerAlerts(ctx context.Context, orgID string, now time.Time) []watchtower.AlertRecord {
+	if s == nil || s.accounts == nil || orgID == "" {
+		return nil
+	}
+	alerts, err := s.accounts.ListLiveWatchtowerAlerts(ctx, orgID, now.Add(-15*time.Minute).Unix())
+	if err != nil || len(alerts) == 0 {
+		return nil
+	}
+	return alerts
+}
+
+// recordPassiveInventoryFromTraceEvents extracts MCP servers, MCP tools, built-in
+// tools, skills, and rule files from ingested trace events without failing ingestion.
+func (s *Server) recordPassiveInventoryFromTraceEvents(ctx context.Context, orgID, userEmail string, run tenant.RunMeta, evs []tenant.TraceEvent) {
+	if s == nil || s.accounts == nil || orgID == "" || len(evs) == 0 {
+		return
+	}
+	var items []watchtower.InventoryReportItem
+	for _, ev := range evs {
+		extracted := watchtower.ExtractInventoryFromEvent(
+			ev.Kind, ev.ToolName, ev.Text, ev.Args,
+			ev.Harness, run.GitRepo, ev.Hostname, run.ID, run.ShareID, ev.TsUnix,
+		)
+		if len(extracted) > 0 {
+			items = append(items, extracted...)
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	_, _, _ = s.accounts.UpsertWatchtowerInventory(ctx, orgID, userEmail, items)
+}

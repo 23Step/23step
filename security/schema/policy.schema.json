@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://23step.com/schemas/watchtower/policy.v1.json",
+  "title": "23step Watchtower Policy File",
+  "type": "object",
+  "required": ["version", "mode", "rules"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "mode": { "type": "string", "enum": ["off", "relaxed", "balanced", "strict", "custom"] },
+    "description": { "type": "string" },
+    "ask_timeout_seconds": { "type": "integer", "minimum": 0, "maximum": 600 },
+    "on_timeout": { "type": "string", "enum": ["deny", "allow"] },
+    "fail_closed": { "type": "boolean" },
+    "gate_next_tool_on_post_match": { "type": "boolean" },
+    "rules": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": ["id", "action", "types", "pattern"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "action": { "type": "string", "enum": ["ask", "deny"] },
+          "types": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "prompts",
+                "thoughts",
+                "tool_calls",
+                "tool_results",
+                "shell_commands",
+                "file_reads",
+                "file_edits",
+                "mcp_calls",
+                "mcp_results",
+                "all"
+              ]
+            }
+          },
+          "tool_pattern": { "type": "string", "maxLength": 4096 },
+          "pattern": { "type": "string", "minLength": 1, "maxLength": 4096 },
+          "case_sensitive": { "type": "boolean" },
+          "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+          "category": { "type": "string" },
+          "message": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

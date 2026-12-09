@@ -1,0 +1,775 @@
+(function () {
+  "use strict";
+
+  var root = document.querySelector("[data-wt-root]");
+  if (!root) return;
+
+  var bootstrap = {};
+  try {
+    var el = document.getElementById("watchtower-bootstrap");
+    if (el && el.textContent) bootstrap = JSON.parse(el.textContent);
+  } catch (_) {}
+
+  var STANDARD_NET_FILES = ["domains.yaml", "mcp.yaml", "dlp.yaml", "taint.yaml"];
+  var EVENT_TYPES = bootstrap.event_types || [
+    "prompts", "thoughts", "tool_calls", "tool_results",
+    "shell_commands", "file_reads", "file_edits", "mcp_calls", "mcp_results", "all"
+  ];
+
+  var state = {
+    canManage: !!bootstrap.can_manage,
+    csrf: bootstrap.csrf || "",
+    localMode: !!bootstrap.local_mode,
+    tab: "inventory",
+    bundle: null,
+    parsedPolicy: null,
+    activeNetFile: "domains.yaml",
+    inventory: [],
+    invCounts: {},
+    alerts: [],
+    votes: [],
+    voteMap: {},
+    toastTimer: null
+  };
+
+  function qs(sel) { return root.querySelector(sel); }
+  function qsa(sel) { return Array.prototype.slice.call(root.querySelectorAll(sel)); }
+
+  function h(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        var v = attrs[k];
+        if (v === null || v === undefined || v === false) return;
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = String(v);
+        else if (k === "onClick") node.addEventListener("click", v);
+        else if (k === "disabled" && v === true) node.disabled = true;
+        else if (k === "hidden" && v === true) node.hidden = true;
+        else node.setAttribute(k, String(v));
+      });
+    }
+    if (children) {
+      (Array.isArray(children) ? children : [children]).forEach(function (c) {
+        if (c === null || c === undefined || c === false) return;
+        node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+      });
+    }
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function showToast(msg, kind) {
+    var banner = qs("[data-wt-toast]");
+    if (!banner) return;
+    banner.textContent = msg;
+    banner.className = "wt-banner " + (kind === "err" ? "wt-banner-err" : "wt-banner-ok");
+    banner.hidden = false;
+    if (state.toastTimer) clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(function () { banner.hidden = true; }, 5000);
+  }
+
+  function apiFetch(url, opts) {
+    opts = opts || {};
+    var headers = Object.assign({ "Accept": "application/json" }, opts.headers || {});
+    if (opts.body !== undefined && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+    if (state.csrf && opts.method && opts.method !== "GET") {
+      headers["X-CSRF-Token"] = state.csrf;
+    }
+    return fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers: headers }))
+      .then(function (res) {
+        return res.text().then(function (txt) {
+          var data = null;
+          try { data = txt ? JSON.parse(txt) : null; } catch (_) {}
+          if (!res.ok) {
+            var errMsg = (data && (data.error || data.message)) || txt || ("HTTP " + res.status);
+            throw new Error(errMsg);
+          }
+          return data;
+        });
+      });
+  }
+
+  function voteKey(source, file, ruleID) {
+    return (source || "policy") + "\x00" + (file || "policy.yaml") + "\x00" + (ruleID || "");
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return "—";
+    try {
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      var diff = Math.floor((Date.now() - d.getTime()) / 1000);
+      if (diff < 60) return diff <= 1 ? "just now" : diff + "s ago";
+      if (diff < 3600) return Math.floor(diff / 60) + "m ago";
+      if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
+      return d.toISOString().slice(0, 16).replace("T", " ") + "Z";
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  function applyRoleVisibility() {
+    var roleBadge = qs("[data-wt-role-badge]");
+    var roBanner = qs("[data-wt-readonly-banner]");
+    if (roleBadge) {
+      if (state.localMode) {
+        roleBadge.textContent = "Local mode (admin)";
+      } else {
+        var r = bootstrap.user_role || (state.canManage ? "admin" : "member");
+        roleBadge.textContent = state.canManage ? ("Role: " + r + " (read/write)") : ("Role: " + r + " (read-only)");
+      }
+    }
+    if (roBanner) roBanner.hidden = state.canManage;
+    qsa("[data-wt-admin-only]").forEach(function (el) { el.hidden = !state.canManage; });
+    var pEd = qs("[data-wt-policy-editor]");
+    var nEd = qs("[data-wt-net-editor]");
+    if (pEd) pEd.readOnly = !state.canManage;
+    if (nEd) nEd.readOnly = !state.canManage;
+  }
+
+  function setTab(next) {
+    if (["inventory", "policy", "network", "alerts"].indexOf(next) === -1) next = "inventory";
+    state.tab = next;
+    qsa("[data-wt-tab]").forEach(function (btn) {
+      var active = btn.getAttribute("data-wt-tab") === next;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    qsa("[data-wt-panel]").forEach(function (panel) {
+      panel.hidden = panel.getAttribute("data-wt-panel") !== next;
+    });
+    try {
+      if (window.location.hash !== "#" + next) {
+        history.replaceState(null, "", "#" + next);
+      }
+    } catch (_) {}
+  }
+
+  function renderHeaderBadges() {
+    var b = state.bundle;
+    if (!b) return;
+    var pb = qs("[data-wt-policy-badge]");
+    var nb = qs("[data-wt-network-badge]");
+    if (pb) {
+      pb.textContent = "Policy: " + (b.policy_preset || "off");
+      pb.className = "wt-badge " + (b.policy_preset === "off" ? "wt-badge-off" : (b.policy_preset === "strict" ? "wt-badge-strict" : "wt-badge-active"));
+    }
+    if (nb) {
+      nb.textContent = "Network proxy: " + (b.network_preset || "off");
+      nb.className = "wt-badge " + (b.network_preset === "off" ? "wt-badge-off" : (b.network_preset === "strict" ? "wt-badge-strict" : "wt-badge-net"));
+    }
+    var rules = (state.parsedPolicy && state.parsedPolicy.rules) || [];
+    var pc = qs("[data-wt-tab-policy-count]");
+    if (pc) pc.textContent = String(rules.length);
+    var nc = qs("[data-wt-tab-network-count]");
+    if (nc) nc.textContent = String((b.network_files || []).length);
+    var pm = qs("[data-wt-policy-meta]");
+    if (pm) {
+      var bits = ["v" + (b.version || 1)];
+      if (b.policy_updated_at) bits.push("updated " + fmtTime(b.policy_updated_at));
+      if (b.policy_updated_by) bits.push("by " + b.policy_updated_by);
+      pm.textContent = bits.join(" · ");
+    }
+  }
+
+  function renderKPIs() {
+    var c = state.invCounts || {};
+    var set = function (k, val) {
+      var el = qs('[data-kpi="' + k + '"]');
+      if (el) el.textContent = String(val || 0);
+    };
+    set("mcp_server", c.mcp_server || 0);
+    set("mcp_tool", c.mcp_tool || 0);
+    set("tool", c.tool || 0);
+    set("skills_rules", (c.skill || 0) + (c.rule_file || 0) + (c.hook || 0));
+    set("drifted", c.drifted || 0);
+    var pending = 0;
+    (state.alerts || []).forEach(function (a) { if (a.status === "pending") pending++; });
+    set("pending_ask", pending);
+    var pill = qs("[data-wt-tab-alert-count]");
+    if (pill) {
+      pill.textContent = String(pending);
+      pill.hidden = pending === 0;
+    }
+  }
+
+  function renderInventory() {
+    var tbody = qs("[data-wt-inv-tbody]");
+    if (!tbody) return;
+    clearNode(tbody);
+    if (!state.inventory.length) {
+      tbody.appendChild(h("tr", null, h("td", { colspan: "8", class: "muted", text: "No MCP servers, tools, skills, or rule files observed yet. Run an agent session with 23step hooks or `23step watchtower scan-local`." })));
+      return;
+    }
+    state.inventory.forEach(function (it) {
+      var kindBadge = h("span", { class: "wt-badge " + (it.kind.indexOf("mcp") === 0 ? "wt-badge-net" : ""), text: it.kind });
+      var hashCell;
+      if (it.schema_hash) {
+        var nodes = [h("code", { class: "wt-code-chip wt-mono", title: it.schema_hash, text: it.schema_hash.slice(0, 12) })];
+        if (it.hash_change_count > 0) {
+          nodes.push(h("span", { class: "wt-badge wt-badge-drift", text: "drifted ×" + it.hash_change_count, title: "Previous hash: " + (it.prev_schema_hash || "") }));
+        }
+        hashCell = h("td", null, nodes);
+      } else {
+        hashCell = h("td", { class: "muted", text: "—" });
+      }
+      var srvOrPath = it.server_name || it.endpoint || it.source_path || "—";
+      var harnessRepo = [it.harness, it.repo].filter(Boolean).join(" · ") || "—";
+      var linkCell = it.last_step_url
+        ? h("td", null, h("a", { href: it.last_step_url, text: "Step →" }))
+        : h("td", { class: "muted", text: "—" });
+      tbody.appendChild(h("tr", null, [
+        h("td", null, kindBadge),
+        h("td", { class: "wt-mono", text: it.name }),
+        h("td", null, h("span", { class: "wt-code-chip wt-mono", title: srvOrPath, text: srvOrPath })),
+        hashCell,
+        h("td", { text: harnessRepo }),
+        h("td", { text: String(it.call_count || 0) }),
+        h("td", { text: fmtTime(it.last_seen_at), title: it.last_seen_at || "" }),
+        linkCell
+      ]));
+    });
+  }
+
+  function renderPresetCards(containerSel, activePreset, isNetwork) {
+    var box = qs(containerSel);
+    if (!box) return;
+    clearNode(box);
+    var presets = (state.bundle && state.bundle.presets) || bootstrap.presets || [];
+    presets.forEach(function (p) {
+      var selected = activePreset === p.id;
+      var sub = isNetwork
+        ? p.network_mode
+        : (p.id === "off" ? "0 active rules" : (p.policy_rules + " rules (" + p.ask_rules + " ASK · " + p.deny_rules + " DENY)"));
+      var btn = h("button", {
+        type: "button",
+        class: "wt-preset-card" + (selected ? " is-selected" : ""),
+        disabled: !state.canManage,
+        onClick: function () {
+          if (!state.canManage) return;
+          var label = isNetwork ? "network proxy" : "policy";
+          if (!confirm("Apply the '" + p.label + "' " + label + " preset for this organization?")) return;
+          var url = isNetwork ? "/api/watchtower/network/preset" : "/api/watchtower/policy/preset";
+          apiFetch(url, { method: "POST", body: JSON.stringify({ preset: p.id }) })
+            .then(function (data) {
+              applyConfigResponse(data);
+              showToast("Applied '" + p.label + "' " + label + " preset.", "ok");
+            })
+            .catch(function (err) { showToast(err.message, "err"); });
+        }
+      }, [
+        h("div", { class: "wt-preset-top" }, [
+          h("span", { text: p.label }),
+          selected ? h("span", { class: "wt-badge wt-badge-active", text: "Active" }) : null
+        ]),
+        h("div", { class: "wt-preset-desc", text: p.description }),
+        h("div", { class: "wt-preset-counts", text: sub })
+      ]);
+      box.appendChild(btn);
+    });
+  }
+
+  function runRuleAction(source, configFile, ruleID, action, confirmMsg) {
+    if (!state.canManage) return;
+    if (confirmMsg && !confirm(confirmMsg)) return;
+    apiFetch("/api/watchtower/rule-action", {
+      method: "POST",
+      body: JSON.stringify({ source: source, config_file: configFile, rule_id: ruleID, action: action })
+    })
+      .then(function (data) {
+        applyConfigResponse(data);
+        showToast("Updated rule " + ruleID + " (" + action.replace(/_/g, " ") + ").", "ok");
+      })
+      .catch(function (err) { showToast(err.message, "err"); });
+  }
+
+  function renderPolicyTab() {
+    if (!state.bundle) return;
+    renderPresetCards("[data-wt-policy-presets]", state.bundle.policy_preset, false);
+    var editor = qs("[data-wt-policy-editor]");
+    if (editor && editor.value !== state.bundle.policy_yaml) {
+      editor.value = state.bundle.policy_yaml || "";
+    }
+    var tbody = qs("[data-wt-policy-rules-tbody]");
+    if (!tbody) return;
+    clearNode(tbody);
+    var rules = (state.parsedPolicy && state.parsedPolicy.rules) || [];
+    if (!rules.length) {
+      tbody.appendChild(h("tr", null, h("td", { colspan: state.canManage ? "8" : "7", class: "muted", text: "No rules configured. Choose a preset above (Relaxed / Balanced / Strict) or click + Add rule." })));
+      return;
+    }
+    rules.forEach(function (r) {
+      var vs = state.voteMap[voteKey("policy", "policy.yaml", r.id)] || {};
+      var actBadge = h("span", {
+        class: "wt-badge " + (r.action === "deny" ? "wt-badge-deny" : "wt-badge-ask"),
+        text: (r.action || "ask").toUpperCase()
+      });
+      var typeChips = (r.types || []).map(function (t) {
+        return h("span", { class: "wt-code-chip wt-mono", text: t });
+      });
+      var voteNodes = [];
+      if (vs.hit_count > 0) voteNodes.push(h("span", { class: "wt-code-chip", text: vs.hit_count + " hits" }));
+      if (r.action === "ask" && vs.downvotes > 0) {
+        voteNodes.push(h("span", {
+          class: "wt-badge wt-badge-vote-down",
+          title: "Developers downvoted this ASK rule suggesting removal",
+          text: "👎 " + vs.downvotes + " remove"
+        }));
+      }
+      if (r.action === "deny" && vs.upvotes > 0) {
+        voteNodes.push(h("span", {
+          class: "wt-badge wt-badge-vote-up",
+          title: "Developers upvoted this DENY rule suggesting relaxing to ASK",
+          text: "👍 " + vs.upvotes + " → ASK"
+        }));
+      }
+      if (!voteNodes.length) voteNodes.push(h("span", { class: "muted", text: "0" }));
+
+      var stepCell = vs.last_step_url
+        ? h("td", null, h("a", { href: vs.last_step_url, text: "Open step →", title: vs.last_match_brief || "" }))
+        : h("td", { class: "muted", text: "—" });
+
+      var cols = [
+        h("td", null, actBadge),
+        h("td", null, [
+          h("strong", { text: r.name || r.id }),
+          h("div", { class: "wt-mono muted", text: r.id }),
+          r.message ? h("div", { class: "muted", text: r.message }) : null
+        ]),
+        h("td", null, typeChips),
+        h("td", null, h("code", { class: "wt-code-chip wt-mono", title: r.pattern, text: r.pattern })),
+        h("td", { text: r.severity || "medium" }),
+        h("td", null, voteNodes),
+        stepCell
+      ];
+      if (state.canManage) {
+        var btns = [];
+        if (r.action === "deny") {
+          btns.push(h("button", {
+            type: "button", class: "btn ghost wt-btn-sm", text: "→ ASK",
+            onClick: function () { runRuleAction("policy", "policy.yaml", r.id, "change_to_ask"); }
+          }));
+        } else {
+          btns.push(h("button", {
+            type: "button", class: "btn ghost wt-btn-sm", text: "→ DENY",
+            onClick: function () { runRuleAction("policy", "policy.yaml", r.id, "change_to_deny"); }
+          }));
+        }
+        btns.push(h("button", {
+          type: "button", class: "btn ghost wt-btn-sm", text: r.enabled ? "Disable" : "Enable",
+          onClick: function () { runRuleAction("policy", "policy.yaml", r.id, r.enabled ? "disable_rule" : "enable_rule"); }
+        }));
+        btns.push(h("button", {
+          type: "button", class: "btn ghost wt-btn-sm wt-btn-danger", text: "Remove",
+          onClick: function () { runRuleAction("policy", "policy.yaml", r.id, "remove_rule", "Remove rule " + r.id + " from policy.yaml?"); }
+        }));
+        cols.push(h("td", null, h("div", { class: "wt-actions" }, btns)));
+      }
+      tbody.appendChild(h("tr", { class: r.enabled ? "" : "is-disabled" }, cols));
+    });
+  }
+
+  function renderNetworkTab() {
+    if (!state.bundle) return;
+    renderPresetCards("[data-wt-network-presets]", state.bundle.network_preset, true);
+    var files = state.bundle.network_files || [];
+    var active = files.find(function (f) { return f.name === state.activeNetFile; }) || files[0];
+    if (active) state.activeNetFile = active.name;
+
+    var listEl = qs("[data-wt-net-file-list]");
+    if (listEl) {
+      clearNode(listEl);
+      files.forEach(function (f) {
+        var voteCount = 0;
+        (state.votes || []).forEach(function (v) {
+          if (v.source === "network" && v.config_file === f.name) voteCount += (v.downvotes || 0) + (v.upvotes || 0);
+        });
+        listEl.appendChild(h("li", null, h("button", {
+          type: "button",
+          class: "wt-file-btn" + (active && active.name === f.name ? " is-active" : ""),
+          onClick: function () {
+            state.activeNetFile = f.name;
+            renderNetworkTab();
+          }
+        }, [
+          h("span", { class: "wt-mono", text: f.name }),
+          voteCount > 0
+            ? h("span", { class: "wt-tab-pill", text: String(voteCount) })
+            : h("span", { class: "muted", text: f.kind })
+        ])));
+      });
+    }
+
+    if (active) {
+      var nameEl = qs("[data-wt-net-active-name]");
+      var metaEl = qs("[data-wt-net-active-meta]");
+      var ed = qs("[data-wt-net-editor]");
+      var delBtn = qs("[data-wt-delete-net-file]");
+      if (nameEl) nameEl.textContent = active.name;
+      if (metaEl) {
+        var bits = ["kind: " + active.kind];
+        if (active.updated_at) bits.push("updated " + fmtTime(active.updated_at));
+        if (active.updated_by) bits.push("by " + active.updated_by);
+        metaEl.textContent = bits.join(" · ");
+      }
+      if (ed) ed.value = active.content || "";
+      if (delBtn) delBtn.hidden = !state.canManage || STANDARD_NET_FILES.indexOf(active.name) !== -1;
+
+      var fileVotes = (state.votes || []).filter(function (v) {
+        return v.source === "network" && v.config_file === active.name;
+      });
+      var wrap = qs("[data-wt-net-votes-wrap]");
+      var vFile = qs("[data-wt-net-votes-file]");
+      var vBody = qs("[data-wt-net-votes-tbody]");
+      if (wrap && vBody) {
+        wrap.hidden = fileVotes.length === 0;
+        if (vFile) vFile.textContent = active.name;
+        clearNode(vBody);
+        fileVotes.forEach(function (v) {
+          var rowCols = [
+            h("td", null, [h("strong", { text: v.rule_name || v.rule_id }), h("div", { class: "wt-mono muted", text: v.rule_id })]),
+            h("td", { text: String(v.hit_count || 0) }),
+            h("td", null, v.downvotes > 0 ? h("span", { class: "wt-badge wt-badge-vote-down", text: "👎 " + v.downvotes }) : h("span", { class: "muted", text: "0" })),
+            h("td", null, v.upvotes > 0 ? h("span", { class: "wt-badge wt-badge-vote-up", text: "👍 " + v.upvotes }) : h("span", { class: "muted", text: "0" })),
+            v.last_step_url ? h("td", null, h("a", { href: v.last_step_url, text: "Open step →" })) : h("td", { class: "muted", text: "—" })
+          ];
+          if (state.canManage) {
+            rowCols.push(h("td", null, h("div", { class: "wt-actions" }, [
+              h("button", { type: "button", class: "btn ghost wt-btn-sm", text: "→ ASK", onClick: function () { runRuleAction("network", active.name, v.rule_id, "change_to_ask"); } }),
+              h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-danger", text: "Remove", onClick: function () { runRuleAction("network", active.name, v.rule_id, "remove_rule", "Remove rule " + v.rule_id + " from " + active.name + "?"); } })
+            ])));
+          }
+          vBody.appendChild(h("tr", null, rowCols));
+        });
+      }
+    }
+  }
+
+  function resolveAlert(id, decision) {
+    apiFetch("/api/watchtower/alerts/" + encodeURIComponent(id) + "/resolve", {
+      method: "POST",
+      body: JSON.stringify({ decision: decision })
+    })
+      .then(function () {
+        showToast("Alert " + decision + " recorded.", "ok");
+        return Promise.all([loadAlerts(), loadVotes()]);
+      })
+      .catch(function (err) { showToast(err.message, "err"); });
+  }
+
+  function renderAlerts() {
+    var tbody = qs("[data-wt-alerts-tbody]");
+    if (!tbody) return;
+    clearNode(tbody);
+    if (!state.alerts.length) {
+      tbody.appendChild(h("tr", null, h("td", { colspan: "8", class: "muted", text: "No Watchtower alerts match the current filter." })));
+      return;
+    }
+    state.alerts.forEach(function (a) {
+      var isNet = a.source === "network";
+      var actButtons = [];
+      if (a.action === "ask" && a.status === "pending") {
+        actButtons.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-approve", text: "Approve", onClick: function () { resolveAlert(a.id, "approve"); } }));
+        actButtons.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-deny", text: "Deny", onClick: function () { resolveAlert(a.id, "deny"); } }));
+        actButtons.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-vote", title: "Approve once & vote to remove rule", text: "👎 Downvote", onClick: function () { resolveAlert(a.id, "downvote"); } }));
+      } else if (a.action === "deny") {
+        actButtons.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-vote", title: "Vote to relax DENY rule to ASK", text: "👍 Upvote", onClick: function () { resolveAlert(a.id, "upvote"); } }));
+      }
+      if (a.step_url) {
+        actButtons.push(h("a", { class: "btn ghost wt-btn-sm", href: a.step_url, text: "Open step →" }));
+      }
+      var votes = [];
+      if (a.downvotes > 0) votes.push(h("span", { class: "wt-badge wt-badge-vote-down", text: "👎 " + a.downvotes }));
+      if (a.upvotes > 0) votes.push(h("span", { class: "wt-badge wt-badge-vote-up", text: "👍 " + a.upvotes }));
+      if (!votes.length) votes.push(h("span", { class: "muted", text: "—" }));
+
+      tbody.appendChild(h("tr", null, [
+        h("td", { text: fmtTime(a.created_at), title: a.created_at }),
+        h("td", null, [
+          h("span", { class: "wt-badge " + (isNet ? "wt-badge-net" : "wt-badge-pol"), text: isNet ? "NETWORK" : "POLICY" }),
+          h("div", { class: "wt-mono muted", text: a.config_file })
+        ]),
+        h("td", null, [
+          h("span", { class: "wt-badge " + (a.action === "deny" ? "wt-badge-deny" : "wt-badge-ask"), text: (a.action || "").toUpperCase() }),
+          h("div", { class: "wt-mono muted", text: a.status })
+        ]),
+        h("td", null, [
+          h("strong", { text: a.rule_name || a.rule_id }),
+          h("div", { class: "wt-mono muted", text: a.rule_id })
+        ]),
+        h("td", null, [
+          a.event_type ? h("span", { class: "wt-code-chip wt-mono", text: a.event_type }) : null,
+          a.tool_name ? h("div", { class: "wt-mono muted", text: a.tool_name }) : null,
+          a.target ? h("div", { class: "wt-mono muted", text: a.target }) : null
+        ]),
+        h("td", { class: "wt-preview wt-mono", text: a.match_preview || a.message || "—" }),
+        h("td", null, votes),
+        h("td", null, h("div", { class: "wt-actions" }, actButtons))
+      ]));
+    });
+  }
+
+  function applyConfigResponse(data) {
+    if (!data) return;
+    state.bundle = data;
+    state.parsedPolicy = data.parsed_policy || null;
+    if (typeof data.can_manage === "boolean") state.canManage = data.can_manage;
+    applyRoleVisibility();
+    renderHeaderBadges();
+    renderPolicyTab();
+    renderNetworkTab();
+  }
+
+  function loadConfig() {
+    return apiFetch("/api/watchtower/config").then(applyConfigResponse);
+  }
+
+  function loadInventory() {
+    var kind = (qs("[data-wt-inv-kind]") || {}).value || "all";
+    var q = (qs("[data-wt-inv-search]") || {}).value || "";
+    var params = new URLSearchParams();
+    if (kind && kind !== "all") params.set("kind", kind);
+    if (q) params.set("q", q);
+    return apiFetch("/api/watchtower/inventory?" + params.toString()).then(function (data) {
+      state.inventory = (data && data.items) || [];
+      state.invCounts = (data && data.counts) || {};
+      renderKPIs();
+      renderInventory();
+    });
+  }
+
+  function loadAlerts() {
+    var src = (qs("[data-wt-alert-source]") || {}).value || "all";
+    var st = (qs("[data-wt-alert-status]") || {}).value || "all";
+    var params = new URLSearchParams();
+    if (src !== "all") params.set("source", src);
+    if (st !== "all") params.set("status", st);
+    return apiFetch("/api/watchtower/alerts?" + params.toString()).then(function (data) {
+      state.alerts = (data && data.alerts) || [];
+      renderKPIs();
+      renderAlerts();
+    });
+  }
+
+  function loadVotes() {
+    return apiFetch("/api/watchtower/votes").then(function (data) {
+      state.votes = (data && data.votes) || [];
+      state.voteMap = {};
+      state.votes.forEach(function (v) {
+        state.voteMap[voteKey(v.source, v.config_file, v.rule_id)] = v;
+      });
+      renderPolicyTab();
+      renderNetworkTab();
+    });
+  }
+
+  function initTypeCheckboxes() {
+    var box = qs("[data-wt-type-checks]");
+    if (!box) return;
+    clearNode(box);
+    EVENT_TYPES.forEach(function (t) {
+      var cb = h("input", { type: "checkbox", name: "types", value: t });
+      if (t === "tool_calls") cb.checked = true;
+      box.appendChild(h("label", { class: "wt-type-check wt-mono" }, [cb, document.createTextNode(t)]));
+    });
+  }
+
+  function bindEvents() {
+    qsa("[data-wt-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () { setTab(btn.getAttribute("data-wt-tab")); });
+    });
+    var refInv = qs("[data-wt-refresh-inv]");
+    if (refInv) refInv.addEventListener("click", loadInventory);
+    var kindSel = qs("[data-wt-inv-kind]");
+    if (kindSel) kindSel.addEventListener("change", loadInventory);
+    var searchIn = qs("[data-wt-inv-search]");
+    if (searchIn) {
+      var deb = null;
+      searchIn.addEventListener("input", function () {
+        clearTimeout(deb);
+        deb = setTimeout(loadInventory, 200);
+      });
+    }
+    var refAl = qs("[data-wt-refresh-alerts]");
+    if (refAl) refAl.addEventListener("click", function () { loadAlerts(); loadVotes(); });
+    var alSrc = qs("[data-wt-alert-source]");
+    if (alSrc) alSrc.addEventListener("change", loadAlerts);
+    var alSt = qs("[data-wt-alert-status]");
+    if (alSt) alSt.addEventListener("change", loadAlerts);
+
+    var savePol = qs("[data-wt-save-policy]");
+    if (savePol) {
+      savePol.addEventListener("click", function () {
+        var yamlText = (qs("[data-wt-policy-editor]") || {}).value || "";
+        apiFetch("/api/watchtower/policy", {
+          method: "PUT",
+          body: JSON.stringify({ preset: "custom", policy_yaml: yamlText })
+        })
+          .then(function (data) {
+            applyConfigResponse(data);
+            showToast("Saved policy.yaml (v" + data.version + "). Daemons will sync automatically.", "ok");
+          })
+          .catch(function (err) { showToast("Validation error: " + err.message, "err"); });
+      });
+    }
+
+    var toggleAdd = qs("[data-wt-toggle-add-rule]");
+    var addForm = qs("[data-wt-add-rule-form]");
+    var cancelAdd = qs("[data-wt-cancel-add-rule]");
+    if (toggleAdd && addForm) toggleAdd.addEventListener("click", function () { addForm.hidden = !addForm.hidden; });
+    if (cancelAdd && addForm) cancelAdd.addEventListener("click", function () { addForm.hidden = true; });
+    if (addForm) {
+      addForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var fd = new FormData(addForm);
+        var types = fd.getAll("types");
+        if (!types.length) { showToast("Select at least one event type.", "err"); return; }
+        var base = Object.assign({
+          version: 1,
+          mode: "custom",
+          ask_timeout_seconds: 120,
+          on_timeout: "deny",
+          rules: []
+        }, state.parsedPolicy || {});
+        if (base.mode === "off") base.mode = "custom";
+        base.rules = (base.rules || []).concat([{
+          id: String(fd.get("id") || "").trim(),
+          name: String(fd.get("name") || "").trim(),
+          enabled: true,
+          action: String(fd.get("action") || "ask"),
+          types: types,
+          pattern: String(fd.get("pattern") || ""),
+          tool_pattern: String(fd.get("tool_pattern") || "").trim(),
+          severity: String(fd.get("severity") || "medium"),
+          message: String(fd.get("message") || "").trim()
+        }]);
+        apiFetch("/api/watchtower/policy", {
+          method: "PUT",
+          body: JSON.stringify({ preset: "custom", policy_yaml: JSON.stringify(base, null, 2) })
+        })
+          .then(function (data) {
+            applyConfigResponse(data);
+            addForm.reset();
+            initTypeCheckboxes();
+            addForm.hidden = true;
+            showToast("Added rule and saved org policy.", "ok");
+          })
+          .catch(function (err) { showToast("Rule error: " + err.message, "err"); });
+      });
+    }
+
+    var testBtn = qs("[data-wt-run-test]");
+    if (testBtn) {
+      testBtn.addEventListener("click", function () {
+        var resEl = qs("[data-wt-test-result]");
+        if (resEl) resEl.textContent = "Testing…";
+        apiFetch("/api/watchtower/test", {
+          method: "POST",
+          body: JSON.stringify({
+            mode: "policy",
+            event_type: (qs("[data-wt-test-type]") || {}).value || "shell_commands",
+            tool_name: (qs("[data-wt-test-tool]") || {}).value || "",
+            text: (qs("[data-wt-test-input]") || {}).value || "",
+            policy_yaml: (qs("[data-wt-policy-editor]") || {}).value || ""
+          })
+        })
+          .then(function (data) {
+            var m = data && data.match;
+            if (!resEl) return;
+            if (m && m.matched) {
+              resEl.textContent = "MATCH → " + m.action.toUpperCase() + " (" + m.rule_id + ": " + (m.rule_name || "") + ")";
+              resEl.style.color = m.action === "deny" ? "#ef4444" : "#f59e0b";
+            } else {
+              resEl.textContent = "ALLOW — no rules matched.";
+              resEl.style.color = "#10b981";
+            }
+          })
+          .catch(function (err) {
+            if (resEl) { resEl.textContent = "Error: " + err.message; resEl.style.color = "#ef4444"; }
+          });
+      });
+    }
+
+    var saveNet = qs("[data-wt-save-net-file]");
+    if (saveNet) {
+      saveNet.addEventListener("click", function () {
+        var name = state.activeNetFile;
+        var active = ((state.bundle && state.bundle.network_files) || []).find(function (f) { return f.name === name; });
+        var content = (qs("[data-wt-net-editor]") || {}).value || "";
+        apiFetch("/api/watchtower/network/" + encodeURIComponent(name), {
+          method: "PUT",
+          body: JSON.stringify({ kind: (active && active.kind) || "", content: content })
+        })
+          .then(function (data) {
+            applyConfigResponse(data);
+            showToast("Saved network config " + name + " (v" + data.version + ").", "ok");
+          })
+          .catch(function (err) { showToast("Validation error: " + err.message, "err"); });
+      });
+    }
+
+    var delNet = qs("[data-wt-delete-net-file]");
+    if (delNet) {
+      delNet.addEventListener("click", function () {
+        var name = state.activeNetFile;
+        if (!confirm("Delete custom network config " + name + "?")) return;
+        apiFetch("/api/watchtower/network/" + encodeURIComponent(name), { method: "DELETE" })
+          .then(function (data) {
+            state.activeNetFile = "domains.yaml";
+            applyConfigResponse(data);
+            showToast("Deleted " + name + ".", "ok");
+          })
+          .catch(function (err) { showToast(err.message, "err"); });
+      });
+    }
+
+    var newNetBtn = qs("[data-wt-new-net-file]");
+    var newNetForm = qs("[data-wt-new-net-form]");
+    var cancelNet = qs("[data-wt-cancel-net-file]");
+    if (newNetBtn && newNetForm) newNetBtn.addEventListener("click", function () { newNetForm.hidden = !newNetForm.hidden; });
+    if (cancelNet && newNetForm) cancelNet.addEventListener("click", function () { newNetForm.hidden = true; });
+    if (newNetForm) {
+      newNetForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var fd = new FormData(newNetForm);
+        var name = String(fd.get("name") || "").trim().toLowerCase();
+        var kind = String(fd.get("kind") || "domains");
+        var starter = kind === "taint"
+          ? "version: 1\nenabled: true\nttl_minutes: 60\nsensitive_sources: []\nuntrusted_sources: []\nflows: []\n"
+          : "version: 1\nenabled: true\nrules: []\n";
+        apiFetch("/api/watchtower/network/" + encodeURIComponent(name), {
+          method: "PUT",
+          body: JSON.stringify({ kind: kind, content: starter })
+        })
+          .then(function (data) {
+            state.activeNetFile = name;
+            newNetForm.reset();
+            newNetForm.hidden = true;
+            applyConfigResponse(data);
+            showToast("Created network config " + name + ".", "ok");
+          })
+          .catch(function (err) { showToast(err.message, "err"); });
+      });
+    }
+  }
+
+  initTypeCheckboxes();
+  applyRoleVisibility();
+  bindEvents();
+  var initialHash = (window.location.hash || "").replace(/^#/, "");
+  if (initialHash) setTab(initialHash);
+
+  Promise.all([loadConfig(), loadInventory(), loadAlerts(), loadVotes()])
+    .catch(function (err) { showToast("Failed to load Watchtower: " + err.message, "err"); });
+
+  setInterval(function () {
+    if (document.hidden) return;
+    loadAlerts().catch(function () {});
+  }, 5000);
+})();

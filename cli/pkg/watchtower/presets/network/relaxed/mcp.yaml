@@ -1,0 +1,20 @@
+version: 1
+enabled: true
+description: Relaxed — pins MCP tool schemas (alert on drift) and asks before destructive delete/drop tools.
+default_action: allow
+pin_schemas: true
+on_schema_change: alert
+block_unpinned_npx: false
+block_lan_bind: true
+ask_timeout_seconds: 120
+on_timeout: allow
+allowed_servers: []
+denied_servers: []
+rules:
+  - id: wt-mcp-destructive-tool
+    name: Destructive MCP tool call
+    enabled: true
+    action: ask
+    tool_pattern: '(?:delete_repo|drop_table|drop_database|truncate|destroy_cluster|wipe_)'
+    severity: high
+    message: Confirm destructive MCP tool invocation.

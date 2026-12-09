@@ -736,6 +736,7 @@ let backoffMs = 1500;
 let connectionStatus = { state: "idle", detail: "" };
 let runningCount = 0;
 let waitingCount = 0;
+let securityAlertCount = 0;
 let lastTransformedPayload = null;
 
 function desiredPanelWidth() {
@@ -1028,6 +1029,100 @@ function resolveExternalStepUrl(agent) {
   return base.replace(/\/+$/, "") + stepPath;
 }
 
+const VALID_WATCHTOWER_DECISIONS = new Set([
+  "approve",
+  "deny",
+  "downvote",
+  "upvote",
+  "dismiss",
+]);
+
+function validateWatchtowerResolvePayload(payload) {
+  const src = payload && typeof payload === "object" ? payload : {};
+  const id = typeof src.id === "string" ? src.id.trim() : "";
+  const decision =
+    typeof src.decision === "string" ? src.decision.trim().toLowerCase() : "";
+  if (!id || id.length > 256 || /[\u0000-\u001f\u007f/\\]/.test(id)) {
+    return { ok: false, error: "invalid alert id" };
+  }
+  if (!VALID_WATCHTOWER_DECISIONS.has(decision)) {
+    return { ok: false, error: "invalid decision" };
+  }
+  return { ok: true, id, decision };
+}
+
+function isActiveWatchtowerAlert(alert) {
+  if (!alert || typeof alert !== "object") return false;
+  const action = String(alert.action || "").trim().toLowerCase();
+  const status = String(alert.status || "").trim().toLowerCase();
+  if (action === "ask") {
+    return status === "pending";
+  }
+  if (action === "deny" || action === "alert") {
+    if (alert.acknowledged === true) return false;
+    if (
+      status === "upvoted" ||
+      status === "approved" ||
+      status === "approved_downvoted"
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return status === "pending" && alert.acknowledged !== true;
+}
+
+function resolveExternalWatchtowerAlertUrl(alert) {
+  if (!alert || typeof alert !== "object") return "";
+  const traceEventId =
+    typeof alert.trace_event_id === "string"
+      ? alert.trace_event_id.trim()
+      : typeof alert.trace_event_id === "number" &&
+          Number.isFinite(alert.trace_event_id)
+        ? String(alert.trace_event_id)
+        : "";
+  const withEventParam = (rawUrl) => {
+    if (!rawUrl || !traceEventId) return rawUrl;
+    try {
+      const u = new URL(rawUrl, "https://placeholder.invalid");
+      if (!u.searchParams.has("event")) {
+        u.searchParams.set("event", traceEventId);
+      }
+      return /^https?:\/\//i.test(rawUrl)
+        ? u.toString()
+        : u.pathname + u.search + u.hash;
+    } catch (_e) {
+      if (/[?&]event=/.test(rawUrl)) return rawUrl;
+      const sep = rawUrl.includes("?") ? "&" : "?";
+      return rawUrl + sep + "event=" + encodeURIComponent(traceEventId);
+    }
+  };
+  if (
+    typeof alert.web_url === "string" &&
+    /^https?:\/\//i.test(alert.web_url.trim())
+  ) {
+    return resolveExternalStepUrl({
+      web_url: withEventParam(alert.web_url.trim()),
+    });
+  }
+  const rawStep =
+    typeof alert.step_url === "string" ? alert.step_url.trim() : "";
+  if (rawStep && /^https?:\/\//i.test(rawStep)) {
+    return resolveExternalStepUrl({ web_url: withEventParam(rawStep) });
+  }
+  if (rawStep && rawStep.startsWith("/") && !rawStep.startsWith("//")) {
+    return resolveExternalStepUrl({ step_url: withEventParam(rawStep) });
+  }
+  const shareId =
+    typeof alert.share_id === "string" ? alert.share_id.trim() : "";
+  if (shareId) {
+    return resolveExternalStepUrl({
+      step_url: withEventParam("/s/" + encodeURIComponent(shareId)),
+    });
+  }
+  return "";
+}
+
 function resolveExternalSessionUrl(agent) {
   if (
     agent &&
@@ -1203,7 +1298,22 @@ function transformPayload(payload) {
         session_open_url: resolveExternalSessionUrl(p),
       }))
     : [];
-  const out = { ...payload, agents, lastlooks, plugins };
+  const watchtowerAlerts = Array.isArray(payload.watchtower_alerts)
+    ? payload.watchtower_alerts
+        .filter((a) => a && typeof a === "object" && a.id)
+        .map((a) => ({
+          ...a,
+          open_url: resolveExternalWatchtowerAlertUrl(a),
+        }))
+    : [];
+  securityAlertCount = watchtowerAlerts.filter(isActiveWatchtowerAlert).length;
+  const out = {
+    ...payload,
+    agents,
+    lastlooks,
+    plugins,
+    watchtower_alerts: watchtowerAlerts,
+  };
   const isLocalPayload =
     typeof payload.mode === "string" &&
     payload.mode.trim().toLowerCase() === "local";
@@ -1261,7 +1371,7 @@ function transformPayload(payload) {
   }
   rebuildTrayMenu();
   notifyReconcilerActivity(runningCount, payload.reason);
-  if (overlayUpdater && runningCount === 0) {
+  if (overlayUpdater && runningCount === 0 && securityAlertCount === 0) {
     overlayUpdater.notifyIdleStateChanged();
   }
   return out;
@@ -2071,9 +2181,15 @@ function rebuildTrayMenu() {
         execCount > 0
           ? `Live · ${execCount} running · ${waitingCount} waiting`
           : `Live · ${waitingCount} waiting for user`;
+    } else if (runningCount > 0) {
+      statusLabel = `Live · ${runningCount} running`;
+    } else if (securityAlertCount > 0) {
+      statusLabel = `Live · ${securityAlertCount} security ${securityAlertCount === 1 ? "alert" : "alerts"}`;
     } else {
-      statusLabel =
-        runningCount > 0 ? `Live · ${runningCount} running` : "Live · Idle";
+      statusLabel = "Live · Idle";
+    }
+    if (runningCount > 0 && securityAlertCount > 0) {
+      statusLabel += ` · ${securityAlertCount} security ${securityAlertCount === 1 ? "alert" : "alerts"}`;
     }
   } else if (connectionStatus.state === "needs_token") {
     statusLabel = "API Key Required";
@@ -2161,6 +2277,22 @@ function rebuildTrayMenu() {
   const template = [
     { label: `${statusLabel} (${verSuffix})`, enabled: false },
   ];
+  if (securityAlertCount > 0) {
+    const alertWord =
+      securityAlertCount === 1 ? "security alert" : "security alerts";
+    template.push({
+      label: `⚠ ${securityAlertCount} pending ${alertWord}`,
+      enabled: !(currentConfig && currentConfig.preferences.hideOverlay),
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.showInactive();
+          if (!currentLayout.expanded) {
+            mainWindow.webContents.send("toggle-expand");
+          }
+        }
+      },
+    });
+  }
   if (quotaMenuItem) {
     template.push(quotaMenuItem);
   }
@@ -2989,6 +3121,21 @@ app.whenReady().then(async () => {
       run_ids: runIDs,
       background,
     });
+    if (res.ok) {
+      pollSnapshotOnce().catch(() => {});
+    }
+    return res;
+  });
+
+  ipcMain.handle("resolve-watchtower-alert", async (_ev, payload) => {
+    const validated = validateWatchtowerResolvePayload(payload);
+    if (!validated.ok) {
+      return { ok: false, status: 400, error: validated.error };
+    }
+    const res = await postApiJson(
+      `/api/watchtower/alerts/${encodeURIComponent(validated.id)}/resolve`,
+      { decision: validated.decision }
+    );
     if (res.ok) {
       pollSnapshotOnce().catch(() => {});
     }

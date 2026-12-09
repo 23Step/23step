@@ -68,6 +68,8 @@ func main() {
 	case "mcp-proxy":
 		selfupdate.MaybeSpawnBackgroundUpdate("23step", "")
 		os.Exit(mcpProxyCmd(os.Args[2:]))
+	case "watchtower":
+		os.Exit(watchtowerCmd(os.Args[2:]))
 	case "doctor":
 		os.Exit(doctorCmd(os.Args[2:]))
 	case "pause":
@@ -111,7 +113,8 @@ Usage:
   23step auth <token|status|logout> [--dev] [--api URL]
   23step hooks install|uninstall|status [--global|--repo] [--step-link] [--progress-bar] [--api URL|--dev] <agent...>
   23step mcp install|uninstall|status|proxy [--global|--repo] [--local|--url URL|--dev] [--name NAME] [--stdio] <agent...>
-  23step mcp-proxy [--local|--url URL|--dev] [--token-file PATH] [--timeout 60s]
+  23step mcp-proxy [--local|--url URL|--dev] [--token-file PATH] [--timeout 60s] [--guard] [--server-name NAME]
+  23step watchtower status|sync|presets|validate|test|proxy|mcp-wrap|scan-local
   23step doctor [--api URL] [--offline] [--json]
   23step pause [--repo|--global] [--reason TEXT]
   23step resume [--repo|--global]

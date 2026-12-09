@@ -104,7 +104,7 @@ func TestProfileMenuKeyboard(t *testing.T) {
 
 	ws = open(ts.URL+"/s/"+shareID, false)
 	waitJS(t, ws, `!!window.__step`)
-	if links := evalJS(t, ws, `document.querySelectorAll(".site-nav a").length`); links != "6" {
+	if links := evalJS(t, ws, `document.querySelectorAll(".site-nav a").length`); links != "7" {
 		t.Fatalf("viewer links %s", links)
 	}
 	saveShot(t, ws, "step-viewer-desktop.png")

@@ -110,6 +110,16 @@ func loadPageAssets() map[string]*pageAsset {
 			raw:   joinAssetParts(readCloudAsset("step_cloud.js"), viewer.StepJS),
 		},
 		{
+			name:  "watchtower.css",
+			ctype: "text/css; charset=utf-8",
+			raw:   viewer.WatchtowerCSS,
+		},
+		{
+			name:  "watchtower.js",
+			ctype: "text/javascript; charset=utf-8",
+			raw:   viewer.WatchtowerJS,
+		},
+		{
 			name:  "plugin_collab.js",
 			ctype: "text/javascript; charset=utf-8",
 			raw:   readCloudAsset("plugin_collab.js"),

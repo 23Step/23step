@@ -153,6 +153,25 @@ To attach headless Chrome / Playwright click screenshots to the same local sessi
 23step start --api http://127.0.0.1:8787 --headless --cdp http://127.0.0.1:9222 --join-session --session local-session-1
 ```
 
+## 7. Watchtower runtime guardrails & pre-install scanner (optional)
+
+Every `23step` binary includes **Watchtower** open-source security (default **`off`** — passive MCP/tool/skill inventory only, zero blocking):
+
+```sh
+# Inventory local MCP servers, tools, SKILL.md skills, and hooks
+23step watchtower scan-local --json
+
+# Inspect or dry-run built-in safety presets (off | relaxed | balanced | strict)
+23step watchtower presets --show balanced
+23step watchtower test --preset balanced --type shell_commands --input "git push --force origin main"
+
+# Run the loopback HTTP/HTTPS forward proxy (no OS root CA changes) or wrap a stdio MCP server
+23step watchtower proxy --listen 127.0.0.1:18787 --preset balanced
+23step watchtower mcp-wrap --server-name github --preset balanced -- npx -y @modelcontextprotocol/server-github
+```
+
+To pre-scan third-party MCP servers, `SKILL.md` skills, rule files, and hook configs before installing them, use the standalone MIT-licensed scanner at https://github.com/23Step/23step-scanner.
+
 ## Check that it worked
 
 Run:

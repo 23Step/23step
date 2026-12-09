@@ -346,3 +346,21 @@ test("open-site navbar renders logo-only brand link while preserving 23step Clou
   assert.doesNotMatch(brandHtml, /brand-badge|>Open</, "navbar brand should not show Open badge text");
   assert.match(headerHtml, /href="https:\/\/23step\.com"[^>]*class="cloud-subtle"[^>]*>23step Cloud ↗<\/a>/);
 });
+
+test("open-site documents Watchtower security, presets, local proxy, and MIT 23step-scanner", () => {
+  assert.match(html, /href="#watchtower"/);
+  assert.match(html, /id="watchtower"/);
+  assert.match(html, /https:\/\/github\.com\/23Step\/23step-scanner/);
+  assert.match(html, /security_gate/);
+  assert.match(html, /23step watchtower proxy/);
+  assert.match(html, /23step watchtower mcp-wrap/);
+  assert.match(html, /23step watchtower scan-local/);
+  assert.match(html, /23step watchtower presets/);
+  assert.match(html, /Approve once/);
+  assert.match(html, /Downvote/);
+  assert.match(html, /Upvote/);
+  for (const id of ["wt-policy", "wt-proxy", "wt-inventory", "wt-scanner"]) {
+    assert.match(html, new RegExp(`aria-controls="${id}"`), `missing Watchtower tab control: ${id}`);
+    assert.match(html, new RegExp(`id="${id}"`), `missing Watchtower tabpanel: ${id}`);
+  }
+});

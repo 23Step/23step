@@ -369,7 +369,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
         <div class="overlay-setting-row">
           <div class="overlay-setting-info">
             <span class="overlay-setting-title">Red blink while waiting for you</span>
-            <span class="overlay-setting-desc">Continuously blink the status light red while an agent is waiting for your input until clicked or resumed.</span>
+            <span class="overlay-setting-desc">Continuously blink the status light red while an agent is waiting for your input until hovered, clicked, or resumed.</span>
           </div>
           <label class="overlay-switch">
             <input id="pref-question-flash" type="checkbox" checked aria-label="Red blink while waiting for you">
@@ -391,7 +391,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
         <div class="overlay-setting-row">
           <div class="overlay-setting-info">
             <span class="overlay-setting-title">Blue blink when agent finishes</span>
-            <span class="overlay-setting-desc">Continuously blink the status light blue when a run completes while it lingers on the rail (30s) until clicked.</span>
+            <span class="overlay-setting-desc">Continuously blink the status light blue when a run completes while it lingers on the rail (30s) until hovered or clicked.</span>
           </div>
           <label class="overlay-switch">
             <input id="pref-done-flash" type="checkbox" checked aria-label="Blue blink when agent finishes">

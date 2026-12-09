@@ -17,7 +17,7 @@ Standalone Electron floating right-edge overlay for monitoring live **cloud and 
   - **3× yellow flash** when a new agent starts (with live token count), turning **green** once started
   - **Smooth radial-blur pulse** and conic progress ring while running (`Starting`, `Reading prompt`, `Thinking`, `Running <tool>`, `Running command`, `Capturing screen`, `Analyzing output`, `Subagent active`, `Synthesizing`)
   - **Screenshot shutter flash + expanding preview card** above the dock showing the live screenshot thumbnail, caption, step link, and **tokens used**
-  - **Continuous blue blink** when an agent finishes while it lingers on the rail for 30s (turns steady blue once clicked); completed runs stay in the expanded view with a direct `Open step →` link
+  - **Continuous blue blink** when an agent finishes while it lingers on the rail for 30s (turns steady blue once hovered or clicked); completed runs stay in the expanded view with a direct `Open step →` link
 - **Dot highlight status overlay:** Hovering any dot opens a status card with thinking stage, thinking level, live progress bar (rough estimate by default, or accurate agent estimates when enabled), elapsed duration, tokens used, and `Open step →`.
 - **Expanded drawer:** Shows active thinking stages, live progress bars, token usage, and completed runs (using rough telemetry/history estimates by default, or opt-in accurate agent estimates when enabled in Settings or during setup).
 - **Settings window (`Cmd+,` / Menu Bar → `Settings…` / `⚙` in panel):**

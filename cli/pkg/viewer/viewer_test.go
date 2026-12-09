@@ -169,7 +169,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		`"/app/settings#live-overlay-settings"`, `"/app/settings"`, `"/app/plugins"`,
 		`data-plugins-upsell`, `isLocalPluginsUpsell`, `https://23step.com`, `https://open.23step.com/#self-host`,
 		`isWaitingFlashActive`, `isWaitingSurfaceFlashActive`, `questionSurfaceFlashEnabled`, `isDoneFlashActive`, `acknowledgeDoneFlash`, `acknowledgeAllDoneFlashes`,
-		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-yellow`, `is-flash-blue`, `is-flash-red`,
+		`acknowledgeWaitingFlash`, `acknowledgeAllWaitingFlashes`, `acknowledgeTransientDotBlink`, `acknowledgeDotBlink`, `acknowledgeSessionDoneFlashes`, `data-notif-option="question_surface_flash"`, `is-flash-yellow`, `is-flash-blue`, `is-flash-red`,
 		`DONE_RAIL_LINGER_MS = 30000`, `railDoneUntil`, `RAIL_SECTIONS`, `railSectionForAgent`, `data-rail-section`,
 		`progressDotColor`, `setDotStyle`, `resolveDotIconKind`, `makeDotStatusIconSVG`, `syncDotIcon`, `isAgentStarting`, `resolveAgentDotColor`, `resolvePluginDotProgress`, `isAgentError`, `waiting_for_question`, `--dot-progress`,
 		`STORAGE_LOCAL_HOST`, `data-pop-harness-cli`, `data-shot-harness-cli`, `sanitizeCopyCli`, `data-tip-mono`, `setLocalHostname`,

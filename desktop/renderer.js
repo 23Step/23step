@@ -2706,13 +2706,29 @@
         if (pSessKey) {
           const pSess = root.querySelector(`[data-plugin-session-card="${pSessKey}"]`);
           if (pSess && !pFlash) {
-            pSess.classList.remove("is-flash-blue");
-            if (root === dotPopover) dotPopover.classList.remove("is-flash-blue");
-            const pHeadDot = pSess.querySelector(".agent-session-head .agent-dot");
-            if (pHeadDot && pHeadDot.classList.contains("is-flash-blue")) {
-              pHeadDot.classList.remove("is-flash-blue");
-              pHeadDot.classList.add("is-done");
-              syncDotIcon(pHeadDot);
+            let anyPlugBlue = !!pSess.querySelector(".agent-item.is-flash-blue");
+            if (!anyPlugBlue) {
+              for (const spKey of pluginsDoneOrder) {
+                const spObj = pluginsDoneByID[spKey];
+                if (
+                  spObj &&
+                  String(spObj.session_id || "").replace(/"/g, "") === pSessKey &&
+                  isPluginDoneFlashActive(spObj, animByID["plugin:" + spKey], now)
+                ) {
+                  anyPlugBlue = true;
+                  break;
+                }
+              }
+            }
+            if (!anyPlugBlue) {
+              pSess.classList.remove("is-flash-blue");
+              if (root === dotPopover) dotPopover.classList.remove("is-flash-blue");
+              const pHeadDot = pSess.querySelector(".agent-session-head .agent-dot");
+              if (pHeadDot && pHeadDot.classList.contains("is-flash-blue")) {
+                pHeadDot.classList.remove("is-flash-blue");
+                pHeadDot.classList.add("is-done");
+                syncDotIcon(pHeadDot);
+              }
             }
           }
         }
@@ -2794,6 +2810,88 @@
       an.doneFlashAcked = true;
       an.flashBlueUntil = 0;
       syncDoneFlashClassesInPlace(id);
+    }
+  }
+
+  function acknowledgeTransientDotBlink(runID) {
+    if (!runID) return;
+    const anim = animByID[runID];
+    if (!anim) return;
+    const hadYellow = anim.flashYellowUntil > 0;
+    const hadShot = anim.shotBlinkUntil > 0;
+    if (!hadYellow && !hadShot) return;
+    anim.flashYellowUntil = 0;
+    anim.shotBlinkUntil = 0;
+    const safeSel = String(runID || "").replace(/"/g, "");
+    if (!safeSel) return;
+    const now = Date.now();
+    const ag = lookupAgent(runID);
+    const rDot = railDots.querySelector(`[data-run-id="${safeSel}"] .agent-dot`);
+    if (rDot && ag) {
+      applyDotClasses(rDot, ag, anim, now);
+    }
+    const roots = [panel];
+    if (dotPopover && !dotPopover.hidden) roots.push(dotPopover);
+    if (safeSel.startsWith("plugin:")) {
+      const pKey = safeSel.slice("plugin:".length);
+      const pObj = pluginsRunningByID[pKey] || pluginsDoneByID[pKey];
+      const pSessKey = pObj && pObj.session_id ? String(pObj.session_id).replace(/"/g, "") : "";
+      for (const root of roots) {
+        if (!root) continue;
+        const pRow = root.querySelector(`[data-plugin-row="${pKey}"]`);
+        if (pRow) {
+          pRow.classList.remove("is-flash-yellow");
+          const pDot = pRow.querySelector(".agent-dot");
+          if (pDot) pDot.classList.remove("is-flash-yellow", "is-shot-blink");
+        }
+        if (pSessKey) {
+          const pSess = root.querySelector(`[data-plugin-session-card="${pSessKey}"]`);
+          if (pSess && !pSess.querySelector(".agent-item.is-flash-yellow")) {
+            pSess.classList.remove("is-flash-yellow");
+            if (root === dotPopover) dotPopover.classList.remove("is-flash-yellow");
+          }
+        }
+      }
+    } else {
+      for (const root of roots) {
+        if (!root) continue;
+        const rowEl = root.querySelector(`[data-agent-row="${safeSel}"]`);
+        if (rowEl) {
+          rowEl.classList.remove("is-flash-yellow");
+          const rowDot = rowEl.querySelector(".agent-dot");
+          if (rowDot && ag) {
+            applyDotClasses(rowDot, ag, anim, now);
+          }
+          const sessEl = rowEl.closest("[data-session-card]");
+          if (sessEl && !sessEl.querySelector(".agent-item.is-flash-yellow")) {
+            sessEl.classList.remove("is-flash-yellow");
+            if (root === dotPopover) dotPopover.classList.remove("is-flash-yellow");
+          }
+        }
+      }
+    }
+    if (!shotPop.hidden && flashRunID === runID) {
+      const fKind = shotPop.getAttribute("data-flash-kind");
+      if (hadYellow && fKind === "start") {
+        shotDot.classList.remove("is-flash-yellow");
+      }
+      if (hadShot && fKind === "shot") {
+        shotDot.classList.remove("is-shot-blink");
+      }
+    }
+  }
+
+  function acknowledgeDotBlink(runID) {
+    if (!runID) return;
+    acknowledgeWaitingFlash(runID);
+    acknowledgeDoneFlash(runID);
+    acknowledgeTransientDotBlink(runID);
+  }
+
+  function acknowledgeSessionDoneFlashes(group) {
+    if (!group || !Array.isArray(group.doneRuns)) return;
+    for (const ag of group.doneRuns) {
+      if (ag && ag.run_id) acknowledgeDotBlink(ag.run_id);
     }
   }
 
@@ -3196,6 +3294,14 @@
     flashHovered = false;
     if (!shotPop.hidden) scheduleShotPopHide();
   });
+  if (shotDot) {
+    shotDot.addEventListener("mouseenter", () => {
+      if (flashRunID && flashRunID !== "__quota__") {
+        acknowledgeDotBlink(flashRunID);
+      }
+      shotDot.classList.remove("is-flash-yellow", "is-shot-blink");
+    });
+  }
 
   shotImg.addEventListener("error", () => {
     const fallback = shotImg.getAttribute("data-fallback-src");
@@ -4195,7 +4301,7 @@
   }
 
   dotPopover.addEventListener("click", () => {
-    if (activeHoverRunID) acknowledgeWaitingFlash(activeHoverRunID);
+    if (activeHoverRunID) acknowledgeDotBlink(activeHoverRunID);
   });
 
   function showDotPopover(runID, anchor) {
@@ -4246,6 +4352,7 @@
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = null;
     }
+    if (activeHoverRunID) acknowledgeDotBlink(activeHoverRunID);
   });
   dotPopover.addEventListener("mouseleave", () => hideDotPopover(false));
 
@@ -5699,15 +5806,18 @@
           btn.appendChild(dotSpan);
 
           btn.addEventListener("mouseenter", () => {
+            acknowledgeDotBlink(id);
             if (!expanded) showDotPopover(id, btn);
+          });
+          btn.addEventListener("mousemove", () => {
+            acknowledgeDotBlink(id);
           });
           btn.addEventListener("mouseleave", () => hideDotPopover(false));
           btn.addEventListener("focus", () => {
             if (!expanded) showDotPopover(id, btn);
           });
           btn.addEventListener("click", () => {
-            acknowledgeWaitingFlash(id);
-            acknowledgeDoneFlash(id);
+            acknowledgeDotBlink(id);
             const cur = lookupAgent(id);
             const keepPopoverForSecurity = !!(
               cur &&
@@ -6255,6 +6365,7 @@
 
     const dot = document.createElement("span");
     applyDotClasses(dot, agent, anim, now);
+    dot.addEventListener("mouseenter", () => acknowledgeDotBlink(agent.run_id));
     top.appendChild(dot);
 
     const rowLabel = agentRunPromptLabel(agent);
@@ -6638,6 +6749,7 @@
             flashBlue ? { flashBlueUntil: now + 1000, doneFlashAcked: false } : repAnim,
             now
           );
+          headDot.addEventListener("mouseenter", () => acknowledgeSessionDoneFlashes(group));
         }
         toggle.appendChild(headDot);
       }
@@ -6991,6 +7103,7 @@
     }
     dot.className = dotCls;
     setDotStyle(dot, resolvePluginDotColor(p), resolvePluginDotProgress(p));
+    dot.addEventListener("mouseenter", () => acknowledgeDotBlink(railID));
     top.appendChild(dot);
 
     const rowTip = pluginTooltipForItem(p);
@@ -7139,6 +7252,11 @@
         headDot.className =
           "agent-dot " + (repErr ? "is-error" : flashBlue ? "is-flash-blue" : "is-done");
         setDotStyle(headDot, resolvePluginDotColor(repDone), resolvePluginDotProgress(repDone));
+        headDot.addEventListener("mouseenter", () => {
+          for (const dp of group.donePlugins) {
+            if (dp) acknowledgeDotBlink("plugin:" + pluginItemKey(dp));
+          }
+        });
         toggle.appendChild(headDot);
       }
 
@@ -7855,6 +7973,7 @@
       const btn = railDots.querySelector(
         `[data-run-id="${String(runID).replace(/"/g, "")}"]`
       );
+      acknowledgeDotBlink(runID);
       showDotPopover(runID, btn);
     },
   };

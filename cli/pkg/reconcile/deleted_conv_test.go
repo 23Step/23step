@@ -283,9 +283,9 @@ func TestReconcileDoesNotAutoFinalizeBgTaskWhileParentBusy(t *testing.T) {
 	lines := fmt.Sprintf(
 		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T14:45:48Z","content":"push and merge"}`+"\n"+
 			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:47:58Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"gh pr checks --watch\""}}]}`+"\n"+
-			`{"step_index":2,"type":"GENERIC","status":"RUNNING","created_at":"2026-12-09T14:48:06Z","content":"Tool is running as a background task with task id: %s/task-392\nTask logs are available at: file://%s\n"}`+"\n"+
+			`{"step_index":2,"type":"GENERIC","status":"RUNNING","created_at":"2026-12-09T14:48:06Z","content":"Tool is running as a background task with task id: %s/task-392\nTask logs are available at: %s\n"}`+"\n"+
 			`{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:48:13Z","content":"Watching PR checks now."}`+"\n",
-		parentCID, filepath.ToSlash(taskLog),
+		parentCID, pathToFileURI(taskLog),
 	)
 	if err := os.WriteFile(tp, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)

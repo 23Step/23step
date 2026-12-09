@@ -152,20 +152,23 @@ def _args_is_daemon(raw_args) -> bool:
 
 
 def _resolve_agy_bg_task_log_path(transcript_path: str, task_id: str, content: str) -> str:
+    parsed_path = ""
     m_log = _ANTIGRAVITY_BG_TASK_LOG_RE.search(content or "")
     if m_log:
-        p = uri_to_local_path(m_log.group(1))
-        if p:
-            return p
-    if not task_id or not transcript_path:
-        return ""
-    short_id = task_id.rsplit("/", 1)[-1].strip()
-    if not short_id or ".." in short_id or "/" in short_id or "\\" in short_id:
-        return ""
-    logs_dir = os.path.dirname(os.path.expanduser(transcript_path.strip()))
-    if os.path.basename(logs_dir) == "logs":
-        return os.path.join(os.path.dirname(logs_dir), "tasks", f"{short_id}.log")
-    return ""
+        parsed_path = uri_to_local_path(m_log.group(1))
+        if parsed_path and os.path.isfile(parsed_path):
+            return parsed_path
+    if task_id and transcript_path:
+        short_id = task_id.rsplit("/", 1)[-1].strip()
+        if short_id and ".." not in short_id and "/" not in short_id and "\\" not in short_id:
+            logs_dir = os.path.dirname(os.path.expanduser(transcript_path.strip()))
+            if os.path.basename(logs_dir) == "logs":
+                fallback = os.path.join(os.path.dirname(logs_dir), "tasks", f"{short_id}.log")
+                if os.path.isfile(fallback):
+                    return fallback
+                if not parsed_path:
+                    return fallback
+    return parsed_path
 
 
 def extract_active_agy_bg_tasks(steps: list, transcript_path: str = "") -> tuple:

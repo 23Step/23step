@@ -1002,7 +1002,13 @@ class WaitingForUserDeletionTests(unittest.TestCase):
         if str(REPO_ROOT / ".agents" / "hooks") not in sys.path:
             sys.path.insert(0, str(REPO_ROOT / ".agents" / "hooks"))
         from step23.core.session import _db_meta_is_running
+        from step23.core.utils import uri_to_local_path
         from step23.harnesses.gemini.tools import extract_active_agy_bg_tasks
+
+        self.assertEqual(uri_to_local_path("file:///Users/alice/task-2.log"), "/Users/alice/task-2.log")
+        self.assertEqual(uri_to_local_path("file:///C:/Users/alice/task-2.log"), "C:/Users/alice/task-2.log")
+        self.assertEqual(uri_to_local_path("file://C:/Users/alice/task-2.log"), "C:/Users/alice/task-2.log")
+        self.assertEqual(uri_to_local_path("file:///c%3A/Users/alice/task-2.log"), "c:/Users/alice/task-2.log")
 
         self.assertTrue(_db_meta_is_running({"status": "CASCADE_RUN_STATUS_IDLE", "not_fully_idle": True, "killed": False}))
         self.assertFalse(_db_meta_is_running({"status": "CASCADE_RUN_STATUS_IDLE", "not_fully_idle": True, "killed": True}))
@@ -1112,7 +1118,7 @@ class WaitingForUserDeletionTests(unittest.TestCase):
                         "Created At: 2026-12-09T15:48:06+01:00\n"
                         f"Tool is running as a background task with task id: {conv_id}/task-392\n"
                         "Task Description: gh pr checks 120 --watch\n"
-                        f"Task logs are available at: file://{task_log.as_posix()}\n"
+                        f"Task logs are available at: {task_log.as_uri()}\n"
                     ),
                 },
                 {

@@ -13,6 +13,10 @@ type gitMeta struct {
 	Branch    string
 }
 
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
 func cleanWorkspaceURI(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -24,15 +28,25 @@ func cleanWorkspaceURI(raw string) string {
 			if unesc, uerr := url.PathUnescape(p); uerr == nil {
 				p = unesc
 			}
-			// Windows file:///C:/... handling.
-			if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+			host := u.Host
+			if unescHost, herr := url.PathUnescape(host); herr == nil {
+				host = unescHost
+			}
+			// Windows 2-slash file://C:/... URIs parse the drive letter as u.Host.
+			if len(host) == 2 && host[1] == ':' && isASCIIAlpha(host[0]) {
+				p = host + p
+			} else if len(p) >= 3 && p[0] == '/' && p[2] == ':' && isASCIIAlpha(p[1]) {
+				// Windows file:///C:/... handling.
 				p = p[1:]
 			}
 			return filepath.Clean(p)
 		}
-		trimmed := strings.TrimPrefix(s, "file://")
+		trimmed := s[len("file://"):]
 		if unesc, uerr := url.PathUnescape(trimmed); uerr == nil {
 			trimmed = unesc
+		}
+		if len(trimmed) >= 3 && trimmed[0] == '/' && trimmed[2] == ':' && isASCIIAlpha(trimmed[1]) {
+			trimmed = trimmed[1:]
 		}
 		return filepath.Clean(trimmed)
 	}

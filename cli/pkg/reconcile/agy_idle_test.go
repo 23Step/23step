@@ -318,6 +318,31 @@ func TestInferAgyStoreHarness(t *testing.T) {
 	}
 }
 
+func pathToFileURI(p string) string {
+	slashed := filepath.ToSlash(p)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return "file://" + slashed
+}
+
+func TestCleanWorkspaceURIWindowsDriveForms(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"file:///Users/alice/project", filepath.Clean("/Users/alice/project")},
+		{"file:///C:/Users/alice/task-392.log", filepath.Clean("C:/Users/alice/task-392.log")},
+		{"file://C:/Users/alice/task-392.log", filepath.Clean("C:/Users/alice/task-392.log")},
+		{"file:///c%3A/Users/alice/task-392.log", filepath.Clean("c:/Users/alice/task-392.log")},
+	}
+	for _, tc := range cases {
+		if got := cleanWorkspaceURI(tc.raw); got != tc.want {
+			t.Fatalf("cleanWorkspaceURI(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
 func TestAgyBackgroundTaskKeepsRunLivePastFiveMinutes(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -346,7 +371,7 @@ func TestAgyBackgroundTaskKeepsRunLivePastFiveMinutes(t *testing.T) {
 
 		rendered := make([]string, len(lines))
 		for i, ln := range lines {
-			rendered[i] = strings.ReplaceAll(ln, "__TASK_LOG__", filepath.ToSlash(taskLog))
+			rendered[i] = strings.ReplaceAll(ln, "__TASK_LOG_URI__", pathToFileURI(taskLog))
 		}
 		tp := filepath.Join(logsDir, "transcript.jsonl")
 		if err := os.WriteFile(tp, []byte(strings.Join(rendered, "\n")+"\n"), 0o600); err != nil {
@@ -382,7 +407,7 @@ func TestAgyBackgroundTaskKeepsRunLivePastFiveMinutes(t *testing.T) {
 	promptLn := `{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T14:45:48Z","content":"<USER_REQUEST>\npush and merge and cut\n</USER_REQUEST>"}`
 	callBgLn := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:47:58Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"gh pr checks 120 --watch\"","WaitMsBeforeAsync":"5000"}}]}`
 	callDaemonLn := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:47:58Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"npm run dev\"","IsDaemon":"true"}}]}`
-	bgRunLn := `{"step_index":2,"type":"GENERIC","status":"RUNNING","created_at":"2026-12-09T14:48:06Z","content":"Created At: 2026-12-09T15:48:06+01:00\nTool is running as a background task with task id: ` + convID + `/task-392\nTask Description: gh pr checks 120 --watch\nTask logs are available at: file://__TASK_LOG__\n"}`
+	bgRunLn := `{"step_index":2,"type":"GENERIC","status":"RUNNING","created_at":"2026-12-09T14:48:06Z","content":"Created At: 2026-12-09T15:48:06+01:00\nTool is running as a background task with task id: ` + convID + `/task-392\nTask Description: gh pr checks 120 --watch\nTask logs are available at: __TASK_LOG_URI__\n"}`
 	replyWaitLn := `{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:48:13Z","content":"Watching PR #120 CI checks now."}`
 	wakeupLn := `{"step_index":4,"type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-09T15:02:58Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-09T15:02:57Z sender=` + convID + `/task-392 priority=MESSAGE_PRIORITY_HIGH content=Task id \"` + convID + `/task-392\" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>"}`
 	finalReplyLn := `{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T15:03:20Z","content":"All checks passed and PR #120 merged."}`

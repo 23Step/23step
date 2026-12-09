@@ -837,27 +837,35 @@ func agyArgsIsDaemon(raw any) bool {
 }
 
 func resolveAgyBgTaskLogPath(transcriptPath, taskID, content string) string {
+	var parsedPath string
 	if m := agyBgTaskLogRe.FindStringSubmatch(content); len(m) >= 2 {
-		if p := cleanWorkspaceURI(m[1]); p != "" {
-			return p
+		parsedPath = cleanWorkspaceURI(m[1])
+		if parsedPath != "" {
+			if fi, err := os.Stat(parsedPath); err == nil && !fi.IsDir() {
+				return parsedPath
+			}
 		}
 	}
-	if taskID == "" || transcriptPath == "" {
-		return ""
+	if taskID != "" && transcriptPath != "" {
+		shortID := taskID
+		if slash := strings.LastIndex(shortID, "/"); slash >= 0 {
+			shortID = shortID[slash+1:]
+		}
+		shortID = strings.TrimSpace(shortID)
+		if shortID != "" && !strings.Contains(shortID, "..") && !strings.ContainsAny(shortID, `/\`) {
+			logsDir := filepath.Dir(transcriptPath)
+			if filepath.Base(logsDir) == "logs" {
+				fallback := filepath.Join(filepath.Dir(logsDir), "tasks", shortID+".log")
+				if fi, err := os.Stat(fallback); err == nil && !fi.IsDir() {
+					return fallback
+				}
+				if parsedPath == "" {
+					return fallback
+				}
+			}
+		}
 	}
-	shortID := taskID
-	if slash := strings.LastIndex(shortID, "/"); slash >= 0 {
-		shortID = shortID[slash+1:]
-	}
-	shortID = strings.TrimSpace(shortID)
-	if shortID == "" || strings.Contains(shortID, "..") || strings.ContainsAny(shortID, `/\`) {
-		return ""
-	}
-	logsDir := filepath.Dir(transcriptPath)
-	if filepath.Base(logsDir) == "logs" {
-		return filepath.Join(filepath.Dir(logsDir), "tasks", shortID+".log")
-	}
-	return ""
+	return parsedPath
 }
 
 func parseAgyTranscriptRuns(path string, isSubagent, hasDBStatus, dbIdle, dbKilled bool, now time.Time) (runs []contract.ReconcileRun, idle bool, idleAt string, killed bool) {

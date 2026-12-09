@@ -1,4 +1,5 @@
 """Post-export hook actions: agent injections, artifact/screenshot uploads, and stop finalization."""
+import glob
 import os
 import time
 
@@ -15,11 +16,13 @@ from step23.core.markers import (
     _turn_markers_dir,
     claim_step_link_injection,
     clear_active_run_id,
+    read_active_run_id,
     read_last_run_id,
     read_last_step_url,
     read_turn_meta,
     read_turn_start,
     save_active_run_id,
+    save_turn_phase,
 )
 from step23.core.otlp import ensure_step_url, flush_otel_batch, otel_batch_dir
 from step23.core.prefs import (
@@ -32,11 +35,13 @@ from step23.core.prsync import (
     maybe_auto_attach_prsync_after_tool,
     prompt_has_prsync_intent,
 )
+from step23.core.finalize import extract_stop_outcome
 from step23.core.session import resolve_session_meta
 from step23.core.spans import finalize_from_hook
 from step23.core.state import (
     load_prsync_state,
     read_json_file,
+    resolve_harness_pid,
     save_conv_info,
     write_json_file_atomic,
 )
@@ -48,7 +53,7 @@ from step23.core.transcript import (
     read_transcript_tail,
 )
 from step23.core.utils import first_str
-from step23.core.watcher import finalize_unfinalized_turn
+from step23.core.watcher import finalize_unfinalized_turn, spawn_turn_watcher
 from step23.core.watchtower import (
     build_watchtower_eval_input,
     discover_and_report_inventory,
@@ -62,6 +67,7 @@ from step23.harnesses.gemini.background import (
     flush_hydrated_posttool_backgrounds,
     handle_post_tool_background,
 )
+from step23.harnesses.gemini.tools import extract_active_agy_bg_tasks
 
 
 def _maybe_report_watchtower_inventory(ctx: dict) -> None:
@@ -306,6 +312,61 @@ def _handle_post_tool_and_artifact_actions(ctx: dict) -> None:
         pass
 
 
+def _active_tracked_bg_state(base_state_dir: str) -> tuple:
+    """Return (active_bg_task_ids, has_any_active_tracked_child) under base_state_dir."""
+    tracked_task_ids = set()
+    has_any_child = False
+    if not base_state_dir:
+        return tracked_task_ids, False
+    for subdir, id_key in (
+        ("bg_tasks", "task_id"),
+        ("bg_subagents", "sub_conv"),
+        ("claude_agents", "agent_id"),
+    ):
+        folder = os.path.join(base_state_dir, subdir)
+        if not os.path.isdir(folder):
+            continue
+        for spath in glob.glob(os.path.join(folder, "*.json")):
+            spec = read_json_file(spath)
+            if not spec or spec.get("finalized"):
+                continue
+            has_any_child = True
+            if subdir == "bg_tasks":
+                tid = first_str(spec, (id_key,))
+                if tid:
+                    tracked_task_ids.add(tid)
+    return tracked_task_ids, has_any_child
+
+
+def _should_defer_stop_for_background_tasks(
+    ev_lower: str,
+    base_state_dir: str,
+    payload: dict,
+    stop_steps: list,
+    stop_meta: dict,
+    transcript_path: str,
+) -> bool:
+    if ev_lower not in ("stop", "taskcomplete", "afteragent"):
+        return False
+    if isinstance(stop_meta, dict) and stop_meta.get("killed"):
+        return False
+    outcome, _, _ = extract_stop_outcome(payload if isinstance(payload, dict) else {}, stop_steps or [])
+    if outcome != "completed":
+        return False
+    active_bg_tasks, has_daemon_task = extract_active_agy_bg_tasks(stop_steps or [], transcript_path=transcript_path)
+    tracked_task_ids, has_any_tracked_child = _active_tracked_bg_state(base_state_dir)
+    if any(tid not in tracked_task_ids for tid in active_bg_tasks):
+        return True
+    db_status = str((stop_meta or {}).get("status") or "").strip().upper()
+    db_waiting_bg = bool((stop_meta or {}).get("not_fully_idle")) and bool(db_status) and "RUNNING" not in db_status
+    payload_not_fully_idle = isinstance(payload, dict) and (
+        payload.get("fullyIdle") is False or payload.get("fully_idle") is False
+    )
+    if (db_waiting_bg or payload_not_fully_idle) and not has_daemon_task and not has_any_tracked_child:
+        return True
+    return False
+
+
 def _handle_stop_finalization(ctx: dict) -> None:
     if not ctx["is_stop_event"]:
         return
@@ -324,9 +385,55 @@ def _handle_stop_finalization(ctx: dict) -> None:
     run_id = ctx["run_id"]
     try:
         if not run_id:
-            run_id = read_daemon_run_id(state_dir, api_base=api_base) or read_last_run_id(state_dir, api_base=api_base)
+            run_id = (
+                read_active_run_id(state_dir, api_base=api_base)
+                or read_daemon_run_id(state_dir, api_base=api_base)
+                or read_last_run_id(state_dir, api_base=api_base)
+            )
     except Exception:
         pass
+
+    tp_end = first_str(payload, ("transcriptPath", "transcript_path")) or ctx.get("transcript_path", "")
+    stop_meta = None
+    stop_steps = None
+    if run_id and ev_lower in ("stop", "taskcomplete", "afteragent"):
+        try:
+            stop_meta = resolve_session_meta(raw_session, transcript_path=tp_end, payload=payload, harness=harness)
+            stop_steps = read_transcript_tail(tp_end) if tp_end else (ctx.get("initial_steps") or [])
+            if _should_defer_stop_for_background_tasks(ev_lower, base_state_dir, payload, stop_steps, stop_meta, tp_end):
+                if state_dir and os.path.isdir(otel_batch_dir(state_dir)):
+                    try:
+                        flush_otel_batch(state_dir, endpoint, key, min(timeout, 2.0), run_id=run_id)
+                    except Exception:
+                        pass
+                save_active_run_id(state_dir, run_id, api_base=api_base)
+                save_turn_phase(state_dir, "waiting_bg_task")
+                if state_dir == base_state_dir and raw_session and raw_session != "unknown":
+                    save_conv_info(
+                        raw_session,
+                        {"run_id": run_id, "finalized": False, "killed": False},
+                        api_base=api_base,
+                    )
+                h_pid = int(ctx.get("harness_pid") or 0) or int((ctx.get("existing_conv_info") or {}).get("harness_pid") or 0)
+                if h_pid <= 0:
+                    h_pid = resolve_harness_pid()
+                spawn_turn_watcher(
+                    state_dir,
+                    raw_session,
+                    session_id,
+                    tp_end,
+                    endpoint,
+                    api_base,
+                    harness,
+                    h_pid,
+                    db_path=str(stop_meta.get("db_path") or ""),
+                    client_name=ctx.get("otlp_client", ""),
+                )
+                maybe_spawn_reconciler_daemon(api_base, key)
+                return
+        except Exception:
+            pass
+
     try:
         stop_daemon(api_base, state_dir, session_id=session_id)
     except Exception:
@@ -346,10 +453,11 @@ def _handle_stop_finalization(ctx: dict) -> None:
                     flush_otel_batch(state_dir, endpoint, key, min(timeout, 2.0), run_id=run_id)
                 except Exception:
                     pass
-            tp_end = first_str(payload, ("transcriptPath", "transcript_path"))
-            stop_meta = resolve_session_meta(raw_session, transcript_path=tp_end, payload=payload, harness=harness)
+            if stop_meta is None:
+                stop_meta = resolve_session_meta(raw_session, transcript_path=tp_end, payload=payload, harness=harness)
             if ev_lower in ("stop", "taskcomplete", "afteragent"):
-                stop_steps = read_transcript_tail(tp_end)
+                if stop_steps is None:
+                    stop_steps = read_transcript_tail(tp_end)
                 finalize_from_hook(api_base, key, run_id, payload, stop_steps, timeout, session_meta=stop_meta)
                 if state_dir == base_state_dir:
                     save_conv_info(
@@ -367,7 +475,8 @@ def _handle_stop_finalization(ctx: dict) -> None:
                         },
                     )
             elif ctx["was_unfinalized"]:
-                stop_steps = read_transcript_tail(tp_end)
+                if stop_steps is None:
+                    stop_steps = read_transcript_tail(tp_end)
                 prev_turn_steps = extract_prev_turn_steps(stop_steps, read_turn_start(state_dir))
                 finalize_unfinalized_turn(
                     endpoint,

@@ -45,9 +45,10 @@ type ReconcileRun struct {
 	CorrelationID  string          `json:"correlation_id,omitempty"`
 	Prompt         string          `json:"prompt,omitempty"`
 	CreatedAt      string          `json:"created_at,omitempty"`
-	Finalized      bool            `json:"finalized,omitempty"`
-	FinalizedAt    string          `json:"finalized_at,omitempty"`
-	Killed         bool            `json:"killed,omitempty"`
+	Finalized       bool            `json:"finalized,omitempty"`
+	FinalizedAt     string          `json:"finalized_at,omitempty"`
+	LastActivityAt  string          `json:"last_activity_at,omitempty"`
+	Killed          bool            `json:"killed,omitempty"`
 	Outcome        string          `json:"outcome,omitempty"`
 	Status         string          `json:"status,omitempty"`
 	Reason         string          `json:"reason,omitempty"`

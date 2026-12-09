@@ -998,6 +998,314 @@ class WaitingForUserDeletionTests(unittest.TestCase):
                     else:
                         os.environ[k] = old
 
+    def test_db_meta_is_running_and_extract_active_agy_bg_tasks(self):
+        if str(REPO_ROOT / ".agents" / "hooks") not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT / ".agents" / "hooks"))
+        from step23.core.session import _db_meta_is_running
+        from step23.core.utils import uri_to_local_path
+        from step23.harnesses.gemini.tools import extract_active_agy_bg_tasks
+
+        self.assertEqual(uri_to_local_path("file:///Users/alice/task-2.log"), "/Users/alice/task-2.log")
+        self.assertEqual(uri_to_local_path("file:///C:/Users/alice/task-2.log"), "C:/Users/alice/task-2.log")
+        self.assertEqual(uri_to_local_path("file://C:/Users/alice/task-2.log"), "C:/Users/alice/task-2.log")
+        self.assertEqual(uri_to_local_path("file:///c%3A/Users/alice/task-2.log"), "c:/Users/alice/task-2.log")
+
+        self.assertTrue(_db_meta_is_running({"status": "CASCADE_RUN_STATUS_IDLE", "not_fully_idle": True, "killed": False}))
+        self.assertFalse(_db_meta_is_running({"status": "CASCADE_RUN_STATUS_IDLE", "not_fully_idle": True, "killed": True}))
+        self.assertFalse(_db_meta_is_running({"status": "CASCADE_RUN_STATUS_IDLE", "not_fully_idle": False, "killed": False}))
+
+        steps = [
+            {"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "push and merge"},
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "gh pr checks --watch"}},
+                    {"name": "run_command", "args": {"CommandLine": "npm run dev", "IsDaemon": True}},
+                ],
+            },
+            {
+                "step_index": 2,
+                "type": "GENERIC",
+                "status": "RUNNING",
+                "content": "Created At: 2026-12-09T15:48:06+01:00\nTool is running as a background task with task id: conv-1/task-2\nTask logs are available at: file:///tmp/task-2.log\n",
+            },
+            {
+                "step_index": 3,
+                "type": "GENERIC",
+                "status": "RUNNING",
+                "content": "Created At: 2026-12-09T15:48:06+01:00\nTool is running as a background task with task id: conv-1/task-3\nTask logs are available at: file:///tmp/task-3.log\n",
+            },
+            {"step_index": 4, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Watching CI now."},
+        ]
+        active, has_daemon = extract_active_agy_bg_tasks(steps)
+        self.assertEqual(set(active.keys()), {"conv-1/task-2"})
+        self.assertEqual(active["conv-1/task-2"]["log_path"], "/tmp/task-2.log")
+        self.assertTrue(has_daemon)
+
+        # Wakeup SYSTEM_MESSAGE clears task-2 while daemon task-3 remains classified as daemon.
+        steps_after = steps + [
+            {
+                "step_index": 5,
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "content": '<SYSTEM_MESSAGE>\n[Message] sender=conv-1/task-2 content=Task id "conv-1/task-2" finished\n</SYSTEM_MESSAGE>',
+            }
+        ]
+        active_after, has_daemon_after = extract_active_agy_bg_tasks(steps_after)
+        self.assertEqual(active_after, {})
+        self.assertTrue(has_daemon_after)
+
+        # manage_task terminal status also clears task-2.
+        steps_managed = steps + [
+            {
+                "step_index": 5,
+                "type": "GENERIC",
+                "status": "DONE",
+                "content": "Created At: 2026-12-09T15:50:00+01:00\nTask: conv-1/task-2\nStatus: DONE\n",
+            }
+        ]
+        active_managed, _ = extract_active_agy_bg_tasks(steps_managed)
+        self.assertEqual(active_managed, {})
+
+    def test_stop_defers_for_untracked_bg_task_and_watcher_finalizes_on_completion(self):
+        import sqlite3
+        import subprocess
+        import threading
+        import time
+
+        if str(REPO_ROOT / ".agents" / "hooks") not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT / ".agents" / "hooks"))
+        from step23.core.markers import read_active_run_id, save_active_run_id, save_last_run_id
+        from step23.core.state import daemon_state_dir, load_conv_info, read_json_file, save_conv_info, write_json_file_atomic
+        from step23.core.watcher import watch_turn_loop
+
+        srv, finalized, fin_event = self._setup_mock_api()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        api_base = f"http://127.0.0.1:{srv.server_port}"
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state_root = root / "state_root"
+            state_root.mkdir()
+            conv_id = "bg-defer-conv-392"
+            sess_id = f"gemini-agent-{conv_id}"
+            run_id = "da6b767c-0944-4dd5-9826-41286ebac684"
+
+            agy_dir = root / "antigravity"
+            logs_dir = agy_dir / "brain" / conv_id / ".system_generated" / "logs"
+            tasks_dir = agy_dir / "brain" / conv_id / ".system_generated" / "tasks"
+            logs_dir.mkdir(parents=True)
+            tasks_dir.mkdir(parents=True)
+            task_log = tasks_dir / "task-392.log"
+            task_log.write_text("watching PR #120 checks...\n", encoding="utf-8")
+            tp = logs_dir / "transcript.jsonl"
+            running_lines = [
+                {"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "push and merge and cut"},
+                {
+                    "step_index": 1,
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "tool_calls": [{"name": "run_command", "args": {"CommandLine": "gh pr checks 120 --watch"}}],
+                },
+                {
+                    "step_index": 2,
+                    "type": "GENERIC",
+                    "status": "RUNNING",
+                    "content": (
+                        "Created At: 2026-12-09T15:48:06+01:00\n"
+                        f"Tool is running as a background task with task id: {conv_id}/task-392\n"
+                        "Task Description: gh pr checks 120 --watch\n"
+                        f"Task logs are available at: {task_log.as_uri()}\n"
+                    ),
+                },
+                {
+                    "step_index": 3,
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "content": "Watching PR #120 CI checks now.",
+                },
+            ]
+            tp.write_text("\n".join(json.dumps(x) for x in running_lines) + "\n", encoding="utf-8")
+
+            db_path = agy_dir / "conversation_summaries.db"
+            self._create_agy_db(db_path, conv_id, "CASCADE_RUN_STATUS_IDLE")
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("UPDATE conversation_summaries SET not_fully_idle = 1 WHERE conversation_id = ?", (conv_id,))
+            conn.commit()
+            conn.close()
+
+            saved_env = {}
+            overrides = {
+                "STEP23_STATE_ROOT": str(state_root),
+                "STEP23_AGY_SUMMARY_DB": str(db_path),
+                "STEP23_OTEL_KEY": "test-key",
+                "STEP23_OTEL_ENDPOINT": api_base,
+                "STEP23_DAEMON": "0",
+                "STEP23_DISABLE_TURN_WATCHER": "1",
+                "STEP23_TURN_POLL_SECONDS": "0.05",
+                "STEP23_TURN_MAX_SECONDS": "15",
+            }
+            for k, v in overrides.items():
+                saved_env[k] = os.environ.get(k)
+                os.environ[k] = v
+            try:
+                st_dir = Path(daemon_state_dir(sess_id))
+                st_dir.mkdir(parents=True, exist_ok=True)
+                save_active_run_id(str(st_dir), run_id, api_base=api_base)
+                save_last_run_id(str(st_dir), run_id, api_base=api_base)
+                save_conv_info(
+                    conv_id,
+                    {
+                        "run_id": run_id,
+                        "session_id": sess_id,
+                        "conversation_id": conv_id,
+                        "transcript_path": str(tp),
+                        "finalized": False,
+                        "harness": "gemini",
+                        "harness_pid": os.getpid(),
+                    },
+                    api_base=api_base,
+                )
+
+                # 1. Stop hook fires with fullyIdle=false while task-392 is running and untracked -> MUST NOT finalize!
+                stop_payload = json.dumps(
+                    {
+                        "hookEventName": "Stop",
+                        "conversationId": conv_id,
+                        "fullyIdle": False,
+                        "terminationReason": "NO_TOOL_CALL",
+                        "transcriptPath": str(tp),
+                    }
+                )
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(AGENTS_SHIM), "--api", api_base],
+                    input=stop_payload,
+                    text=True,
+                    capture_output=True,
+                    env=os.environ.copy(),
+                    timeout=10,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(finalized, [], "Stop must not finalize while untracked background task is running")
+                self.assertEqual(read_active_run_id(str(st_dir), api_base=api_base), run_id)
+                self.assertEqual(read_json_file(str(st_dir / "turn_phase.json")).get("phase"), "waiting_bg_task")
+                self.assertFalse(load_conv_info(conv_id, api_base=api_base).get("finalized"))
+
+                # 2. Watcher holds the run open while DB says IDLE + not_fully_idle=1, then finalizes once done!
+                spec_path = st_dir / "turn_watch.json"
+                write_json_file_atomic(
+                    str(spec_path),
+                    {
+                        "raw_session": conv_id,
+                        "session_id": sess_id,
+                        "state_dir": str(st_dir),
+                        "transcript_path": str(tp),
+                        "endpoint": api_base,
+                        "api_base": api_base,
+                        "harness": "gemini",
+                        "harness_pid": os.getpid(),
+                        "db_path": str(db_path),
+                        "started_at": time.time() - 5.0,
+                    },
+                )
+                t = threading.Thread(target=watch_turn_loop, args=(str(spec_path),), daemon=True)
+                t.start()
+                time.sleep(0.35)
+                self.assertEqual(finalized, [], "watcher prematurely finalized while not_fully_idle=1 and task-392 running")
+
+                # Background task finishes -> SYSTEM_MESSAGE arrives and DB clears not_fully_idle=0.
+                done_lines = running_lines + [
+                    {
+                        "step_index": 4,
+                        "type": "SYSTEM_MESSAGE",
+                        "status": "DONE",
+                        "content": f'<SYSTEM_MESSAGE>\n[Message] sender={conv_id}/task-392 content=Task id "{conv_id}/task-392" finished\n</SYSTEM_MESSAGE>',
+                    }
+                ]
+                tp.write_text("\n".join(json.dumps(x) for x in done_lines) + "\n", encoding="utf-8")
+                conn = sqlite3.connect(str(db_path))
+                conn.execute("UPDATE conversation_summaries SET not_fully_idle = 0 WHERE conversation_id = ?", (conv_id,))
+                conn.commit()
+                conn.close()
+
+                self.assertTrue(fin_event.wait(3.0), "watcher did not finalize after background task completed")
+                t.join(timeout=2.0)
+                self.assertEqual(len(finalized), 1)
+                self.assertEqual(finalized[0].get("outcome"), "completed")
+
+                # 3. Daemon-only background task (IsDaemon=True) finalizes immediately on Stop.
+                finalized.clear()
+                fin_event.clear()
+                daemon_conv = "bg-daemon-conv-1"
+                daemon_sess = f"gemini-agent-{daemon_conv}"
+                daemon_run = "da6b767c-0944-4dd5-9826-41286ebac685"
+                daemon_logs = agy_dir / "brain" / daemon_conv / ".system_generated" / "logs"
+                daemon_logs.mkdir(parents=True)
+                daemon_tp = daemon_logs / "transcript.jsonl"
+                daemon_tp.write_text(
+                    "\n".join(
+                        json.dumps(x)
+                        for x in [
+                            {"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "start dev server"},
+                            {
+                                "step_index": 1,
+                                "type": "PLANNER_RESPONSE",
+                                "status": "DONE",
+                                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "npm run dev", "IsDaemon": True}}],
+                            },
+                            {
+                                "step_index": 2,
+                                "type": "GENERIC",
+                                "status": "RUNNING",
+                                "content": f"Tool is running as a background task with task id: {daemon_conv}/task-2\n",
+                            },
+                            {"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Dev server started."},
+                        ]
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                conn = sqlite3.connect(str(db_path))
+                conn.execute(
+                    "INSERT INTO conversation_summaries VALUES (?, ?, 4, ?, '[]', 'CASCADE_RUN_STATUS_IDLE', '', '', 0, 1, 0, 0, NULL)",
+                    (daemon_conv, "Dev server", "2026-12-09T15:48:06Z"),
+                )
+                conn.commit()
+                conn.close()
+                d_dir = Path(daemon_state_dir(daemon_sess))
+                d_dir.mkdir(parents=True, exist_ok=True)
+                save_active_run_id(str(d_dir), daemon_run, api_base=api_base)
+                save_last_run_id(str(d_dir), daemon_run, api_base=api_base)
+                save_conv_info(daemon_conv, {"run_id": daemon_run, "session_id": daemon_sess, "finalized": False}, api_base=api_base)
+                proc_d = subprocess.run(
+                    [sys.executable, "-B", str(AGENTS_SHIM), "--api", api_base],
+                    input=json.dumps(
+                        {
+                            "hookEventName": "Stop",
+                            "conversationId": daemon_conv,
+                            "fullyIdle": False,
+                            "terminationReason": "NO_TOOL_CALL",
+                            "transcriptPath": str(daemon_tp),
+                        }
+                    ),
+                    text=True,
+                    capture_output=True,
+                    env=os.environ.copy(),
+                    timeout=10,
+                )
+                self.assertEqual(proc_d.returncode, 0, proc_d.stderr)
+                self.assertEqual(len(finalized), 1, "daemon-only background task must finalize immediately on Stop")
+                self.assertEqual(finalized[0].get("outcome"), "completed")
+            finally:
+                for k, old in saved_env.items():
+                    if old is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = old
+
 
 class ThinkingLevelExtractionTests(unittest.TestCase):
     @classmethod

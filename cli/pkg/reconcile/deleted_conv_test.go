@@ -254,3 +254,113 @@ func TestReconcileSkipsDeletionWhenStoreNotPresent(t *testing.T) {
 		t.Fatalf("expected 0 reconcile posts when harness store is absent, got %d", sentCount)
 	}
 }
+
+func TestReconcileDoesNotAutoFinalizeBgTaskWhileParentBusy(t *testing.T) {
+	now := time.Now().UTC()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "conversation_summaries.db")
+	brainDir := filepath.Join(dir, "brain")
+	stateDir := filepath.Join(dir, "state")
+	const (
+		host      = "mac-test.local"
+		parentCID = "3d5159d6-3dde-4568-808a-7166d26a0d9d"
+		parentSID = "gemini-agent-" + parentCID
+		bgSID     = parentSID + "-bg-task-392"
+	)
+	logsDir := filepath.Join(brainDir, parentCID, ".system_generated", "logs")
+	tasksDir := filepath.Join(brainDir, parentCID, ".system_generated", "tasks")
+	if err := os.MkdirAll(logsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(tasksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	taskLog := filepath.Join(tasksDir, "task-392.log")
+	if err := os.WriteFile(taskLog, []byte("still running...\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tp := filepath.Join(logsDir, "transcript.jsonl")
+	lines := fmt.Sprintf(
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T14:45:48Z","content":"push and merge"}`+"\n"+
+			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:47:58Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"gh pr checks --watch\""}}]}`+"\n"+
+			`{"step_index":2,"type":"GENERIC","status":"RUNNING","created_at":"2026-12-09T14:48:06Z","content":"Tool is running as a background task with task id: %s/task-392\nTask logs are available at: %s\n"}`+"\n"+
+			`{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:48:13Z","content":"Watching PR checks now."}`+"\n",
+		parentCID, pathToFileURI(taskLog),
+	)
+	if err := os.WriteFile(tp, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mod12m := now.Add(-12 * time.Minute)
+	_ = os.Chtimes(tp, mod12m, mod12m)
+
+	createEmptyAgySummaryDB(t, dbPath)
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO conversation_summaries VALUES (?, 'Busy parent', 4, ?, '[]', 'CASCADE_RUN_STATUS_IDLE', '', '', 0, 1, 0, 0, NULL)`,
+		parentCID, mod12m.Format("2006-01-02 15:04:05.000000+00:00")); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	var received []contract.ReconcileSession
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/runs/reconcile/open":
+			_ = json.NewEncoder(w).Encode(contract.OpenReconcileRunsResponse{
+				Runs: []contract.OpenReconcileRun{
+					{
+						RunID:          "da6b767c-0944-4dd5-9826-41286ebac684",
+						SessionID:      parentSID,
+						ConversationID: parentCID,
+						Harness:        "gemini",
+						Hostname:       host,
+						CreatedAt:      now.Add(-15 * time.Minute).Format(time.RFC3339Nano),
+					},
+					{
+						RunID:          "da6b767c-0944-4dd5-9826-41286ebac685",
+						SessionID:      bgSID,
+						ConversationID: parentCID,
+						Harness:        "gemini",
+						Hostname:       host,
+						CreatedAt:      now.Add(-14 * time.Minute).Format(time.RFC3339Nano),
+						IsBackground:   true,
+					},
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/runs/reconcile":
+			var req contract.ReconcileRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode reconcile: %v", err)
+			}
+			received = append(received, req.Sessions...)
+			_ = json.NewEncoder(w).Encode(contract.ReconcileResponse{OK: true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if _, err := RunOnce(context.Background(), Options{
+		API:          srv.URL,
+		Token:        "test-token",
+		Hostname:     host,
+		StateDir:     stateDir,
+		Hermetic:     true,
+		AgySummaryDB: dbPath,
+		AgyBrainDir:  brainDir,
+	}); err != nil {
+		t.Fatalf("RunOnce failed: %v", err)
+	}
+
+	for _, s := range received {
+		if s.SessionID == bgSID && s.Idle {
+			t.Fatalf("synthetic bg-task session %s was auto-finalized at 14m while parent was still busy: %+v", bgSID, s)
+		}
+		if s.SessionID == parentSID && s.Idle {
+			t.Fatalf("parent session %s was marked idle while background task was still running: %+v", parentSID, s)
+		}
+	}
+}

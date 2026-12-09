@@ -371,11 +371,16 @@ func runOnceLocked(ctx context.Context, opt Options, stateDir, epHash string) (S
 	// firing a Stop hook). Only finalize when the harness store was cleanly inspected
 	// on this host and the run is past the creation grace period.
 	idleConvByID := make(map[string]contract.ReconcileSession)
+	busyConvByID := make(map[string]bool)
 	collectedSessionIDs := make(map[string]bool, len(allSessions))
 	for _, s := range allSessions {
 		collectedSessionIDs[s.SessionID] = true
-		if s.ConversationID != "" && s.Idle {
-			idleConvByID[s.ConversationID] = s
+		if s.ConversationID != "" {
+			if s.Idle {
+				idleConvByID[s.ConversationID] = s
+			} else {
+				busyConvByID[s.ConversationID] = true
+			}
 		}
 	}
 	missingBySession := make(map[string][]contract.OpenReconcileRun)
@@ -472,6 +477,9 @@ func runOnceLocked(ctx context.Context, opt Options, stateDir, epHash string) (S
 		}
 		ct, ok := contract.ParseStepTime(or.CreatedAt)
 		parentSess, parentIdle := idleConvByID[or.ConversationID]
+		if !parentIdle && busyConvByID[or.ConversationID] {
+			continue
+		}
 		if !parentIdle && (!ok || now.Sub(ct) < 10*time.Minute) {
 			continue
 		}
@@ -860,6 +868,7 @@ func sessionStateDigest(sess contract.ReconcileSession) string {
 		tailStart := len(runsCopy) - 3
 		for i := range runsCopy {
 			runsCopy[i].CreateIfMissing = false
+			runsCopy[i].LastActivityAt = ""
 			if runsCopy[i].Finalized && i < tailStart {
 				runsCopy[i].Steps = nil
 			}

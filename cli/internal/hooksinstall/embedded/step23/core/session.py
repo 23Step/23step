@@ -9,12 +9,16 @@ from step23.harnesses import read_harness_conv_summary
 
 
 def _db_meta_is_running(db_meta: dict, started_at: float = 0.0) -> bool:
-    if not isinstance(db_meta, dict) or not db_meta.get("status"):
+    if not isinstance(db_meta, dict) or not (db_meta.get("status") or db_meta.get("not_fully_idle")):
         return False
     if db_meta.get("killed"):
         return False
     st = str(db_meta.get("status") or "").strip().upper()
-    if db_meta.get("is_running") or st in ("CASCADE_RUN_STATUS_RUNNING", "CURSOR_STATUS_RUNNING", "RUNNING"):
+    if (
+        db_meta.get("is_running")
+        or db_meta.get("not_fully_idle")
+        or st in ("CASCADE_RUN_STATUS_RUNNING", "CURSOR_STATUS_RUNNING", "RUNNING")
+    ):
         return True
     upd_sec = float(db_meta.get("updated_at_sec") or 0.0)
     if st.startswith("CURSOR_STATUS_") and started_at > 0 and upd_sec > 0:
@@ -68,6 +72,10 @@ def resolve_session_meta(
             # The live composer row wins. A killed flag saved for the previous
             # turn must not follow into a later turn the DB does not mark killed.
             meta.pop("killed", None)
+        if db_meta.get("not_fully_idle"):
+            meta["not_fully_idle"] = True
+        elif db_meta.get("status") or "not_fully_idle" in db_meta:
+            meta.pop("not_fully_idle", None)
     parent_cid = first_str(meta, ("parent_conversation_id",))
     if parent_cid and parent_cid != raw_session and not meta.get("session_title"):
         parent_db = read_harness_conv_summary(

@@ -566,15 +566,21 @@ def uri_to_local_path(raw_uri: str) -> str:
     s = (raw_uri or "").strip()
     if not s:
         return ""
-    if s.startswith("file://"):
+    if s.lower().startswith("file://"):
         try:
             parsed = urllib.parse.urlparse(s)
             p = urllib.parse.unquote(parsed.path or "")
-            if os.name == "nt" and len(p) >= 3 and p[0] == "/" and p[2] == ":":
+            netloc = urllib.parse.unquote(parsed.netloc or "")
+            if len(netloc) == 2 and netloc[1] == ":" and netloc[0].isalpha():
+                p = netloc + p
+            elif len(p) >= 3 and p[0] == "/" and p[2] == ":" and p[1].isalpha():
                 p = p[1:]
             return p
         except Exception:
-            return s[7:]
+            trimmed = s[7:]
+            if len(trimmed) >= 3 and trimmed[0] == "/" and trimmed[2] == ":" and trimmed[1].isalpha():
+                trimmed = trimmed[1:]
+            return trimmed
     return os.path.expanduser(s)
 
 

@@ -189,11 +189,12 @@ def handle_preinvocation_first_turn(ctx: dict, finalize_interrupted_prior_turn) 
         )
     )
     fg_tail_slice = initial_steps[last_user_pos:] if last_user_pos >= 0 else initial_steps
+    fg_waiting_bg = first_str(read_json_file(os.path.join(base_state_dir, "turn_phase.json")), ("phase",)) == "waiting_bg_task"
     unflushed_after_finalized_fg = bool(
         not ctx["is_bg_step"]
         and not is_new_fg_prompt
         and not sys_after_user
-        and existing_conv_info.get("finalized") is True
+        and (existing_conv_info.get("finalized") is True or fg_waiting_bg)
         and transcript_path
         and initial_steps
         and turn_steps_completed(fg_tail_slice)

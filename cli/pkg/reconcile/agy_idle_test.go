@@ -317,3 +317,180 @@ func TestInferAgyStoreHarness(t *testing.T) {
 		}
 	}
 }
+
+func pathToFileURI(p string) string {
+	slashed := filepath.ToSlash(p)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return "file://" + slashed
+}
+
+func TestCleanWorkspaceURIWindowsDriveForms(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"file:///Users/alice/project", filepath.Clean("/Users/alice/project")},
+		{"file:///C:/Users/alice/task-392.log", filepath.Clean("C:/Users/alice/task-392.log")},
+		{"file://C:/Users/alice/task-392.log", filepath.Clean("C:/Users/alice/task-392.log")},
+		{"file:///c%3A/Users/alice/task-392.log", filepath.Clean("c:/Users/alice/task-392.log")},
+	}
+	for _, tc := range cases {
+		if got := cleanWorkspaceURI(tc.raw); got != tc.want {
+			t.Fatalf("cleanWorkspaceURI(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestAgyBackgroundTaskKeepsRunLivePastFiveMinutes(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	setupStore := func(t *testing.T, convID, status string, notFullyIdle int, dbModAgo, tpModAgo, logModAgo time.Duration, lines []string) (string, string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		dbPath := filepath.Join(dir, "conversation_summaries.db")
+		brainDir := filepath.Join(dir, "brain")
+		logsDir := filepath.Join(brainDir, convID, ".system_generated", "logs")
+		tasksDir := filepath.Join(brainDir, convID, ".system_generated", "tasks")
+		if err := os.MkdirAll(logsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(tasksDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		taskLog := filepath.Join(tasksDir, "task-392.log")
+		if err := os.WriteFile(taskLog, []byte("watching PR #120 checks...\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		logMod := now.Add(-logModAgo)
+		if err := os.Chtimes(taskLog, logMod, logMod); err != nil {
+			t.Fatal(err)
+		}
+
+		rendered := make([]string, len(lines))
+		for i, ln := range lines {
+			rendered[i] = strings.ReplaceAll(ln, "__TASK_LOG_URI__", pathToFileURI(taskLog))
+		}
+		tp := filepath.Join(logsDir, "transcript.jsonl")
+		if err := os.WriteFile(tp, []byte(strings.Join(rendered, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		tpMod := now.Add(-tpModAgo)
+		if err := os.Chtimes(tp, tpMod, tpMod); err != nil {
+			t.Fatal(err)
+		}
+
+		db, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(`CREATE TABLE conversation_summaries (
+			conversation_id TEXT PRIMARY KEY, title TEXT, step_count INTEGER, last_modified_time TEXT,
+			workspace_uris TEXT, status TEXT, agent_name TEXT, parent_conversation_id TEXT,
+			nesting_depth INTEGER, not_fully_idle INTEGER, killed INTEGER,
+			last_user_input_step_index INTEGER, raw_summary BLOB
+		)`); err != nil {
+			t.Fatal(err)
+		}
+		dbTS := now.Add(-dbModAgo).Format("2006-01-02 15:04:05.000000+00:00")
+		if _, err := db.Exec(`INSERT INTO conversation_summaries VALUES (?, ?, 10, ?, '[]', ?, '', '', 0, ?, 0, 0, NULL)`,
+			convID, "PR CI watch", dbTS, status, notFullyIdle); err != nil {
+			t.Fatal(err)
+		}
+		return dbPath, brainDir, taskLog
+	}
+
+	const convID = "3d5159d6-3dde-4568-808a-7166d26a0d9d"
+	promptLn := `{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T14:45:48Z","content":"<USER_REQUEST>\npush and merge and cut\n</USER_REQUEST>"}`
+	callBgLn := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:47:58Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"gh pr checks 120 --watch\"","WaitMsBeforeAsync":"5000"}}]}`
+	callDaemonLn := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:47:58Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"npm run dev\"","IsDaemon":"true"}}]}`
+	bgRunLn := `{"step_index":2,"type":"GENERIC","status":"RUNNING","created_at":"2026-12-09T14:48:06Z","content":"Created At: 2026-12-09T15:48:06+01:00\nTool is running as a background task with task id: ` + convID + `/task-392\nTask Description: gh pr checks 120 --watch\nTask logs are available at: __TASK_LOG_URI__\n"}`
+	replyWaitLn := `{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T14:48:13Z","content":"Watching PR #120 CI checks now."}`
+	wakeupLn := `{"step_index":4,"type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-09T15:02:58Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-09T15:02:57Z sender=` + convID + `/task-392 priority=MESSAGE_PRIORITY_HIGH content=Task id \"` + convID + `/task-392\" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>"}`
+	finalReplyLn := `{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T15:03:20Z","content":"All checks passed and PR #120 merged."}`
+	manageDoneLn := `{"step_index":4,"type":"GENERIC","status":"DONE","created_at":"2026-12-09T15:02:58Z","content":"Created At: 2026-12-09T16:02:57+01:00\nCompleted At: 2026-12-09T16:02:58+01:00\nTask: ` + convID + `/task-392\nStatus: DONE\n"}`
+
+	// 1. Exact bug repro: transcript & DB are 12m old (>5m agyDBRunningReplyIdleAfter),
+	//    status=CASCADE_RUN_STATUS_IDLE + not_fully_idle=1, task-392 is still running.
+	t.Run("active_bg_task_past_5m_stays_running", func(t *testing.T) {
+		dbPath, brainDir, _ := setupStore(t, convID, "CASCADE_RUN_STATUS_IDLE", 1, 12*time.Minute, 12*time.Minute, 15*time.Second,
+			[]string{promptLn, callBgLn, bgRunLn, replyWaitLn})
+		sessions := collectAntigravitySessions(ctx, Options{Hermetic: true, AgySummaryDB: dbPath, AgyBrainDir: brainDir},
+			now.Add(-30*time.Minute), map[string]bool{convID: true}, map[string]gitMeta{})
+		if len(sessions) != 1 || sessions[0].Idle || len(sessions[0].Runs) != 1 || sessions[0].Runs[0].Finalized {
+			t.Fatalf("expected active bg task run to stay open at 12m, got %+v", sessions)
+		}
+		if sessions[0].Runs[0].LastActivityAt == "" {
+			t.Fatalf("expected LastActivityAt from fresh task-392.log, got empty: %+v", sessions[0].Runs[0])
+		}
+	})
+
+	// 2. Long-running background task (>30m since transcript update) stays live while task.log keeps updating.
+	t.Run("active_bg_task_log_keeps_run_live_past_30m", func(t *testing.T) {
+		dbPath, brainDir, _ := setupStore(t, convID, "CASCADE_RUN_STATUS_IDLE", 1, 35*time.Minute, 35*time.Minute, 20*time.Second,
+			[]string{promptLn, callBgLn, bgRunLn, replyWaitLn})
+		sessions := collectAntigravitySessions(ctx, Options{Hermetic: true, AgySummaryDB: dbPath, AgyBrainDir: brainDir},
+			now.Add(-60*time.Minute), map[string]bool{convID: true}, map[string]gitMeta{})
+		if len(sessions) != 1 || sessions[0].Idle || len(sessions[0].Runs) != 1 || sessions[0].Runs[0].Finalized {
+			t.Fatalf("expected active bg task with fresh log to stay open at 35m, got %+v", sessions)
+		}
+	})
+
+	// 3. Once SYSTEM_MESSAGE wakeup arrives and DB flips not_fully_idle=0, run finalizes cleanly.
+	t.Run("bg_task_resolved_by_wakeup_finalizes", func(t *testing.T) {
+		dbPath, brainDir, _ := setupStore(t, convID, "CASCADE_RUN_STATUS_IDLE", 0, 10*time.Second, 10*time.Second, 10*time.Second,
+			[]string{promptLn, callBgLn, bgRunLn, replyWaitLn, wakeupLn, finalReplyLn})
+		sessions := collectAntigravitySessions(ctx, Options{Hermetic: true, AgySummaryDB: dbPath, AgyBrainDir: brainDir},
+			now.Add(-30*time.Minute), map[string]bool{convID: true}, map[string]gitMeta{})
+		if len(sessions) != 1 || !sessions[0].Idle || len(sessions[0].Runs) != 1 || !sessions[0].Runs[0].Finalized {
+			t.Fatalf("expected resolved bg task run to finalize, got %+v", sessions)
+		}
+	})
+
+	// 4. manage_task Status: DONE also clears active bg task so run finalizes when DB is idle.
+	t.Run("bg_task_resolved_by_manage_task_finalizes", func(t *testing.T) {
+		dbPath, brainDir, _ := setupStore(t, convID, "CASCADE_RUN_STATUS_IDLE", 0, 10*time.Second, 10*time.Second, 10*time.Second,
+			[]string{promptLn, callBgLn, bgRunLn, manageDoneLn, finalReplyLn})
+		sessions := collectAntigravitySessions(ctx, Options{Hermetic: true, AgySummaryDB: dbPath, AgyBrainDir: brainDir},
+			now.Add(-30*time.Minute), map[string]bool{convID: true}, map[string]gitMeta{})
+		if len(sessions) != 1 || !sessions[0].Idle || len(sessions[0].Runs) != 1 || !sessions[0].Runs[0].Finalized {
+			t.Fatalf("expected manage_task DONE bg task run to finalize, got %+v", sessions)
+		}
+	})
+
+	// 5. IsDaemon: true dev servers must NOT keep a completed turn open forever.
+	t.Run("daemon_only_bg_task_finalizes_immediately", func(t *testing.T) {
+		dbPath, brainDir, _ := setupStore(t, convID, "CASCADE_RUN_STATUS_IDLE", 1, 1*time.Minute, 1*time.Minute, 5*time.Second,
+			[]string{promptLn, callDaemonLn, bgRunLn, replyWaitLn})
+		sessions := collectAntigravitySessions(ctx, Options{Hermetic: true, AgySummaryDB: dbPath, AgyBrainDir: brainDir},
+			now.Add(-30*time.Minute), map[string]bool{convID: true}, map[string]gitMeta{})
+		if len(sessions) != 1 || !sessions[0].Idle || len(sessions[0].Runs) != 1 || !sessions[0].Runs[0].Finalized {
+			t.Fatalf("expected daemon-only bg task turn to finalize, got %+v", sessions)
+		}
+	})
+
+	// 6. DB status=IDLE + not_fully_idle=1 with no GENERIC RUNNING line (e.g. timer/subagent) stays open past 5m.
+	t.Run("db_idle_not_fully_idle_without_generic_running_stays_open_at_12m", func(t *testing.T) {
+		dbPath, brainDir, _ := setupStore(t, convID, "CASCADE_RUN_STATUS_IDLE", 1, 12*time.Minute, 12*time.Minute, 12*time.Minute,
+			[]string{promptLn, replyWaitLn})
+		sessions := collectAntigravitySessions(ctx, Options{Hermetic: true, AgySummaryDB: dbPath, AgyBrainDir: brainDir},
+			now.Add(-30*time.Minute), map[string]bool{convID: true}, map[string]gitMeta{})
+		if len(sessions) != 1 || sessions[0].Idle || len(sessions[0].Runs) != 1 || sessions[0].Runs[0].Finalized {
+			t.Fatalf("expected IDLE + not_fully_idle=1 turn to stay open at 12m, got %+v", sessions)
+		}
+	})
+
+	// 7. Stale DB status=RUNNING (without background tasks) still closes after 5m agyDBRunningReplyIdleAfter.
+	t.Run("stale_db_running_without_bg_task_closes_after_5m", func(t *testing.T) {
+		dbPath, brainDir, _ := setupStore(t, convID, "CASCADE_RUN_STATUS_RUNNING", 1, 12*time.Minute, 12*time.Minute, 12*time.Minute,
+			[]string{promptLn, replyWaitLn})
+		sessions := collectAntigravitySessions(ctx, Options{Hermetic: true, AgySummaryDB: dbPath, AgyBrainDir: brainDir},
+			now.Add(-30*time.Minute), map[string]bool{convID: true}, map[string]gitMeta{})
+		if len(sessions) != 1 || !sessions[0].Idle || len(sessions[0].Runs) != 1 || !sessions[0].Runs[0].Finalized {
+			t.Fatalf("expected stale DB RUNNING without bg task to close at 12m, got %+v", sessions)
+		}
+	})
+}

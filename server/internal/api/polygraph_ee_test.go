@@ -346,6 +346,9 @@ func TestPolygraphLeftIndexAndPreviewSVGInBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := srv.accounts.SetPlan(ctx, pOwner.OrgID, "pro", "active", "cus_pg_pro", "sub_pg_pro"); err != nil {
+		t.Fatalf("SetPlan pro: %v", err)
+	}
 	for _, pid := range []string{tenant.PluginPolygraph, tenant.PluginPRSync} {
 		if _, err := srv.accounts.UpsertPluginSubscription(ctx, tenant.PluginSubscription{
 			OrgID:               pOwner.OrgID,

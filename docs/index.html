@@ -1115,6 +1115,9 @@ and check which runs still have errors."</pre>
           <pre class="code-pre" role="tabpanel" id="mcp-manual" hidden><span class="cm">// Antigravity (~/.gemini/config/mcp_config.json) &amp; Cursor (~/.cursor/mcp.json)</span>
 { "mcpServers": { "23step-local": { "url": "http://127.0.0.1:8787/mcp" } } }
 
+<span class="cm">// Antigravity CLI headless `agy -p` allow rule (~/.gemini/antigravity-cli/settings.json)</span>
+{ "permissions": { "allow": ["mcp(23step-local/*)"] } }
+
 <span class="cm">// Claude Code (~/.claude.json or .mcp.json)</span>
 { "mcpServers": { "23step-local": { "type": "http", "url": "http://127.0.0.1:8787/mcp" } } }
 

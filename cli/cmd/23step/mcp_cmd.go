@@ -38,7 +38,12 @@ Usage:
   23step mcp proxy [--local|--url URL|--dev] [--token-file PATH] [--timeout 60s]
 
 Agents:
-  antigravity, claude (claude-code), codex, copilot (github-copilot, copilot-cli), cursor, gemini (gemini-cli), all
+  antigravity (agy, antigravity-cli), claude (claude-code), codex, copilot (github-copilot, copilot-cli), cursor, gemini (gemini-cli), all
+
+Note:
+  Installing for antigravity also adds "mcp(<name>/*)" under permissions.allow
+  in ~/.gemini/antigravity-cli/settings.json so headless "agy -p" runs can call
+  23step MCP tools without interactive approval.
 
 Examples:
   23step mcp install --global --local claude cursor codex gemini antigravity
@@ -264,6 +269,13 @@ func mcpStatusCmd(args []string) int {
 			}
 		}
 		fmt.Printf("  %-12s %-42s %s\n", a.Agent, mark, a.ConfigPath)
+		if a.Agent == "antigravity" && a.Configured && a.CLIAutoApproved != nil {
+			if *a.CLIAutoApproved {
+				fmt.Printf("  %-12s %-42s %s\n", "", fmt.Sprintf("headless CLI allowed (mcp(%s/*))", rep.ServerName), a.CLISettingsPath)
+			} else {
+				fmt.Printf("  %-12s %-42s %s\n", "", fmt.Sprintf("headless CLI missing mcp(%s/*) — re-run `23step mcp install`", rep.ServerName), a.CLISettingsPath)
+			}
+		}
 	}
 	return 0
 }

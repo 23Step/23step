@@ -85,12 +85,14 @@ Confirm `python3 --version` works in PATH (the embedded hook script uses Python 
 If the user opted in to inspecting local replay links from Antigravity:
 
 ```sh
-# Global (~/.gemini/config/mcp_config.json):
+# Global (~/.gemini/config/mcp_config.json + headless CLI allow rule in ~/.gemini/antigravity-cli/settings.json):
 23step mcp install --global --local antigravity
 
-# Or repository-only (.agents/mcp_config.json):
+# Or repository-only (.agents/mcp_config.json + headless CLI allow rule in ~/.gemini/antigravity-cli/settings.json):
 23step mcp install --repo --local antigravity
 ```
+
+This also adds `"mcp(23step-local/*)"` under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` so headless `agy -p` launches can call `23step-local` MCP tools without being auto-denied.
 
 ## 5. Install the 23step Overlay desktop HUD (optional, macOS & Linux)
 

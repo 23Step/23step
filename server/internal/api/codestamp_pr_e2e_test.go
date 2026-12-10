@@ -193,7 +193,12 @@ func TestSelfHostCodeStampPRHookToLiveSVGAndStepViewE2E(t *testing.T) {
 		t.Fatalf("CreateKey: %v", err)
 	}
 
-	// Enable CodeStamp (Free) via the real Marketplace subscribe endpoint + LastLook.
+	if srv.codeStampRequiresPaidPlan() {
+		if err := srv.accounts.SetPlan(ctx, ownerP.OrgID, "pro", "active", "cus_pr_hook_pro", "sub_pr_hook_pro"); err != nil {
+			t.Fatalf("SetPlan pro: %v", err)
+		}
+	}
+	// Enable CodeStamp via the real Marketplace subscribe endpoint + LastLook.
 	subResp := codeStampSessionJSONReq(t, http.MethodPost, ts.URL+"/app/marketplace/plugins/codestamp/subscribe", "", testOwner)
 	subResp.Body.Close()
 	if subResp.StatusCode != http.StatusOK {
@@ -526,6 +531,11 @@ func TestCodeStampPRCardToStepViewerAndPluginBarChromeE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrincipalForEmail owner: %v", err)
 	}
+	if srv.codeStampRequiresPaidPlan() {
+		if err := srv.accounts.SetPlan(ctx, ownerP.OrgID, "pro", "active", "cus_pr_card_pro", "sub_pr_card_pro"); err != nil {
+			t.Fatalf("SetPlan pro: %v", err)
+		}
+	}
 	reviewerEmail := "codestamp-reviewer@other-company.example"
 	reviewerP, err := srv.accounts.EnsureUserOrg(ctx, reviewerEmail)
 	if err != nil {
@@ -703,7 +713,7 @@ func TestCodeStampPRCardToStepViewerAndPluginBarChromeE2E(t *testing.T) {
 		"LastLook · 92/100 · Safe to merge",
 		"Cookie rotation regression tests passed",
 		"+ Run any plugin in step view",
-		"Open step replay &amp; select any plugin",
+		"Sign in to open step replay &amp; select any plugin",
 	} {
 		if !strings.Contains(richSVG, want) {
 			t.Fatalf("rich CodeStamp SVG missing %q:\n%s", want, richSVG)
@@ -796,17 +806,28 @@ func TestCodeStampPRCardToStepViewerAndPluginBarChromeE2E(t *testing.T) {
 		t.Fatalf("expected Reviewer Org B credits used=1 on Cloud/EE, got %d", revOrg.EffectiveAICreditsUsed(now))
 	}
 
-	// 6. Stage 5: Anonymous visitor clicks the SAME CodeStamp SVG on the PR ->
-	//    sees Author's public LastLook pill + Sign-in CTA in the selector popover!
+	// 6. Stage 5: Anonymous visitor still sees the PR CodeStamp SVG image rendered on GitHub/GitLab,
+	//    but clicking the CodeStamp link requires signing in with a 23step account (redirects to /auth/start; JSON returns 401)!
 	codeStampSetSession(t, cdp, appTS.URL, "")
 	cdp.call("Page.navigate", map[string]any{"url": appTS.URL + "/__mock_pr/" + share1.ShareID + "?v=anon"})
 	codeStampWaitJS(t, cdp, 10*time.Second, `document.getElementById('pr-codestamp-img').complete && document.getElementById('pr-codestamp-img').naturalWidth === 820`)
-	cdp.eval(`document.getElementById('pr-codestamp-link').click()`)
-	codeStampWaitJS(t, cdp, 10*time.Second, `location.pathname === '/s/`+share1.ShareID+`'`)
-	codeStampWaitJS(t, cdp, 10*time.Second, `!!document.querySelector('[data-step-plugin-pill="lastlook"][data-plugin-status="ready"]')`)
-	cdp.eval(`document.getElementById('step-plugins-btn').click()`)
-	codeStampWaitJS(t, cdp, 8*time.Second, `(function(){
-		var btn = document.querySelector('.step-plugins-signin-btn');
-		return !!btn && btn.getAttribute('href').indexOf('/auth/start?next=') === 0 && btn.getAttribute('href').indexOf('open_plugins%3D1') >= 0;
-	})()`)
+	noRedir := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	anonReq, _ := http.NewRequest(http.MethodGet, appTS.URL+"/s/"+share1.ShareID, nil)
+	anonReq.Header.Set("Accept", "text/html")
+	anonResp, err := noRedir.Do(anonReq)
+	if err != nil {
+		t.Fatalf("anonymous GET /s/%s: %v", share1.ShareID, err)
+	}
+	anonResp.Body.Close()
+	if anonResp.StatusCode != http.StatusFound || !strings.Contains(anonResp.Header.Get("Location"), "/auth/start?next=%2Fs%2F"+share1.ShareID) {
+		t.Fatalf("expected anonymous click on CodeStamp /s/%s to redirect to /auth/start, got %d loc=%q", share1.ShareID, anonResp.StatusCode, anonResp.Header.Get("Location"))
+	}
+	anonJSONResp, err := noRedir.Get(appTS.URL + "/s/" + share1.ShareID + ".json")
+	if err != nil {
+		t.Fatalf("anonymous GET /s/%s.json: %v", share1.ShareID, err)
+	}
+	anonJSONResp.Body.Close()
+	if anonJSONResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for anonymous JSON on CodeStamp /s/%s.json, got %d", share1.ShareID, anonJSONResp.StatusCode)
+	}
 }

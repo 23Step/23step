@@ -806,8 +806,7 @@ func waitTourCDPPage(profileDir string, logBuf *tourSyncBuf, exited <-chan error
 
 var tourCDPMsgID int
 
-func tourCDPCall(t *testing.T, ws *websocket.Conn, method string, params map[string]any) json.RawMessage {
-	t.Helper()
+func tourCDPCallErr(ws *websocket.Conn, method string, params map[string]any) (json.RawMessage, error) {
 	tourCDPMsgID++
 	id := tourCDPMsgID
 	payload, _ := json.Marshal(map[string]any{
@@ -818,12 +817,12 @@ func tourCDPCall(t *testing.T, ws *websocket.Conn, method string, params map[str
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := ws.Write(ctx, websocket.MessageText, payload); err != nil {
-		t.Fatalf("CDP write %s: %v", method, err)
+		return nil, fmt.Errorf("CDP write %s: %w", method, err)
 	}
 	for {
 		_, msg, err := ws.Read(ctx)
 		if err != nil {
-			t.Fatalf("CDP read %s: %v", method, err)
+			return nil, fmt.Errorf("CDP read %s: %w", method, err)
 		}
 		var env struct {
 			ID     int             `json:"id"`
@@ -836,19 +835,40 @@ func tourCDPCall(t *testing.T, ws *websocket.Conn, method string, params map[str
 			continue
 		}
 		if env.Error != nil {
-			t.Fatalf("CDP %s error: %s", method, env.Error.Message)
+			return nil, fmt.Errorf("CDP %s error: %s", method, env.Error.Message)
 		}
-		return env.Result
+		return env.Result, nil
 	}
 }
 
-func evalTourJS(t *testing.T, ws *websocket.Conn, expr string) string {
+func isTransientCDPNavErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "Inspected target navigated or closed") ||
+		strings.Contains(s, "Execution context was destroyed") ||
+		strings.Contains(s, "Cannot find context with specified id")
+}
+
+func tourCDPCall(t *testing.T, ws *websocket.Conn, method string, params map[string]any) json.RawMessage {
 	t.Helper()
-	res := tourCDPCall(t, ws, "Runtime.evaluate", map[string]any{
+	res, err := tourCDPCallErr(ws, method, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func evalTourJSErr(ws *websocket.Conn, expr string) (string, error) {
+	res, err := tourCDPCallErr(ws, "Runtime.evaluate", map[string]any{
 		"expression":    expr,
 		"returnByValue": true,
 		"awaitPromise":  true,
 	})
+	if err != nil {
+		return "", err
+	}
 	var parsed struct {
 		Result struct {
 			Type  string `json:"type"`
@@ -859,35 +879,57 @@ func evalTourJS(t *testing.T, ws *websocket.Conn, expr string) string {
 		} `json:"exceptionDetails"`
 	}
 	if err := json.Unmarshal(res, &parsed); err != nil {
-		t.Fatalf("decode Runtime.evaluate: %v (%s)", err, string(res))
+		return "", fmt.Errorf("decode Runtime.evaluate: %w (%s)", err, string(res))
 	}
 	if parsed.ExceptionDetails != nil {
-		t.Fatalf("JS exception for %q: %s", expr, parsed.ExceptionDetails.Text)
+		return "", fmt.Errorf("JS exception for %q: %s", expr, parsed.ExceptionDetails.Text)
 	}
 	switch v := parsed.Result.Value.(type) {
 	case string:
-		return v
+		return v, nil
 	case bool:
-		return strconv.FormatBool(v)
+		return strconv.FormatBool(v), nil
 	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
+		return strconv.FormatFloat(v, 'f', -1, 64), nil
 	case nil:
-		return ""
+		return "", nil
 	default:
 		b, _ := json.Marshal(v)
-		return string(b)
+		return string(b), nil
 	}
+}
+
+func evalTourJS(t *testing.T, ws *websocket.Conn, expr string) string {
+	t.Helper()
+	val, err := evalTourJSErr(ws, expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return val
 }
 
 func waitTourJS(t *testing.T, ws *websocket.Conn, condExpr string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
+	var lastErr error
 	for time.Now().Before(deadline) {
-		if evalTourJS(t, ws, "Boolean("+condExpr+")") == "true" {
+		val, err := evalTourJSErr(ws, "Boolean("+condExpr+")")
+		if err != nil {
+			if isTransientCDPNavErr(err) {
+				lastErr = err
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
+			t.Fatal(err)
+		}
+		if val == "true" {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	state := evalTourJS(t, ws, `JSON.stringify({path:location.pathname, search:location.search, wizard:window.__step23Wizard ? window.__step23Wizard.state() : null})`)
+	state, stateErr := evalTourJSErr(ws, `JSON.stringify({path:location.pathname, search:location.search, wizard:window.__step23Wizard ? window.__step23Wizard.state() : null})`)
+	if stateErr != nil {
+		t.Fatalf("timed out waiting for %s (lastErr=%v, stateErr=%v)", condExpr, lastErr, stateErr)
+	}
 	t.Fatalf("timed out waiting for %s (state=%s)", condExpr, state)
 }

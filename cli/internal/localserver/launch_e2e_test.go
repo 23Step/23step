@@ -570,37 +570,37 @@ exit 0
 	wsConn := startAndConnectTourChrome(t, chrome, ts.URL+"/app/launch")
 	defer wsConn.Close(websocket.StatusNormalClosure, "")
 
-	waitLocalJS := func(cond string) {
-		t.Helper()
-		waitTourJS(t, wsConn, cond)
+	waitLocalJS := func(tt *testing.T, cond string) {
+		tt.Helper()
+		waitTourJS(tt, wsConn, cond)
 	}
-	evalLocalJS := func(expr string) string {
-		t.Helper()
-		return evalTourJS(t, wsConn, expr)
+	evalLocalJS := func(tt *testing.T, expr string) string {
+		tt.Helper()
+		return evalTourJS(tt, wsConn, expr)
 	}
 
-	waitLocalJS(`!!document.getElementById("launch-host-label") && document.getElementById("launch-host-label").textContent === "my-local-mac.local"`)
+	waitLocalJS(t, `!!document.getElementById("launch-host-label") && document.getElementById("launch-host-label").textContent === "my-local-mac.local"`)
 
 	// 1. Local host is auto-online (no daemon tip), Shared facet is hidden in local_mode.
 	t.Run("LocalHostOnlineAndSharedFacetHidden", func(t *testing.T) {
-		if tipHidden := evalLocalJS(`String(document.getElementById("launch-daemon-tip").hidden)`); tipHidden != "true" {
+		if tipHidden := evalLocalJS(t, `String(document.getElementById("launch-daemon-tip").hidden)`); tipHidden != "true" {
 			t.Fatalf("expected offline daemon tip hidden on local host, got %q", tipHidden)
 		}
-		if dotOnline := evalLocalJS(`String(document.getElementById("launch-host-dot").classList.contains("online"))`); dotOnline != "true" {
+		if dotOnline := evalLocalJS(t, `String(document.getElementById("launch-host-dot").classList.contains("online"))`); dotOnline != "true" {
 			t.Fatalf("expected local host dot online")
 		}
-		evalLocalJS(`document.getElementById("launch-ctx-trigger").click(); "ok"`)
-		waitLocalJS(`!document.getElementById("launch-drawer-bg").hidden && document.getElementById("launch-facet-shared").hidden === true`)
-		evalLocalJS(`document.getElementById("launch-drawer-close").click(); "ok"`)
-		waitLocalJS(`document.getElementById("launch-drawer-bg").hidden`)
+		evalLocalJS(t, `document.getElementById("launch-ctx-trigger").click(); "ok"`)
+		waitLocalJS(t, `!document.getElementById("launch-drawer-bg").hidden && document.getElementById("launch-facet-shared").hidden === true`)
+		evalLocalJS(t, `document.getElementById("launch-drawer-close").click(); "ok"`)
+		waitLocalJS(t, `document.getElementById("launch-drawer-bg").hidden`)
 	})
 
 	// 2. Per-harness cli_available probes: missing claude shows UI · no CLI + Copy CLI install +
 	//    promoted Open in Claude UI button posting to /app/live/open-harness; missing codex shows CLI missing.
 	t.Run("MissingCLIAvailabilityHintsAndOpenInClaudeUI", func(t *testing.T) {
-		evalLocalJS(`document.getElementById("launch-harness-trigger").click(); "ok"`)
-		waitLocalJS(`!document.getElementById("launch-pop-harness").hidden`)
-		badges := evalLocalJS(`document.getElementById("launch-harnesses").textContent`)
+		evalLocalJS(t, `document.getElementById("launch-harness-trigger").click(); "ok"`)
+		waitLocalJS(t, `!document.getElementById("launch-pop-harness").hidden`)
+		badges := evalLocalJS(t, `document.getElementById("launch-harnesses").textContent`)
 		for _, want := range []string{"CLI + Resume", "UI · no CLI", "CLI missing"} {
 			if !strings.Contains(badges, want) {
 				t.Fatalf("harness popover missing expected availability badge %q:\n%s", want, badges)
@@ -608,20 +608,20 @@ exit 0
 		}
 
 		// Select Claude Code (missing CLI) -> warning hint, Copy CLI install visible, Open in Claude UI promoted.
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const btn = Array.from(document.querySelectorAll("#launch-harnesses button.launch-hbtn")).find((b) => b.textContent.includes("Claude Code"));
 			btn.click();
 		})()`)
-		waitLocalJS(`document.getElementById("launch-harness-label").textContent === "Claude Code" && !document.getElementById("launch-harness-hint").hidden && !document.getElementById("launch-copy-install").hidden && !document.getElementById("launch-open-ui").hidden && document.getElementById("launch-open-ui").classList.contains("launch-btn-claude")`)
+		waitLocalJS(t, `document.getElementById("launch-harness-label").textContent === "Claude Code" && !document.getElementById("launch-harness-hint").hidden && !document.getElementById("launch-copy-install").hidden && !document.getElementById("launch-open-ui").hidden && document.getElementById("launch-open-ui").classList.contains("launch-btn-claude")`)
 
 		// Type prompt and click Open in Claude UI -> posts to /app/live/open-harness with claude://code/new?q=...
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const ta = document.getElementById("launch-prompt");
 			ta.value = "Draft local release notes";
 			ta.dispatchEvent(new Event("input", {bubbles:true}));
 			document.getElementById("launch-open-ui").click();
 		})()`)
-		waitLocalJS(`document.getElementById("launch-feedback").textContent.includes("Opened Claude Desktop on this machine")`)
+		waitLocalJS(t, `document.getElementById("launch-feedback").textContent.includes("Opened Claude Desktop on this machine")`)
 		openMu.Lock()
 		gotOpened := append([]string(nil), openedURLs...)
 		openMu.Unlock()
@@ -630,45 +630,45 @@ exit 0
 		}
 
 		// Select Codex (missing CLI) -> CLI missing hint, Open in Claude UI hidden.
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			document.getElementById("launch-harness-trigger").click();
 			const btn = Array.from(document.querySelectorAll("#launch-harnesses button.launch-hbtn")).find((b) => b.textContent.includes("Codex"));
 			btn.click();
 		})()`)
-		waitLocalJS(`document.getElementById("launch-harness-label").textContent === "Codex" && !document.getElementById("launch-harness-hint").hidden && document.getElementById("launch-open-ui").hidden`)
+		waitLocalJS(t, `document.getElementById("launch-harness-label").textContent === "Codex" && !document.getElementById("launch-harness-hint").hidden && document.getElementById("launch-open-ui").hidden`)
 
 		// Switch back to Antigravity CLI (installed!).
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			document.getElementById("launch-harness-trigger").click();
 			const btn = Array.from(document.querySelectorAll("#launch-harnesses button.launch-hbtn")).find((b) => b.textContent.includes("Antigravity CLI"));
 			btn.click();
 		})()`)
-		waitLocalJS(`document.getElementById("launch-harness-label").textContent === "Antigravity CLI"`)
+		waitLocalJS(t, `document.getElementById("launch-harness-label").textContent === "Antigravity CLI"`)
 	})
 
 	// 3. Cross-harness @mention -> immediate local agy execution reading live local /mcp -> completed in UI!
 	t.Run("BrowserMentionImmediateLocalMCPExecution", func(t *testing.T) {
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const ta = document.getElementById("launch-prompt");
 			ta.focus();
 			ta.value = "FETCH_LOCAL_MCP @LOCAL_BROWSER_FACT_3381";
 			ta.setSelectionRange(ta.value.length, ta.value.length);
 			ta.dispatchEvent(new Event("input", {bubbles:true}));
 		})()`)
-		waitLocalJS(`!document.getElementById("launch-mentions").hidden && document.getElementById("launch-mentions").textContent.includes("LOCAL_BROWSER_FACT_3381")`)
-		evalLocalJS(`document.querySelector("#launch-mentions button.launch-mention-row").click(); "ok"`)
-		waitLocalJS(`document.getElementById("launch-selected-tray").textContent.includes("gemini-agent-prior-fact-99") && document.getElementById("launch-mode-badge").textContent === "New session + MCP context"`)
+		waitLocalJS(t, `!document.getElementById("launch-mentions").hidden && document.getElementById("launch-mentions").textContent.includes("LOCAL_BROWSER_FACT_3381")`)
+		evalLocalJS(t, `document.querySelector("#launch-mentions button.launch-mention-row").click(); "ok"`)
+		waitLocalJS(t, `document.getElementById("launch-selected-tray").textContent.includes("gemini-agent-prior-fact-99") && document.getElementById("launch-mode-badge").textContent === "New session + MCP context"`)
 
-		evalLocalJS(`document.getElementById("launch-submit").click(); "ok"`)
-		waitLocalJS(`(() => {
+		evalLocalJS(t, `document.getElementById("launch-submit").click(); "ok"`)
+		waitLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("FETCH_LOCAL_MCP"));
 			return !!row && row.querySelector(".launch-badge").textContent.trim() === "completed";
 		})()`)
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("FETCH_LOCAL_MCP"));
 			row.querySelector(".launch-job-toggle").click();
 		})()`)
-		waitLocalJS(`(() => {
+		waitLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("FETCH_LOCAL_MCP"));
 			const exp = row && row.querySelector(".launch-job-exp");
 			return !!exp && exp.textContent.includes("AGY_LOCAL_BROWSER_OK_4491") && exp.textContent.includes("LOCAL_BROWSER_FACT_3381");
@@ -678,42 +678,42 @@ exit 0
 	// 4. Remote host in local SQLite: offline daemon tip with --api, Cancel in browser, and
 	//    live completion of a second remote job via real reconcile.RunOnce.
 	t.Run("RemoteHostCancelAndReconcileDaemonExecution", func(t *testing.T) {
-		evalLocalJS(`document.getElementById("launch-clear-ctx").click(); "ok"`)
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `document.getElementById("launch-clear-ctx").click(); "ok"`)
+		evalLocalJS(t, `(() => {
 			document.getElementById("launch-host-trigger").click();
 			const hb = Array.from(document.querySelectorAll("#launch-host-list button.launch-hbtn")).find((b) => b.textContent.includes("remote-linux"));
 			hb.click();
 		})()`)
-		waitLocalJS(`document.getElementById("launch-host-label").textContent === "remote-linux" && !document.getElementById("launch-daemon-tip").hidden && document.getElementById("launch-daemon-cmd").textContent.includes("--api ")`)
+		waitLocalJS(t, `document.getElementById("launch-host-label").textContent === "remote-linux" && !document.getElementById("launch-daemon-tip").hidden && document.getElementById("launch-daemon-cmd").textContent.includes("--api ")`)
 
 		// Queue & cancel job 1.
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const ta = document.getElementById("launch-prompt");
 			ta.value = "Remote job to cancel in local UI";
 			ta.dispatchEvent(new Event("input", {bubbles:true}));
 			document.getElementById("launch-submit").click();
 		})()`)
-		waitLocalJS(`(() => {
+		waitLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Remote job to cancel in local UI"));
 			return !!row && row.querySelector(".launch-badge").textContent.trim() === "pending";
 		})()`)
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Remote job to cancel in local UI"));
 			Array.from(row.querySelectorAll("button")).find((b) => b.textContent.trim() === "Cancel").click();
 		})()`)
-		waitLocalJS(`(() => {
+		waitLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Remote job to cancel in local UI"));
 			return !!row && row.querySelector(".launch-badge").textContent.trim() === "canceled";
 		})()`)
 
 		// Queue job 2 and execute via real reconcile.RunOnce daemon -> browser sees completed!
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const ta = document.getElementById("launch-prompt");
 			ta.value = "Remote job claimed by reconcile";
 			ta.dispatchEvent(new Event("input", {bubbles:true}));
 			document.getElementById("launch-submit").click();
 		})()`)
-		waitLocalJS(`(() => {
+		waitLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Remote job claimed by reconcile"));
 			return !!row && row.querySelector(".launch-badge").textContent.trim() === "pending";
 		})()`)
@@ -740,8 +740,8 @@ exit 0
 		if err != nil || st.LaunchesStarted != 1 {
 			t.Fatalf("remote reconcile failed: err=%v stats=%+v", err, st)
 		}
-		evalLocalJS(`document.getElementById("launch-refresh").click(); "ok"`)
-		waitLocalJS(`(() => {
+		evalLocalJS(t, `document.getElementById("launch-refresh").click(); "ok"`)
+		waitLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Remote job claimed by reconcile"));
 			return !!row && row.querySelector(".launch-badge").textContent.trim() === "completed";
 		})()`)
@@ -760,27 +760,27 @@ exit 0
 		} {
 			tourCDPCall(t, wsConn, "Page.navigate", map[string]any{"url": ts.URL + tc.path})
 			time.Sleep(250 * time.Millisecond)
-			waitLocalJS(`!!document.querySelector(` + fmt.Sprintf("%q", tc.sel) + `)`)
-			evalLocalJS(`document.querySelector(` + fmt.Sprintf("%q", tc.sel) + `).click(); "ok"`)
-			waitLocalJS(`location.pathname === "/app/launch" && document.getElementById("launch-mode-badge") && document.getElementById("launch-mode-badge").textContent === "Native CLI resume" && document.getElementById("launch-cmd-preview").textContent.includes("--conversation conv-br-agy-1") && document.activeElement.id === "launch-prompt"`)
+			waitLocalJS(t, `!!document.querySelector(`+fmt.Sprintf("%q", tc.sel)+`)`)
+			evalLocalJS(t, `document.querySelector(`+fmt.Sprintf("%q", tc.sel)+`).click(); "ok"`)
+			waitLocalJS(t, `location.pathname === "/app/launch" && document.getElementById("launch-mode-badge") && document.getElementById("launch-mode-badge").textContent === "Native CLI resume" && document.getElementById("launch-cmd-preview").textContent.includes("--conversation conv-br-agy-1") && document.activeElement.id === "launch-prompt"`)
 		}
 
 		// Submit the natively resumed session and confirm immediate completion with --conversation flag.
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const ta = document.getElementById("launch-prompt");
 			ta.value = "Finish local agy native resume";
 			ta.dispatchEvent(new Event("input", {bubbles:true}));
 			document.getElementById("launch-submit").click();
 		})()`)
-		waitLocalJS(`(() => {
+		waitLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Finish local agy native resume"));
 			return !!row && row.querySelector(".launch-badge").textContent.trim() === "completed";
 		})()`)
-		evalLocalJS(`(() => {
+		evalLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Finish local agy native resume"));
 			row.querySelector(".launch-job-toggle").click();
 		})()`)
-		waitLocalJS(`(() => {
+		waitLocalJS(t, `(() => {
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Finish local agy native resume"));
 			return !!row && row.querySelector(".launch-job-exp") && row.querySelector(".launch-job-exp").textContent.includes("--conversation conv-br-agy-1 -p Finish local agy native resume");
 		})()`)

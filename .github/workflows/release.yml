@@ -1064,58 +1064,15 @@ jobs:
           else
             echo "::warning::Skipping Casks/23step-overlay.rb update because macOS overlay bundles were not Apple Developer ID signed & notarized."
           fi
-      - name: Push formula & cask to 23Step/homebrew-tap
+      - name: Open and merge pull request on 23Step/homebrew-tap
         env:
           TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || '23Step/homebrew-tap' }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAP_SSH_KEY: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
           TAG: ${{ needs.prepare.outputs.tag }}
           OVERLAY_MACOS_SIGNED: ${{ needs.build-overlay.outputs.macos_signed }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${TAP_TOKEN}" && -z "${TAP_SSH_KEY}" ]]; then
-            msg="Neither HOMEBREW_TAP_TOKEN nor HOMEBREW_TAP_SSH_KEY is configured; refusing to silently skip ${TAP_REPO} update for ${TAG}."
-            echo "::error::${msg}"
-            echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"
-            exit 1
-          fi
-
-          TAP_DIR="${RUNNER_TEMP}/homebrew-tap"
-          rm -rf "${TAP_DIR}"
-
-          if [[ -n "${TAP_TOKEN}" ]]; then
-            git clone --depth=1 "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" "${TAP_DIR}"
-          else
-            KEY_FILE="${RUNNER_TEMP}/homebrew_tap_deploy_key"
-            (umask 077 && printf '%s\n' "${TAP_SSH_KEY}" > "${KEY_FILE}")
-            export GIT_SSH_COMMAND="ssh -i ${KEY_FILE} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-            git clone --depth=1 "git@github.com:${TAP_REPO}.git" "${TAP_DIR}"
-          fi
-
-          mkdir -p "${TAP_DIR}/Formula" "${TAP_DIR}/Aliases"
-          cp rendered-tap/Formula/step23.rb "${TAP_DIR}/Formula/step23.rb"
-          rm -f "${TAP_DIR}/Aliases/23step"
-          ln -s "../Formula/step23.rb" "${TAP_DIR}/Aliases/23step"
-
-          staged_files=(Formula/step23.rb Aliases/23step)
-          commit_msg="chore(release): bump 23step to ${TAG}"
-          if [[ "${OVERLAY_MACOS_SIGNED}" == "true" && -f rendered-tap/Casks/23step-overlay.rb ]]; then
-            mkdir -p "${TAP_DIR}/Casks"
-            cp rendered-tap/Casks/23step-overlay.rb "${TAP_DIR}/Casks/23step-overlay.rb"
-            staged_files+=(Casks/23step-overlay.rb)
-            commit_msg="chore(release): bump 23step & 23step-overlay to ${TAG}"
-          fi
-
-          cd "${TAP_DIR}"
-          git add "${staged_files[@]}"
-          if git diff --cached --quiet; then
-            echo "Homebrew tap ${TAP_REPO} is already up to date for ${TAG}."
-            exit 0
-          fi
-          git config user.name "23step-release-bot"
-          git config user.email "release-bot@23step.com"
-          git commit -m "${commit_msg}"
-          git push origin HEAD:main
+          RENDERED_DIR: rendered-tap
+        run: bash packaging/update-homebrew-tap.sh
 
   publish-pypi:
     name: Publish wheels to PyPI

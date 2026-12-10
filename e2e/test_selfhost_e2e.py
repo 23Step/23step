@@ -13,12 +13,15 @@ containers. Covers ALL self-hosted onboarding paths:
     - OSS edition boundaries (`/app/brain` returns AGPLv3 upgrade page, `/api/support/chat` 404)
     - Real `23step` CLI hooks + real Headless Chromium CDP click screenshot -> self-hosted server
     - Authenticated Self-Hosted MCP (`401` unauth -> `200` with Bearer key)
+    - Remote Launch E2E (`sessions:launch` scope isolation, compiled `23step reconcile --watch --enable-launches`
+      with `--allowed-workspaces` and secret redaction, Playwright `/app/launch` UI & org-admin `launches_disabled` policy)
     - (Post-restart persistence check runs in `test_selfhost_e2e.sh` after `docker restart`)
 
   Path 3B — Postgres 16 + Forced Row-Level Security (`docker-compose.postgres.yml`):
     - Verified after `/migrate` init container + `postgres-init.sql` (`step23_runtime` `NOBYPASSRLS`)
     - First-run admin setup (`local_users` & `members` under forced RLS), login, API key,
-      real `23step` CLI hook turn ingest, and authenticated MCP read under forced RLS
+      real `23step` CLI hook turn ingest, authenticated MCP read, AND full Remote Launch E2E
+      (`user_host_harnesses`, `user_host_daemons`, `session_launch_requests`) under forced RLS
 
   Path 3C — Enterprise SSO Auth Modes:
     - Generic OIDC with real RS256 JWKS + PKCE S256 (`/auth/oidc/start` -> `/authorize` -> `/auth/oidc/callback` -> `/auth/me`)
@@ -760,6 +763,311 @@ def verify_selfhost_browser_search_e2e(
     log(f"  Verified browser E2E search across Sessions, Runs, and Replays ({label}).")
 
 
+def verify_selfhost_launch_e2e(
+    base_url: str,
+    proxy_url: str,
+    cookie: str,
+    telemetry_key: str,
+    repo_dir: Path,
+    host_label: str,
+    label: str,
+) -> None:
+    """Verifies Remote Launch end-to-end against a self-hosted server (SQLite or Postgres forced RLS).
+
+    Covers `sessions:launch` scope isolation, compiled `23step reconcile` opt-in & `--allowed-workspaces`,
+    live `--watch --enable-launches` execution with secret redaction & basename-only log_path,
+    Playwright `/app/launch` live status & Cancel button, and org-admin `launches_disabled` policy toggle.
+    """
+    # 1. Seed deterministic host/harness/workspace via POST /runs/reconcile.
+    reconcile_seed = {
+        "hostname": host_label,
+        "sessions": [
+            {
+                "harness": "claude",
+                "session_id": f"claude-agent-sh-launch-{label}",
+                "conversation_id": f"sh-launch-{label}",
+                "session_title": f"Self-host launch seed ({label})",
+                "workspace": str(repo_dir),
+                "hostname": host_label,
+                "create_missing_runs": True,
+                "runs": [
+                    {
+                        "prompt": f"Self-host launch seed ({label})",
+                        "model": "claude-sonnet-4-6",
+                        "create_if_missing": True,
+                        "finalized": True,
+                        "steps": [
+                            {"key": "s1", "kind": "thought", "text": "seed step", "status": "ok"},
+                            {"key": "s2", "kind": "assistant_response", "text": f"SELFHOST_SEED_{label}", "status": "ok"},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    code, _, _, body = http_req(
+        "POST",
+        f"{base_url}/runs/reconcile",
+        headers={"Authorization": f"Bearer {telemetry_key}"},
+        json_body=reconcile_seed,
+    )
+    assert code == 200, f"[{label}] seed /runs/reconcile -> {code}: {body!r}"
+
+    def fetch_launch_data() -> dict:
+        c, _, _, raw = http_req("GET", f"{base_url}/app/launch/data", cookie=cookie, headers={"Accept": "application/json"})
+        assert c == 200, f"[{label}] GET /app/launch/data -> {c}: {raw!r}"
+        return json.loads(raw.decode("utf-8"))
+
+    init_data = fetch_launch_data()
+    host_rec = next((h for h in (init_data.get("hosts") or []) if h.get("hostname") == host_label), None)
+    assert host_rec is not None, f"[{label}] seeded host {host_label} missing from /app/launch/data: {init_data}"
+    assert host_rec.get("daemon_online") is False, f"[{label}] expected offline host before heartbeat: {host_rec}"
+
+    # 2. Telemetry-only key (missing `sessions:launch`) MUST be rejected with 403 on create & claim.
+    code, _, _, body = http_req(
+        "POST",
+        f"{base_url}/app/launch",
+        headers={"Authorization": f"Bearer {telemetry_key}"},
+        json_body={"hostname": host_label, "harness": "claude", "workspace": str(repo_dir), "prompt": "blocked by scope"},
+    )
+    assert code == 403, f"[{label}] telemetry key POST /app/launch expected 403, got {code}: {body!r}"
+    code, _, _, body = http_req(
+        "POST",
+        f"{base_url}/sessions/launches/claim",
+        headers={"Authorization": f"Bearer {telemetry_key}"},
+        json_body={"hostname": host_label, "machine_id": "m_scope_check_1234"},
+    )
+    assert code == 403, f"[{label}] telemetry key claim expected 403, got {code}: {body!r}"
+
+    # 3. Mint a dedicated `sessions:launch`-scoped key.
+    code, _, _, key_body = http_req(
+        "POST",
+        f"{base_url}/app/keys",
+        cookie=cookie,
+        headers={"Sec-Fetch-Site": "same-origin"},
+        json_body={"name": f"e2e-launch-{label}", "scopes": ["runs:read", "runs:write", "sessions:launch"]},
+    )
+    assert code == 201, f"[{label}] POST /app/keys (sessions:launch) -> {code}: {key_body!r}"
+    launch_key = json.loads(key_body.decode("utf-8"))["token"]
+    assert launch_key, f"[{label}] missing launch key token"
+
+    # 4. Stage a mock `claude` CLI binary that echoes a marker + dynamically built synthetic secret.
+    launch_work = Path(tempfile.mkdtemp(prefix=f"sh-launch-{label}-"))
+    try:
+        mock_bin = launch_work / "bin"
+        other_ws = launch_work / "other-ws"
+        state_dir = launch_work / "state"
+        mock_bin.mkdir(parents=True)
+        other_ws.mkdir(parents=True)
+        state_dir.mkdir(parents=True)
+
+        marker = f"SELFHOST_LAUNCH_OK_{label.upper()}"
+        synthetic_secret = "ghp" + "_" + "9876543210zyxwvutsrqponmlkjihgfedcbaABCD"
+        mock_claude = mock_bin / "claude"
+        mock_claude.write_text(
+            "#!/bin/sh\n"
+            "set -eu\n"
+            f'echo "{marker}"\n'
+            'echo "PWD=$(pwd)"\n'
+            'echo "LEAK=${E2E_SYNTHETIC_SECRET:-}"\n'
+            'printf "ARGS=%s\\n" "$*"\n',
+            encoding="utf-8",
+        )
+        os.chmod(mock_claude, 0o755)
+
+        tok_file = state_dir / "launch-key"
+        tok_file.write_text(launch_key + "\n", encoding="utf-8")
+        os.chmod(tok_file, 0o600)
+
+        daemon_env = {
+            "PATH": f"{mock_bin}:{os.environ.get('PATH', '')}",
+            "STEP23_DISABLE_AUTO_UPDATE": "1",
+            "E2E_SYNTHETIC_SECRET": synthetic_secret,
+        }
+        base_rec_cmd = [
+            "23step",
+            "reconcile",
+            "--api",
+            proxy_url,
+            "--token-file",
+            str(tok_file),
+            "--hostname",
+            host_label,
+            "--state-dir",
+            str(state_dir),
+        ]
+
+        def queue_job(prompt_text: str) -> str:
+            c, _, _, raw = http_req(
+                "POST",
+                f"{base_url}/app/launch",
+                cookie=cookie,
+                headers={"Sec-Fetch-Site": "same-origin"},
+                json_body={
+                    "hostname": host_label,
+                    "harness": "claude",
+                    "workspace": str(repo_dir),
+                    "permission_mode": "default",
+                    "prompt": prompt_text,
+                },
+            )
+            assert c == 201, f"[{label}] POST /app/launch -> {c}: {raw!r}"
+            return json.loads(raw.decode("utf-8"))["launch"]["id"]
+
+        def find_job(jid: str) -> dict:
+            data = fetch_launch_data()
+            j = next((x for x in (data.get("launches") or []) if x.get("id") == jid), None)
+            assert j is not None, f"[{label}] launch {jid} missing from /app/launch/data"
+            return j
+
+        # 4a. Default reconcile (no `--enable-launches`) must claim 0 jobs.
+        job1_id = queue_job(f"Allowlist guard check ({label})")
+        p_off = run_cmd(base_rec_cmd + ["--json"], env=daemon_env)
+        assert json.loads(p_off.stdout.strip().splitlines()[-1]).get("launches_claimed", 0) == 0
+        assert find_job(job1_id)["status"] == "pending"
+
+        # 4b. `--allowed-workspaces <other_ws>` claims job 1 and fails it immediately.
+        p_deny = run_cmd(
+            base_rec_cmd + ["--enable-launches", "--allowed-workspaces", str(other_ws), "--json"],
+            env=daemon_env,
+        )
+        st_deny = json.loads(p_deny.stdout.strip().splitlines()[-1])
+        assert st_deny.get("launches_claimed", 0) == 1 and st_deny.get("launches_started", 0) == 0, st_deny
+        j1 = find_job(job1_id)
+        assert j1["status"] == "failed" and "allowed workspaces" in (j1.get("error") or "").lower(), j1
+
+        # 4c. Live `23step reconcile --watch --enable-launches --allowed-workspaces <repo_dir>` executes job 2!
+        job2_prompt = f"Live self-host daemon execution ({label})"
+        job2_id = queue_job(job2_prompt)
+        watch_proc = subprocess.Popen(
+            base_rec_cmd
+            + [
+                "--watch",
+                "--interval",
+                "400ms",
+                "--idle-exit",
+                "30s",
+                "--enable-launches",
+                "--allowed-workspaces",
+                str(repo_dir),
+            ],
+            env={**os.environ, **daemon_env},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            j2 = None
+            deadline = time.time() + 25.0
+            while time.time() < deadline:
+                cand = find_job(job2_id)
+                if cand.get("status") in ("completed", "failed"):
+                    j2 = cand
+                    break
+                time.sleep(0.2)
+            assert j2 is not None, f"[{label}] daemon watch launch {job2_id} timed out"
+            assert j2["status"] == "completed", f"[{label}] launch failed: {j2}"
+            tail = j2.get("output_tail") or ""
+            assert marker in tail, f"[{label}] expected {marker!r} in output_tail, got:\n{tail}"
+            assert str(repo_dir) in tail, f"[{label}] expected workspace cwd in output_tail, got:\n{tail}"
+            assert synthetic_secret not in tail, f"[{label}] synthetic secret was NOT redacted in output_tail!"
+            assert j2.get("log_path") and "/" not in j2["log_path"], f"[{label}] expected basename-only log_path, got {j2.get('log_path')!r}"
+        finally:
+            watch_proc.terminate()
+            try:
+                watch_proc.wait(timeout=5)
+            except Exception:
+                watch_proc.kill()
+
+        after_data = fetch_launch_data()
+        host_online = next((h for h in (after_data.get("hosts") or []) if h.get("hostname") == host_label), None)
+        assert host_online is not None and host_online.get("daemon_online") is True, host_online
+        assert host_online.get("daemon_cli_version"), host_online
+        assert (host_online.get("daemon_machine_id") or "").startswith("m_"), host_online
+
+        # 5. Playwright Chromium UI verification on `/app/launch` and `/app/settings` org policy toggle.
+        cancel_prompt = f"Pending UI cancel check ({label})"
+        job3_id = queue_job(cancel_prompt)
+
+        pw_cookies = []
+        for part in cookie.split(";"):
+            part = part.strip()
+            if "=" in part:
+                ck_name, ck_val = part.split("=", 1)
+                pw_cookies.append({"name": ck_name.strip(), "value": ck_val.strip(), "url": proxy_url})
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            try:
+                ctx = browser.new_context(viewport={"width": 1280, "height": 860})
+                ctx.add_cookies(pw_cookies)
+                page = ctx.new_page()
+
+                # Verify completed job & online host, then cancel job 3 from the browser UI.
+                page.goto(f"{proxy_url}/app/launch", wait_until="domcontentloaded")
+                page.wait_for_function(
+                    "(want) => document.getElementById('launch-host-label') && document.getElementById('launch-host-label').textContent.trim().length > 0",
+                    timeout=15000,
+                )
+                done_row = page.locator("#launch-history .launch-job", has_text=job2_prompt).first
+                done_row.wait_for(state="visible", timeout=10000)
+                done_row.locator(".launch-badge.st-completed").wait_for(state="visible", timeout=5000)
+
+                c_row = page.locator("#launch-history .launch-job", has_text=cancel_prompt).first
+                c_row.wait_for(state="visible", timeout=10000)
+                c_row.get_by_role("button", name="Cancel", exact=True).click()
+                c_row.locator(".launch-badge.st-canceled").wait_for(state="visible", timeout=10000)
+                assert find_job(job3_id)["status"] == "canceled"
+
+                # Org admin disables Remote Launch in `/app/settings` -> verify `/app/launch` banner & 403.
+                page.goto(f"{proxy_url}/app/settings", wait_until="domcontentloaded")
+                page.wait_for_selector("#settings-launch-policy", timeout=10000)
+                page.wait_for_selector("#pref-launches-disabled", state="attached", timeout=10000)
+                with page.expect_navigation(wait_until="domcontentloaded", timeout=10000):
+                    page.evaluate(
+                        """() => {
+                            const cb = document.getElementById('pref-launches-disabled');
+                            cb.checked = true;
+                            cb.closest('form').querySelector('button[type="submit"]').click();
+                        }"""
+                    )
+                assert page.locator("#pref-launches-disabled").is_checked(), f"[{label}] checkbox did not persist checked after POST"
+
+                page.goto(f"{proxy_url}/app/launch", wait_until="domcontentloaded")
+                page.wait_for_selector("#launch-disabled-banner:not([hidden])", timeout=10000)
+                assert page.locator("#launch-submit").is_disabled(), f"[{label}] submit should be disabled under org policy"
+
+                c_blk, _, _, b_blk = http_req(
+                    "POST",
+                    f"{base_url}/app/launch",
+                    cookie=cookie,
+                    headers={"Sec-Fetch-Site": "same-origin"},
+                    json_body={"hostname": host_label, "harness": "claude", "workspace": str(repo_dir), "prompt": "blocked by org policy"},
+                )
+                assert c_blk == 403 and b"disabled" in b_blk.lower(), f"[{label}] expected 403 disabled, got {c_blk}: {b_blk!r}"
+
+                # Restore org policy cleanly so subsequent tests see Launches enabled.
+                page.goto(f"{proxy_url}/app/settings", wait_until="domcontentloaded")
+                page.wait_for_selector("#settings-launch-policy", timeout=10000)
+                page.wait_for_selector("#pref-launches-disabled", state="attached", timeout=10000)
+                with page.expect_navigation(wait_until="domcontentloaded", timeout=10000):
+                    page.evaluate(
+                        """() => {
+                            const cb = document.getElementById('pref-launches-disabled');
+                            cb.checked = false;
+                            cb.closest('form').querySelector('button[type="submit"]').click();
+                        }"""
+                    )
+                assert not page.locator("#pref-launches-disabled").is_checked(), f"[{label}] checkbox did not persist unchecked after POST"
+            finally:
+                browser.close()
+
+        assert fetch_launch_data().get("launches_disabled") is False, f"[{label}] failed to restore launches_disabled=false"
+        log(f"  Verified Remote Launch E2E on {label}: scope guard, daemon --watch, secret redaction, UI cancel & org policy.")
+    finally:
+        shutil.rmtree(launch_work, ignore_errors=True)
+
+
 def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
     log("=== [Path 3A] 1-Container Embedded SQLite + Non-Interactive Admin Bootstrap + CLI/CDP/MCP ===")
     # 1. Health & edition check
@@ -970,6 +1278,9 @@ def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
             cdp_run_id=cdp_run_id,
         )
 
+        # Verify Remote Launch E2E on 1-container SQLite OSS
+        verify_selfhost_launch_e2e(SQLITE_URL, proxy.url, cookie, api_key, repo_dir, "sh-sqlite-launch-host", "sqlite")
+
         # Persist cookie + run_id so shell runner can test survival across `docker restart sh-sqlite`!
         if PERSIST_OUT:
             Path(PERSIST_OUT).write_text(
@@ -1023,6 +1334,7 @@ def test_path_3b_postgres_forced_rls(repo_dir: Path) -> None:
             prompt_phrase="Postgres 16 forced RLS",
         )
         log(f"  Recorded run, verified MCP & browser search E2E over Postgres 16 forced RLS: run_id={run_id}")
+        verify_selfhost_launch_e2e(PG_URL, proxy.url, cookie, api_key, repo_dir, "sh-pg-launch-host", "postgres-rls")
     finally:
         proxy.close()
 

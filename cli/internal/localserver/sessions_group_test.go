@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
 )
@@ -621,5 +622,89 @@ func TestLocalSessionsSearchMatchOnWakeupResolvesParentSession(t *testing.T) {
 	}
 	if list.Sessions[0].SessionID != "sess-search-parent" || !strings.HasSuffix(list.Sessions[0].Href, "/app/sessions/sess-search-parent") {
 		t.Fatalf("expected canonical parent session_id sess-search-parent, got sid=%q href=%q", list.Sessions[0].SessionID, list.Sessions[0].Href)
+	}
+}
+
+func TestLocalSessionDetailSortsRunsLatestFirst(t *testing.T) {
+	srv, err := New(Config{
+		DataDir: filepath.Join(t.TempDir(), "local"),
+		Version: "test",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ctx := context.Background()
+	st := srv.Store()
+
+	const sid = "sess-local-latest-first"
+	createRun := func(prompt, prevID string, isBg bool) RunRecord {
+		t.Helper()
+		req := contract.CreateRunRequest{
+			SessionID:      sid,
+			ConversationID: "conv-local-latest-first",
+			SessionTitle:   "Local Session Ordering",
+			Prompt:         prompt,
+			PreviousStep:   prevID,
+			IsBackground:   isBg,
+		}
+		if isBg {
+			req.BackgroundKind = "subagent"
+		}
+		r, _, err := st.CreateOrJoinRun(ctx, req)
+		if err != nil {
+			t.Fatalf("CreateOrJoinRun: %v", err)
+		}
+		if _, err := st.FinalizeRun(ctx, r.ID, contract.FinalizeRequest{Outcome: contract.StepStatusCompleted}); err != nil {
+			t.Fatalf("FinalizeRun: %v", err)
+		}
+		return r
+	}
+
+	r1 := createRun("First prompt", "", false)
+	time.Sleep(2 * time.Millisecond)
+	r2 := createRun("Second background task", r1.ID, true)
+	time.Sleep(2 * time.Millisecond)
+	r3 := createRun("Latest prompt", r1.ID, false)
+
+	// 1. HTML detail page renders runs latest-first (r3 -> r2 -> r1).
+	htmlResp, err := http.Get(ts.URL + "/app/sessions/" + sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer htmlResp.Body.Close()
+	if htmlResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /app/sessions/%s HTML status=%d", sid, htmlResp.StatusCode)
+	}
+	bodyBytes, _ := io.ReadAll(htmlResp.Body)
+	body := string(bodyBytes)
+	i3 := strings.Index(body, `data-run-id="`+r3.ID+`"`)
+	i2 := strings.Index(body, `data-run-id="`+r2.ID+`"`)
+	i1 := strings.Index(body, `data-run-id="`+r1.ID+`"`)
+	if i3 < 0 || i2 < 0 || i1 < 0 || !(i3 < i2 && i2 < i1) {
+		t.Fatalf("expected HTML runs latest-first (r3 < r2 < r1), got indices r3=%d r2=%d r1=%d", i3, i2, i1)
+	}
+
+	// 2. JSON detail response returns runs latest-first as well.
+	jReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/sessions/"+sid, nil)
+	jReq.Header.Set("Accept", "application/json")
+	jResp, err := http.DefaultClient.Do(jReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jResp.Body.Close()
+	var detail localListedSession
+	if err := json.NewDecoder(jResp.Body).Decode(&detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.PreviewRuns) != 3 || detail.PreviewRuns[0].ID != r3.ID || detail.PreviewRuns[1].ID != r2.ID || detail.PreviewRuns[2].ID != r1.ID {
+		t.Fatalf("expected JSON runs latest-first [%s, %s, %s], got %+v", r3.ID, r2.ID, r1.ID, detail.PreviewRuns)
+	}
+	if detail.LatestRunHref != "/s/"+r3.ID {
+		t.Fatalf("expected LatestRunHref=/s/%s, got %q", r3.ID, detail.LatestRunHref)
 	}
 }

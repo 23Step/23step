@@ -9,6 +9,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -906,6 +908,8 @@ func (s *Server) sessionDetailPage(w http.ResponseWriter, r *http.Request) {
 	canLaunch := signedIn && p.OrgID != "" && p.OrgID == runsOrgID && p.UploadRun == ""
 	sessionAllOwned := canLaunch && allRunsOwnedBy(runs, email)
 	sessionSummary := buildListedSession(mainGroup, statsByID, "", 0)
+	// Sort runs latest-first on the specific session detail view (JSON + HTML).
+	slices.Reverse(sessionSummary.PreviewRuns)
 	sessionSummary.CanManage = ok && email != "" && p.OrgID == runsOrgID && strings.EqualFold(email, sessionSummary.OwnerEmail)
 	if canLaunch {
 		sessionSummary.Launch = contract.BuildLaunchResumeLink(sessionSummary.SessionID, sessionSummary.ConversationID, mainGroup.LatestRunID, sessionSummary.Harness, sessionSummary.Hostname, sessionAllOwned)
@@ -1023,6 +1027,12 @@ func (s *Server) sessionDetailPage(w http.ResponseWriter, r *http.Request) {
 			StepStatusTitle:  stepStatusTitle(st.StepStatus, st.StepStatusLabel, st.StepStatusDetail, durLabel),
 		}
 	}
+	sort.SliceStable(runCards, func(i, j int) bool {
+		if runCards[i].CreatedUnix != runCards[j].CreatedUnix {
+			return runCards[i].CreatedUnix > runCards[j].CreatedUnix
+		}
+		return runCards[i].ID > runCards[j].ID
+	})
 
 	if ok && p.OrgID == runsOrgID {
 		s.populateListedStepsPlugins(r.Context(), p, runCards, now, sessionPluginEval, false)

@@ -509,9 +509,30 @@ func (b *tourSyncBuf) String() string {
 	return b.buf.String()
 }
 
+var tourShellExecTargetRe = regexp.MustCompile(`(?m)^\s*exec\s+("[^"]+"|'[^']+'|\S+)`)
+
 func isTourRegularFile(p string) bool {
+	if strings.TrimSpace(p) == "" {
+		return false
+	}
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
+	if err != nil || st.IsDir() {
+		return false
+	}
+	if st.Size() > 0 && st.Size() <= 4096 {
+		if raw, rerr := os.ReadFile(p); rerr == nil && bytes.HasPrefix(raw, []byte("#!")) {
+			if m := tourShellExecTargetRe.FindSubmatch(raw); len(m) == 2 {
+				target := strings.Trim(string(m[1]), `"'`)
+				if filepath.IsAbs(target) {
+					tst, terr := os.Stat(target)
+					if terr != nil || tst.IsDir() {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }
 
 func isTourHeadlessShell(bin string) bool {

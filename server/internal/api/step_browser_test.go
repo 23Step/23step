@@ -595,7 +595,39 @@ func isRegularFile(path string) bool {
 		return false
 	}
 	st, err := os.Stat(path)
-	return err == nil && !st.IsDir()
+	if err != nil || st.IsDir() {
+		return false
+	}
+	if st.Size() > 0 && st.Size() <= 4096 {
+		if raw, rerr := os.ReadFile(path); rerr == nil && strings.HasPrefix(string(raw), "#!") {
+			for _, line := range strings.Split(string(raw), "\n") {
+				trimmed := strings.TrimSpace(line)
+				if !strings.HasPrefix(trimmed, "exec ") {
+					continue
+				}
+				rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "exec "))
+				var target string
+				if strings.HasPrefix(rest, `"`) {
+					if end := strings.Index(rest[1:], `"`); end >= 0 {
+						target = rest[1 : 1+end]
+					}
+				} else if strings.HasPrefix(rest, `'`) {
+					if end := strings.Index(rest[1:], `'`); end >= 0 {
+						target = rest[1 : 1+end]
+					}
+				} else if fields := strings.Fields(rest); len(fields) > 0 {
+					target = fields[0]
+				}
+				if filepath.IsAbs(target) {
+					tst, terr := os.Stat(target)
+					if terr != nil || tst.IsDir() {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }
 
 func isHeadlessShellBin(bin string) bool {

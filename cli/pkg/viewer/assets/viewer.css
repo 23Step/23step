@@ -9487,7 +9487,8 @@ button.ctx-step-act-btn:hover {
   gap: 6px;
 }
 .text-entry-actions button.copy-url-btn,
-.text-entry-actions button.share-url-btn {
+.text-entry-actions button.share-url-btn,
+.text-entry-actions button.flag-step-btn {
   min-height: 24px;
   height: 24px;
   padding: 0 8px;
@@ -11342,5 +11343,99 @@ a.btn.local-btn-selfhost:hover {
 .wt-sg-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; font-size: 0.8rem; }
 .wt-sg-k { min-width: 82px; font-weight: 600; opacity: 0.72; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.04em; }
 .wt-sg-pre { margin: 0; padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.35); overflow-x: auto; max-width: 100%; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }
+
+/* Watchtower step flagging button & popover inside Step Viewer */
+button.flag-step-btn:hover,
+button.ctx-step-act-btn.flag-step-btn:hover {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.12);
+}
+button.flag-step-btn.is-flagged,
+button.ctx-step-act-btn.flag-step-btn.is-flagged {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.6);
+  background: rgba(245, 158, 11, 0.16);
+}
+.wt-flag-pop {
+  position: fixed;
+  z-index: 640;
+  width: min(390px, calc(100vw - 24px));
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: var(--card, #111827);
+  color: var(--ink, #e5e7eb);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wt-flag-pop[hidden] { display: none; }
+.wt-flag-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wt-flag-pop-head strong { font-size: 0.92rem; }
+.wt-flag-pop-step {
+  padding: 7px 9px;
+  border-radius: 8px;
+  font: 500 0.77rem/1.35 var(--mono);
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
+  word-break: break-word;
+  max-height: 76px;
+  overflow: auto;
+}
+.wt-flag-pop-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--mute, #94a3b8);
+}
+.wt-flag-pop-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.wt-flag-pop label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.wt-flag-pop select,
+.wt-flag-pop textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  font-family: inherit;
+  border: 1px solid var(--line-strong, rgba(148, 163, 184, 0.32));
+  background: rgba(15, 23, 42, 0.45);
+  color: inherit;
+}
+.wt-flag-pop-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.wt-flag-pop-status {
+  font-size: 0.79rem;
+  line-height: 1.4;
+}
+.wt-flag-pop-status.is-ok { color: #34d399; }
+.wt-flag-pop-status.is-err { color: #f87171; }
+.wt-flag-pop-status a {
+  color: #fbbf24;
+  font-weight: 600;
+  text-decoration: underline;
+  margin-left: 6px;
+}
 
 

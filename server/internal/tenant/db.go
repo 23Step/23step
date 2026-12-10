@@ -41,7 +41,7 @@ const (
 	// SchemaVersion is the applied DDL generation. The migrate job skips a
 	// version that is already recorded, so a repeat run does not take
 	// ACCESS EXCLUSIVE locks. Services only check this; they never migrate.
-	SchemaVersion = 65
+	SchemaVersion = 66
 	// RetentionDefault is the period applied until an owner chooses another.
 	// NULL retention_days means keep forever. RetentionMin, RetentionMax, and
 	// RetentionMaxEnterprise bound finite periods per plan tier.
@@ -1006,7 +1006,13 @@ func (d *DB) migrate(ctx context.Context) error {
 		v = 64
 	}
 	if v < 65 {
-		return d.applyV65(ctx, conn)
+		if err := d.applyV65(ctx, conn); err != nil {
+			return err
+		}
+		v = 65
+	}
+	if v < 66 {
+		return d.applyV66(ctx, conn)
 	}
 	return nil
 }
@@ -3572,6 +3578,52 @@ func (d *DB) applyV65(ctx context.Context, conn *sql.Conn) error {
 		}
 	}
 	if err := recordVersion(ctx, tx, 65); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// applyV66 adds watchtower_step_flags under forced Row-Level Security so org
+// members can flag steps with full inline context for admin blocking decisions.
+func (d *DB) applyV66(ctx context.Context, conn *sql.Conn) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(230230)`); err != nil {
+		return err
+	}
+	v, err := appliedVersion(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if v >= 66 {
+		return tx.Commit()
+	}
+	if v < 65 {
+		return fmt.Errorf("schema version %d is below 65", v)
+	}
+	var migrator string
+	if err := tx.QueryRowContext(ctx, `SELECT current_user`).Scan(&migrator); err != nil {
+		return err
+	}
+	if !roleName.MatchString(migrator) {
+		return fmt.Errorf("invalid migrator role %q", migrator)
+	}
+	if _, err := tx.ExecContext(ctx, postgresV66); err != nil {
+		return err
+	}
+	quoted := `"` + migrator + `"`
+	for _, table := range v66Tables {
+		if _, err := tx.ExecContext(ctx, `DROP POLICY IF EXISTS migrator_all ON `+table); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `CREATE POLICY migrator_all ON `+table+` FOR ALL TO `+quoted+` USING (true) WITH CHECK (true)`); err != nil {
+			return err
+		}
+	}
+	if err := recordVersion(ctx, tx, 66); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -18,7 +18,7 @@ const WatchtowerBodyHTML = `<main class="wrap stack wt-page" data-wt-root>
       </div>
     </div>
     <div class="wt-banner wt-banner-info" data-wt-readonly-banner hidden>
-      <strong>Read-only view:</strong> All organization members can inspect Watchtower inventory, policy files, network proxy configs, and rule votes. Only an <strong>org admin</strong> can modify policies or configs.
+      <strong>Read-only view:</strong> All organization members can inspect Watchtower inventory, policy files, network proxy configs, rule votes, and flag steps for review. Only an <strong>org admin</strong> can modify policies, configs, or block/dismiss flagged steps.
     </div>
     <div class="wt-banner" data-wt-toast hidden role="status"></div>
     <div class="wt-kpis" data-wt-kpis>
@@ -29,12 +29,14 @@ const WatchtowerBodyHTML = `<main class="wrap stack wt-page" data-wt-root>
       <button type="button" class="wt-kpi wt-kpi-btn" data-wt-kpi-filter="drifted"><span class="wt-kpi-label">Schema drifts</span><strong data-kpi="drifted">0</strong></button>
       <button type="button" class="wt-kpi wt-kpi-btn" data-wt-kpi-filter="risk"><span class="wt-kpi-label">Risk flags</span><strong data-kpi="risk">0</strong></button>
       <button type="button" class="wt-kpi wt-kpi-btn" data-wt-kpi-tab="alerts"><span class="wt-kpi-label">Pending ASK</span><strong data-kpi="pending_ask">0</strong></button>
+      <button type="button" class="wt-kpi wt-kpi-btn" data-wt-kpi-tab="flagged"><span class="wt-kpi-label">Flagged steps</span><strong data-kpi="open_flags">0</strong></button>
     </div>
     <div class="wt-tabs" role="tablist" aria-label="Watchtower sections">
       <button type="button" class="wt-tab is-active" role="tab" aria-selected="true" data-wt-tab="inventory">Inventory</button>
       <button type="button" class="wt-tab" role="tab" aria-selected="false" data-wt-tab="policy">Policy File <span class="wt-tab-pill" data-wt-tab-policy-count>0</span></button>
       <button type="button" class="wt-tab" role="tab" aria-selected="false" data-wt-tab="network">Network Proxy Configs <span class="wt-tab-pill" data-wt-tab-network-count>4</span></button>
       <button type="button" class="wt-tab" role="tab" aria-selected="false" data-wt-tab="alerts">Alerts &amp; Decisions <span class="wt-tab-pill wt-tab-pill-alert" data-wt-tab-alert-count hidden>0</span></button>
+      <button type="button" class="wt-tab" role="tab" aria-selected="false" data-wt-tab="flagged">Flagged Steps <span class="wt-tab-pill wt-tab-pill-flag" data-wt-tab-flag-count hidden>0</span></button>
     </div>
   </section>
 
@@ -327,6 +329,77 @@ const WatchtowerBodyHTML = `<main class="wrap stack wt-page" data-wt-root>
             <tr><td colspan="8" class="muted">No Watchtower alerts recorded yet.</td></tr>
           </tbody>
         </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: FLAGGED STEPS REVIEW QUEUE -->
+  <section class="stack" data-wt-panel="flagged" hidden>
+    <div class="card stack">
+      <div class="wt-section-head">
+        <div>
+          <h2>Flagged Steps Review Queue</h2>
+          <p class="muted">Steps flagged from replays include the full run prompt, exact tool/command payload, inline screenshot, surrounding timeline steps, and current policy coverage so admins can block or gate them without opening the replay.</p>
+        </div>
+        <div class="wt-actions">
+          <button type="button" class="btn ghost" data-wt-toggle-add-flag>+ Flag step</button>
+          <button type="button" class="btn ghost" data-wt-refresh-flags>Refresh</button>
+        </div>
+      </div>
+
+      <form class="wt-rule-form" data-wt-add-flag-form hidden>
+        <div class="wt-form-grid">
+          <label>Step URL or Share ID
+            <input name="step_url" required placeholder="/s/sh_abc123?step=5 or full replay URL" class="wt-mono" />
+          </label>
+          <label>Suggested Action
+            <select name="suggested_action">
+              <option value="deny" selected>DENY (Block in config)</option>
+              <option value="ask">ASK (Prompt via live widget)</option>
+            </select>
+          </label>
+          <label>Severity
+            <select name="severity">
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high" selected>high</option>
+              <option value="critical">critical</option>
+            </select>
+          </label>
+        </div>
+        <label>Reason / context for admin review
+          <textarea name="reason" rows="2" placeholder="Explain what looks risky and why it should be blocked or gated in Watchtower config…"></textarea>
+        </label>
+        <div class="wt-actions">
+          <button type="submit" class="btn">Flag step</button>
+          <button type="button" class="btn ghost" data-wt-cancel-add-flag>Cancel</button>
+        </div>
+      </form>
+
+      <div class="wt-filters">
+        <select data-wt-flag-status aria-label="Filter flagged steps by status">
+          <option value="open" selected>Open (needs review)</option>
+          <option value="all">All statuses</option>
+          <option value="blocked">Blocked in config</option>
+          <option value="dismissed">Dismissed</option>
+        </select>
+        <select data-wt-flag-type aria-label="Filter flagged steps by event type">
+          <option value="all">All step types</option>
+          <option value="shell_commands">shell_commands</option>
+          <option value="mcp_calls">mcp_calls</option>
+          <option value="file_reads">file_reads</option>
+          <option value="file_edits">file_edits</option>
+          <option value="tool_calls">tool_calls</option>
+          <option value="tool_results">tool_results</option>
+          <option value="prompts">prompts</option>
+          <option value="thoughts">thoughts</option>
+          <option value="screenshot">screenshot</option>
+        </select>
+        <input type="search" placeholder="Search reason, tool, command, prompt, repo, reporter…" data-wt-flag-search />
+      </div>
+
+      <div class="wt-flag-list" data-wt-flags-list>
+        <p class="muted">Loading flagged steps…</p>
       </div>
     </div>
   </section>

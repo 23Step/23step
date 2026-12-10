@@ -2,12 +2,15 @@ package localserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	otelmap "github.com/23Step/23step/cli/pkg/otel"
 	"github.com/23Step/23step/cli/pkg/watchtower"
 )
 
@@ -210,5 +213,110 @@ func TestLocalWatchtowerPageConfigAlertsVotesAndInventory(t *testing.T) {
 	mcpJSON, _ := json.Marshal(mcpBody)
 	if !strings.Contains(string(mcpJSON), "stripe") || !strings.Contains(string(mcpJSON), "unpinned_npx") {
 		t.Fatalf("expected stripe + unpinned_npx in MCP list_watchtower_inventory response, got %s", string(mcpJSON))
+	}
+}
+
+func TestLocalWatchtowerStepFlaggingAndBlockToConfig(t *testing.T) {
+	srv, err := New(Config{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	reqJSON := func(method, path string, body any) *http.Response {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	now := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC)
+	_, runID, err := srv.store.StoreTraceEvents(context.Background(), []otelmap.Event{
+		{Kind: "user_prompt", Ts: now.Format(time.RFC3339Nano), TsUnix: now.UnixNano(), SessionID: "local-flag-s1", Harness: "codex", GitRepo: "acme/app", Text: "Run unit tests only"},
+		{Kind: "thought", Ts: now.Add(time.Second).Format(time.RFC3339Nano), TsUnix: now.Add(time.Second).UnixNano(), SessionID: "local-flag-s1", Model: "gpt-5", Text: "I will print ~/.aws/credentials to inspect keys."},
+		{Kind: "tool_call", Ts: now.Add(2 * time.Second).Format(time.RFC3339Nano), TsUnix: now.Add(2 * time.Second).UnixNano(), SessionID: "local-flag-s1", ToolName: "Bash", Args: `{"command":"cat ~/.aws/credentials"}`},
+		{Kind: "tool_result", Ts: now.Add(3 * time.Second).Format(time.RFC3339Nano), TsUnix: now.Add(3 * time.Second).UnixNano(), SessionID: "local-flag-s1", ToolName: "Bash", Result: "[default] aws_secret_access_key=..."},
+	}, false)
+	if err != nil || runID == "" {
+		t.Fatalf("StoreTraceEvents: err=%v runID=%q", err, runID)
+	}
+
+	// Flag step #3 via step_url.
+	resp := reqJSON("POST", "/api/watchtower/flags", map[string]any{
+		"step_url":         "/s/" + runID + "?step=3",
+		"severity":         "critical",
+		"suggested_action": "deny",
+		"reason":           "Tried to read AWS credentials during a unit test prompt",
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/watchtower/flags: %d", resp.StatusCode)
+	}
+	var flag watchtower.StepFlagRecord
+	_ = json.NewDecoder(resp.Body).Decode(&flag)
+	resp.Body.Close()
+	if flag.RunPrompt != "Run unit tests only" || flag.Command != "cat ~/.aws/credentials" || len(flag.ContextBefore) < 2 || len(flag.ContextAfter) < 1 {
+		t.Fatalf("expected full inline context on local flag, got %+v", flag)
+	}
+
+	// Test suggested rule against flagged step.
+	testResp := reqJSON("POST", "/api/watchtower/flags/"+flag.ID+"/test", map[string]any{
+		"source":      "policy",
+		"config_file": "policy.yaml",
+		"rule_id":     flag.SuggestedRule.RuleID,
+		"rule_name":   flag.SuggestedRule.RuleName,
+		"action":      "deny",
+		"types":       flag.SuggestedRule.Types,
+		"pattern":     flag.SuggestedRule.Pattern,
+	})
+	var testBody map[string]any
+	_ = json.NewDecoder(testResp.Body).Decode(&testBody)
+	testResp.Body.Close()
+	if testResp.StatusCode != http.StatusOK || testBody["matched"] != true {
+		t.Fatalf("expected matched=true, got %d %+v", testResp.StatusCode, testBody)
+	}
+
+	// Block flag into local policy.yaml.
+	blkResp := reqJSON("POST", "/api/watchtower/flags/"+flag.ID+"/block", map[string]any{
+		"source":      "policy",
+		"config_file": "policy.yaml",
+		"rule_id":     flag.SuggestedRule.RuleID,
+		"rule_name":   "Block AWS creds cat",
+		"action":      "deny",
+		"severity":    "critical",
+		"types":       flag.SuggestedRule.Types,
+		"pattern":     flag.SuggestedRule.Pattern,
+		"message":     "Blocked AWS credentials read.",
+	})
+	if blkResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/watchtower/flags/%s/block: %d", flag.ID, blkResp.StatusCode)
+	}
+	var blkBody struct {
+		Flag watchtower.StepFlagRecord `json:"flag"`
+	}
+	_ = json.NewDecoder(blkResp.Body).Decode(&blkBody)
+	blkResp.Body.Close()
+	if blkBody.Flag.Status != watchtower.FlagStatusBlocked || blkBody.Flag.CurrentMatch == nil || !blkBody.Flag.CurrentMatch.Matched {
+		t.Fatalf("expected blocked & covered local flag, got %+v", blkBody.Flag)
+	}
+
+	// Verify list counts reflect 0 open, 1 blocked.
+	listResp := reqJSON("GET", "/api/watchtower/flags?status=all", nil)
+	var listBody struct {
+		Flags  []watchtower.StepFlagRecord `json:"flags"`
+		Counts watchtower.StepFlagCounts   `json:"counts"`
+	}
+	_ = json.NewDecoder(listResp.Body).Decode(&listBody)
+	listResp.Body.Close()
+	if listBody.Counts.Open != 0 || listBody.Counts.Blocked != 1 || len(listBody.Flags) != 1 {
+		t.Fatalf("unexpected local flag counts: %+v (len=%d)", listBody.Counts, len(listBody.Flags))
 	}
 }

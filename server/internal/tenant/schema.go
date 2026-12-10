@@ -1357,6 +1357,71 @@ CREATE TABLE IF NOT EXISTS watchtower_rule_votes (
   UNIQUE (org_id, alert_id, user_email, vote)
 );
 CREATE INDEX IF NOT EXISTS watchtower_rule_votes_org_rule ON watchtower_rule_votes(org_id, source, config_file, rule_id, vote);
+
+CREATE TABLE IF NOT EXISTS watchtower_step_flags (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  severity TEXT NOT NULL DEFAULT 'medium',
+  suggested_action TEXT NOT NULL DEFAULT 'deny',
+  reason TEXT NOT NULL DEFAULT '',
+  flagged_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_unix BIGINT NOT NULL DEFAULT 0,
+  run_id TEXT NOT NULL DEFAULT '',
+  share_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  session_title TEXT NOT NULL DEFAULT '',
+  run_name TEXT NOT NULL DEFAULT '',
+  run_prompt TEXT NOT NULL DEFAULT '',
+  run_owner TEXT NOT NULL DEFAULT '',
+  run_status TEXT NOT NULL DEFAULT '',
+  harness TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  git_branch TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  workspace TEXT NOT NULL DEFAULT '',
+  step_index INTEGER NOT NULL DEFAULT 0,
+  total_steps INTEGER NOT NULL DEFAULT 0,
+  step_kind TEXT NOT NULL DEFAULT 'telemetry',
+  event_kind TEXT NOT NULL DEFAULT '',
+  event_id TEXT NOT NULL DEFAULT '',
+  frame_seq INTEGER NOT NULL DEFAULT 0,
+  branch TEXT NOT NULL DEFAULT '',
+  step_url TEXT NOT NULL DEFAULT '',
+  step_ts TEXT NOT NULL DEFAULT '',
+  step_status TEXT NOT NULL DEFAULT '',
+  duration_ms BIGINT NOT NULL DEFAULT 0,
+  watchtower_event_type TEXT NOT NULL DEFAULT '',
+  tool_name TEXT NOT NULL DEFAULT '',
+  mcp_server TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '',
+  command TEXT NOT NULL DEFAULT '',
+  cwd TEXT NOT NULL DEFAULT '',
+  shell TEXT NOT NULL DEFAULT '',
+  has_exit_code INTEGER NOT NULL DEFAULT 0,
+  exit_code INTEGER NOT NULL DEFAULT 0,
+  url TEXT NOT NULL DEFAULT '',
+  app TEXT NOT NULL DEFAULT '',
+  window_title TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  thumb_url TEXT NOT NULL DEFAULT '',
+  step_text TEXT NOT NULL DEFAULT '',
+  step_args TEXT NOT NULL DEFAULT '',
+  step_result TEXT NOT NULL DEFAULT '',
+  context_before_json TEXT NOT NULL DEFAULT '[]',
+  context_after_json TEXT NOT NULL DEFAULT '[]',
+  resolved_by TEXT NOT NULL DEFAULT '',
+  resolved_at TEXT NOT NULL DEFAULT '',
+  resolution_note TEXT NOT NULL DEFAULT '',
+  created_rule_source TEXT NOT NULL DEFAULT '',
+  created_config_file TEXT NOT NULL DEFAULT '',
+  created_rule_id TEXT NOT NULL DEFAULT '',
+  created_rule_action TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS watchtower_step_flags_org_status ON watchtower_step_flags(org_id, status, created_unix DESC);
+CREATE INDEX IF NOT EXISTS watchtower_step_flags_org_run ON watchtower_step_flags(org_id, run_id, created_unix DESC);
 `
 
 // postgresSchema is applied by the migrator role under an advisory lock.
@@ -4436,5 +4501,89 @@ var v65Tables = []string{
 	"watchtower_inventory",
 	"watchtower_alerts",
 	"watchtower_rule_votes",
+}
+
+// postgresV66 adds watchtower_step_flags under forced Row-Level Security so org
+// members can flag replay steps with full prompt, step payload, and surrounding
+// step context for Watchtower admin triage and one-click rule creation.
+const postgresV66 = `
+CREATE TABLE IF NOT EXISTS watchtower_step_flags (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  severity TEXT NOT NULL DEFAULT 'medium',
+  suggested_action TEXT NOT NULL DEFAULT 'deny',
+  reason TEXT NOT NULL DEFAULT '',
+  flagged_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_unix BIGINT NOT NULL DEFAULT 0,
+  run_id TEXT NOT NULL DEFAULT '',
+  share_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  session_title TEXT NOT NULL DEFAULT '',
+  run_name TEXT NOT NULL DEFAULT '',
+  run_prompt TEXT NOT NULL DEFAULT '',
+  run_owner TEXT NOT NULL DEFAULT '',
+  run_status TEXT NOT NULL DEFAULT '',
+  harness TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  git_branch TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  workspace TEXT NOT NULL DEFAULT '',
+  step_index INTEGER NOT NULL DEFAULT 0,
+  total_steps INTEGER NOT NULL DEFAULT 0,
+  step_kind TEXT NOT NULL DEFAULT 'telemetry',
+  event_kind TEXT NOT NULL DEFAULT '',
+  event_id TEXT NOT NULL DEFAULT '',
+  frame_seq INTEGER NOT NULL DEFAULT 0,
+  branch TEXT NOT NULL DEFAULT '',
+  step_url TEXT NOT NULL DEFAULT '',
+  step_ts TEXT NOT NULL DEFAULT '',
+  step_status TEXT NOT NULL DEFAULT '',
+  duration_ms BIGINT NOT NULL DEFAULT 0,
+  watchtower_event_type TEXT NOT NULL DEFAULT '',
+  tool_name TEXT NOT NULL DEFAULT '',
+  mcp_server TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '',
+  command TEXT NOT NULL DEFAULT '',
+  cwd TEXT NOT NULL DEFAULT '',
+  shell TEXT NOT NULL DEFAULT '',
+  has_exit_code INTEGER NOT NULL DEFAULT 0,
+  exit_code INTEGER NOT NULL DEFAULT 0,
+  url TEXT NOT NULL DEFAULT '',
+  app TEXT NOT NULL DEFAULT '',
+  window_title TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  thumb_url TEXT NOT NULL DEFAULT '',
+  step_text TEXT NOT NULL DEFAULT '',
+  step_args TEXT NOT NULL DEFAULT '',
+  step_result TEXT NOT NULL DEFAULT '',
+  context_before_json TEXT NOT NULL DEFAULT '[]',
+  context_after_json TEXT NOT NULL DEFAULT '[]',
+  resolved_by TEXT NOT NULL DEFAULT '',
+  resolved_at TEXT NOT NULL DEFAULT '',
+  resolution_note TEXT NOT NULL DEFAULT '',
+  created_rule_source TEXT NOT NULL DEFAULT '',
+  created_config_file TEXT NOT NULL DEFAULT '',
+  created_rule_id TEXT NOT NULL DEFAULT '',
+  created_rule_action TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS watchtower_step_flags_org_status ON watchtower_step_flags (org_id, status, created_unix DESC);
+CREATE INDEX IF NOT EXISTS watchtower_step_flags_org_run ON watchtower_step_flags (org_id, run_id, created_unix DESC);
+ALTER TABLE watchtower_step_flags ENABLE ROW LEVEL SECURITY;
+ALTER TABLE watchtower_step_flags FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS watchtower_step_flags_org ON watchtower_step_flags;
+CREATE POLICY watchtower_step_flags_org ON watchtower_step_flags FOR ALL
+  USING (org_id = current_setting('app.org_id', true))
+  WITH CHECK (org_id = current_setting('app.org_id', true));
+DROP POLICY IF EXISTS admin_all ON watchtower_step_flags;
+CREATE POLICY admin_all ON watchtower_step_flags FOR ALL
+  USING (current_setting('app.admin_access', true) = '1')
+  WITH CHECK (current_setting('app.admin_access', true) = '1');
+`
+
+var v66Tables = []string{
+	"watchtower_step_flags",
 }
 

@@ -124,6 +124,8 @@ def _evaluate_watchtower_gate(ctx: dict) -> str:
             wait=should_wait,
             create_alert=True,
             state_dir=str(ctx.get("state_dir") or ""),
+            api_base=str(ctx.get("api_base") or ""),
+            key=str(ctx.get("key") or ""),
         )
         if should_wait and str(res.get("decision") or "").strip().lower() == "deny":
             return format_watchtower_deny_reason(res)

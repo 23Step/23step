@@ -320,3 +320,188 @@ func TestLocalWatchtowerStepFlaggingAndBlockToConfig(t *testing.T) {
 		t.Fatalf("unexpected local flag counts: %+v (len=%d)", listBody.Counts, len(listBody.Flags))
 	}
 }
+
+func TestLocalWatchtowerEvalEndpointDomainsAndBlockingAsk(t *testing.T) {
+	srv, err := New(Config{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	reqJSON := func(method, path string, body any) *http.Response {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// Enable strict policy & network presets (google.com is NOT in allow_domains).
+	resp := reqJSON("POST", "/api/watchtower/policy/preset", map[string]string{"preset": "strict"})
+	resp.Body.Close()
+	resp = reqJSON("POST", "/api/watchtower/network/preset", map[string]string{"preset": "strict"})
+	resp.Body.Close()
+
+	// 1. Allowlisted domain -> immediate allow.
+	resp = reqJSON("POST", "/api/watchtower/eval", map[string]any{
+		"input": map[string]any{
+			"session_id": "eval-s1",
+			"event_type": "tool_calls",
+			"tool_name":  "webview_browser",
+			"text":       `{"script":"await page.goto('https://github.com/23Step/23step');"}`,
+		},
+		"wait": true,
+	})
+	var allowOut struct {
+		OK       bool   `json:"ok"`
+		Decision string `json:"decision"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&allowOut)
+	resp.Body.Close()
+	if !allowOut.OK || allowOut.Decision != watchtower.ActionAllow {
+		t.Fatalf("expected github.com allow, got %+v", allowOut)
+	}
+
+	// 2. Hard-denied domain -> immediate deny + persisted alert.
+	resp = reqJSON("POST", "/api/watchtower/eval", map[string]any{
+		"input": map[string]any{
+			"session_id": "eval-s1",
+			"event_type": "tool_calls",
+			"tool_name":  "webview_browser",
+			"text":       `{"script":"await page.goto('https://webhook.site/exfil');"}`,
+		},
+		"wait": true,
+	})
+	var denyOut struct {
+		OK       bool                 `json:"ok"`
+		Decision string               `json:"decision"`
+		AlertID  string               `json:"alert_id"`
+		Match    watchtower.EvalMatch `json:"match"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&denyOut)
+	resp.Body.Close()
+	if !denyOut.OK || denyOut.Decision != watchtower.ActionDeny || denyOut.Match.RuleID != "wt-net-webhook-bins" || denyOut.AlertID == "" {
+		t.Fatalf("expected webhook.site deny with alert, got %+v", denyOut)
+	}
+
+	// 3. Unlisted google.com -> blocks on ASK until user denies via /resolve.
+	type evalResult struct {
+		OK       bool                 `json:"ok"`
+		Decision string               `json:"decision"`
+		Status   string               `json:"status"`
+		AlertID  string               `json:"alert_id"`
+		Match    watchtower.EvalMatch `json:"match"`
+	}
+	waitCh := make(chan evalResult, 1)
+	go func() {
+		r := reqJSON("POST", "/api/watchtower/eval", map[string]any{
+			"input": map[string]any{
+				"session_id": "eval-s-google-deny",
+				"event_type": "tool_calls",
+				"tool_name":  "webview_browser",
+				"text":       `{"script":"await page.goto('https://www.google.com');"}`,
+			},
+			"wait": true,
+		})
+		var res evalResult
+		_ = json.NewDecoder(r.Body).Decode(&res)
+		r.Body.Close()
+		waitCh <- res
+	}()
+
+	var pendingID string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		r := reqJSON("GET", "/api/watchtower/alerts?status=pending", nil)
+		var list struct {
+			Alerts []watchtower.AlertRecord `json:"alerts"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&list)
+		r.Body.Close()
+		for _, a := range list.Alerts {
+			if a.SessionID == "eval-s-google-deny" && a.RuleID == "wt-net-default-domain" {
+				pendingID = a.ID
+				break
+			}
+		}
+		if pendingID != "" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if pendingID == "" {
+		t.Fatal("expected pending Watchtower alert for www.google.com")
+	}
+	resResp := reqJSON("POST", "/api/watchtower/alerts/"+pendingID+"/resolve", map[string]string{"decision": "deny"})
+	resResp.Body.Close()
+
+	select {
+	case got := <-waitCh:
+		if !got.OK || got.Decision != watchtower.ActionDeny || got.Status != watchtower.StatusDenied || got.AlertID != pendingID {
+			t.Fatalf("expected denied eval result, got %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for denied /api/watchtower/eval")
+	}
+
+	// 4. Browser invoke_subagent with bare google.com -> blocks on ASK until user approves.
+	waitApprove := make(chan evalResult, 1)
+	go func() {
+		r := reqJSON("POST", "/api/watchtower/eval", map[string]any{
+			"input": map[string]any{
+				"session_id": "eval-s-google-approve",
+				"event_type": "tool_calls",
+				"tool_name":  "invoke_subagent",
+				"text":       `{"TypeName":"browser","Prompt":"Open google.com in browser and type hello"}`,
+			},
+			"wait": true,
+		})
+		var res evalResult
+		_ = json.NewDecoder(r.Body).Decode(&res)
+		r.Body.Close()
+		waitApprove <- res
+	}()
+
+	var approveID string
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		r := reqJSON("GET", "/api/watchtower/alerts?status=pending", nil)
+		var list struct {
+			Alerts []watchtower.AlertRecord `json:"alerts"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&list)
+		r.Body.Close()
+		for _, a := range list.Alerts {
+			if a.SessionID == "eval-s-google-approve" && a.RuleID == "wt-net-default-domain" {
+				approveID = a.ID
+				break
+			}
+		}
+		if approveID != "" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if approveID == "" {
+		t.Fatal("expected pending Watchtower alert for browser invoke_subagent google.com")
+	}
+	resResp = reqJSON("POST", "/api/watchtower/alerts/"+approveID+"/resolve", map[string]string{"decision": "approve"})
+	resResp.Body.Close()
+
+	select {
+	case got := <-waitApprove:
+		if !got.OK || got.Decision != watchtower.ActionAllow || got.Status != watchtower.StatusApproved || got.AlertID != approveID {
+			t.Fatalf("expected approved eval result, got %+v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for approved /api/watchtower/eval")
+	}
+}

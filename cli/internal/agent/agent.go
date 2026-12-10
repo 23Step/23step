@@ -214,7 +214,6 @@ func StartContext(parent context.Context, opt Options) error {
 		st.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		_ = writeStatus(opt.StateDir, st)
 	}
-	write()
 	notes := NewNoteQueue(2 * time.Second)
 	notes.Attach(func(seq int, text string) {
 		id := ctrl.info().ID
@@ -258,6 +257,8 @@ func StartContext(parent context.Context, opt Options) error {
 	})
 	defer stopWT()
 	noteLn.SetWatchtower(wtMgr)
+	// Publish status.json only after the Unix socket and initial Watchtower config sync are ready.
+	write()
 	flushCh := make(chan chan struct{})
 	noteLn.SetFinalize(func(prompt string) error {
 		ack := make(chan struct{})

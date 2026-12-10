@@ -212,3 +212,50 @@ func TestWatchtowerProxyControllerLifecycle(t *testing.T) {
 		t.Fatal("expected proxy stopped when domains.yaml disabled")
 	}
 }
+
+func TestStartWatchtowerSyncsSynchronouslyOnLoopbackWithoutToken(t *testing.T) {
+	strictPol, _ := wt.PolicyPresetYAML(wt.PresetStrict)
+	strictNet, _ := wt.NetworkPresetFiles(wt.PresetStrict)
+	bundle := wt.ConfigBundle{
+		Version:       9,
+		PolicyPreset:  wt.PresetStrict,
+		PolicyYAML:    strictPol,
+		NetworkPreset: wt.PresetStrict,
+		NetworkFiles:  strictNet,
+	}
+	bundle.ETag = wt.ComputeBundleETag(bundle.PolicyPreset, bundle.PolicyYAML, bundle.NetworkPreset, bundle.NetworkFiles)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/watchtower/config" {
+			_ = json.NewEncoder(w).Encode(bundle)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	t.Setenv("STEP23_DISABLE_PROXY", "1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cl := client.New(ts.URL, "")
+	mgr, stopWT := startWatchtower(ctx, cl, Options{
+		API:      ts.URL,
+		StateDir: t.TempDir(),
+	}, "test-host", func() (string, string) { return "", "" })
+	defer stopWT()
+
+	// Immediately after startWatchtower returns (zero sleep), strict domains.yaml must be compiled.
+	st := mgr.Status()
+	if st.Version != 9 || st.NetworkPreset != wt.PresetStrict || !st.DomainsEnabled {
+		t.Fatalf("expected synchronously synced strict config on loopback, got %+v", st)
+	}
+	out := mgr.EvaluateAndEnforce(ctx, wt.EvalInput{
+		EventType: wt.TypeToolCalls,
+		ToolName:  "webview_browser",
+		Text:      `{"script":"await page.goto('https://www.google.com');"}`,
+	}, false, false)
+	if out.Decision != wt.ActionAsk || out.Match.RuleID != "wt-net-default-domain" {
+		t.Fatalf("expected immediate google.com ask match after startup sync, got %+v", out)
+	}
+}

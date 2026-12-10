@@ -32,6 +32,7 @@ func (s *Server) registerWatchtowerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/watchtower/network/preset", s.watchtowerApplyNetworkPreset)
 	mux.HandleFunc("POST /api/watchtower/rule-action", s.watchtowerRuleAction)
 	mux.HandleFunc("POST /api/watchtower/test", s.watchtowerTestEval)
+	mux.HandleFunc("POST /api/watchtower/eval", s.watchtowerEval)
 	mux.HandleFunc("GET /api/watchtower/inventory", s.watchtowerListInventory)
 	mux.HandleFunc("POST /api/watchtower/inventory", s.watchtowerUpsertInventory)
 	mux.HandleFunc("POST /api/watchtower/inventory/action", s.watchtowerInventoryAction)
@@ -649,49 +650,66 @@ func (s *Server) watchtowerListAlerts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"alerts": alerts})
 }
 
-func (s *Server) watchtowerCreateAlert(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.requireWatchtowerWrite(w, r)
-	if !ok {
-		return
+type cachedOrgWatchtowerEngine struct {
+	etag   string
+	bundle watchtower.ConfigBundle
+	engine *watchtower.Engine
+}
+
+type watchtowerCreateAlertReq struct {
+	RunID          string   `json:"run_id"`
+	SessionID      string   `json:"session_id"`
+	Source         string   `json:"source"`
+	ConfigFile     string   `json:"config_file"`
+	RuleID         string   `json:"rule_id"`
+	RuleName       string   `json:"rule_name"`
+	Action         string   `json:"action"`
+	EventType      string   `json:"event_type"`
+	ToolName       string   `json:"tool_name"`
+	Target         string   `json:"target"`
+	Severity       string   `json:"severity"`
+	Category       string   `json:"category"`
+	Message        string   `json:"message"`
+	MatchPreview   string   `json:"match_preview"`
+	Pattern        string   `json:"pattern"`
+	Harness        string   `json:"harness"`
+	Repo           string   `json:"repo"`
+	Hostname       string   `json:"hostname"`
+	TimeoutSeconds int      `json:"timeout_seconds"`
+	TaintTags      []string `json:"taint_tags"`
+	SchemaHash     string   `json:"schema_hash"`
+	PrevSchemaHash string   `json:"prev_schema_hash"`
+}
+
+func (s *Server) watchtowerEngineForOrg(ctx context.Context, orgID string) (*watchtower.Engine, watchtower.ConfigBundle, error) {
+	bundle, err := s.accounts.WatchtowerConfigBundle(ctx, orgID)
+	if err != nil {
+		return nil, bundle, err
 	}
-	var req struct {
-		RunID          string   `json:"run_id"`
-		SessionID      string   `json:"session_id"`
-		Source         string   `json:"source"`
-		ConfigFile     string   `json:"config_file"`
-		RuleID         string   `json:"rule_id"`
-		RuleName       string   `json:"rule_name"`
-		Action         string   `json:"action"`
-		EventType      string   `json:"event_type"`
-		ToolName       string   `json:"tool_name"`
-		Target         string   `json:"target"`
-		Severity       string   `json:"severity"`
-		Category       string   `json:"category"`
-		Message        string   `json:"message"`
-		MatchPreview   string   `json:"match_preview"`
-		Pattern        string   `json:"pattern"`
-		Harness        string   `json:"harness"`
-		Repo           string   `json:"repo"`
-		Hostname       string   `json:"hostname"`
-		TimeoutSeconds int      `json:"timeout_seconds"`
-		TaintTags      []string `json:"taint_tags"`
-		SchemaHash     string   `json:"schema_hash"`
-		PrevSchemaHash string   `json:"prev_schema_hash"`
+	s.wtEnginesMu.Lock()
+	defer s.wtEnginesMu.Unlock()
+	if s.wtEngines == nil {
+		s.wtEngines = make(map[string]*cachedOrgWatchtowerEngine)
 	}
-	if err := readLimitedJSON(r, 128*1024, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+	entry := s.wtEngines[orgID]
+	if entry != nil && entry.engine != nil && entry.etag == bundle.ETag {
+		return entry.engine, entry.bundle, nil
 	}
+	if entry == nil || entry.engine == nil {
+		entry = &cachedOrgWatchtowerEngine{engine: watchtower.NewEngine()}
+		s.wtEngines[orgID] = entry
+	}
+	if err := entry.engine.CompileBundle(bundle); err != nil {
+		return entry.engine, bundle, err
+	}
+	entry.etag = bundle.ETag
+	entry.bundle = bundle
+	return entry.engine, bundle, nil
+}
+
+func (s *Server) createWatchtowerAlertRecord(ctx context.Context, p tenant.Principal, req watchtowerCreateAlertReq) (watchtower.AlertRecord, error) {
 	req.RuleID = strings.TrimSpace(req.RuleID)
 	req.Action = strings.ToLower(strings.TrimSpace(req.Action))
-	if req.RuleID == "" {
-		writeErr(w, http.StatusBadRequest, "rule_id is required")
-		return
-	}
-	if req.Action != watchtower.ActionAsk && req.Action != watchtower.ActionDeny && req.Action != watchtower.ActionAlert {
-		writeErr(w, http.StatusBadRequest, "action must be ask, deny, or alert")
-		return
-	}
 	if req.Source == "" {
 		req.Source = watchtower.SourcePolicy
 	}
@@ -702,7 +720,6 @@ func (s *Server) watchtowerCreateAlert(w http.ResponseWriter, r *http.Request) {
 		req.RuleName = req.RuleID
 	}
 
-	ctx := r.Context()
 	now := time.Now().UTC()
 	var rb [10]byte
 	_, _ = rand.Read(rb[:])
@@ -841,11 +858,272 @@ func (s *Server) watchtowerCreateAlert(w http.ResponseWriter, r *http.Request) {
 		ExpiresAtUnix:  expUnix,
 	})
 	if err != nil {
-		s.fail(w, err)
-		return
+		return watchtower.AlertRecord{}, err
 	}
 	if s.live != nil {
 		s.live.notify(p.OrgID, "watchtower_alert", runID)
+	}
+	return rec, nil
+}
+
+func (s *Server) watchtowerEval(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerWrite(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Input       watchtower.EvalInput `json:"input"`
+		Wait        *bool                `json:"wait"`
+		CreateAlert *bool                `json:"create_alert"`
+	}
+	if err := readLimitedJSON(r, watchtower.MaxConfigBytes+65536, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	wait := true
+	if req.Wait != nil {
+		wait = *req.Wait
+	}
+	createAlert := true
+	if req.CreateAlert != nil {
+		createAlert = *req.CreateAlert
+	}
+	eng, bundle, err := s.watchtowerEngineForOrg(r.Context(), p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	type evalResp struct {
+		OK            bool                 `json:"ok"`
+		Decision      string               `json:"decision"`
+		Status        string               `json:"status,omitempty"`
+		Match         watchtower.EvalMatch `json:"match"`
+		AlertID       string               `json:"alert_id,omitempty"`
+		StepURL       string               `json:"step_url,omitempty"`
+		Message       string               `json:"message,omitempty"`
+		PolicyPreset  string               `json:"policy_preset,omitempty"`
+		NetworkPreset string               `json:"network_preset,omitempty"`
+	}
+	match := eng.EvaluateEvent(req.Input)
+	if !match.Matched || match.Action == watchtower.ActionAllow {
+		writeJSON(w, http.StatusOK, evalResp{
+			OK:            true,
+			Decision:      watchtower.ActionAllow,
+			Match:         match,
+			PolicyPreset:  bundle.PolicyPreset,
+			NetworkPreset: bundle.NetworkPreset,
+		})
+		return
+	}
+
+	alertReq := watchtowerCreateAlertReq{
+		RunID:          req.Input.RunID,
+		SessionID:      req.Input.SessionID,
+		Source:         match.Source,
+		ConfigFile:     match.ConfigFile,
+		RuleID:         match.RuleID,
+		RuleName:       match.RuleName,
+		Action:         match.Action,
+		EventType:      match.EventType,
+		ToolName:       match.ToolName,
+		Target:         match.Target,
+		Severity:       match.Severity,
+		Category:       match.Category,
+		Message:        match.Message,
+		MatchPreview:   match.MatchPreview,
+		Pattern:        match.Pattern,
+		Harness:        req.Input.Harness,
+		Repo:           req.Input.Repo,
+		Hostname:       req.Input.Hostname,
+		TimeoutSeconds: match.TimeoutSeconds,
+		TaintTags:      match.TaintTags,
+		SchemaHash:     match.SchemaHash,
+		PrevSchemaHash: match.PrevSchemaHash,
+	}
+
+	switch match.Action {
+	case watchtower.ActionDeny, watchtower.ActionAlert:
+		status := watchtower.StatusDenied
+		if match.Action == watchtower.ActionAlert {
+			status = watchtower.StatusAlertOnly
+		}
+		resp := evalResp{
+			OK:            true,
+			Decision:      match.Action,
+			Status:        status,
+			Match:         match,
+			Message:       match.Message,
+			PolicyPreset:  bundle.PolicyPreset,
+			NetworkPreset: bundle.NetworkPreset,
+		}
+		if createAlert {
+			if rec, cerr := s.createWatchtowerAlertRecord(r.Context(), p, alertReq); cerr == nil {
+				resp.AlertID = rec.ID
+				resp.StepURL = rec.StepURL
+				if rec.Status != "" {
+					resp.Status = rec.Status
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+
+	case watchtower.ActionAsk:
+		if !createAlert {
+			writeJSON(w, http.StatusOK, evalResp{
+				OK:            true,
+				Decision:      watchtower.ActionAsk,
+				Status:        watchtower.StatusPending,
+				Match:         match,
+				Message:       match.Message,
+				PolicyPreset:  bundle.PolicyPreset,
+				NetworkPreset: bundle.NetworkPreset,
+			})
+			return
+		}
+		rec, cerr := s.createWatchtowerAlertRecord(r.Context(), p, alertReq)
+		if cerr != nil {
+			s.fail(w, cerr)
+			return
+		}
+		if !wait {
+			writeJSON(w, http.StatusOK, evalResp{
+				OK:            true,
+				Decision:      watchtower.ActionAsk,
+				Status:        rec.Status,
+				Match:         match,
+				AlertID:       rec.ID,
+				StepURL:       rec.StepURL,
+				Message:       match.Message,
+				PolicyPreset:  bundle.PolicyPreset,
+				NetworkPreset: bundle.NetworkPreset,
+			})
+			return
+		}
+		onTimeout := watchtower.ActionDeny
+		if match.OnTimeout == watchtower.ActionAllow {
+			onTimeout = watchtower.ActionAllow
+		}
+		timeoutSec := match.TimeoutSeconds
+		if timeoutSec <= 0 {
+			timeoutSec = watchtower.DefaultAskTimeoutSeconds
+		}
+		if timeoutSec > 600 {
+			timeoutSec = 600
+		}
+		waitCtx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutSec)*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			latest, gerr := s.accounts.GetWatchtowerAlert(waitCtx, p.OrgID, rec.ID)
+			if gerr == nil {
+				switch latest.Status {
+				case watchtower.StatusApproved, watchtower.StatusApprovedDownvoted:
+					writeJSON(w, http.StatusOK, evalResp{
+						OK:            true,
+						Decision:      watchtower.ActionAllow,
+						Status:        latest.Status,
+						Match:         match,
+						AlertID:       latest.ID,
+						StepURL:       latest.StepURL,
+						Message:       match.Message,
+						PolicyPreset:  bundle.PolicyPreset,
+						NetworkPreset: bundle.NetworkPreset,
+					})
+					return
+				case watchtower.StatusDenied:
+					msg := match.Message
+					if msg == "" {
+						msg = "Denied in Watchtower live approval."
+					}
+					writeJSON(w, http.StatusOK, evalResp{
+						OK:            true,
+						Decision:      watchtower.ActionDeny,
+						Status:        watchtower.StatusDenied,
+						Match:         match,
+						AlertID:       latest.ID,
+						StepURL:       latest.StepURL,
+						Message:       msg,
+						PolicyPreset:  bundle.PolicyPreset,
+						NetworkPreset: bundle.NetworkPreset,
+					})
+					return
+				case watchtower.StatusTimedOut:
+					msg := match.Message
+					if msg == "" {
+						msg = fmt.Sprintf("Approval timed out (%s).", onTimeout)
+					}
+					writeJSON(w, http.StatusOK, evalResp{
+						OK:            true,
+						Decision:      onTimeout,
+						Status:        watchtower.StatusTimedOut,
+						Match:         match,
+						AlertID:       latest.ID,
+						StepURL:       latest.StepURL,
+						Message:       msg,
+						PolicyPreset:  bundle.PolicyPreset,
+						NetworkPreset: bundle.NetworkPreset,
+					})
+					return
+				}
+			}
+			select {
+			case <-waitCtx.Done():
+				msg := match.Message
+				if msg == "" {
+					msg = fmt.Sprintf("Approval timed out after %ds (%s).", timeoutSec, onTimeout)
+				}
+				writeJSON(w, http.StatusOK, evalResp{
+					OK:            true,
+					Decision:      onTimeout,
+					Status:        watchtower.StatusTimedOut,
+					Match:         match,
+					AlertID:       rec.ID,
+					StepURL:       rec.StepURL,
+					Message:       msg,
+					PolicyPreset:  bundle.PolicyPreset,
+					NetworkPreset: bundle.NetworkPreset,
+				})
+				return
+			case <-ticker.C:
+			}
+		}
+	default:
+		writeJSON(w, http.StatusOK, evalResp{
+			OK:            true,
+			Decision:      watchtower.ActionAllow,
+			Match:         match,
+			PolicyPreset:  bundle.PolicyPreset,
+			NetworkPreset: bundle.NetworkPreset,
+		})
+	}
+}
+
+func (s *Server) watchtowerCreateAlert(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerWrite(w, r)
+	if !ok {
+		return
+	}
+	var req watchtowerCreateAlertReq
+	if err := readLimitedJSON(r, 128*1024, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.RuleID = strings.TrimSpace(req.RuleID)
+	req.Action = strings.ToLower(strings.TrimSpace(req.Action))
+	if req.RuleID == "" {
+		writeErr(w, http.StatusBadRequest, "rule_id is required")
+		return
+	}
+	if req.Action != watchtower.ActionAsk && req.Action != watchtower.ActionDeny && req.Action != watchtower.ActionAlert {
+		writeErr(w, http.StatusBadRequest, "action must be ask, deny, or alert")
+		return
+	}
+	rec, err := s.createWatchtowerAlertRecord(r.Context(), p, req)
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
 	writeJSON(w, http.StatusCreated, rec)
 }

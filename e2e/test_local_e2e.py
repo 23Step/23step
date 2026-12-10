@@ -1021,6 +1021,83 @@ def test_6_search_preferences_and_delete(mcp_run_id: str, cdp_run_id: str) -> No
     log("PASS [6/7]: Search, step viewer, preferences persistence, and run deletion verified.")
 
 
+def test_7_watchtower_browser_domain_gating(repo_dir: Path) -> None:
+    log("=== [7/8] Testing Watchtower strict domains.yaml gating on browser/URL hooks & forward proxy ===")
+    # Use the installed Antigravity hook from Step 2 and enable strict Watchtower presets.
+    agy_cmd = extract_hook_command(HOME / ".gemini" / "config" / "hooks.json", "step23-otel", "PreToolUse")
+
+    code, _, body = http_req("POST", f"{LOCAL_BASE}/api/watchtower/policy/preset", json_body={"preset": "strict"})
+    assert code == 200, f"policy preset strict -> {code}: {body!r}"
+    code, _, body = http_req("POST", f"{LOCAL_BASE}/api/watchtower/network/preset", json_body={"preset": "strict"})
+    assert code == 200, f"network preset strict -> {code}: {body!r}"
+
+    def resolve_pending(sess_id: str, decision: str, hits: list[dict]) -> threading.Thread:
+        def _worker() -> None:
+            deadline = time.time() + 15.0
+            while time.time() < deadline:
+                c, _, b = http_req("GET", f"{LOCAL_BASE}/api/watchtower/alerts?status=pending")
+                if c == 200:
+                    for al in json.loads(b.decode("utf-8")).get("alerts") or []:
+                        if al.get("rule_id") == "wt-net-default-domain" and sess_id in (al.get("session_id") or ""):
+                            hits.append(al)
+                            http_req("POST", f"{LOCAL_BASE}/api/watchtower/alerts/{al['id']}/resolve", json_body={"decision": decision})
+                            return
+                time.sleep(0.08)
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        return t
+
+    hook_env = {"STEP23_DAEMON": "0", "STEP23_DISABLE_DAEMON": "1", "STEP23_NO_WATCHER": "1"}
+
+    # 7a. webview_browser navigating to unlisted google.com -> blocks on ASK -> denied when rejected.
+    hits_deny: list[dict] = []
+    t_deny = resolve_pending("local-e2e-wt-deny", "deny", hits_deny)
+    p_deny = run_cmd(
+        agy_cmd,
+        cwd=repo_dir,
+        env=hook_env,
+        stdin_text=json.dumps({
+            "hookEventName": "PreToolUse",
+            "conversationId": "local-e2e-wt-deny",
+            "cwd": str(repo_dir),
+            "toolCall": {
+                "name": "webview_browser",
+                "args": {"script": "await page.goto('https://www.google.com');"},
+            },
+        }),
+        shell=True,
+    )
+    t_deny.join(timeout=5)
+    out_deny = json.loads(p_deny.stdout.strip().splitlines()[-1])
+    assert len(hits_deny) == 1, f"expected pending alert for google.com, got {hits_deny}"
+    assert out_deny.get("decision") == "deny" and "wt-net-default-domain" in out_deny.get("reason", ""), out_deny
+
+    # 7b. webview_browser navigating to allowlisted localhost -> immediate allow.
+    p_allow = run_cmd(
+        agy_cmd,
+        cwd=repo_dir,
+        env=hook_env,
+        stdin_text=json.dumps({
+            "hookEventName": "PreToolUse",
+            "conversationId": "local-e2e-wt-allow",
+            "cwd": str(repo_dir),
+            "toolCall": {
+                "name": "webview_browser",
+                "args": {"script": "await page.goto('http://localhost:3000');"},
+            },
+        }),
+        shell=True,
+    )
+    out_allow = json.loads(p_allow.stdout.strip().splitlines()[-1])
+    assert out_allow.get("decision") == "allow", out_allow
+
+    # Reset Watchtower presets back to off so subsequent steps stay clean.
+    http_req("POST", f"{LOCAL_BASE}/api/watchtower/policy/preset", json_body={"preset": "off"})
+    http_req("POST", f"{LOCAL_BASE}/api/watchtower/network/preset", json_body={"preset": "off"})
+    log("PASS [7/8]: Watchtower strict domains.yaml browser hook gating verified.")
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="step23-local-e2e-"))
     repo_dir = work / "demo-repo"
@@ -1037,7 +1114,8 @@ def main() -> int:
         mcp_run_id = test_4_local_mcp_and_stdio_proxy()
         cdp_run_id = test_5_otlp_and_headless_cdp_screenshots(mcp_run_id)
         test_6_search_preferences_and_delete(mcp_run_id, cdp_run_id)
-        log("=== [7/7] ALL LOCAL `23step Open` ONBOARDING E2E CHECKS PASSED! ===")
+        test_7_watchtower_browser_domain_gating(repo_dir)
+        log("=== [8/8] ALL LOCAL `23step Open` ONBOARDING E2E CHECKS PASSED! ===")
         return 0
     finally:
         if srv_proc is not None:

@@ -852,7 +852,7 @@ class WatchtowerHookWiringTests(unittest.TestCase):
                     body = json.loads(raw.decode("utf-8") or "{}")
                     eval_calls.append(body)
                     inp = body.get("input") or {}
-                    if "google.com" in (inp.get("text") or ""):
+                    if inp.get("tool_name") == "webview_browser":
                         resp = {
                             "ok": True,
                             "decision": "deny",
@@ -932,7 +932,10 @@ class WatchtowerHookWiringTests(unittest.TestCase):
                 self.assertEqual(out.get("decision"), "deny")
                 self.assertIn("wt-net-default-domain", out.get("reason", ""))
                 self.assertIn("www.google.com", out.get("reason", ""))
-                self.assertTrue(any(c["input"]["tool_name"] == "webview_browser" for c in eval_calls))
+                self.assertEqual(len(eval_calls), 1)
+                self.assertEqual(eval_calls[0]["input"]["tool_name"], "webview_browser")
+                parsed_args = json.loads(eval_calls[0]["input"]["text"])
+                self.assertEqual(parsed_args.get("script"), "await page.goto('https://www.google.com');")
         finally:
             http_srv.shutdown()
             http_srv.server_close()

@@ -279,13 +279,15 @@ func TestLocalWatchtowerFullBrowserUIAndLiveApprovalE2E(t *testing.T) {
 	})()`)
 	waitTourJS(t, ws, `document.querySelector('[data-kpi="drifted"]').textContent === '0'`)
 
-	// Switch to Network tab and apply strict preset via browser UI (exercises X-CSRF-Token!).
+	// Switch to Network tab and apply strict preset via browser UI (exercises modal confirm + X-CSRF-Token!).
 	evalTourJS(t, ws, `document.querySelector('[data-wt-tab="network"]').click()`)
 	waitTourJS(t, ws, `document.querySelector('[data-wt-tab="network"].is-active') !== null`)
 	evalTourJS(t, ws, `(function(){
 		var btn = Array.prototype.slice.call(document.querySelectorAll('[data-wt-network-presets] button')).find(function(b){ return b.textContent.toLowerCase().indexOf('strict') >= 0; });
 		if (btn) btn.click();
 	})()`)
+	waitTourJS(t, ws, `document.querySelector('[data-wt-modal]') && !document.querySelector('[data-wt-modal]').hidden`)
+	evalTourJS(t, ws, `document.querySelector('[data-wt-modal-confirm]').click()`)
 	waitTourJS(t, ws, `document.querySelector('[data-wt-network-badge]').textContent.indexOf('strict') >= 0`)
 
 	// Live blocking /api/watchtower/eval?wait=true -> Downvote in Chrome -> unblocks with allow + approved_downvoted!

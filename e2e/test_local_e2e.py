@@ -1306,9 +1306,10 @@ def test_8_watchtower_browser_domain_gating(repo_dir: Path) -> None:
         page.on("dialog", lambda d: d.accept())
         page.goto(f"{LOCAL_BASE}/app/watchtower", wait_until="networkidle")
         assert page.locator('[data-wt-tab="inventory"]').is_visible()
-        # Switch to Policy tab, apply balanced preset, run dry-run tester in browser (CSP-safe locator waits, no eval).
+        # Switch to Policy tab, apply balanced preset via confirmation modal, run dry-run tester in browser (CSP-safe locator waits, no eval).
         page.click('[data-wt-tab="policy"]')
         page.locator('[data-wt-policy-presets] button', has_text="Balanced").click()
+        page.locator('[data-wt-modal-confirm]').click()
         page.locator('[data-wt-policy-badge]', has_text="balanced").wait_for(timeout=10000)
         page.fill('[data-wt-test-input]', "git push --force origin main")
         page.click('[data-wt-run-test]')

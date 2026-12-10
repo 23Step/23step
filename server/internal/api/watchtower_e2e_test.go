@@ -171,6 +171,8 @@ func TestWatchtowerFullBrowserUIAllTabsAndMemberUXE2E(t *testing.T) {
 		var btn = Array.prototype.slice.call(document.querySelectorAll('[data-wt-policy-presets] button')).find(function(b){ return b.textContent.toLowerCase().indexOf('balanced') >= 0; });
 		if (btn) btn.click();
 	})()`)
+	waitJS(t, ws, `document.querySelector('[data-wt-modal]') && !document.querySelector('[data-wt-modal]').hidden`)
+	evalJS(t, ws, `document.querySelector('[data-wt-modal-confirm]').click()`)
 	waitJS(t, ws, `document.querySelector('[data-wt-policy-badge]').textContent.indexOf('balanced') >= 0`)
 
 	// Use + Add rule form to append a custom DENY rule.
@@ -214,12 +216,14 @@ func TestWatchtowerFullBrowserUIAllTabsAndMemberUXE2E(t *testing.T) {
 		var btn = Array.prototype.slice.call(document.querySelectorAll('[data-wt-network-presets] button')).find(function(b){ return b.textContent.toLowerCase().indexOf('strict') >= 0; });
 		if (btn) btn.click();
 	})()`)
+	waitJS(t, ws, `document.querySelector('[data-wt-modal]') && !document.querySelector('[data-wt-modal]').hidden`)
+	evalJS(t, ws, `document.querySelector('[data-wt-modal-confirm]').click()`)
 	waitJS(t, ws, `document.querySelector('[data-wt-network-badge]').textContent.indexOf('strict') >= 0`)
 	// Standard domains.yaml cannot be deleted (Delete button hidden).
 	if hidden := evalJS(t, ws, `String(document.querySelector('[data-wt-delete-net-file]').hidden)`); hidden != "true" {
 		t.Fatalf("expected Delete button hidden for built-in domains.yaml, got hidden=%q", hidden)
 	}
-	// Create custom network config file via + New, then delete it cleanly.
+	// Create custom network config file via + New, then delete it cleanly via modal confirmation.
 	evalJS(t, ws, `document.querySelector('[data-wt-new-net-file]').click()`)
 	waitJS(t, ws, `!document.querySelector('[data-wt-new-net-form]').hidden`)
 	evalJS(t, ws, `(function(){
@@ -230,6 +234,8 @@ func TestWatchtowerFullBrowserUIAllTabsAndMemberUXE2E(t *testing.T) {
 	})()`)
 	waitJS(t, ws, `document.querySelector('[data-wt-net-active-name]').textContent === 'domains-e2e.yaml' && !document.querySelector('[data-wt-delete-net-file]').hidden`)
 	evalJS(t, ws, `document.querySelector('[data-wt-delete-net-file]').click()`)
+	waitJS(t, ws, `document.querySelector('[data-wt-modal]') && !document.querySelector('[data-wt-modal]').hidden`)
+	evalJS(t, ws, `document.querySelector('[data-wt-modal-confirm]').click()`)
 	waitJS(t, ws, `document.querySelector('[data-wt-net-active-name]').textContent !== 'domains-e2e.yaml'`)
 
 	// --- TAB 4: LIVE ALERTS & DECISIONS (REAL BLOCKING EVAL -> BROWSER APPROVE/DOWNVOTE) ---
@@ -333,7 +339,7 @@ func TestWatchtowerFullBrowserUIAllTabsAndMemberUXE2E(t *testing.T) {
 		var btn = row && Array.prototype.slice.call(row.querySelectorAll('button')).find(function(b){ return b.textContent.indexOf('Upvote') >= 0; });
 		if (btn) btn.click();
 	})()`)
-	waitJS(t, ws, `document.querySelector('[data-wt-alerts-tbody]').innerText.indexOf('upvoted') >= 0`)
+	waitJS(t, ws, `document.querySelector('[data-wt-alerts-tbody] .wt-badge-vote-up') !== null && document.querySelector('[data-wt-alerts-tbody]').innerText.toLowerCase().indexOf('upvoted') >= 0`)
 
 	// --- TAB 5: FLAGGED STEPS (MANUAL FORM + DISMISS + REOPEN) ---
 	evalJS(t, ws, `document.querySelector('[data-wt-tab="flagged"]').click()`)
@@ -347,10 +353,16 @@ func TestWatchtowerFullBrowserUIAllTabsAndMemberUXE2E(t *testing.T) {
 		f.querySelector('button[type="submit"]').click();
 	})()`, "/s/"+share.ShareID+"?step=2"))
 	waitJS(t, ws, `document.querySelector('[data-wt-flags-list]').innerText.indexOf('Manual E2E smoke flag check') >= 0`)
-	// Dismiss then Reopen cleanly.
+	// Dismiss via in-page confirmation modal, then Reopen cleanly.
 	evalJS(t, ws, `(function(){
 		var btn = Array.prototype.slice.call(document.querySelectorAll('[data-wt-flags-list] button')).find(function(b){ return b.textContent.trim() === 'Dismiss'; });
 		if (btn) btn.click();
+	})()`)
+	waitJS(t, ws, `document.querySelector('[data-wt-modal]') && !document.querySelector('[data-wt-modal]').hidden`)
+	evalJS(t, ws, `(function(){
+		var inp = document.querySelector('[data-wt-modal-input]');
+		if (inp) inp.value = 'E2E dismissal note';
+		document.querySelector('[data-wt-modal-confirm]').click();
 	})()`)
 	waitJS(t, ws, `document.querySelector('[data-kpi="open_flags"]').textContent === '0'`)
 	evalJS(t, ws, `(function(){

@@ -120,7 +120,7 @@ If the user opted in to local cross-harness MCP context sharing, register `23ste
 23step mcp install --global --local claude cursor codex gemini antigravity copilot
 ```
 
-Pass `--repo` for workspace-only config, or `--stdio` if an MCP client only supports stdio transport (`23step mcp-proxy --local`). For `antigravity`, this also adds `"mcp(23step-local/*)"` to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` so headless `agy -p` launches can call `23step-local` MCP tools without being auto-denied.
+Pass `--repo` for workspace-only config, or `--stdio` if an MCP client only supports stdio transport (`23step mcp-proxy --local`). For `antigravity`, this also adds `"mcp(23step-local/*)"` to `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` so headless `agy -p` launches can call `23step-local` MCP tools without being auto-denied. For `claude`, this also seeds read-only `mcp__23step-local__*` tool rules under `permissions.allow` in `~/.claude/settings.json` (or `.claude/settings.json` with `--repo`) so headless `claude -p` launches can read prior context without interactive approval.
 
 ## 5. Install the 23step Overlay desktop HUD (optional, macOS & Linux)
 

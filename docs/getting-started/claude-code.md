@@ -85,12 +85,14 @@ Confirm `python3 --version` works in PATH (the embedded hook script uses Python 
 If the user opted in to inspecting local replay links from Claude Code:
 
 ```sh
-# Global (~/.claude.json):
+# Global (~/.claude.json + read-only permissions.allow in ~/.claude/settings.json):
 23step mcp install --global --local claude
 
-# Or repository-only (.mcp.json):
+# Or repository-only (.mcp.json + read-only permissions.allow in .claude/settings.json):
 23step mcp install --repo --local claude
 ```
+
+`23step mcp install` also merges read-only allow rules (`mcp__23step-local__get_run_summary`, `inspect_step`, `search_run_logs`, `get_step_image`) into `permissions.allow` in `~/.claude/settings.json` (or `.claude/settings.json` for `--repo`) so headless `claude -p` launches can read prior 23step context without interactive approval while keeping write tools gated.
 
 ## 5. Install the 23step Overlay desktop HUD (optional, macOS & Linux)
 

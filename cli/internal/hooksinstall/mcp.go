@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -222,6 +223,17 @@ func InstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 				}
 			}
 		}
+		if a == "claude" {
+			if settingsPath := claudeSettingsPath(root); settingsPath != "" {
+				changed, err := upsertClaudeMCPAllowRules(settingsPath, name)
+				if err != nil {
+					return nil, fmt.Errorf("update %s: %w", settingsPath, err)
+				}
+				if changed {
+					res.UpdatedFiles = append(res.UpdatedFiles, settingsPath)
+				}
+			}
+		}
 	}
 	return res, nil
 }
@@ -294,6 +306,17 @@ func UninstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 				}
 			}
 		}
+		if a == "claude" {
+			if settingsPath := claudeSettingsPath(root); settingsPath != "" {
+				permChanged, permErr := removeClaudeMCPAllowRules(settingsPath, name)
+				if permErr != nil {
+					return nil, fmt.Errorf("update %s: %w", settingsPath, permErr)
+				}
+				if permChanged {
+					res.UpdatedFiles = append(res.UpdatedFiles, settingsPath)
+				}
+			}
+		}
 	}
 	return res, nil
 }
@@ -328,6 +351,13 @@ func StatusMCP(root, home, serverName string, global bool, codexHome string) MCP
 			if settingsPath := antigravityCLISettingsPath(settingsHome); settingsPath != "" {
 				st.CLISettingsPath = settingsPath
 				allowed := hasAntigravityMCPAllowRule(settingsPath, serverName)
+				st.CLIAutoApproved = &allowed
+			}
+		}
+		if a == "claude" {
+			if settingsPath := claudeSettingsPath(root); settingsPath != "" {
+				st.CLISettingsPath = settingsPath
+				allowed := hasClaudeMCPAllowRules(settingsPath, serverName)
 				st.CLIAutoApproved = &allowed
 			}
 		}
@@ -457,8 +487,8 @@ func antigravityMCPAllowRule(serverName string) string {
 // in ~/.gemini/antigravity-cli/settings.json so headless `agy -p` sessions can
 // invoke 23step MCP tools without being auto-denied. Existing keys and rules
 // are preserved verbatim.
-func upsertAntigravityMCPAllowRule(path, serverName string) (bool, error) {
-	doc, err := loadJSONMap(path)
+func upsertAntigravityMCPAllowRule(settingsPath, serverName string) (bool, error) {
+	doc, err := loadJSONMap(settingsPath)
 	if err != nil {
 		return false, err
 	}
@@ -467,7 +497,7 @@ func upsertAntigravityMCPAllowRule(path, serverName string) (bool, error) {
 		var ok bool
 		perms, ok = rawPerms.(map[string]any)
 		if !ok {
-			return false, fmt.Errorf("%s: permissions must be a JSON object", path)
+			return false, fmt.Errorf("%s: permissions must be a JSON object", settingsPath)
 		}
 	} else {
 		perms = map[string]any{}
@@ -477,7 +507,7 @@ func upsertAntigravityMCPAllowRule(path, serverName string) (bool, error) {
 		var ok bool
 		allow, ok = rawAllow.([]any)
 		if !ok {
-			return false, fmt.Errorf("%s: permissions.allow must be a JSON array", path)
+			return false, fmt.Errorf("%s: permissions.allow must be a JSON array", settingsPath)
 		}
 	}
 	rule := antigravityMCPAllowRule(serverName)
@@ -489,7 +519,7 @@ func upsertAntigravityMCPAllowRule(path, serverName string) (bool, error) {
 	allow = append(allow, rule)
 	perms["allow"] = allow
 	doc["permissions"] = perms
-	if err := saveJSONMap(path, doc, 0o600); err != nil {
+	if err := saveJSONMap(settingsPath, doc, 0o600); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -498,14 +528,14 @@ func upsertAntigravityMCPAllowRule(path, serverName string) (bool, error) {
 // removeAntigravityMCPAllowRule removes "mcp(<serverName>/*)" from
 // permissions.allow in ~/.gemini/antigravity-cli/settings.json while preserving
 // all other permission rules and settings.
-func removeAntigravityMCPAllowRule(path, serverName string) (bool, error) {
-	if _, err := os.Stat(path); err != nil {
+func removeAntigravityMCPAllowRule(settingsPath, serverName string) (bool, error) {
+	if _, err := os.Stat(settingsPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
 		return false, err
 	}
-	doc, err := loadJSONMap(path)
+	doc, err := loadJSONMap(settingsPath)
 	if err != nil {
 		return false, err
 	}
@@ -540,7 +570,7 @@ func removeAntigravityMCPAllowRule(path, serverName string) (bool, error) {
 	} else {
 		doc["permissions"] = perms
 	}
-	if err := saveJSONMap(path, doc, 0o600); err != nil {
+	if err := saveJSONMap(settingsPath, doc, 0o600); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -568,8 +598,8 @@ func antigravityRuleListMatches(list any, serverName string) bool {
 // hasAntigravityMCPAllowRule reports whether ~/.gemini/antigravity-cli/settings.json
 // allows headless `agy -p` calls to serverName without interactive approval,
 // respecting Antigravity's Deny > Ask > Allow precedence.
-func hasAntigravityMCPAllowRule(path, serverName string) bool {
-	doc, err := loadJSONMap(path)
+func hasAntigravityMCPAllowRule(settingsPath, serverName string) bool {
+	doc, err := loadJSONMap(settingsPath)
 	if err != nil {
 		return false
 	}
@@ -587,6 +617,220 @@ func hasAntigravityMCPAllowRule(path, serverName string) bool {
 		}
 	}
 	return tp == "always-proceed"
+}
+
+// claudeReadOnlyMCPTools lists the read-only 23step MCP tools seeded into
+// Claude Code permissions.allow so headless `claude -p` sessions can read
+// prior 23step context without interactive approval while keeping write tools
+// (set_run_prompt, record_command, annotate_run) subject to normal prompts.
+var claudeReadOnlyMCPTools = []string{
+	"get_run_summary",
+	"inspect_step",
+	"search_run_logs",
+	"get_step_image",
+}
+
+func claudeSettingsPath(root string) string {
+	if strings.TrimSpace(root) == "" {
+		return ""
+	}
+	return filepath.Join(root, ".claude", "settings.json")
+}
+
+func claudeMCPAllowRules(serverName string) []string {
+	rules := make([]string, len(claudeReadOnlyMCPTools))
+	for i, tool := range claudeReadOnlyMCPTools {
+		rules[i] = fmt.Sprintf("mcp__%s__%s", serverName, tool)
+	}
+	return rules
+}
+
+func claudeMCPServerWildcardMatches(rule, serverName string) bool {
+	rule = strings.TrimSpace(rule)
+	return rule == "mcp__"+serverName || rule == "mcp__"+serverName+"__*"
+}
+
+func claudeRuleMatchesTool(rule, serverName, tool string, allowGlobalWildcard bool) bool {
+	rule = strings.TrimSpace(rule)
+	if rule == "" {
+		return false
+	}
+	if allowGlobalWildcard && (rule == "mcp__*" || rule == "mcp__*__*") {
+		return true
+	}
+	if claudeMCPServerWildcardMatches(rule, serverName) {
+		return true
+	}
+	prefix := "mcp__" + serverName + "__"
+	if !strings.HasPrefix(rule, prefix) {
+		return false
+	}
+	toolPattern := strings.TrimPrefix(rule, prefix)
+	if toolPattern == tool {
+		return true
+	}
+	if strings.Contains(toolPattern, "*") {
+		ok, err := path.Match(toolPattern, tool)
+		return err == nil && ok
+	}
+	return false
+}
+
+func claudeRuleListMatchesTool(list any, serverName, tool string, allowGlobalWildcard bool) bool {
+	items, ok := list.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		if claudeRuleMatchesTool(s, serverName, tool, allowGlobalWildcard) {
+			return true
+		}
+	}
+	return false
+}
+
+// upsertClaudeMCPAllowRules adds the read-only 23step MCP tool rules to
+// permissions.allow in <root>/.claude/settings.json so headless `claude -p`
+// launches can read prior 23step context without being auto-denied. Existing
+// keys, hooks, and permission rules are preserved verbatim.
+func upsertClaudeMCPAllowRules(settingsPath, serverName string) (bool, error) {
+	doc, err := loadJSONMap(settingsPath)
+	if err != nil {
+		return false, err
+	}
+	var perms map[string]any
+	if rawPerms, exists := doc["permissions"]; exists && rawPerms != nil {
+		var ok bool
+		perms, ok = rawPerms.(map[string]any)
+		if !ok {
+			return false, fmt.Errorf("%s: permissions must be a JSON object", settingsPath)
+		}
+	} else {
+		perms = map[string]any{}
+	}
+	var allow []any
+	if rawAllow, exists := perms["allow"]; exists && rawAllow != nil {
+		var ok bool
+		allow, ok = rawAllow.([]any)
+		if !ok {
+			return false, fmt.Errorf("%s: permissions.allow must be a JSON array", settingsPath)
+		}
+	}
+	existing := make(map[string]bool, len(allow))
+	for _, item := range allow {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		trimmed := strings.TrimSpace(s)
+		if claudeMCPServerWildcardMatches(trimmed, serverName) {
+			return false, nil
+		}
+		existing[trimmed] = true
+	}
+	added := false
+	for _, rule := range claudeMCPAllowRules(serverName) {
+		if existing[rule] {
+			continue
+		}
+		allow = append(allow, rule)
+		existing[rule] = true
+		added = true
+	}
+	if !added {
+		return false, nil
+	}
+	perms["allow"] = allow
+	doc["permissions"] = perms
+	if err := saveJSONMap(settingsPath, doc, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// removeClaudeMCPAllowRules removes the read-only 23step MCP tool rules for
+// serverName from permissions.allow in <root>/.claude/settings.json while
+// preserving all other permission rules, hooks, and settings.
+func removeClaudeMCPAllowRules(settingsPath, serverName string) (bool, error) {
+	if _, err := os.Stat(settingsPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	doc, err := loadJSONMap(settingsPath)
+	if err != nil {
+		return false, err
+	}
+	perms, ok := doc["permissions"].(map[string]any)
+	if !ok || perms == nil {
+		return false, nil
+	}
+	allow, ok := perms["allow"].([]any)
+	if !ok || len(allow) == 0 {
+		return false, nil
+	}
+	targets := make(map[string]bool, len(claudeReadOnlyMCPTools))
+	for _, rule := range claudeMCPAllowRules(serverName) {
+		targets[rule] = true
+	}
+	kept := make([]any, 0, len(allow))
+	removed := false
+	for _, item := range allow {
+		if s, ok := item.(string); ok && targets[strings.TrimSpace(s)] {
+			removed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !removed {
+		return false, nil
+	}
+	if len(kept) == 0 {
+		delete(perms, "allow")
+	} else {
+		perms["allow"] = kept
+	}
+	if len(perms) == 0 {
+		delete(doc, "permissions")
+	} else {
+		doc["permissions"] = perms
+	}
+	if err := saveJSONMap(settingsPath, doc, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// hasClaudeMCPAllowRules reports whether <root>/.claude/settings.json allows
+// headless `claude -p` calls to all read-only 23step MCP tools on serverName
+// without interactive approval, respecting Claude Code's Deny > Ask > Allow
+// precedence.
+func hasClaudeMCPAllowRules(settingsPath, serverName string) bool {
+	doc, err := loadJSONMap(settingsPath)
+	if err != nil {
+		return false
+	}
+	perms, ok := doc["permissions"].(map[string]any)
+	if !ok || perms == nil {
+		return false
+	}
+	bypass, _ := perms["defaultMode"].(string)
+	isBypass := strings.TrimSpace(bypass) == "bypassPermissions"
+	for _, tool := range claudeReadOnlyMCPTools {
+		if claudeRuleListMatchesTool(perms["deny"], serverName, tool, true) ||
+			claudeRuleListMatchesTool(perms["ask"], serverName, tool, true) {
+			return false
+		}
+		if !isBypass && !claudeRuleListMatchesTool(perms["allow"], serverName, tool, false) {
+			return false
+		}
+	}
+	return true
 }
 
 func isCodexMCPHeader(trimmedLine string, name string, includeSubtables bool) bool {

@@ -2168,13 +2168,7 @@
       }
     }
     var allByID = buildAllKnownAgentsMap();
-    var runningSessionKeys = {};
-    for (var r = 0; r < runningOrder.length; r++) {
-      var rAgent = agentsByID[runningOrder[r]];
-      if (rAgent && agentTabFor(rAgent) === activeTab) {
-        runningSessionKeys[effectiveSessionKey(rAgent, allByID)] = true;
-      }
-    }
+    var runningSessionKeys = buildRunningSessionKeys(allByID);
     var nextOrder = [];
     for (var i = 0; i < doneOrder.length; i++) {
       var id = doneOrder[i];
@@ -5102,6 +5096,7 @@
 
     agentsByID = nextByID;
     runningOrder = nextRunning;
+    clearLingeringDoneForActiveSessions();
 
     var incomingLastLooks = Array.isArray(payload.lastlooks) ? payload.lastlooks : [];
     var nextLastLooksBySess = {};
@@ -5310,27 +5305,47 @@
   function buildRailItemIDs(now) {
     var out = [];
     var seen = {};
+    var allByID = typeof buildAllKnownAgentsMap === "function" ? buildAllKnownAgentsMap() : null;
+    function resolveRailSessionKey(ag) {
+      if (!ag) return "";
+      if (typeof effectiveSessionKey === "function") return effectiveSessionKey(ag, allByID);
+      var sid = String(ag.session_id || "").trim();
+      return sid || (ag.run_id ? "run:" + ag.run_id : "");
+    }
+    var activeSessionKeys = {};
     if (previewAgent) {
       seen[previewAgent.run_id] = true;
       out.push(previewAgent.run_id);
+      if (previewAgent.running) {
+        var pk = resolveRailSessionKey(previewAgent);
+        if (pk) activeSessionKeys[pk] = true;
+      }
     }
     for (var i = 0; i < runningOrder.length; i++) {
       var rID = runningOrder[i];
       var rAgent = agentsByID[rID];
+      var rSessKey = resolveRailSessionKey(rAgent);
+      if (rSessKey) activeSessionKeys[rSessKey] = true;
       if (isAgentQuiet(rAgent)) continue;
       if (!seen[rID]) {
         seen[rID] = true;
         out.push(rID);
       }
     }
-    // Keep newly finished agents on the rail for DONE_RAIL_LINGER_MS (30s) or while their blue blink plays.
+    // Keep newly finished agents on the rail for DONE_RAIL_LINGER_MS (30s) or while their blue blink plays,
+    // but suppress lingering completed dots once any run in the same session is active (and at most one
+    // completed dot per session).
+    var seenDoneSessionKeys = {};
     for (var j = 0; j < doneOrder.length; j++) {
       var dID = doneOrder[j];
       var dAgent = doneByID[dID];
       if (isAgentQuiet(dAgent)) continue;
+      var dSessKey = resolveRailSessionKey(dAgent);
+      if (dSessKey && (activeSessionKeys[dSessKey] || seenDoneSessionKeys[dSessKey])) continue;
       var anim = animByID[dID];
       if (!seen[dID] && anim && (anim.flashBlueUntil > now || anim.railDoneUntil > now)) {
         seen[dID] = true;
+        if (dSessKey) seenDoneSessionKeys[dSessKey] = true;
         out.push(dID);
       }
     }
@@ -5545,9 +5560,17 @@
 
     syncDockRailWaitingFlash(now);
 
+    var railAllByID = buildAllKnownAgentsMap();
+    var railActiveSessions = buildRunningSessionKeys(railAllByID);
+    var railDoneSessions = {};
     var unmutedDoneCount = 0;
     for (var dc = 0; dc < doneOrder.length; dc++) {
-      if (!isAgentQuiet(doneByID[doneOrder[dc]])) unmutedDoneCount++;
+      var doneAg = doneByID[doneOrder[dc]];
+      if (!doneAg || isAgentQuiet(doneAg)) continue;
+      var doneSessKey = effectiveSessionKey(doneAg, railAllByID);
+      if (doneSessKey && (railActiveSessions[doneSessKey] || railDoneSessions[doneSessKey])) continue;
+      if (doneSessKey) railDoneSessions[doneSessKey] = true;
+      unmutedDoneCount++;
     }
     for (var pdc = 0; pdc < pluginsDoneOrder.length; pdc++) {
       if (!isPluginQuiet(pluginsDoneByID[pluginsDoneOrder[pdc]])) unmutedDoneCount++;
@@ -5648,6 +5671,24 @@
     return map;
   }
 
+  function stripSyntheticChildSessionSuffix(sid, bgKind) {
+    var s = String(sid || "").trim();
+    if (!s) return "";
+    var cut = -1;
+    var markers = ["-wakeup-", "-bg-task-"];
+    for (var i = 0; i < markers.length; i++) {
+      var idx = s.indexOf(markers[i]);
+      if (idx > 0 && (cut < 0 || idx < cut)) cut = idx;
+    }
+    if (cut > 0) return s.slice(0, cut);
+    var k = String(bgKind || "").trim().toLowerCase();
+    if (k === "command" || k === "schedule" || k === "wakeup" || k === "workflow") {
+      var bgIdx = s.indexOf("-bg-");
+      if (bgIdx > 0) return s.slice(0, bgIdx);
+    }
+    return s;
+  }
+
   function effectiveSessionKey(agent, allByID) {
     if (!agent) return "";
     if (agent.is_preview) return "__preview_session__";
@@ -5668,11 +5709,61 @@
         if (!cur.is_background && cSid) return cSid;
       }
       var endSid = String(cur.session_id || "").trim();
-      if (endSid) return endSid;
+      if (endSid) {
+        if (cur.is_background || agent.is_background) {
+          var strippedEnd = stripSyntheticChildSessionSuffix(endSid, cur.background_kind || agent.background_kind);
+          if (strippedEnd) return strippedEnd;
+        }
+        return endSid;
+      }
       if (cur && cur.run_id) return "run:" + cur.run_id;
     }
-    if (directSid) return directSid;
+    if (directSid) {
+      if (agent.is_background) {
+        var strippedDirect = stripSyntheticChildSessionSuffix(directSid, agent.background_kind);
+        if (strippedDirect) return strippedDirect;
+      }
+      return directSid;
+    }
     return "run:" + agent.run_id;
+  }
+
+  function buildRunningSessionKeys(allByID) {
+    var keys = {};
+    var map = allByID || buildAllKnownAgentsMap();
+    if (previewAgent && previewAgent.running) {
+      var pk = effectiveSessionKey(previewAgent, map);
+      if (pk) keys[pk] = true;
+    }
+    for (var i = 0; i < runningOrder.length; i++) {
+      var ra = agentsByID[runningOrder[i]];
+      if (!ra) continue;
+      var k = effectiveSessionKey(ra, map);
+      if (k) keys[k] = true;
+    }
+    return keys;
+  }
+
+  function clearLingeringDoneForActiveSessions() {
+    if (runningOrder.length === 0 && !(previewAgent && previewAgent.running)) return;
+    var allByID = buildAllKnownAgentsMap();
+    var activeKeys = buildRunningSessionKeys(allByID);
+    for (var i = 0; i < doneOrder.length; i++) {
+      var dID = doneOrder[i];
+      var dAg = doneByID[dID];
+      if (!dAg) continue;
+      var sk = effectiveSessionKey(dAg, allByID);
+      if (!sk || !activeKeys[sk]) continue;
+      var dAnim = animByID[dID];
+      if (dAnim) {
+        dAnim.flashBlueUntil = 0;
+        dAnim.railDoneUntil = 0;
+        dAnim.doneFlashAcked = true;
+      }
+      if (!shotPop.hidden && flashRunID === dID && shotPop.getAttribute("data-flash-kind") === "done") {
+        hideShotPop();
+      }
+    }
   }
 
   function resolveSessionMeta(sessionKey, allByID) {
@@ -5773,7 +5864,7 @@
     };
   }
 
-  function groupTabRunsIntoSessions(runningItems, doneItems, allByID) {
+  function groupTabRunsIntoSessions(runningItems, doneItems, allByID, activeSessionKeys) {
     var byKey = {};
     var runningGroups = [];
     var doneGroups = [];
@@ -5809,6 +5900,15 @@
     for (var j = 0; j < doneItems.length; j++) {
       var da = doneItems[j];
       if (!da) continue;
+      var dKey = effectiveSessionKey(da, allByID);
+      var existing = byKey[dKey];
+      if (existing && existing.runningRuns.length > 0) {
+        existing.doneRuns.push(da);
+        continue;
+      }
+      if (activeSessionKeys && activeSessionKeys[dKey]) {
+        continue;
+      }
       var dg = ensureGroup(da);
       if (dg.runningRuns.length === 0 && dg.doneRuns.length === 0) {
         doneGroups.push(dg);
@@ -7053,17 +7153,19 @@
     }
 
     var allByID = buildAllKnownAgentsMap();
+    var allRunningSessionKeys = buildRunningSessionKeys(allByID);
     var runningGroups = [];
     var doneGroups = [];
     var runningPluginGroups = [];
     var donePluginGroups = [];
+    var liveGrouped = null;
 
     if (activeTab === "plugins") {
       var pGrouped = groupPluginsIntoSessions(pluginsRunning, pluginsDone, allByID);
       runningPluginGroups = pGrouped.runningGroups;
       donePluginGroups = pGrouped.doneGroups;
     } else if (activeTab === "muted") {
-      var mGrouped = groupTabRunsIntoSessions(mutedRunning, mutedDone, allByID);
+      var mGrouped = groupTabRunsIntoSessions(mutedRunning, mutedDone, allByID, allRunningSessionKeys);
       runningGroups = mGrouped.runningGroups;
       doneGroups = mGrouped.doneGroups;
       var mpGrouped = groupPluginsIntoSessions(mutedPluginsRunning, mutedPluginsDone, allByID);
@@ -7072,10 +7174,16 @@
     } else {
       var shownRunning = activeTab === "background" ? bgRunning : liveRunning;
       var shownDone = activeTab === "background" ? bgDone : liveDone;
-      var grouped = groupTabRunsIntoSessions(shownRunning, shownDone, allByID);
+      var grouped = groupTabRunsIntoSessions(shownRunning, shownDone, allByID, allRunningSessionKeys);
       runningGroups = grouped.runningGroups;
       doneGroups = grouped.doneGroups;
+      if (activeTab === "live") liveGrouped = grouped;
     }
+
+    if (!liveGrouped) {
+      liveGrouped = groupTabRunsIntoSessions(liveRunning, liveDone, allByID, allRunningSessionKeys);
+    }
+    var liveDoneSessionCount = liveGrouped.doneGroups.length;
 
     var waitingLiveCount = 0;
     for (var wi = 0; wi < liveRunning.length; wi++) {
@@ -7089,7 +7197,7 @@
     }
     if (bgRunning.length > 0) countParts.push(bgRunning.length + " bg");
     if (pluginsRunning.length > 0) countParts.push(pluginsRunning.length + (pluginsRunning.length === 1 ? " plugin" : " plugins"));
-    if (liveDone.length > 0) countParts.push(liveDone.length + " done");
+    if (liveDoneSessionCount > 0) countParts.push(liveDoneSessionCount + " done");
     if (mutedTotal > 0) countParts.push(mutedTotal + " muted");
     panelCounts.textContent = countParts.join(" \u00b7 ");
 

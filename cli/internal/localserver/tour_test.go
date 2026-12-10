@@ -538,6 +538,9 @@ func resolveTourHeadlessBin(bin string) string {
 }
 
 func findTourTestChrome() string {
+	if envBin := strings.TrimSpace(os.Getenv("CHROME_BIN")); isTourRegularFile(envBin) {
+		return resolveTourHeadlessBin(envBin)
+	}
 	if runtime.GOOS == "darwin" {
 		if p, err := exec.LookPath("chrome-headless-shell"); err == nil && isTourRegularFile(p) {
 			return resolveTourHeadlessBin(p)

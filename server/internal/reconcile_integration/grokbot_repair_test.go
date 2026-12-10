@@ -121,10 +121,10 @@ func TestGrokReconcileDedupesOTelReplyAndRepairsMisfiledRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		dir := writeGrokConversation(t, conv, prompt, []map[string]any{
-			{"id": "a1", "kind": "message", "seq": 2, "timestampMs": time.Now().Add(-90 * time.Second).UnixMilli(),
-				"role": "assistant", "content": "Looking at the spec."},
-			{"id": "a2", "kind": "message", "seq": 3, "timestampMs": time.Now().Add(-80 * time.Second).UnixMilli(),
-				"role": "user", "fromAgent": map[string]any{"name": "Grok"}, "content": reply},
+			{"id": "t0s0", "kind": "send-message", "seq": 2, "timestampMs": time.Now().Add(-90 * time.Second).UnixMilli(),
+				"requestId": "req-" + conv, "message": map[string]any{"type": "text", "content": "Looking at the spec."}},
+			{"id": "t0s1", "kind": "send-message", "seq": 3, "timestampMs": time.Now().Add(-80 * time.Second).UnixMilli(),
+				"requestId": "req-followup", "message": map[string]any{"type": "text", "content": reply}},
 		})
 		opt := grokOpt(ts.URL, writeKey, dir)
 		if _, err := reconcile.RunOnce(ctx, opt); err != nil {
@@ -197,10 +197,11 @@ func writeGrokConversation(t *testing.T, conv, prompt string, rest []map[string]
 	t.Helper()
 	dir := t.TempDir()
 	entries := []map[string]any{{
-		"id": "user", "kind": "send-message", "seq": 1,
+		"id": "t0u", "kind": "message", "role": "user", "seq": 1,
 		"timestampMs": time.Now().Add(-2 * time.Minute).UnixMilli(),
+		"clientNonce": "nonce-" + conv,
 		"requestId":   "req-" + conv,
-		"message":     map[string]any{"type": "text", "content": prompt},
+		"content":     prompt,
 	}}
 	entries = append(entries, rest...)
 	blob := map[string]any{"schemaVersion": 1, "value": map[string]any{"entries": entries}}

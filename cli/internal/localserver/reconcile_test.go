@@ -360,6 +360,195 @@ func TestApplyReconcileGrokBotRepeatedPromptsRespectWindow(t *testing.T) {
 	}
 }
 
+func TestApplyReconcileGrokBotRetiresMisfiledReplyRuns(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenStore(filepath.Join(t.TempDir(), "local"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	const sessID = "grok-agent-1faecca4-f3a2-4f38-83c2-168a370cdbce"
+	t0 := time.Date(2026, 12, 10, 1, 31, 1, 0, time.UTC)
+	tReply1 := t0.Add(9 * time.Second)
+	tReply2 := t0.Add(101 * time.Second)
+
+	// Legacy broken reconcile stored both the human prompt and the bot's follow-up
+	// reply as separate foreground user_prompt runs.
+	legacyReq := contract.ReconcileRequest{
+		Sessions: []contract.ReconcileSession{{
+			Harness:   "grokbot",
+			SessionID: sessID,
+			Idle:      true,
+			Runs: []contract.ReconcileRun{
+				{
+					CorrelationID:   "grok-1faecca4-req1",
+					Prompt:          "Post the GPS draft",
+					CreatedAt:       t0.Format(time.RFC3339),
+					Finalized:       true,
+					FinalizedAt:     tReply1.Format(time.RFC3339),
+					CreateIfMissing: true,
+					Steps:           []contract.ReconcileStep{{Key: "grok:prompt:req1", Kind: "user_prompt", Ts: t0.Format(time.RFC3339), Text: "Post the GPS draft"}},
+				},
+				{
+					CorrelationID:   "grok-1faecca4-req2",
+					Prompt:          "Your GPS post is up.",
+					CreatedAt:       tReply2.Format(time.RFC3339),
+					Finalized:       true,
+					FinalizedAt:     tReply2.Format(time.RFC3339),
+					CreateIfMissing: true,
+					Steps:           []contract.ReconcileStep{{Key: "grok:prompt:req2", Kind: "user_prompt", Ts: tReply2.Format(time.RFC3339), Text: "Your GPS post is up."}},
+				},
+			},
+		}},
+	}
+	if _, err := store.ApplyReconcile(ctx, legacyReq, false); err != nil {
+		t.Fatalf("legacy reconcile: %v", err)
+	}
+	before, _ := store.ListRunsBySession(ctx, sessID)
+	if len(before) != 2 {
+		t.Fatalf("expected 2 runs before repair, got %d", len(before))
+	}
+
+	// Repaired reconcile attaches both replies to the human turn.
+	repairedReq := contract.ReconcileRequest{
+		Sessions: []contract.ReconcileSession{{
+			Harness:   "grokbot",
+			SessionID: sessID,
+			Idle:      true,
+			IdleAt:    tReply2.Format(time.RFC3339),
+			Runs: []contract.ReconcileRun{
+				{
+					CorrelationID:   "grok-1faecca4-req1",
+					Prompt:          "Post the GPS draft",
+					CreatedAt:       t0.Format(time.RFC3339),
+					Finalized:       true,
+					FinalizedAt:     tReply2.Format(time.RFC3339),
+					CreateIfMissing: true,
+					Steps: []contract.ReconcileStep{
+						{Key: "grok:prompt:req1", Kind: "user_prompt", Ts: t0.Format(time.RFC3339), Text: "Post the GPS draft"},
+						{Key: "grok:resp:t8s0", Kind: "assistant_response", Ts: tReply1.Format(time.RFC3339), Text: "Posting now."},
+						{Key: "grok:resp:t8s1", Kind: "assistant_response", Ts: tReply2.Format(time.RFC3339), Text: "Your GPS post is up."},
+					},
+				},
+			},
+		}},
+	}
+	if _, err := store.ApplyReconcile(ctx, repairedReq, false); err != nil {
+		t.Fatalf("repair reconcile: %v", err)
+	}
+	after, err := store.ListRunsBySession(ctx, sessID)
+	if err != nil {
+		t.Fatalf("ListRunsBySession: %v", err)
+	}
+	if len(after) != 1 {
+		t.Fatalf("expected misfiled reply run to be retired (1 run remaining), got %d: %+v", len(after), after)
+	}
+	if after[0].Prompt != "Post the GPS draft" {
+		t.Fatalf("surviving prompt = %q", after[0].Prompt)
+	}
+	if after[0].FinalizedAt != tReply2.Format(time.RFC3339Nano) {
+		t.Fatalf("expected finalized_at extended to %s, got %s", tReply2.Format(time.RFC3339Nano), after[0].FinalizedAt)
+	}
+	evs, err := store.ListEvents(ctx, after[0].ID)
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(evs) != 3 {
+		t.Fatalf("expected 3 steps (1 prompt + 2 replies), got %d: %+v", len(evs), evs)
+	}
+
+	// Second pass must be idempotent.
+	res2, err := store.ApplyReconcile(ctx, repairedReq, false)
+	if err != nil {
+		t.Fatalf("second repair pass: %v", err)
+	}
+	if res2.RunsCreated != 0 || res2.StepsInserted != 0 {
+		t.Fatalf("second pass was not idempotent: %+v", res2)
+	}
+}
+
+func TestApplyReconcileGrokBotRepairsLegacyAutonomousPromptRun(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenStore(filepath.Join(t.TempDir(), "local"))
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	const sessID = "grok-agent-26f6cfe0-fd8f-4495-87c6-636672037e92"
+	t0 := time.Date(2026, 12, 10, 2, 14, 15, 0, time.UTC)
+
+	// Legacy reconcile stored an autonomous X Connector batch as a foreground 1-step user_prompt.
+	legacyReq := contract.ReconcileRequest{
+		Sessions: []contract.ReconcileSession{{
+			Harness:   "grokbot",
+			SessionID: sessID,
+			Idle:      true,
+			Runs: []contract.ReconcileRun{{
+				CorrelationID:   "grok-26f6cfe0-batch1",
+				Prompt:          "Drafting the 03:13 Warsaw batch now.",
+				CreatedAt:       t0.Format(time.RFC3339),
+				Finalized:       true,
+				FinalizedAt:     t0.Format(time.RFC3339),
+				CreateIfMissing: true,
+				Steps: []contract.ReconcileStep{
+					{Key: "grok:prompt:batch1", Kind: "user_prompt", Ts: t0.Format(time.RFC3339), Text: "Drafting the 03:13 Warsaw batch now."},
+				},
+			}},
+		}},
+	}
+	if _, err := store.ApplyReconcile(ctx, legacyReq, false); err != nil {
+		t.Fatalf("legacy reconcile: %v", err)
+	}
+
+	// Repaired reconcile upgrades it to background schedule and replaces the fake user_prompt with real bot steps.
+	repairedReq := contract.ReconcileRequest{
+		Sessions: []contract.ReconcileSession{{
+			Harness:   "grokbot",
+			SessionID: sessID,
+			Idle:      true,
+			Runs: []contract.ReconcileRun{{
+				CorrelationID:   "grok-26f6cfe0-batch1",
+				Prompt:          "Drafting the 03:13 Warsaw batch now.",
+				CreatedAt:       t0.Format(time.RFC3339),
+				Finalized:       true,
+				FinalizedAt:     t0.Add(52 * time.Second).Format(time.RFC3339),
+				IsBackground:    true,
+				BackgroundKind:  "schedule",
+				CreateIfMissing: true,
+				Steps: []contract.ReconcileStep{
+					{Key: "grok:resp:tbs3280", Kind: "assistant_response", Ts: t0.Format(time.RFC3339), Text: "Drafting the 03:13 Warsaw batch now."},
+					{Key: "grok:resp:tbs3281", Kind: "assistant_response", Ts: t0.Add(45 * time.Second).Format(time.RFC3339), Text: "Reply 1"},
+					{Key: "grok:resp:tbs3282", Kind: "assistant_response", Ts: t0.Add(52 * time.Second).Format(time.RFC3339), Text: "Reply 2"},
+				},
+			}},
+		}},
+	}
+	if _, err := store.ApplyReconcile(ctx, repairedReq, false); err != nil {
+		t.Fatalf("repaired reconcile: %v", err)
+	}
+	runs, err := store.ListRunsBySession(ctx, sessID)
+	if err != nil {
+		t.Fatalf("ListRunsBySession: %v", err)
+	}
+	if len(runs) != 1 || !runs[0].IsBackground || runs[0].BackgroundKind != "schedule" {
+		t.Fatalf("expected 1 repaired background schedule run, got %+v", runs)
+	}
+	evs, err := store.ListEvents(ctx, runs[0].ID)
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(evs) != 3 {
+		t.Fatalf("expected 3 assistant_response steps (and 0 legacy user_prompt), got %d: %+v", len(evs), evs)
+	}
+	for _, ev := range evs {
+		if ev.Kind != "assistant_response" {
+			t.Fatalf("unexpected non-assistant step after repair: %+v", ev)
+		}
+	}
+}
+
 func TestStoreTraceEventsDeduplicatesReconciledAndLiveEvents(t *testing.T) {
 	ctx := context.Background()
 	store, err := OpenStore(filepath.Join(t.TempDir(), "local"))

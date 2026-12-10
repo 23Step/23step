@@ -108,7 +108,7 @@ Install hooks for the agent(s) the user runs (pass `--global` for all projects, 
 23step hooks install --global --local-server claude cursor codex gemini antigravity copilot
 ```
 
-Supported agent targets: `claude` (`claude-code`), `cursor`, `codex`, `antigravity`, `gemini` (`gemini-cli`), `copilot` (`github-copilot`, `copilot-cli`), `cline`, `openrouter-sdk`, `grokbot`, or `all`.
+Supported agent targets: `claude` (`claude-code`), `cursor`, `codex`, `antigravity`, `gemini` (`gemini-cli`), `copilot` (`github-copilot`, `copilot-cli`), `cline`, `openrouter-sdk`, `grokbot` (installs the `23step-grokbot-turn` adapter for the Grok Bot cloud box—Grok Bot has no native lifecycle hooks; desktop `23step reconcile` syncs chat replicas and approval/permission cards), or `all`.
 
 Verify `python3 --version` works in PATH — the embedded hook scripts use Python 3 stdlib only (zero pip packages).
 

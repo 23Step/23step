@@ -68,6 +68,37 @@ func TestHooksInstallLocalServerFlag(t *testing.T) {
 	}
 }
 
+func TestMCPInstallAndStatusAntigravityHeadlessPermission(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	code := mcpCmd([]string{"install", "--global", "--local", "--dir", homeDir, "antigravity"})
+	if code != 0 {
+		t.Fatalf("mcp install exited %d, want 0", code)
+	}
+	settingsPath := filepath.Join(homeDir, ".gemini", "antigravity-cli", "settings.json")
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", settingsPath, err)
+	}
+	if !strings.Contains(string(raw), `"mcp(23step-local/*)"`) {
+		t.Fatalf("expected mcp(23step-local/*) allow rule in %s, got:\n%s", settingsPath, raw)
+	}
+	if code := mcpCmd([]string{"status", "--global", "--local", "--dir", homeDir}); code != 0 {
+		t.Fatalf("mcp status exited %d, want 0", code)
+	}
+	if code := mcpCmd([]string{"uninstall", "--global", "--local", "--dir", homeDir, "antigravity"}); code != 0 {
+		t.Fatalf("mcp uninstall exited %d, want 0", code)
+	}
+	after, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("read %s after uninstall: %v", settingsPath, err)
+	}
+	if strings.Contains(string(after), `"mcp(23step-local/*)"`) {
+		t.Fatalf("expected mcp(23step-local/*) removed after uninstall, got:\n%s", after)
+	}
+}
+
 func TestParseRetentionDuration(t *testing.T) {
 	d, err := parseRetentionDuration("14d")
 	if err != nil || d.Hours() != 14*24 {

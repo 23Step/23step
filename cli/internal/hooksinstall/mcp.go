@@ -37,10 +37,12 @@ type MCPInstallResult struct {
 
 // AgentMCPStatus reports whether one harness has the MCP server entry configured.
 type AgentMCPStatus struct {
-	Agent      string `json:"agent"`
-	Configured bool   `json:"configured"`
-	ConfigPath string `json:"config_path"`
-	Target     string `json:"target,omitempty"`
+	Agent           string `json:"agent"`
+	Configured      bool   `json:"configured"`
+	ConfigPath      string `json:"config_path"`
+	Target          string `json:"target,omitempty"`
+	CLIAutoApproved *bool  `json:"cli_auto_approved,omitempty"`
+	CLISettingsPath string `json:"cli_settings_path,omitempty"`
 }
 
 // MCPStatusReport summarizes configured MCP entries across harnesses.
@@ -69,6 +71,8 @@ func NormalizeMCPAgents(raw []string) ([]string, error) {
 			}
 		case "antigravity", "claude", "codex", "copilot", "cursor", "gemini":
 			add(strings.ToLower(strings.TrimSpace(item)))
+		case "antigravity-cli", "agy":
+			add("antigravity")
 		case "claude-code":
 			add("claude")
 		case "github-copilot", "copilot-cli":
@@ -207,6 +211,17 @@ func InstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 			return nil, fmt.Errorf("update %s: %w", p, err)
 		}
 		res.UpdatedFiles = append(res.UpdatedFiles, p)
+		if a == "antigravity" {
+			if settingsPath := antigravityCLISettingsPath(home); settingsPath != "" {
+				changed, err := upsertAntigravityMCPAllowRule(settingsPath, name)
+				if err != nil {
+					return nil, fmt.Errorf("update %s: %w", settingsPath, err)
+				}
+				if changed {
+					res.UpdatedFiles = append(res.UpdatedFiles, settingsPath)
+				}
+			}
+		}
 	}
 	return res, nil
 }
@@ -268,6 +283,17 @@ func UninstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 		if changed {
 			res.UpdatedFiles = append(res.UpdatedFiles, p)
 		}
+		if a == "antigravity" {
+			if settingsPath := antigravityCLISettingsPath(home); settingsPath != "" {
+				permChanged, permErr := removeAntigravityMCPAllowRule(settingsPath, name)
+				if permErr != nil {
+					return nil, fmt.Errorf("update %s: %w", settingsPath, permErr)
+				}
+				if permChanged {
+					res.UpdatedFiles = append(res.UpdatedFiles, settingsPath)
+				}
+			}
+		}
 	}
 	return res, nil
 }
@@ -293,6 +319,17 @@ func StatusMCP(root, home, serverName string, global bool, codexHome string) MCP
 			st.Configured, st.Target = readCodexTOMLMCPStatus(p, serverName)
 		} else {
 			st.Configured, st.Target = readJSONMCPStatus(p, serverName)
+		}
+		if a == "antigravity" {
+			settingsHome := home
+			if global && strings.TrimSpace(root) != "" {
+				settingsHome = root
+			}
+			if settingsPath := antigravityCLISettingsPath(settingsHome); settingsPath != "" {
+				st.CLISettingsPath = settingsPath
+				allowed := hasAntigravityMCPAllowRule(settingsPath, serverName)
+				st.CLIAutoApproved = &allowed
+			}
 		}
 		rep.Agents = append(rep.Agents, st)
 	}
@@ -403,6 +440,153 @@ func readJSONMCPStatus(path, name string) (bool, string) {
 		return true, cmd
 	}
 	return true, ""
+}
+
+func antigravityCLISettingsPath(home string) string {
+	if strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+}
+
+func antigravityMCPAllowRule(serverName string) string {
+	return fmt.Sprintf("mcp(%s/*)", serverName)
+}
+
+// upsertAntigravityMCPAllowRule adds "mcp(<serverName>/*)" to permissions.allow
+// in ~/.gemini/antigravity-cli/settings.json so headless `agy -p` sessions can
+// invoke 23step MCP tools without being auto-denied. Existing keys and rules
+// are preserved verbatim.
+func upsertAntigravityMCPAllowRule(path, serverName string) (bool, error) {
+	doc, err := loadJSONMap(path)
+	if err != nil {
+		return false, err
+	}
+	var perms map[string]any
+	if rawPerms, exists := doc["permissions"]; exists && rawPerms != nil {
+		var ok bool
+		perms, ok = rawPerms.(map[string]any)
+		if !ok {
+			return false, fmt.Errorf("%s: permissions must be a JSON object", path)
+		}
+	} else {
+		perms = map[string]any{}
+	}
+	var allow []any
+	if rawAllow, exists := perms["allow"]; exists && rawAllow != nil {
+		var ok bool
+		allow, ok = rawAllow.([]any)
+		if !ok {
+			return false, fmt.Errorf("%s: permissions.allow must be a JSON array", path)
+		}
+	}
+	rule := antigravityMCPAllowRule(serverName)
+	for _, item := range allow {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) == rule {
+			return false, nil
+		}
+	}
+	allow = append(allow, rule)
+	perms["allow"] = allow
+	doc["permissions"] = perms
+	if err := saveJSONMap(path, doc, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// removeAntigravityMCPAllowRule removes "mcp(<serverName>/*)" from
+// permissions.allow in ~/.gemini/antigravity-cli/settings.json while preserving
+// all other permission rules and settings.
+func removeAntigravityMCPAllowRule(path, serverName string) (bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	doc, err := loadJSONMap(path)
+	if err != nil {
+		return false, err
+	}
+	perms, ok := doc["permissions"].(map[string]any)
+	if !ok || perms == nil {
+		return false, nil
+	}
+	allow, ok := perms["allow"].([]any)
+	if !ok || len(allow) == 0 {
+		return false, nil
+	}
+	rule := antigravityMCPAllowRule(serverName)
+	kept := make([]any, 0, len(allow))
+	removed := false
+	for _, item := range allow {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) == rule {
+			removed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !removed {
+		return false, nil
+	}
+	if len(kept) == 0 {
+		delete(perms, "allow")
+	} else {
+		perms["allow"] = kept
+	}
+	if len(perms) == 0 {
+		delete(doc, "permissions")
+	} else {
+		doc["permissions"] = perms
+	}
+	if err := saveJSONMap(path, doc, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func antigravityRuleListMatches(list any, serverName string) bool {
+	items, ok := list.([]any)
+	if !ok {
+		return false
+	}
+	target := antigravityMCPAllowRule(serverName)
+	for _, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		s = strings.TrimSpace(s)
+		if s == target || s == "mcp(*)" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAntigravityMCPAllowRule reports whether ~/.gemini/antigravity-cli/settings.json
+// allows headless `agy -p` calls to serverName without interactive approval,
+// respecting Antigravity's Deny > Ask > Allow precedence.
+func hasAntigravityMCPAllowRule(path, serverName string) bool {
+	doc, err := loadJSONMap(path)
+	if err != nil {
+		return false
+	}
+	tp, _ := doc["toolPermission"].(string)
+	tp = strings.TrimSpace(tp)
+	if tp == "strict" {
+		return false
+	}
+	if perms, ok := doc["permissions"].(map[string]any); ok && perms != nil {
+		if antigravityRuleListMatches(perms["deny"], serverName) || antigravityRuleListMatches(perms["ask"], serverName) {
+			return false
+		}
+		if antigravityRuleListMatches(perms["allow"], serverName) {
+			return true
+		}
+	}
+	return tp == "always-proceed"
 }
 
 func isCodexMCPHeader(trimmedLine string, name string, includeSubtables bool) bool {

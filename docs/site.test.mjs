@@ -47,6 +47,8 @@ test("open-site documents local MCP context sharing with valid interactive tabs"
   assert.match(html, /http:\/\/127\.0\.0\.1:8787\/mcp/);
   assert.match(html, /23step mcp install --global --local all/);
   assert.match(html, /23step mcp-proxy --local/);
+  assert.match(html, /antigravity-cli\/settings\.json/);
+  assert.match(html, /mcp\(23step-local\/\*\)/);
   assert.match(html, /get_run_summary/);
   assert.match(html, /inspect_step/);
   assert.match(html, /search_run_logs/);

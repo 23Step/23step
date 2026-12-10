@@ -1008,9 +1008,178 @@ def test_5_otlp_and_headless_cdp_screenshots(mcp_run_id: str) -> str:
     return cdp_run_id
 
 
+def verify_local_browser_search_e2e(mcp_run_id: str, cdp_run_id: str) -> None:
+    """Browser E2E via Playwright Chromium for searching Sessions, Runs, and Replays on local `23step serve`."""
+    # Dismiss first-visit product tour so the overlay never intercepts form clicks.
+    code, _, body = http_req(
+        "POST",
+        f"{LOCAL_BASE}/app/tour",
+        headers={"Origin": LOCAL_BASE},
+        json_body={"action": "complete"},
+    )
+    assert code == 200, f"POST /app/tour complete -> {code}: {body!r}"
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--remote-debugging-address=127.0.0.1",
+                "--remote-debugging-port=0",
+            ],
+        )
+        try:
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+            def submit_search(form_sel: str, query: str, scope: str = "") -> None:
+                page.fill(f'{form_sel} input[name="q"]', query)
+                scope_loc = page.locator(f'{form_sel} select[name="in"]')
+                if scope_loc.count() > 0:
+                    scope_loc.select_option(scope)
+                page.click(f'{form_sel} button[type="submit"]')
+
+            # 1. Sessions search (/app/sessions): exact phrase, in=prompts vs everything, has:screenshots, click-through.
+            page.goto(f"{LOCAL_BASE}/app/sessions", wait_until="domcontentloaded")
+            page.wait_for_selector(".session-card", timeout=15000)
+
+            submit_search("#sessions-filter-form", '"tax rounding"')
+            page.wait_for_function(
+                "() => new URLSearchParams(location.search).get('q') === '\"tax rounding\"'"
+                " && document.querySelectorAll('.session-card').length === 1",
+                timeout=15000,
+            )
+            sess_ids = page.eval_on_selector_all(
+                ".session-card", 'els => els.map(e => e.getAttribute("data-session-id"))'
+            )
+            assert sess_ids == ["e2e-mcp-session"], f'Expected ["e2e-mcp-session"] for "tax rounding", got {sess_ids}'
+            assert page.locator(".session-search-hit mark").count() >= 1, "Expected highlighted <mark> in .session-search-hit"
+
+            # Scope `in=prompts` excludes terms present only in OTLP tool args / responses.
+            submit_search("#sessions-filter-form", "billing/tax.go", "prompts")
+            page.wait_for_function(
+                "() => new URLSearchParams(location.search).get('in') === 'prompts'"
+                " && document.querySelector('.empty h2') !== null",
+                timeout=15000,
+            )
+            submit_search("#sessions-filter-form", "billing/tax.go", "")
+            page.wait_for_function(
+                "() => (new URLSearchParams(location.search).get('in') || '') === ''"
+                " && document.querySelectorAll('.session-card').length === 1",
+                timeout=15000,
+            )
+
+            # Media qualifier `has:screenshots` finds the headless CDP session.
+            submit_search("#sessions-filter-form", "has:screenshots", "")
+            page.wait_for_function(
+                "() => new URLSearchParams(location.search).get('q') === 'has:screenshots'"
+                " && !!document.querySelector('.session-card[data-session-id=\"e2e-cdp-browser-session\"]')",
+                timeout=15000,
+            )
+
+            # Click-through from /app/sessions search -> /app/sessions/{id}?q=...
+            submit_search("#sessions-filter-form", '"tax rounding"', "")
+            page.wait_for_function(
+                "() => new URLSearchParams(location.search).get('q') === '\"tax rounding\"'"
+                " && document.querySelectorAll('.session-card').length === 1",
+                timeout=15000,
+            )
+            page.click('.session-card[data-session-id="e2e-mcp-session"] .session-title a')
+            page.wait_for_function(
+                "() => location.pathname === '/app/sessions/e2e-mcp-session'"
+                " && document.querySelector('.session-detail-query-bar') !== null"
+                " && document.querySelectorAll('.step-card mark').length >= 1",
+                timeout=15000,
+            )
+
+            # 2. Runs search (/app/runs): Cards + List layout preserving q, tool filter, screenshots, click-through to replay.
+            page.goto(f"{LOCAL_BASE}/app/runs", wait_until="domcontentloaded")
+            page.wait_for_selector(".step-card", timeout=15000)
+
+            submit_search("#steps-filter-form", "tool:edit_file", "")
+            page.wait_for_function(
+                "(rid) => new URLSearchParams(location.search).get('q') === 'tool:edit_file'"
+                " && document.querySelectorAll('.step-card').length === 1"
+                " && !!document.querySelector(`li.step-card[data-run-id=\"${rid}\"]`)",
+                arg=mcp_run_id,
+                timeout=15000,
+            )
+            assert page.locator(".search-hit mark").count() >= 1, "Expected .search-hit <mark> on /app/runs cards"
+
+            page.click('.layout-seg a[href*="layout=list"]')
+            page.wait_for_function(
+                "(rid) => new URLSearchParams(location.search).get('layout') === 'list'"
+                " && new URLSearchParams(location.search).get('q') === 'tool:edit_file'"
+                " && !!document.querySelector(`tr.step-row[data-run-id=\"${rid}\"]`)"
+                " && document.querySelectorAll('.list-step-sub mark').length >= 1",
+                arg=mcp_run_id,
+                timeout=15000,
+            )
+
+            submit_search("#steps-filter-form", "has:screenshots", "")
+            page.wait_for_function(
+                "(rid) => new URLSearchParams(location.search).get('q') === 'has:screenshots'"
+                " && !!document.querySelector(`tr.step-row[data-run-id=\"${rid}\"]`)",
+                arg=cdp_run_id,
+                timeout=15000,
+            )
+
+            submit_search("#steps-filter-form", "billing/tax.go", "")
+            page.wait_for_function(
+                "() => new URLSearchParams(location.search).get('q') === 'billing/tax.go'"
+                " && document.querySelectorAll('tr.step-row').length === 1",
+                timeout=15000,
+            )
+            page.click(f'tr.step-row[data-run-id="{mcp_run_id}"] a.list-step-title')
+
+            # 3. Replay search (/s/{mcp_run_id}): propagated ?q=, match count, stepping, field query, Raw view sync, zero-match, clear.
+            page.wait_for_function(
+                "(rid) => location.pathname === `/s/${rid}`"
+                " && !!window.__step && !!document.getElementById('stepsearch')"
+                " && document.getElementById('stepsearch').value === 'billing/tax.go'"
+                " && !document.getElementById('searchcount').hidden",
+                arg=mcp_run_id,
+                timeout=15000,
+            )
+            assert page.locator("#markers .marker-bar.is-match").count() >= 1, "Expected matching timeline markers in replay"
+            page.click("#searchnext")
+
+            page.fill("#stepsearch", "tool:edit_file")
+            page.wait_for_function(
+                "() => document.getElementById('searchcount').textContent === '1 / 1'"
+                " && document.querySelectorAll('#markers .marker-bar.is-match').length === 1",
+                timeout=15000,
+            )
+
+            page.click("#mode-text")
+            page.wait_for_function(
+                "() => window.__step.view === 'raw'"
+                " && document.getElementById('textfilter').value === 'tool:edit_file'"
+                " && document.querySelectorAll('#textlist .text-entry').length === 1"
+                " && document.querySelectorAll('#textlist mark').length >= 1",
+                timeout=15000,
+            )
+
+            page.fill("#stepsearch", "zzz_no_such_match_999")
+            page.wait_for_function(
+                "() => document.getElementById('searchcount').textContent === '0 matches'"
+                " && document.getElementById('searchcount').classList.contains('is-zero')",
+                timeout=15000,
+            )
+
+            page.click("#searchclear")
+            page.wait_for_function(
+                "() => document.getElementById('searchcount').hidden"
+                " && !new URLSearchParams(location.search).get('q')",
+                timeout=15000,
+            )
+        finally:
+            browser.close()
+
+
 def test_6_search_preferences_and_delete(mcp_run_id: str, cdp_run_id: str) -> None:
-    log("=== [6/7] Testing UI search filters, live preferences persistence & run deletion ===")
-    # Search by harness and screenshot filter.
+    log("=== [6/7] Testing UI search (sessions, runs, replays), live preferences persistence & run deletion ===")
+    # API & SSR search smoke checks.
     shot_runs = list_runs(query="shots=1")
     assert any(r["run_id"] == cdp_run_id for r in shot_runs), f"shots=1 filter missed {cdp_run_id}"
 
@@ -1019,6 +1188,9 @@ def test_6_search_preferences_and_delete(mcp_run_id: str, cdp_run_id: str) -> No
 
     code, _, html = http_req("GET", f"{LOCAL_BASE}/s/{cdp_run_id}")
     assert code == 200 and b"Verify checkout button click" in html, "Step viewer page did not render prompt"
+
+    # Full Playwright Chromium E2E across Sessions, Session Detail, Runs (Cards/List), and Replay search.
+    verify_local_browser_search_e2e(mcp_run_id, cdp_run_id)
 
     # Toggle live preferences & verify persistence.
     code, _, body = http_req("POST", f"{LOCAL_BASE}/app/live/preferences", json_body={"show_progress_bar": True, "notify_background": True})
@@ -1034,7 +1206,7 @@ def test_6_search_preferences_and_delete(mcp_run_id: str, cdp_run_id: str) -> No
     code, _, _ = http_req("GET", f"{LOCAL_BASE}/api/runs/{mcp_run_id}")
     assert code == 404, f"Expected 404 after deleting {mcp_run_id}, got {code}"
 
-    log("PASS [6/7]: Search, step viewer, preferences persistence, and run deletion verified.")
+    log("PASS [6/7]: Browser E2E search (sessions, runs, replays), preferences persistence, and run deletion verified.")
 
 
 def test_8_watchtower_browser_domain_gating(repo_dir: Path) -> None:

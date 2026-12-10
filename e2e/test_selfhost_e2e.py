@@ -435,6 +435,200 @@ def find_run_id_for_session(base_url: str, cookie: str, session_id: str) -> tupl
     raise AssertionError(f"Could not find recorded run for session {session_id} on {base_url} (last HTTP {last_status})")
 
 
+def verify_selfhost_browser_search_e2e(
+    base_url: str,
+    cookie: str,
+    *,
+    label: str,
+    session_id: str,
+    run_id: str,
+    share_id: str,
+    prompt_phrase: str,
+    cdp_session_id: str = "",
+    cdp_run_id: str = "",
+) -> None:
+    """Browser E2E via Playwright Chromium for searching Sessions, Runs, and Replays on a self-hosted container."""
+    # Dismiss onboarding wizard if armed for a freshly bootstrapped admin account.
+    http_req(
+        "POST",
+        f"{base_url}/app/onboarding/wizard",
+        cookie=cookie,
+        headers={"Sec-Fetch-Site": "same-origin"},
+        json_body={"action": "complete"},
+    )
+
+    pw_cookies = []
+    for part in cookie.split(";"):
+        part = part.strip()
+        if "=" in part:
+            k, v = part.split("=", 1)
+            pw_cookies.append({"name": k.strip(), "value": v.strip(), "url": base_url})
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--remote-debugging-address=127.0.0.1",
+                "--remote-debugging-port=0",
+            ],
+        )
+        try:
+            context = browser.new_context(viewport={"width": 1440, "height": 900})
+            if pw_cookies:
+                context.add_cookies(pw_cookies)
+            page = context.new_page()
+
+            def wait_js(fn: str, arg=None, timeout: float = 15.0) -> None:
+                deadline = time.time() + timeout
+                last_err: Exception | None = None
+                while time.time() < deadline:
+                    try:
+                        if page.evaluate(fn, arg):
+                            return
+                        last_err = None
+                    except Exception as exc:
+                        last_err = exc
+                    time.sleep(0.08)
+                raise AssertionError(
+                    f"{label}: timed out waiting for JS condition ({fn}) on {page.url!r} (last_err={last_err!r})"
+                )
+
+            def submit_search(form_sel: str, query: str, scope: str = "") -> None:
+                page.fill(f'{form_sel} input[name="q"]', query)
+                scope_loc = page.locator(f'{form_sel} select[name="in"]')
+                if scope_loc.count() > 0:
+                    scope_loc.select_option(scope)
+                page.click(f'{form_sel} button[type="submit"]')
+
+            # 1. Sessions search (/app/sessions): exact phrase, in=prompts vs everything, syntax guide, optional has:screenshots, click-through.
+            page.goto(f"{base_url}/app/sessions", wait_until="domcontentloaded")
+            page.wait_for_selector(".session-card", timeout=15000)
+
+            exact_q = f'"{prompt_phrase}"'
+            submit_search("#sessions-filter-form", exact_q)
+            wait_js(
+                "([q, sid]) => new URLSearchParams(location.search).get('q') === q"
+                " && document.querySelectorAll('.session-card').length === 1"
+                " && !!document.querySelector(`.session-card[data-session-id=\"${sid}\"]`)",
+                [exact_q, session_id],
+            )
+            assert page.locator(".session-search-hit mark").count() >= 1, f"{label}: missing <mark> on /app/sessions"
+            assert page.locator("details.search-syntax-pop").count() == 1, f"{label}: missing search syntax guide on /app/sessions"
+
+            # Scope `in=prompts` skips terms present only in tool args / assistant response ("feat/e2e").
+            submit_search("#sessions-filter-form", "feat/e2e", "prompts")
+            wait_js(
+                "() => new URLSearchParams(location.search).get('in') === 'prompts'"
+                " && document.querySelector('.empty h2') !== null",
+            )
+            submit_search("#sessions-filter-form", "feat/e2e", "")
+            wait_js(
+                "(sid) => (new URLSearchParams(location.search).get('in') || '') === ''"
+                " && !!document.querySelector(`.session-card[data-session-id=\"${sid}\"]`)",
+                session_id,
+            )
+
+            if cdp_session_id:
+                submit_search("#sessions-filter-form", "has:screenshots", "")
+                wait_js(
+                    "(sid) => new URLSearchParams(location.search).get('q') === 'has:screenshots'"
+                    " && !!document.querySelector(`.session-card[data-session-id=\"${sid}\"]`)",
+                    cdp_session_id,
+                )
+
+            # Click-through from /app/sessions search -> /app/sessions/{session_id}?q=...
+            submit_search("#sessions-filter-form", exact_q, "")
+            wait_js(
+                "([q, sid]) => new URLSearchParams(location.search).get('q') === q"
+                " && !!document.querySelector(`.session-card[data-session-id=\"${sid}\"]`)",
+                [exact_q, session_id],
+            )
+            page.click(f'.session-card[data-session-id="{session_id}"] .session-title a')
+            wait_js(
+                "() => document.querySelector('.session-detail-query-bar') !== null"
+                " && document.querySelectorAll('.search-hit mark').length >= 1",
+            )
+
+            # 2. Runs search (/app/runs): Cards + List layout preserving q, tool/response search, click-through to replay.
+            page.goto(f"{base_url}/app/runs", wait_until="domcontentloaded")
+            page.wait_for_selector(".step-card", timeout=15000)
+
+            submit_search("#steps-filter-form", "tool:Bash", "")
+            wait_js(
+                "(rid) => new URLSearchParams(location.search).get('q') === 'tool:Bash'"
+                " && !!document.querySelector(`li.step-card[data-run-id=\"${rid}\"]`)",
+                run_id,
+            )
+            assert page.locator(".search-hit mark").count() >= 1, f"{label}: missing .search-hit <mark> on /app/runs cards"
+
+            page.click('.layout-seg a[href*="layout=list"]')
+            wait_js(
+                "(rid) => new URLSearchParams(location.search).get('layout') === 'list'"
+                " && new URLSearchParams(location.search).get('q') === 'tool:Bash'"
+                " && !!document.querySelector(`tr.step-row[data-run-id=\"${rid}\"]`)"
+                " && document.querySelectorAll('.list-step-sub mark').length >= 1",
+                run_id,
+            )
+
+            if cdp_run_id:
+                submit_search("#steps-filter-form", "has:screenshots", "")
+                wait_js(
+                    "(rid) => new URLSearchParams(location.search).get('q') === 'has:screenshots'"
+                    " && !!document.querySelector(`tr.step-row[data-run-id=\"${rid}\"]`)",
+                    cdp_run_id,
+                )
+
+            submit_search("#steps-filter-form", '"pushed branch feat/e2e"', "")
+            wait_js(
+                "(rid) => new URLSearchParams(location.search).get('q') === '\"pushed branch feat/e2e\"'"
+                " && !!document.querySelector(`tr.step-row[data-run-id=\"${rid}\"]`)",
+                run_id,
+            )
+            page.click(f'tr.step-row[data-run-id="{run_id}"] a.list-step-title')
+
+            # 3. Replay search (/s/{share_id}): propagated ?q=, match counter, field syntax, Raw view sync, zero-match, clear.
+            expected_path = f"/s/{share_id}" if share_id else f"/app/runs/{run_id}"
+            wait_js(
+                "(expPath) => (location.pathname === expPath || location.pathname.startsWith('/s/'))"
+                " && !!window.__step && !!document.getElementById('stepsearch')"
+                " && document.getElementById('stepsearch').value === '\"pushed branch feat/e2e\"'"
+                " && !document.getElementById('searchcount').hidden",
+                expected_path,
+            )
+            assert page.locator("#markers .marker-bar.is-match").count() >= 1, f"{label}: missing matching markers in replay"
+
+            page.fill("#stepsearch", "tool:Bash")
+            wait_js(
+                "() => !document.getElementById('searchcount').hidden"
+                " && document.querySelectorAll('#markers .marker-bar.is-match').length >= 1",
+            )
+
+            page.click("#mode-text")
+            wait_js(
+                "() => window.__step.view === 'raw'"
+                " && document.getElementById('textfilter').value === 'tool:Bash'"
+                " && document.querySelectorAll('#textlist .text-entry').length >= 1"
+                " && document.querySelectorAll('#textlist mark').length >= 1",
+            )
+
+            page.fill("#stepsearch", "zzz_no_such_match_999")
+            wait_js(
+                "() => document.getElementById('searchcount').textContent === '0 matches'"
+                " && document.getElementById('searchcount').classList.contains('is-zero')",
+            )
+
+            page.click("#searchclear")
+            wait_js(
+                "() => document.getElementById('searchcount').hidden"
+                " && !new URLSearchParams(location.search).get('q')",
+            )
+        finally:
+            browser.close()
+    log(f"  Verified browser E2E search across Sessions, Runs, and Replays ({label}).")
+
+
 def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
     log("=== [Path 3A] 1-Container Embedded SQLite + Non-Interactive Admin Bootstrap + CLI/CDP/MCP ===")
     # 1. Health & edition check
@@ -599,6 +793,19 @@ def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
         assert code == 200 and len(img_bytes) > 500, f"Self-host frame 1 -> {code} len={len(img_bytes)}"
         log(f"  Captured & uploaded CDP screenshot into self-hosted SQLite: run_id={cdp_run_id} ({len(img_bytes)} bytes)")
 
+        # Browser E2E search across Sessions, Runs, and Replays against self-hosted SQLite container.
+        verify_selfhost_browser_search_e2e(
+            SQLITE_URL,
+            cookie,
+            label="SQLite",
+            session_id=sess_id,
+            run_id=run_id,
+            share_id=share_id,
+            prompt_phrase="self-hosted SQLite",
+            cdp_session_id=cdp_sess,
+            cdp_run_id=cdp_run_id,
+        )
+
         # Persist cookie + run_id so shell runner can test survival across `docker restart sh-sqlite`!
         if PERSIST_OUT:
             Path(PERSIST_OUT).write_text(
@@ -640,9 +847,18 @@ def test_path_3b_postgres_forced_rls(repo_dir: Path) -> None:
     proxy = LoopbackTCPProxy(PG_URL)
     try:
         sess_id = record_turn_via_cli_hooks(proxy.url, api_key, repo_dir, "sh-pg-rls-sess-1", "Verify Postgres 16 forced RLS ingest")
-        run_id, _ = find_run_id_for_session(PG_URL, cookie, sess_id)
+        run_id, share_id = find_run_id_for_session(PG_URL, cookie, sess_id)
         verify_authenticated_mcp(PG_URL, api_key, run_id)
-        log(f"  Recorded run & verified MCP over Postgres 16 forced RLS: run_id={run_id}")
+        verify_selfhost_browser_search_e2e(
+            PG_URL,
+            cookie,
+            label="Postgres 16 Forced RLS",
+            session_id=sess_id,
+            run_id=run_id,
+            share_id=share_id,
+            prompt_phrase="Postgres 16 forced RLS",
+        )
+        log(f"  Recorded run, verified MCP & browser search E2E over Postgres 16 forced RLS: run_id={run_id}")
     finally:
         proxy.close()
 

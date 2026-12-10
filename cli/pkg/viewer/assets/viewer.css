@@ -11436,6 +11436,87 @@ a.btn.local-btn-selfhost:hover {
 .wt-sg-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; font-size: 0.8rem; }
 .wt-sg-k { min-width: 82px; font-weight: 600; opacity: 0.72; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.04em; }
 .wt-sg-pre { margin: 0; padding: 6px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.35); overflow-x: auto; max-width: 100%; font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }
+.wt-sg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+.wt-sg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: rgba(15, 23, 42, 0.25);
+  color: inherit;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.wt-sg-btn:disabled { opacity: 0.6; cursor: default; }
+.wt-sg-btn.is-upvote {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+}
+.wt-sg-btn.is-upvote:hover:not(:disabled) {
+  border-color: rgba(245, 158, 11, 0.85);
+  background: rgba(245, 158, 11, 0.22);
+}
+.wt-sg-btn.is-upvote.is-voted {
+  border-color: rgba(16, 185, 129, 0.6);
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+}
+.wt-sg-btn.is-approve {
+  border-color: rgba(16, 185, 129, 0.6);
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.12);
+}
+.wt-sg-btn.is-deny {
+  border-color: rgba(239, 68, 68, 0.6);
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.12);
+}
+.wt-sg-hint {
+  font-size: 0.76rem;
+  opacity: 0.82;
+}
+.wt-sg-hint a { font-weight: 600; }
+.wt-sg-vote-status {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 6px;
+}
+.wt-sg-vote-status.is-ok {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.wt-sg-vote-status.is-err {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+.ctx-sg-wrap { margin: 4px 0 8px; }
+button.wt-upvote-step-btn:hover:not(:disabled),
+button.ctx-step-act-btn.wt-upvote-step-btn:hover:not(:disabled) {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.14);
+}
+button.wt-upvote-step-btn.is-upvoted,
+button.ctx-step-act-btn.wt-upvote-step-btn.is-upvoted {
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.6);
+  background: rgba(16, 185, 129, 0.14);
+}
 
 /* Watchtower step flagging button & popover inside Step Viewer */
 button.flag-step-btn:hover,

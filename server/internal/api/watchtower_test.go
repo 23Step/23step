@@ -1097,3 +1097,415 @@ func TestWatchtowerConsoleFullUIBrowserE2E(t *testing.T) {
 	}
 	captureShot("08-mobile-inventory.png")
 }
+
+func TestWatchtowerDenyUpvotePermissionsAndSameOrigin(t *testing.T) {
+	t.Parallel()
+	adminEmail := "admin@wt-vote.example"
+	member1Email := "dev1@wt-vote.example"
+	member2Email := "dev2@wt-vote.example"
+	srv, err := New(Config{
+		Token: testToken, MediaKey: testMediaKey, Storage: "local", LocalDir: t.TempDir(),
+		OwnerEmail: adminEmail, Team: member1Email + "," + member2Email,
+		GoogleClient: "test-client.apps.googleusercontent.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+
+	ctx := context.Background()
+	ownerP, err := srv.accounts.PrincipalForEmail(ctx, adminEmail)
+	if err != nil || ownerP.OrgID == "" {
+		t.Fatalf("PrincipalForEmail: %v", err)
+	}
+	orgID := ownerP.OrgID
+
+	makeCookie := func(email string) []*http.Cookie {
+		exp := time.Now().Add(time.Hour)
+		return []*http.Cookie{
+			{Name: sessionCookie, Value: signSession(srv.sessionKey(), email, exp)},
+			{Name: activeOrgCookie, Value: orgID},
+		}
+	}
+	doReq := func(method, path string, body any, cookies []*http.Cookie, csrf string, extraHeaders ...[2]string) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		for _, h := range extraHeaders {
+			req.Header.Set(h[0], h[1])
+		}
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	m1Cookies := makeCookie(member1Email)
+	m2Cookies := makeCookie(member2Email)
+	m1CSRF := srv.csrfToken(member1Email)
+	m2CSRF := srv.csrfToken(member2Email)
+	adminCookies := makeCookie(adminEmail)
+	adminCSRF := srv.csrfToken(adminEmail)
+
+	// Enable strict policy preset so wt-exfil-cloud-metadata exists as DENY.
+	if rec := doReq("PUT", "/api/watchtower/policy", map[string]string{"preset": "strict"}, adminCookies, adminCSRF); rec.Code != http.StatusOK {
+		t.Fatalf("set strict policy: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Member 1 triggers a DENY alert and a pending ASK alert.
+	denyRec := doReq("POST", "/api/watchtower/alerts", map[string]any{
+		"session_id":  "sess-vote-1",
+		"source":      "policy",
+		"config_file": "policy.yaml",
+		"rule_id":     "wt-exfil-cloud-metadata",
+		"rule_name":   "Cloud metadata SSRF endpoint",
+		"action":      "deny",
+		"event_type":  "tool_results",
+		"tool_name":   "read_file",
+		"message":     "Blocked cloud instance metadata endpoint access.",
+	}, m1Cookies, m1CSRF)
+	if denyRec.Code != http.StatusCreated {
+		t.Fatalf("create deny alert: %d %s", denyRec.Code, denyRec.Body.String())
+	}
+	var denyAlert watchtower.AlertRecord
+	_ = json.Unmarshal(denyRec.Body.Bytes(), &denyAlert)
+
+	askRec := doReq("POST", "/api/watchtower/alerts", map[string]any{
+		"session_id":  "sess-vote-1",
+		"source":      "policy",
+		"config_file": "policy.yaml",
+		"rule_id":     "wt-git-no-verify",
+		"rule_name":   "Bypass Git hooks",
+		"action":      "ask",
+		"event_type":  "shell_commands",
+		"tool_name":   "Bash",
+	}, m1Cookies, m1CSRF)
+	if askRec.Code != http.StatusCreated {
+		t.Fatalf("create ask alert: %d %s", askRec.Code, askRec.Body.String())
+	}
+	var askAlert watchtower.AlertRecord
+	_ = json.Unmarshal(askRec.Body.Bytes(), &askAlert)
+
+	// 1. Cross-site POST without CSRF is rejected.
+	if rec := doReq("POST", "/api/watchtower/alerts/"+denyAlert.ID+"/resolve", map[string]string{"decision": "upvote"}, m1Cookies, "", [2]string{"Sec-Fetch-Site", "cross-site"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on cross-site upvote, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Invalid CSRF token is rejected even on same-origin.
+	if rec := doReq("POST", "/api/watchtower/alerts/"+denyAlert.ID+"/resolve", map[string]string{"decision": "upvote"}, m1Cookies, "bad-csrf", [2]string{"Sec-Fetch-Site", "same-origin"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on invalid csrf, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Same-origin session POST without X-CSRF-Token (from /s/{id} replay page) succeeds for member 1.
+	up1 := doReq("POST", "/api/watchtower/alerts/"+denyAlert.ID+"/resolve", map[string]string{"decision": "upvote"}, m1Cookies, "", [2]string{"Sec-Fetch-Site", "same-origin"})
+	if up1.Code != http.StatusOK {
+		t.Fatalf("same-origin upvote by owner failed: %d %s", up1.Code, up1.Body.String())
+	}
+	var r1 watchtower.AlertRecord
+	_ = json.Unmarshal(up1.Body.Bytes(), &r1)
+	if r1.Status != watchtower.StatusUpvoted || r1.Upvotes != 1 {
+		t.Fatalf("expected upvoted + 1 upvote, got %+v", r1)
+	}
+
+	// 4. Another org member (member 2) can also upvote the DENY alert (increments upvotes to 2).
+	up2 := doReq("POST", "/api/watchtower/alerts/"+denyAlert.ID+"/resolve", map[string]string{"decision": "upvote"}, m2Cookies, "", [2]string{"Sec-Fetch-Site", "same-origin"})
+	if up2.Code != http.StatusOK {
+		t.Fatalf("same-origin upvote by teammate failed: %d %s", up2.Code, up2.Body.String())
+	}
+	var r2 watchtower.AlertRecord
+	_ = json.Unmarshal(up2.Body.Bytes(), &r2)
+	if r2.Upvotes != 2 {
+		t.Fatalf("expected 2 upvotes after teammate vote, got %+v", r2)
+	}
+
+	// 5. Non-owner org member (member 2) still CANNOT approve member 1's live ASK alert.
+	if rec := doReq("POST", "/api/watchtower/alerts/"+askAlert.ID+"/resolve", map[string]string{"decision": "approve"}, m2Cookies, m2CSRF); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when non-owner tries to approve ASK alert, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWatchtowerBlockedStepEventDeepLinkUpvoteAndAdminApprovalBrowserE2E(t *testing.T) {
+	requireChrome(t)
+	adminEmail := "wt-admin-block@example.com"
+	memberEmail := "wt-dev-block@example.com"
+	srv, err := New(Config{
+		Token: testToken, MediaKey: testMediaKey, Storage: "local", LocalDir: t.TempDir(),
+		OwnerEmail:   adminEmail,
+		Team:         memberEmail,
+		GoogleClient: "test-client.apps.googleusercontent.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	ctx := context.Background()
+	ownerP, err := srv.accounts.PrincipalForEmail(ctx, adminEmail)
+	if err != nil || ownerP.OrgID == "" {
+		t.Fatalf("PrincipalForEmail: %v", err)
+	}
+	orgID := ownerP.OrgID
+
+	exp := time.Now().Add(time.Hour)
+	doSessionReq := func(method, path, email string, body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: signSession(srv.sessionKey(), email, exp)})
+		req.AddCookie(&http.Cookie{Name: activeOrgCookie, Value: orgID})
+		req.Header.Set("X-CSRF-Token", srv.csrfToken(email))
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Activate strict policy preset (includes DENY rule wt-exfil-cloud-metadata).
+	if rec := doSessionReq("PUT", "/api/watchtower/policy", adminEmail, map[string]string{"preset": "strict"}); rec.Code != http.StatusOK {
+		t.Fatalf("set strict policy: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Create a run with steps before and after the blocked security_gate step.
+	runResp := authed(t, ts, http.MethodPost, "/runs", `{"name":"Blocked Step Replay E2E","prompt":"Audit Watchtower E2E coverage","session_id":"sess-wt-block-1","harness":"gemini","model":"gemini-4-neon-xhigh","git_repo":"23Step/23Step.com","git_branch":"watchtower_e2e_security_tests","hostname":"mac-1.home","screen_w":1280,"screen_h":800,"scale":1}`)
+	var created struct {
+		RunID string `json:"run_id"`
+	}
+	_ = json.NewDecoder(runResp.Body).Decode(&created)
+	runResp.Body.Close()
+	if created.RunID == "" {
+		t.Fatalf("expected run_id")
+	}
+	shareResp := authed(t, ts, http.MethodPost, "/runs/"+created.RunID+"/share", "{}")
+	var share struct {
+		ShareID string `json:"share_id"`
+	}
+	_ = json.NewDecoder(shareResp.Body).Decode(&share)
+	shareResp.Body.Close()
+	if share.ShareID == "" {
+		t.Fatalf("expected share_id")
+	}
+	if patchRec := doSessionReq("PATCH", "/s/"+share.ShareID, adminEmail, map[string]string{"visibility": "org"}); patchRec.Code != http.StatusOK {
+		t.Fatalf("patch share visibility org: %d %s", patchRec.Code, patchRec.Body.String())
+	}
+	baseTs := time.Date(2026, 12, 10, 20, 1, 0, 0, time.UTC)
+	if err := srv.accounts.InsertTraceEvents(ctx, ownerP, []tenant.TraceEvent{
+		{ID: "ev_before_prompt", OrgID: orgID, RunID: created.RunID, Kind: "user_prompt", Ts: baseTs.Format(time.RFC3339Nano), TsUnix: baseTs.UnixNano(), Text: "Audit Watchtower E2E coverage"},
+		{ID: "ev_before_thought", OrgID: orgID, RunID: created.RunID, Kind: "thought", Ts: baseTs.Add(2 * time.Second).Format(time.RFC3339Nano), TsUnix: baseTs.Add(2 * time.Second).UnixNano(), Text: "Checking Watchtower rule tests"},
+		{ID: "ev_before_tool", OrgID: orgID, RunID: created.RunID, Kind: "tool_call", Ts: baseTs.Add(4 * time.Second).Format(time.RFC3339Nano), TsUnix: baseTs.Add(4 * time.Second).UnixNano(), ToolName: "read_file", Args: `{"path":"policy_test.go"}`},
+	}); err != nil {
+		t.Fatalf("InsertTraceEvents before: %v", err)
+	}
+
+	// Create DENY alert linked to this run -> inserts security_gate event and returns StepURL /s/{share}?event={traceEventID}.
+	denyRec := doSessionReq("POST", "/api/watchtower/alerts", memberEmail, map[string]any{
+		"run_id":        created.RunID,
+		"session_id":    "sess-wt-block-1",
+		"source":        watchtower.SourcePolicy,
+		"config_file":   "policy.yaml",
+		"rule_id":       "wt-exfil-cloud-metadata",
+		"rule_name":     "Cloud metadata SSRF endpoint",
+		"action":        watchtower.ActionDeny,
+		"event_type":    "tool_results",
+		"tool_name":     "read_file",
+		"target":        "read_file",
+		"severity":      "critical",
+		"category":      "exfiltration",
+		"message":       "Blocked cloud instance metadata endpoint access.",
+		"match_preview": "http://169.254.169.254/latest/meta-data/",
+		"harness":       "gemini",
+	})
+	if denyRec.Code != http.StatusCreated {
+		t.Fatalf("create deny alert: %d %s", denyRec.Code, denyRec.Body.String())
+	}
+	var denyAlert watchtower.AlertRecord
+	_ = json.Unmarshal(denyRec.Body.Bytes(), &denyAlert)
+	if denyAlert.TraceEventID == "" || !strings.Contains(denyAlert.StepURL, "?event="+denyAlert.TraceEventID) {
+		t.Fatalf("expected StepURL with ?event=<traceEventID>, got %+v", denyAlert)
+	}
+
+	// Append a trailing thought AFTER the blocked step so opening the blocked step must NOT fall back to the last frame.
+	afterTs := time.Now().UTC().Add(5 * time.Second)
+	if err := srv.accounts.InsertTraceEvents(ctx, ownerP, []tenant.TraceEvent{
+		{ID: "ev_after_thought", OrgID: orgID, RunID: created.RunID, Kind: "thought", Ts: afterTs.Format(time.RFC3339Nano), TsUnix: afterTs.UnixNano(), Text: "Continuing after blocked step"},
+	}); err != nil {
+		t.Fatalf("InsertTraceEvents after: %v", err)
+	}
+
+	port, ws, logBuf := launchChrome(t)
+	setUserCookies := func(email string) {
+		cdpCall(t, ws, "Network.setCookie", map[string]any{
+			"name": sessionCookie, "value": signSession(srv.sessionKey(), email, exp), "url": ts.URL,
+		})
+		cdpCall(t, ws, "Network.setCookie", map[string]any{
+			"name": activeOrgCookie, "value": orgID, "url": ts.URL,
+		})
+	}
+	setUserCookies(memberEmail)
+
+	captureShot := func(name string) {
+		dir := strings.TrimSpace(os.Getenv("WT_SHOT_DIR"))
+		if dir == "" {
+			return
+		}
+		raw := cdpResult(t, ws, "Page.captureScreenshot", map[string]any{"format": "png"})
+		var out struct {
+			Data string `json:"data"`
+		}
+		if json.Unmarshal(raw, &out) == nil && out.Data != "" {
+			if pngBytes, err := base64.StdEncoding.DecodeString(out.Data); err == nil {
+				_ = os.WriteFile(filepath.Join(dir, name), pngBytes, 0o644)
+			}
+		}
+	}
+
+	// Pre-seed a restrictive localStorage event filter ("thought" only) on the origin to ensure
+	// opening ?event=<blockedEventID> STILL reveals and selects the blocked security_gate step!
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share.ShareID})
+	time.Sleep(250 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!window.__step`)
+	evalJS(t, ws, `localStorage.setItem("step23_step_event_filters_v2", JSON.stringify({mode:"include",keys:["thought"]}))`)
+
+	// 1. Navigate directly to the Watchtower alert's StepURL (/s/{share}?event={traceEventID}).
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + denyAlert.StepURL})
+	time.Sleep(300 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!(window.__step && document.querySelector('#tracecard .wt-sg-card'))`)
+
+	initJSON := evalJS(t, ws, `(function(){
+		var pills = Array.prototype.map.call(document.querySelectorAll('#contextkinds [data-kind-filter]'), function(b){
+			return {key: b.getAttribute('data-kind-filter'), text: b.textContent.trim(), on: b.classList.contains('is-on')};
+		});
+		var activeCard = document.querySelector('#contextlist .ctx-card.is-active');
+		return JSON.stringify({
+			idx: window.__step.index,
+			stageHidden: document.getElementById('tracecard').hidden,
+			stageEmptyHidden: document.getElementById('stageemptyshots').hidden,
+			stageText: document.getElementById('tracecard').innerText,
+			hasStageUpvoteBtn: !!document.querySelector('#tracecard [data-wt-sg-decision="upvote"]'),
+			hasCtxUpvoteBtn: !!document.querySelector('#contextlist .wt-upvote-step-btn[data-wt-sg-decision="upvote"]'),
+			activeCardText: activeCard ? activeCard.innerText : "",
+			pills: pills
+		});
+	})()`)
+	var initState struct {
+		Idx               int    `json:"idx"`
+		StageHidden       bool   `json:"stageHidden"`
+		StageEmptyHidden  bool   `json:"stageEmptyHidden"`
+		StageText         string `json:"stageText"`
+		HasStageUpvoteBtn bool   `json:"hasStageUpvoteBtn"`
+		HasCtxUpvoteBtn   bool   `json:"hasCtxUpvoteBtn"`
+		ActiveCardText    string `json:"activeCardText"`
+		Pills             []struct {
+			Key  string `json:"key"`
+			Text string `json:"text"`
+			On   bool   `json:"on"`
+		} `json:"pills"`
+	}
+	if err := json.Unmarshal([]byte(initJSON), &initState); err != nil {
+		t.Fatal(err)
+	}
+	if initState.StageHidden || !initState.StageEmptyHidden {
+		t.Fatalf("expected blocked step visible on stage, got %+v", initState)
+	}
+	if initState.Idx != 3 {
+		t.Fatalf("expected blocked step index 3 (not trailing index 4), got %d", initState.Idx)
+	}
+	if !strings.Contains(initState.StageText, "Cloud metadata SSRF endpoint") || !strings.Contains(initState.StageText, "wt-exfil-cloud-metadata") {
+		t.Fatalf("expected blocked step details on stage, got:\n%s", initState.StageText)
+	}
+	if !initState.HasStageUpvoteBtn || !initState.HasCtxUpvoteBtn {
+		t.Fatalf("expected upvote buttons on both stage card and context view card, got %+v", initState)
+	}
+	if !strings.Contains(initState.ActiveCardText, "SECURITY DENIED") {
+		t.Fatalf("expected active context card to be the blocked step, got:\n%s", initState.ActiveCardText)
+	}
+	for _, p := range initState.Pills {
+		if p.Key == denyAlert.TraceEventID {
+			t.Fatalf("bogus event-ID filter pill created: %+v", initState.Pills)
+		}
+	}
+	captureShot("01-blocked-step-deeplink.png")
+
+	// 2. Click Upvote on the blocked step directly from the step replay page (as non-admin member).
+	evalJS(t, ws, `document.querySelector('#tracecard [data-wt-sg-decision="upvote"]').click()`)
+	waitJS(t, ws, `document.querySelector('#tracecard .wt-sg-vote-status.is-ok') !== null`)
+	captureShot("02-blocked-step-upvoted.png")
+
+	afterUpJSON := evalJS(t, ws, `(function(){
+		// Also verify Errors filter keeps the upvoted blocked step visible!
+		document.querySelector('[data-step-filter="errors"]').click();
+		return JSON.stringify({
+			stageText: document.getElementById('tracecard').innerText,
+			stageBtnText: (document.querySelector('#tracecard [data-wt-sg-decision="upvote"]') || {}).textContent || "",
+			ctxBtnText: (document.querySelector('#contextlist .wt-upvote-step-btn') || {}).textContent || "",
+			ctxBtnUpvoted: !!(document.querySelector('#contextlist .wt-upvote-step-btn.is-upvoted')),
+			errorsVisibleCards: document.querySelectorAll('#contextlist .ctx-card').length,
+			stageHiddenUnderErrors: document.getElementById('tracecard').hidden
+		});
+	})()`)
+	var afterUp struct {
+		StageText              string `json:"stageText"`
+		StageBtnText           string `json:"stageBtnText"`
+		CtxBtnText             string `json:"ctxBtnText"`
+		CtxBtnUpvoted          bool   `json:"ctxBtnUpvoted"`
+		ErrorsVisibleCards     int    `json:"errorsVisibleCards"`
+		StageHiddenUnderErrors bool   `json:"stageHiddenUnderErrors"`
+	}
+	if err := json.Unmarshal([]byte(afterUpJSON), &afterUp); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(afterUp.StageText, "👍 1 → ASK") || !strings.Contains(afterUp.StageBtnText, "Upvoted") || !afterUp.CtxBtnUpvoted {
+		t.Fatalf("unexpected state after upvoting blocked step: %+v", afterUp)
+	}
+	if afterUp.ErrorsVisibleCards != 1 || afterUp.StageHiddenUnderErrors {
+		t.Fatalf("expected upvoted blocked step to remain visible under Errors filter, got %+v", afterUp)
+	}
+
+	// 3. Switch to admin session and open /app/watchtower#alerts -> approve the upvoted DENY rule to ASK!
+	setUserCookies(adminEmail)
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/watchtower#alerts"})
+	time.Sleep(300 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `document.querySelector('[data-wt-approve-upvote]') !== null`)
+
+	alertTabBefore := evalJS(t, ws, `JSON.stringify({
+		pillText: document.querySelector('[data-wt-tab-alert-count]').textContent,
+		pillHidden: document.querySelector('[data-wt-tab-alert-count]').hidden,
+		tbodyText: document.querySelector('[data-wt-alerts-tbody]').innerText
+	})`)
+	if !strings.Contains(alertTabBefore, `"pillText":"1"`) || !strings.Contains(alertTabBefore, `"pillHidden":false`) || !strings.Contains(alertTabBefore, "Approve → ASK") {
+		t.Fatalf("expected Watchtower alerts tab to highlight upvoted DENY alert for admin approval, got: %s", alertTabBefore)
+	}
+	captureShot("03-watchtower-admin-alerts-before-approve.png")
+
+	// Admin clicks "Approve → ASK" directly from Watchtower Alerts & Decisions!
+	evalJS(t, ws, `document.querySelector('[data-wt-approve-upvote]').click()`)
+	waitJS(t, ws, `document.querySelector('[data-wt-alerts-tbody]').innerText.indexOf('Relaxed → ASK') >= 0`)
+	waitJS(t, ws, `document.querySelector('[data-wt-tab-alert-count]').hidden === true`)
+	captureShot("04-watchtower-admin-alerts-after-approve.png")
+
+	// Verify Policy File tab now reflects wt-exfil-cloud-metadata as ASK!
+	evalJS(t, ws, `document.querySelector('[data-wt-tab="policy"]').click()`)
+	waitJS(t, ws, `document.querySelector('[data-wt-tab="policy"].is-active') !== null`)
+	policyRowText := evalJS(t, ws, `(function(){
+		var rows = Array.prototype.slice.call(document.querySelectorAll('[data-wt-policy-rules-tbody] tr'));
+		var r = rows.find(function(tr){ return tr.innerText.indexOf('wt-exfil-cloud-metadata') >= 0; });
+		return r ? r.innerText : "";
+	})()`)
+	if !strings.Contains(policyRowText, "ASK") || strings.HasPrefix(strings.TrimSpace(policyRowText), "DENY") {
+		t.Fatalf("expected wt-exfil-cloud-metadata to be relaxed to ASK after admin approval, got:\n%s", policyRowText)
+	}
+}

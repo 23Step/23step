@@ -1171,8 +1171,13 @@ func (s *Server) watchtowerResolveAlert(w http.ResponseWriter, r *http.Request) 
 	}
 	if p.Session {
 		tok := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
-		if !s.csrfOK(p.Email, tok) {
-			writeErr(w, http.StatusForbidden, "invalid csrf")
+		if tok != "" {
+			if !s.csrfOK(p.Email, tok) {
+				writeErr(w, http.StatusForbidden, "invalid csrf")
+				return
+			}
+		} else if !sameSiteLogout(r) {
+			writeErr(w, http.StatusForbidden, "cross-site request rejected")
 			return
 		}
 	}
@@ -1185,6 +1190,7 @@ func (s *Server) watchtowerResolveAlert(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Only the alert owner, org admin, or same-org desktop/API user key (when user_email unset) may resolve.
+	// Any authenticated org member may cast an "upvote" on a DENY alert to request admin relaxation to ASK.
 	existing, err := s.accounts.GetWatchtowerAlert(r.Context(), p.OrgID, id)
 	if err != nil {
 		if errors.Is(err, tenant.ErrWatchtowerNotFound) {
@@ -1196,7 +1202,8 @@ func (s *Server) watchtowerResolveAlert(w http.ResponseWriter, r *http.Request) 
 	}
 	isAdmin := p.Email != "" && s.accounts.CanManageOrg(r.Context(), p.OrgID, p.Email)
 	isOwner := existing.UserEmail == "" || p.Email == "" || strings.EqualFold(existing.UserEmail, p.Email)
-	if !isAdmin && !isOwner {
+	isDenyUpvote := strings.EqualFold(strings.TrimSpace(req.Decision), "upvote") && existing.Action == watchtower.ActionDeny
+	if !isAdmin && !isOwner && !isDenyUpvote {
 		writeErr(w, http.StatusForbidden, "only the session owner or an org admin can resolve this alert")
 		return
 	}

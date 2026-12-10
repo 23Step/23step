@@ -476,6 +476,21 @@ func (s *Server) accessEffective(ctx context.Context, r *http.Request, share con
 	return s.accessEffectiveForStep(ctx, r, share, true)
 }
 
+func requestRequiresAccountForShare(r *http.Request, share contract.Share) bool {
+	if share.CodeStamp {
+		return true
+	}
+	if r != nil && r.URL != nil {
+		q := r.URL.Query()
+		if strings.EqualFold(strings.TrimSpace(q.Get("from")), "codestamp") ||
+			strings.EqualFold(strings.TrimSpace(q.Get("source")), "codestamp") ||
+			strings.TrimSpace(q.Get("codestamp")) == "1" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) accessEffectiveForStep(ctx context.Context, r *http.Request, share contract.Share, allowBearer bool) (email string, view, write, manage bool) {
 	email = s.uiEmail(r)
 	canReadScope := true
@@ -495,10 +510,11 @@ func (s *Server) accessEffectiveForStep(ctx context.Context, r *http.Request, sh
 		org = run.OrgID
 	}
 	member := email != "" && s.accounts != nil && s.accounts.IsMember(ctx, org, email)
+	requiresAccount := requestRequiresAccountForShare(r, share)
 	shareVisible := false
 	switch share.Visibility {
 	case contract.VisPublic:
-		shareVisible = true
+		shareVisible = !requiresAccount || email != ""
 	case contract.VisOrg:
 		shareVisible = isOwner || member
 	case contract.VisTeam:
@@ -509,21 +525,27 @@ func (s *Server) accessEffectiveForStep(ctx context.Context, r *http.Request, sh
 		shareVisible = isOwner
 	}
 	if share.Visibility == contract.VisPublic {
-		view = true
+		view = shareVisible && (!requiresAccount || canReadScope)
 	} else {
 		view = shareVisible && canReadScope
 	}
-	// Public steps are readable by anyone with the link. Every write, including
-	// comments, pins, annotations, and visibility changes, requires membership
-	// in the org that owns the run, permission to view the step, and either a
-	// browser session or runs:write scope.
+	// Public steps are readable by anyone with the link unless stamped with CodeStamp,
+	// which requires a signed-in 23step account to open the replay (while PR SVGs remain
+	// fetchable by GitHub/GitLab image proxies). Every write, including comments, pins,
+	// annotations, and visibility changes, requires membership in the org that owns the
+	// run, permission to view the step, and either a browser session or runs:write scope.
 	manage = isOwner && member && canWriteScope
 	write = shareVisible && member && canWriteScope
 	return email, view, write, manage
 }
 
 func (s *Server) denyStep(w http.ResponseWriter, r *http.Request, email string, html bool) {
+	s.denyStepForShare(w, r, contract.Share{}, email, html)
+}
+
+func (s *Server) denyStepForShare(w http.ResponseWriter, r *http.Request, share contract.Share, email string, html bool) {
 	if email == "" {
+		codeStampReq := requestRequiresAccountForShare(r, share)
 		if html {
 			next := r.URL.Path
 			if r.URL.RawQuery != "" {
@@ -532,7 +554,15 @@ func (s *Server) denyStep(w http.ResponseWriter, r *http.Request, email string, 
 			if s.beginBrowserLogin(w, r, next) {
 				return
 			}
-			s.writeGate(w, r, http.StatusUnauthorized, "Sign in to view this step")
+			msg := "Sign in to view this step"
+			if codeStampReq {
+				msg = "Sign in with a 23step account to view this CodeStamp replay"
+			}
+			s.writeGate(w, r, http.StatusUnauthorized, msg)
+			return
+		}
+		if codeStampReq {
+			writeErr(w, http.StatusUnauthorized, "sign in required to view this CodeStamp replay")
 			return
 		}
 		writeErr(w, http.StatusUnauthorized, "sign in required")

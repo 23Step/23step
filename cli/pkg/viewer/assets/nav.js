@@ -1382,7 +1382,7 @@
                   '<strong>23step Cloud</strong>' +
                   '<span class="agent-upsell-tag">Managed</span>' +
                 '</div>' +
-                '<p>12 AI plugins (shared credits), org Watchtower, Team Brain &amp; free CodeStamp PR badges.</p>' +
+                '<p>12 AI plugins (shared credits), org Watchtower, Team Brain &amp; CodeStamp PR badges (Pro+).</p>' +
                 '<a class="agent-upsell-btn is-cloud" data-upsell-cloud href="https://23step.com" target="_blank" rel="noopener">Try 23step Cloud \u2192</a>' +
               '</div>' +
               '<div class="agent-upsell-option is-selfhost">' +

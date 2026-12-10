@@ -19,7 +19,7 @@ func TestRenderCodeStampSVGCompactAndRichUnified(t *testing.T) {
 	if !strings.HasPrefix(svgEmpty, "<svg ") || !strings.HasSuffix(svgEmpty, "</svg>") {
 		t.Fatalf("expected valid SVG wrapper")
 	}
-	if !strings.Contains(svgEmpty, "23step CodeStamp") || !strings.Contains(svgEmpty, "Replay Ready") || !strings.Contains(svgEmpty, "Replay &amp; select plugin") {
+	if !strings.Contains(svgEmpty, "23step CodeStamp") || !strings.Contains(svgEmpty, "Replay Ready") || !strings.Contains(svgEmpty, "Sign in · Replay &amp; select plugin") {
 		t.Fatalf("expected compact replay CodeStamp SVG, got: %s", svgEmpty)
 	}
 
@@ -76,7 +76,7 @@ func TestRenderCodeStampSVGCompactAndRichUnified(t *testing.T) {
 		"DebtRadar · 94/100 · Clean",
 		"Aegis · 96/100 · Pass",
 		"+ Run any plugin in step view",
-		"Open step replay &amp; select any plugin",
+		"Sign in to open step replay &amp; select any plugin",
 		"[redacted-email]",
 		"[redacted]",
 	} {

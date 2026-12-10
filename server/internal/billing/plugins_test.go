@@ -54,7 +54,7 @@ func TestConsolidatedCatalogTiersAndCheckout(t *testing.T) {
 		t.Fatalf("unexpected shiplog spec: %+v", shipSpec)
 	}
 	prSyncSpec, ok := cat.Get(PluginPRSync)
-	if !ok || prSyncSpec.Name != "CodeStamp" || !prSyncSpec.Available || !prSyncSpec.Free || !prSyncSpec.IsFirstParty() || prSyncSpec.MonthlyUSD != 0 {
+	if !ok || prSyncSpec.Name != "CodeStamp" || !prSyncSpec.Available || prSyncSpec.Free || !prSyncSpec.PaidPlanOnly || !prSyncSpec.IsFirstParty() || prSyncSpec.MonthlyUSD != 0 || prSyncSpec.Badge != "Paid plans" {
 		t.Fatalf("unexpected codestamp spec: %+v", prSyncSpec)
 	}
 	if aliasSpec, ok := cat.Resolve(PluginCodeStampSlug); !ok || aliasSpec.ID != PluginPRSync || aliasSpec.Name != "CodeStamp" {

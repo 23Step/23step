@@ -478,6 +478,9 @@ func (s *Server) renderBilling(w http.ResponseWriter, r *http.Request, p tenant.
 			if ok && spec.EnterpriseAdminOnly && !isEntAdmin {
 				continue
 			}
+			if ok && spec.PaidPlanOnly && !s.codeStampAllowedForOrg(r.Context(), org.ID) {
+				continue
+			}
 			name := sub.PluginID
 			tip := name + " — Open in Plugins"
 			stLbl := "Active"
@@ -488,6 +491,10 @@ func (s *Server) renderBilling(w http.ResponseWriter, r *http.Request, p tenant.
 					name = spec.Name
 					stLbl = "Free"
 					quotaLbl = "0 AI credits · included on every plan"
+				} else if spec.PaidPlanOnly {
+					name = spec.Name
+					stLbl = "Included"
+					quotaLbl = "0 AI credits · included on Pro, Team & Enterprise"
 				} else if spec.IsFirstParty() {
 					cr := spec.CreditCost
 					if cr <= 0 {
@@ -576,7 +583,7 @@ __APP_HEAD__</head><body>
 </div>
 </section>
 <section class="card"><h2>Subscription &amp; plan</h2>
-<p class="muted"><strong>V2</strong> — shared AI plugin credits, decoupled media/text retention, and 1-click 1st-party plugins. Monthly plan credits reset on the 1st of each month (UTC) with zero automatic overage fees: standard runs use 1 credit (including on-demand ADR), deep scans (Aegis, TestForge, Skilled) use 2 credits, and CodeStamp is free (0 credits). Need extra capacity? Buy non-expiring credit packs below anytime.</p>
+<p class="muted"><strong>V2</strong> — shared AI plugin credits, decoupled media/text retention, and 1-click 1st-party plugins. Monthly plan credits reset on the 1st of each month (UTC) with zero automatic overage fees: standard runs use 1 credit (including on-demand ADR), deep scans (Aegis, TestForge, Skilled) use 2 credits, and CodeStamp is included on Pro, Team, and Enterprise plans (0 credits; requires a 23step account to stamp and view). Need extra capacity? Buy non-expiring credit packs below anytime.</p>
 {{if .BillingNotice}}<p class="billing-notice" role="status">{{.BillingNotice}}{{if .ReturnNext}} <a href="{{.ReturnNext}}">Continue →</a>{{end}}</p>{{end}}
 {{if .SelectedPlanNotice}}<p class="billing-notice" role="status" data-selected-plan-notice>{{.SelectedPlanNotice}}</p>{{end}}
 <div class="billing-stats" aria-label="Plan status and limits">

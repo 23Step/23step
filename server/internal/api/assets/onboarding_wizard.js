@@ -302,8 +302,8 @@
       tab: "CodeStamp",
       kicker: "CodeStamp \u00b7 Auto-Stamped on PRs",
       title: "Every PR Gets a Single Live CodeStamp",
-      body: "With free CodeStamp enabled, any Pull Request or Merge Request your coding agent opens gets a single live 23step CodeStamp SVG stamped right into the PR description\u2014linking straight to the step view where any reviewer can view reports or run plugins with their own credits.",
-      badges: ["Free \u00b7 0 credits", "Single live SVG", "Plugins in step view"],
+      body: "With CodeStamp enabled on a paid Cloud plan (Pro, Team, or Enterprise) or self-hosted server, any Pull Request or Merge Request your coding agent opens gets a single live 23step CodeStamp SVG stamped right into the PR description\u2014linking straight to the step view where signed-in reviewers can view reports or run plugins with their own credits.",
+      badges: ["Pro, Team & Enterprise", "Account required to view", "Single live SVG"],
       centered: true,
       wide: true,
       media: {
@@ -422,8 +422,8 @@
           tab: "Start Free",
           kicker: "Try 23step Free",
           title: "Auto-Stamp PRs & Build Your Own Radar",
-          body: "Connect your coding agents in 30 seconds to auto-stamp live CodeStamp cards on every PR and continuously update your team\u2019s TechRadar\u2014free tier, no credit card required.",
-          badges: ["Free tier \u00b7 No card", "CodeStamp free"],
+          body: "Connect your coding agents in 30 seconds to continuously update your team\u2019s TechRadar on the free tier, or upgrade to Pro, Team, or Enterprise to auto-stamp live CodeStamp cards on every PR.",
+          badges: ["Free tier \u00b7 No card", "CodeStamp on paid plans"],
           ctaLinks: [
             { label: "Start free \u2192", href: "/auth/start", external: false, primary: true }
           ],
@@ -464,7 +464,7 @@
           tab: "Start Free",
           kicker: "Try 23step Free",
           title: "Get Your First 5 PR LastLook Reviews Free",
-          body: "Pair LastLook with free CodeStamp so every PR displays a single live CodeStamp card, and unlock TechRadar, DebtRadar, Aegis, Polygraph, Skilled, and more via shared credits.",
+          body: "Pair LastLook with CodeStamp (included on Pro, Team, and Enterprise plans) so every PR displays a single live CodeStamp card, and unlock TechRadar, DebtRadar, Aegis, Polygraph, Skilled, and more via shared credits.",
           badges: ["First 5 PR LastLook reviews free", "No card required"],
           ctaLinks: [
             {
@@ -513,8 +513,8 @@
           id: "demo-start-free",
           tab: "Start Free",
           kicker: "Try 23step Free",
-          title: "Record Sessions & Stamp PRs Free",
-          body: "Start free with zero credit card to record your coding agents, auto-stamp live CodeStamp cards on every PR, and explore TechRadar, Skilled, and all 12+ plugins.",
+          title: "Record Sessions & Review Agent Work Free",
+          body: "Start free with zero credit card to record your coding agents, explore TechRadar, Skilled, and all 12+ AI plugins, and upgrade to Pro, Team, or Enterprise anytime for automatic PR CodeStamps.",
           badges: ["Free tier \u00b7 No card"],
           ctaLinks: [
             {
@@ -556,8 +556,8 @@
         id: "demo-start-free",
         tab: "Start Free",
         kicker: "Try 23step Free",
-        title: "Automate Reviews & PR CodeStamps Free",
-        body: "Start free to record your coding agents, auto-stamp live CodeStamp cards on every PR, and generate TechRadar, DebtRadar, Aegis, Skilled, and more from every session.",
+        title: "Automate Reviews & Agent Replay Free",
+        body: "Start free to record your coding agents and generate TechRadar, DebtRadar, Aegis, Skilled, and more from every session—or upgrade to Pro, Team, or Enterprise for automatic live PR CodeStamps.",
         badges: ["Free tier \u00b7 No card"],
         ctaLinks: [
           {
@@ -663,8 +663,8 @@
       navHref: "/app/plugins",
       kicker: "Plugins \u00b7 Start Here",
       title: "CodeStamp \u2014 Single Live Card on Every PR",
-      body: "CodeStamp is free on every plan and placed first in Plugins and Marketplace. Any Pull Request your agent opens automatically gets a single live CodeStamp SVG card stamped into the description\u2014linking straight to the step view where any reviewer (even external) can view reports or run plugins with their own credits.",
-      badges: ["Free \u00b7 0 credits", "Recommended first"],
+      body: "CodeStamp is included on paid Cloud plans (Pro, Team, and Enterprise; 0 AI credits) and self-hosted servers. Any Pull Request your agent opens automatically gets a single live CodeStamp SVG card stamped into the description\u2014reviewers sign in with a 23step account to open the replay, inspect reports, or run plugins with their own credits.",
+      badges: ["Pro, Team & Enterprise", "Account required to view"],
       wide: true,
       media: {
         src: DEFAULT_PR_SHOT_URL,
@@ -687,9 +687,9 @@
       ],
       howToTitle: "How to use CodeStamp",
       howTo: [
-        "Click Enable free on the CodeStamp card (0 AI credits, zero setup).",
+        "On Pro, Team, Enterprise, or self-hosted, click Enable on the CodeStamp card (0 AI credits, zero setup).",
         "Keep coding normally\u2014your agent automatically stamps one live CodeStamp card onto every PR description and a single replay link onto commits.",
-        "Open the CodeStamp tab anytime to preview live plugin examples right inside the card, choose active plugins, toggle compact mode, or pause on your own runs."
+        "Reviewers sign in with a 23step account to view the clicked replay or run plugins. Open the CodeStamp tab anytime to preview live plugin examples, choose active plugins, toggle compact mode, or pause on your own runs."
       ],
       matchPath: function (p) {
         if (p === "/app/plugins") return true;
@@ -777,8 +777,8 @@
       navHref: "/app/marketplace",
       kicker: "Marketplace",
       title: "Marketplace \u2014 CodeStamp First & Shared Credits",
-      body: "All 1st-party plugins toggle on in place with zero per-plugin fees via one shared monthly AI credit pool. CodeStamp is pinned first (always free), ahead of LastLook, Aegis, ShipLog, DebtRadar, SchemaWatch, Stride, TestForge, Polygraph, GuideCraft, ADR, TechRadar, and Skilled (multi-session SKILL.md generator).",
-      badges: ["CodeStamp #1 \u00b7 Free", "1-click enable"],
+      body: "All 1st-party AI plugins toggle on in place with zero per-plugin fees via one shared monthly AI credit pool. CodeStamp is pinned first (included on Pro, Team & Enterprise plans at 0 AI credits; account required to stamp and view), ahead of LastLook, Aegis, ShipLog, DebtRadar, SchemaWatch, Stride, TestForge, Polygraph, GuideCraft, ADR, TechRadar, and Skilled (multi-session SKILL.md generator).",
+      badges: ["CodeStamp \u00b7 Paid plans", "1-click enable"],
       matchPath: function (p) { return p === "/app/marketplace" || p === "/app/marketplace/catalog"; },
       resolveRoute: function () { return "/app/marketplace"; },
       targets: ['[data-plugin-tile="codestamp"]', ".mp-hero", ".avatar-btn"]
@@ -1199,7 +1199,7 @@
       if (step.badges && step.badges.length) {
         for (var b = 0; b < step.badges.length; b++) {
           var chip = document.createElement("span");
-          var isFreeChip = b === 0 && (step.id.indexOf("codestamp") >= 0 || step.id.indexOf("pr-lastlook") >= 0 || String(step.badges[b]).toLowerCase().indexOf("free") >= 0);
+          var isFreeChip = b === 0 && (String(step.badges[b]).toLowerCase().indexOf("free") >= 0);
           chip.className = "wizard-badge" + (isFreeChip ? " is-free" : "");
           chip.textContent = step.badges[b];
           badgesEl.appendChild(chip);

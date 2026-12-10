@@ -272,10 +272,34 @@ func (s *Server) pluginPreviewSVG(pluginID string) http.HandlerFunc {
 	}
 }
 
+// codeStampRequiresPaidPlan reports whether this server edition gates CodeStamp
+// behind a paid Cloud plan (Pro, Team, or Enterprise). Self-hosted OSS (AGPL-3.0)
+// and self-hosted Enterprise keep direct CodeStamp PR badges available for
+// authenticated accounts.
+func (s *Server) codeStampRequiresPaidPlan() bool {
+	return s != nil && strings.EqualFold(strings.TrimSpace(s.edition), "cloud")
+}
+
+// codeStampAllowedForOrg reports whether orgID is allowed to enable, configure,
+// and stamp new CodeStamp badges/links on this server.
+func (s *Server) codeStampAllowedForOrg(ctx context.Context, orgID string) bool {
+	if !s.codeStampRequiresPaidPlan() {
+		return true
+	}
+	if s == nil || s.accounts == nil || strings.TrimSpace(orgID) == "" {
+		return false
+	}
+	org, err := s.accounts.Org(ctx, orgID)
+	if err != nil {
+		return false
+	}
+	return org.Paid()
+}
+
 // stepCodeStampSVG serves GET /s/{id}/codestamp.svg, the single unified live
-// CodeStamp SVG card for a shared step. Clicking the SVG on any PR opens
-// `/s/{id}` where teammates and external reviewers can switch between plugins
-// or run any plugin with their own credits.
+// CodeStamp SVG card for a shared step. GitHub/GitLab image proxies can fetch
+// the SVG without cookies; clicking through to `/s/{id}` requires signing in
+// with a 23step account to view the replay or run plugins.
 func (s *Server) stepCodeStampSVG(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" || len(id) > 128 || !contract.ValidShareID(id) || s.accounts == nil {
@@ -297,6 +321,18 @@ func (s *Server) stepCodeStampSVG(w http.ResponseWriter, r *http.Request) {
 	if sourceOrgID == "" {
 		http.NotFound(w, r)
 		return
+	}
+	// On 23step Cloud, CodeStamp requires a paid plan (Pro, Team, or Enterprise).
+	// Historical already-stamped shares keep rendering their existing PR SVGs
+	// even if the org later downgrades so merged PRs never show broken images,
+	// while new unstamped shares on Free Cloud return 402 Payment Required.
+	if s.codeStampRequiresPaidPlan() && !s.codeStampAllowedForOrg(ctx, sourceOrgID) && !share.CodeStamp {
+		writeErr(w, http.StatusPaymentRequired, "CodeStamp requires a paid 23step Cloud plan (Pro, Team, or Enterprise)")
+		return
+	}
+	if !share.CodeStamp {
+		share.CodeStamp = true
+		_ = s.saveShare(ctx, share)
 	}
 	readP := tenant.Principal{OrgID: sourceOrgID, Scopes: map[string]bool{tenant.ScopeRead: true}}
 	runMeta, err := s.accounts.GetRun(ctx, readP, share.RunID)
@@ -770,6 +806,13 @@ func (s *Server) prSyncPreviewJSON(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.codeStampAllowedForOrg(r.Context(), p.OrgID) {
+		writeJSON(w, http.StatusPaymentRequired, map[string]any{
+			"error":       "CodeStamp requires a paid 23step Cloud plan (Pro, Team, or Enterprise)",
+			"upgrade_url": "/app/billing?plan=pro",
+		})
+		return
+	}
 	now := time.Now().UTC()
 	org, _ := s.accounts.Org(r.Context(), p.OrgID)
 	isEnterprise := s.effectivePlan(org).ID == "enterprise"
@@ -866,6 +909,17 @@ func (s *Server) renderPRSyncPage(w http.ResponseWriter, r *http.Request, settin
 	}
 	p, ok := s.requireMarketplacePrincipal(w, r, retPath)
 	if !ok {
+		return
+	}
+	if !s.codeStampAllowedForOrg(r.Context(), p.OrgID) {
+		if wantsJSON(r) {
+			writeJSON(w, http.StatusPaymentRequired, map[string]any{
+				"error":       "CodeStamp requires a paid 23step Cloud plan (Pro, Team, or Enterprise)",
+				"upgrade_url": "/app/billing?plan=pro",
+			})
+			return
+		}
+		http.Redirect(w, r, "/app/marketplace/catalog?sub=codestamp_paid_only", http.StatusFound)
 		return
 	}
 	now := time.Now().UTC()
@@ -1033,7 +1087,7 @@ __APP_HEAD__</head><body>
       {{end}}
     </div>
   </div>
-  <p class="muted" style="margin:0">Stamps a single live CodeStamp card onto pull requests—linking straight to the step view where teammates and external reviewers can view reports or run any plugin with their own credits—and attaches a single 23step replay link to commits.</p>
+  <p class="muted" style="margin:0">Stamps a single live CodeStamp card onto pull requests—linking straight to the step view where signed-in teammates and external reviewers can view reports or run any plugin with their own credits—and attaches a single 23step replay link to commits. Requires a 23step account to create and view.</p>
 </section>
 
 <section class="card stack-sm" id="prsync-personal">
@@ -1141,7 +1195,7 @@ __APP_HEAD__</head><body>
   <div class="subgroup-head">
     <h2>Preview</h2>
   </div>
-  <p class="muted" style="margin:0;font-size:0.82rem">One live CodeStamp card updates automatically as analyses complete. Clicking it opens the step view where reviewers can inspect completed plugins or run any additional plugin with their own credits.</p>
+  <p class="muted" style="margin:0;font-size:0.82rem">One live CodeStamp card updates automatically as analyses complete. Clicking it prompts reviewers to sign in with a 23step account to open the step view, inspect completed plugins, or run any additional plugin with their own credits.</p>
   <div data-codestamp-commit-wrap{{if not .ShowCommitPreview}} hidden{{end}}>
     <strong style="font-size:0.82rem">Commit message</strong>
     <pre class="ctx-code" style="margin-top:4px"><code data-codestamp-commit-code>{{.SampleCommitLine}}</code></pre>

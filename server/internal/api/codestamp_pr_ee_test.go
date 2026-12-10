@@ -352,6 +352,9 @@ func TestCodeStampMultiPluginPRSelectionAndOutOfCreditsChromeE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := srv.accounts.SetPlan(ctx, ownerP.OrgID, "pro", "active", "cus_multi_cs_pro", "sub_multi_cs_pro"); err != nil {
+		t.Fatalf("SetPlan pro: %v", err)
+	}
 	reviewerEmail := "multi-plugin-reviewer@ext-corp.example"
 	reviewerP, err := srv.accounts.EnsureUserOrg(ctx, reviewerEmail)
 	if err != nil {

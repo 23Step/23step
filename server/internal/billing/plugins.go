@@ -86,6 +86,7 @@ type PluginSpec struct {
 	Featured             bool         `json:"featured,omitempty"`
 	Available            bool         `json:"available"`
 	Free                 bool         `json:"free,omitempty"`
+	PaidPlanOnly         bool         `json:"paid_plan_only,omitempty"`
 	IncludedInPlan       bool         `json:"included_in_plan,omitempty"`
 	EnterpriseOnly       bool         `json:"enterprise_only,omitempty"`
 	EnterpriseAdminOnly  bool         `json:"enterprise_admin_only,omitempty"`
@@ -109,10 +110,10 @@ type PluginSpec struct {
 }
 
 // IsFirstParty reports whether this plugin is built by 23step and covered by
-// the organization's base plan (free, shared monthly AI credits, or Enterprise
-// Governance) rather than a separate per-plugin Stripe subscription.
+// the organization's base plan (free, paid plans, shared monthly AI credits, or
+// Enterprise Governance) rather than a separate per-plugin Stripe subscription.
 func (s PluginSpec) IsFirstParty() bool {
-	return s.Free || s.IncludedInPlan || s.EnterpriseOnly
+	return s.Free || s.IncludedInPlan || s.PaidPlanOnly || s.EnterpriseOnly
 }
 
 // IncludedPlugins returns all child plugin IDs unlocked when this bundle or suite is active
@@ -366,26 +367,27 @@ func NewPluginCatalog(_ PluginPrices) PluginCatalog {
 			RetentionDays:     7,
 		},
 		{
-			ID:          PluginPRSync,
-			Name:        "CodeStamp",
-			Icon:        "⇄",
-			Tone:        "review",
-			Publisher:   "Built by 23step",
-			Badge:       "Free",
-			Category:    "Workflows",
-			Available:   true,
-			Free:        true,
-			Tagline:     "Attaches one live CodeStamp SVG summary card to pull requests and a 23step replay link to commits—opening the step view where any reviewer can select or run plugins.",
-			Description: "CodeStamp is built by 23step and free on every plan. It stamps a single live SVG summary card onto pull and merge requests (linking straight to the step view where teammates and external reviewers can view completed reports or run any plugin with their own credits) and attaches a single 23step replay link to commits—toggleable per org, team, squad, plugin, or individual in Settings.",
+			ID:           PluginPRSync,
+			Name:         "CodeStamp",
+			Icon:         "⇄",
+			Tone:         "review",
+			Publisher:    "Built by 23step",
+			Badge:        "Paid plans",
+			Category:     "Workflows",
+			Available:    true,
+			Free:         false,
+			PaidPlanOnly: true,
+			Tagline:      "Attaches one live CodeStamp summary card to pull requests and a 23step replay link to commits—included on Pro, Team, and Enterprise plans; requires a 23step account to stamp and view.",
+			Description:  "CodeStamp is built by 23step and included on paid Cloud plans (Pro, Team, and Enterprise; 0 AI credits) as well as self-hosted instances. It stamps a single live summary card onto pull and merge requests (linking straight to the step view where signed-in teammates and external reviewers can view completed reports or run any plugin with their own credits) and attaches a single 23step replay link to commits—requiring a 23step account to create and view, and toggleable per org, team, squad, plugin, or individual in Settings.",
 			UseCases: []string{
-				"Single live CodeStamp SVG — replace cluttered multi-badge PR footers with one unified live SVG card showing step replay metadata, active plugin scores, and key highlights.",
-				"Select any plugin from the step view — clicking the CodeStamp opens the step view where teammates and external GitHub reviewers can switch between completed plugins or run any plugin with their own AI credits.",
+				"Single live CodeStamp card — replace cluttered multi-badge PR footers with one unified live card showing step replay metadata, active plugin scores, and key highlights.",
+				"Account-gated replay & plugin runs — clicking the CodeStamp prompts reviewers to sign in with a 23step account to replay the session, switch between completed plugins, or run any plugin with their own AI credits.",
 				"Clean commit history & privacy controls — attach a single 23step replay link on commits, choose which active plugins appear inside the CodeStamp, and optionally hide file paths.",
 			},
 			Highlights: []string{
-				"Free on every plan",
-				"Single live PR SVG card",
-				"Plugins selectable in step view",
+				"Pro, Team & Enterprise · 0 AI credits",
+				"Requires a 23step account to create & view",
+				"Single live PR summary card",
 				"Per-plugin & privacy controls",
 			},
 			UnitLabel: "sync",

@@ -69,6 +69,8 @@ func TestLocalPluginsPageAndNavigation(t *testing.T) {
 		`architecture wiki sync`,
 		`All 11+`,
 		`>Lore<`,
+		`free CodeStamp`,
+		`Free · 0 cr`,
 	} {
 		if strings.Contains(html, stale) {
 			t.Errorf("GET /app/plugins still contains stale copy %q", stale)

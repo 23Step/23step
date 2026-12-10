@@ -192,7 +192,9 @@
     onBtn.type = "submit";
     var onTip = isFree
       ? ("Enable " + name + " (Free \u00b7 0 credits)")
-      : ("Enable " + name + (creditLabel ? (" \u2014 " + creditLabel + " from your shared monthly pool") : ""));
+      : (creditLabel && creditLabel.indexOf("0 AI credits") === 0
+        ? ("Enable " + name + " (" + creditLabel + ")")
+        : ("Enable " + name + (creditLabel ? (" \u2014 " + creditLabel + " from your shared monthly pool") : "")));
     onBtn.setAttribute("title", onTip);
     onBtn.setAttribute("data-plugin-tip", onTip);
     onBtn.textContent = isFree ? "Enable free" : "Enable";
@@ -458,11 +460,17 @@
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok) {
+          if (res.status === 402 && data && data.upgrade_url) {
+            delete inflightPluginToggles[slug];
+            location.assign(data.upgrade_url);
+            return null;
+          }
           throw new Error((data && data.error) || ("Request failed (" + res.status + ")"));
         }
         return data || {};
       });
     }).then(function (data) {
+      if (!data) return;
       if (data && data.mode === "checkout" && data.url) {
         delete inflightPluginToggles[slug];
         location.assign(data.url);
@@ -729,6 +737,11 @@
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok) {
+          if (res.status === 402 && data && data.upgrade_url) {
+            delete inflightPluginToggles[slug];
+            location.assign(data.upgrade_url);
+            return null;
+          }
           throw new Error((data && data.error) || ("Request failed (" + res.status + ")"));
         }
         return data || {};

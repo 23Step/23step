@@ -1825,6 +1825,9 @@ func TestPRSyncFirstOnLeftInPlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := srv.accounts.SetPlan(ctx, pOwner.OrgID, "pro", "active", "cus_prsync_left", "sub_prsync_left"); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Empty /app/plugins starter row places PR Sync first on the left (before LastLook, Aegis, ShipLog).
 	emptyRes := sessionReq(t, http.MethodGet, ts.URL+"/app/plugins", "", testOwner)

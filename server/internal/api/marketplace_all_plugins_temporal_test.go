@@ -37,11 +37,11 @@ func TestAllAvailablePluginsUseTemporal(t *testing.T) {
 	var wfSuite testsuite.WorkflowTestSuite
 	for _, spec := range catalog {
 		if spec.ID == billing.PluginPRSync {
-			// PR Sync is an explicit synchronous agent-notifier plugin (/runs/{id}/feedback),
-			// not a post-session Temporal synthesis worker. Verify it stays cleanly non-Temporal.
-			if !spec.Free || spec.TemporalWorkflow != "" || spec.TemporalTaskQueue != "" {
-				t.Fatalf("notifier-only plugin %q should be free with empty Temporal workflow/queue, got free=%v wf=%q q=%q",
-					spec.ID, spec.Free, spec.TemporalWorkflow, spec.TemporalTaskQueue)
+			// CodeStamp is an explicit synchronous agent-notifier plugin (/runs/{id}/feedback),
+			// not a post-session Temporal synthesis worker. Verify it is paid-plan-only and non-Temporal.
+			if spec.Free || !spec.PaidPlanOnly || spec.TemporalWorkflow != "" || spec.TemporalTaskQueue != "" {
+				t.Fatalf("notifier-only plugin %q should be paid-plan-only (not free) with empty Temporal workflow/queue, got free=%v paid_only=%v wf=%q q=%q",
+					spec.ID, spec.Free, spec.PaidPlanOnly, spec.TemporalWorkflow, spec.TemporalTaskQueue)
 			}
 			if marketplace.IsRegisteredPluginWorkflow(spec.ID) || srv.mpEngine.Activities().Plugin(spec.ID) != nil {
 				t.Fatalf("notifier-only plugin %q should not register a Temporal workflow or mpEngine handler", spec.ID)

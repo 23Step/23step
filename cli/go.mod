@@ -3,7 +3,7 @@ module github.com/23Step/23step/cli
 go 1.26.0
 
 require (
-	github.com/coder/websocket v1.8.12
+	github.com/coder/websocket v1.8.16
 	github.com/jezek/xgb v1.3.1
 	go.opentelemetry.io/proto/otlp v1.11.1
 	go.yaml.in/yaml/v3 v3.0.5

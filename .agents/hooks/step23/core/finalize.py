@@ -95,6 +95,23 @@ _ERROR_CODES = {
 }
 
 
+def _payload_has_response(payload: dict) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    if first_str(
+        payload,
+        ("prompt_response", "promptResponse", "response", "output", "lastAssistantMessage", "last_assistant_message"),
+    ):
+        return True
+    resp = payload.get("response")
+    if isinstance(resp, dict) and first_str(resp, ("text", "output_text", "content")):
+        return True
+    llm_resp = payload.get("llm_response")
+    if isinstance(llm_resp, dict) and first_str(llm_resp, ("text", "content", "response")):
+        return True
+    return False
+
+
 def extract_stop_outcome(payload: dict, steps: list) -> tuple:
     ev_name = first_str(payload, ("hookEventName", "hook_event_name", "event")).strip().lower()
     raw_status = first_str(
@@ -109,6 +126,7 @@ def extract_stop_outcome(payload: dict, steps: list) -> tuple:
     reason = first_str(payload, reason_keys)
     if not reason and isinstance(payload.get("error"), dict):
         reason = first_str(payload["error"], ("message", "detail", "type", "code"))
+    has_payload_response = _payload_has_response(payload)
 
     for st in reversed(steps or []):
         if not isinstance(st, dict):
@@ -137,6 +155,11 @@ def extract_stop_outcome(payload: dict, steps: list) -> tuple:
         if stype == "ERROR_MESSAGE" or (step_status == "ERROR" and stype in ("PLANNER_RESPONSE", "MODEL_RESPONSE", "SYSTEM")):
             if not raw_status or raw_status.lower() in ("ok", "done", "completed", "no_tool_call"):
                 raw_status = "ERROR"
+            if not reason:
+                reason = first_str(st, ("error", "content"))[:500]
+            break
+        if step_status in ("ERROR", "FAILED") and stype == "GENERIC" and not raw_status and not has_payload_response:
+            raw_status = "ERROR"
             if not reason:
                 reason = first_str(st, ("error", "content"))[:500]
             break

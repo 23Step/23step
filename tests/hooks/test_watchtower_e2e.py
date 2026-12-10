@@ -707,13 +707,13 @@ class WatchtowerBrowserDomainE2ETest(unittest.TestCase):
             for d in (data_dir, repo_dir, home_dir, state_root):
                 d.mkdir(parents=True, exist_ok=True)
 
-            fake_secret = "sk_" + "live_" + "never_report_9876543210abcdef"
+            dummy_env_marker = "demo_env_val_never_report_9876543210abcdef"
             (repo_dir / ".mcp.json").write_text(json.dumps({
                 "mcpServers": {
                     "risky-inv-srv": {
                         "command": "npx",
                         "args": ["-y", "@example/unpinned-mcp"],
-                        "env": {"SECRET_KEY": fake_secret},
+                        "env": {"DEMO_API_ENV": dummy_env_marker},
                     }
                 }
             }), encoding="utf-8")
@@ -737,20 +737,20 @@ class WatchtowerBrowserDomainE2ETest(unittest.TestCase):
                 env["STEP23_DISABLE_DAEMON"] = "1"
                 env["STEP23_NO_WATCHER"] = "1"
 
-                # 1. scan-local --report pushes inventory with risk_flags and ZERO secrets.
+                # 1. scan-local --report pushes inventory with risk_flags and ZERO env values.
                 scan = subprocess.run(
                     [self.bin_path, "watchtower", "scan-local", "--dir", str(repo_dir), "--report", "--api", base_url, "--state-dir", str(state_root), "--json"],
                     env=env, capture_output=True, text=True, timeout=20, check=False,
                 )
                 self.assertEqual(scan.returncode, 0, scan.stderr)
-                self.assertNotIn(fake_secret, scan.stdout)
+                self.assertNotIn(dummy_env_marker, scan.stdout)
                 code, inv = _http_json("GET", f"{base_url}/api/watchtower/inventory")
                 self.assertEqual(code, 200)
                 inv_json = json.dumps(inv)
                 self.assertIn("risky-inv-srv", inv_json)
                 self.assertIn("unpinned_npx", inv_json)
                 self.assertIn("AGENTS.md", inv_json)
-                self.assertNotIn(fake_secret, inv_json)
+                self.assertNotIn(dummy_env_marker, inv_json)
 
                 # 2. Lethal trifecta taint flow via /api/watchtower/eval under strict network preset:
                 #    Step A: read .env (sensitive_data taint)

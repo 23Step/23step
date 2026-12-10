@@ -1296,6 +1296,7 @@ def test_8_watchtower_browser_domain_gating(repo_dir: Path) -> None:
     assert c_csrf == 403, f"expected 403 for cross-site Watchtower preset change, got {c_csrf}"
 
     # 7d. Real Playwright Chromium E2E on /app/watchtower: CSP header, presets, tester & live approval UX!
+    import re
     c_page, page_hdrs, _ = http_req("GET", f"{LOCAL_BASE}/app/watchtower")
     assert c_page == 200, f"GET /app/watchtower -> {c_page}"
     assert "script-src 'self'" in page_hdrs.get("content-security-policy", ""), page_hdrs
@@ -1305,13 +1306,13 @@ def test_8_watchtower_browser_domain_gating(repo_dir: Path) -> None:
         page.on("dialog", lambda d: d.accept())
         page.goto(f"{LOCAL_BASE}/app/watchtower", wait_until="networkidle")
         assert page.locator('[data-wt-tab="inventory"]').is_visible()
-        # Switch to Policy tab, apply balanced preset, run dry-run tester in browser.
+        # Switch to Policy tab, apply balanced preset, run dry-run tester in browser (CSP-safe locator waits, no eval).
         page.click('[data-wt-tab="policy"]')
         page.locator('[data-wt-policy-presets] button', has_text="Balanced").click()
-        page.wait_for_function("document.querySelector('[data-wt-policy-badge]').textContent.includes('balanced')")
+        page.locator('[data-wt-policy-badge]', has_text="balanced").wait_for(timeout=10000)
         page.fill('[data-wt-test-input]', "git push --force origin main")
         page.click('[data-wt-run-test]')
-        page.wait_for_function("document.querySelector('[data-wt-test-result]').textContent.includes('DENY') || document.querySelector('[data-wt-test-result]').textContent.includes('ASK')")
+        page.locator('[data-wt-test-result]', has_text=re.compile(r"DENY|ASK")).wait_for(timeout=10000)
 
         # Trigger live blocking /api/watchtower/eval?wait=true -> approve in browser Alerts tab!
         eval_out: dict = {}

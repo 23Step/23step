@@ -965,6 +965,14 @@ test("desktop Watchtower IPC validation + live HTTP resolve round-trip, error re
     });
     vm.runInContext(snippet, rCtx);
 
+    const waitFor = async (pred, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pred()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+
     // 1. Live HTTP 403 error recovery: card shows error via textContent and stays active for retry.
     rCtx.setAlerts([
       {
@@ -982,14 +990,14 @@ test("desktop Watchtower IPC validation + live HTTP resolve round-trip, error re
     failNextWith403 = true;
     const card1 = rCtx.api.renderWatchtowerAlertCard(rCtx.getAlert("wta_live_1"), { context: "panel" });
     card1.findOne((n) => n.getAttribute("data-wt-decision") === "approve").click();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitFor(() => Boolean(rCtx.getError("wta_live_1")));
     assert.match(rCtx.getError("wta_live_1"), /session owner or an org admin/);
     assert.equal(rCtx.api.isWatchtowerAlertActive(rCtx.getAlert("wta_live_1")), true);
 
     // 2. Retry Approve succeeds over live HTTP and resolves alert cleanly!
     const cardRetry = rCtx.api.renderWatchtowerAlertCard(rCtx.getAlert("wta_live_1"), { context: "panel" });
     cardRetry.findOne((n) => n.getAttribute("data-wt-decision") === "approve").click();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitFor(() => !rCtx.api.isWatchtowerAlertActive(rCtx.getAlert("wta_live_1")));
     assert.equal(rCtx.api.isWatchtowerAlertActive(rCtx.getAlert("wta_live_1")), false);
     assert.equal(receivedRequests.length, 2);
     assert.equal(receivedRequests[1].url, "/api/watchtower/alerts/wta_live_1/resolve");

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -306,8 +307,10 @@ func TestInstallMCPAntigravityCLISettingsCloudIdempotentAndPrecedence(t *testing
 	if err != nil {
 		t.Fatalf("stat settings.json: %v", err)
 	}
-	if perm := st.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("settings.json perm = %o, want 0600", perm)
+	if runtime.GOOS != "windows" {
+		if perm := st.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("settings.json perm = %o, want 0600", perm)
+		}
 	}
 
 	// Re-installing is idempotent: no duplicate allow rule and settings.json is not rewritten.

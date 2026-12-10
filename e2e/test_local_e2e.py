@@ -626,11 +626,23 @@ def test_4_local_mcp_and_stdio_proxy() -> str:
     for agent_entry in st["agents"]:
         assert agent_entry["configured"] is True, agent_entry
         assert agent_entry["target"] == f"{LOCAL_BASE}/mcp", agent_entry
+        if agent_entry["agent"] == "claude":
+            assert agent_entry.get("cli_auto_approved") is True, agent_entry
 
-    # Verify third-party MCP server preserved.
+    # Verify third-party MCP server preserved AND read-only permissions.allow rules seeded in ~/.claude/settings.json.
     claude_doc = json.loads(claude_mcp.read_text(encoding="utf-8"))
     assert "third-party-docs" in claude_doc["mcpServers"], claude_doc
     assert claude_doc["mcpServers"]["23step-local"]["url"] == f"{LOCAL_BASE}/mcp", claude_doc
+    claude_settings = json.loads((HOME / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    claude_allow = claude_settings.get("permissions", {}).get("allow", [])
+    for want_rule in (
+        "mcp__23step-local__get_run_summary",
+        "mcp__23step-local__inspect_step",
+        "mcp__23step-local__search_run_logs",
+        "mcp__23step-local__get_step_image",
+    ):
+        assert want_rule in claude_allow, f"missing {want_rule} in ~/.claude/settings.json permissions.allow: {claude_allow}"
+    assert not any("annotate_run" in r for r in claude_allow), f"write tool must not be auto-allowed: {claude_allow}"
 
     # Verify real GitHub Copilot CLI parses the installed ~/.copilot/mcp-config.json entry.
     cp_mcp = run_cmd(["copilot", "mcp", "get", "23step-local"]).stdout
@@ -640,9 +652,13 @@ def test_4_local_mcp_and_stdio_proxy() -> str:
     run_cmd(["23step", "mcp", "install", "--global", "--local", "--stdio", "--name", "23step-stdio", "claude"])
     claude_doc = json.loads(claude_mcp.read_text(encoding="utf-8"))
     assert "23step-stdio" in claude_doc["mcpServers"]
+    claude_allow = json.loads((HOME / ".claude" / "settings.json").read_text(encoding="utf-8")).get("permissions", {}).get("allow", [])
+    assert "mcp__23step-stdio__get_run_summary" in claude_allow, claude_allow
     run_cmd(["23step", "mcp", "uninstall", "--global", "--local", "--name", "23step-stdio", "claude"])
     claude_doc = json.loads(claude_mcp.read_text(encoding="utf-8"))
     assert "23step-stdio" not in claude_doc["mcpServers"] and "23step-local" in claude_doc["mcpServers"]
+    claude_allow = json.loads((HOME / ".claude" / "settings.json").read_text(encoding="utf-8")).get("permissions", {}).get("allow", [])
+    assert "mcp__23step-stdio__get_run_summary" not in claude_allow and "mcp__23step-local__get_run_summary" in claude_allow, claude_allow
 
     # Direct Streamable HTTP JSON-RPC round-trip.
     code, _, body = http_req(
@@ -1021,8 +1037,8 @@ def test_6_search_preferences_and_delete(mcp_run_id: str, cdp_run_id: str) -> No
     log("PASS [6/7]: Search, step viewer, preferences persistence, and run deletion verified.")
 
 
-def test_7_watchtower_browser_domain_gating(repo_dir: Path) -> None:
-    log("=== [7/8] Testing Watchtower strict domains.yaml gating on browser/URL hooks & forward proxy ===")
+def test_8_watchtower_browser_domain_gating(repo_dir: Path) -> None:
+    log("=== [8/9] Testing Watchtower strict domains.yaml gating on browser/URL hooks & forward proxy ===")
     # Use the installed Antigravity hook from Step 2 and enable strict Watchtower presets.
     agy_cmd = extract_hook_command(HOME / ".gemini" / "config" / "hooks.json", "step23-otel", "PreToolUse")
 
@@ -1095,7 +1111,284 @@ def test_7_watchtower_browser_domain_gating(repo_dir: Path) -> None:
     # Reset Watchtower presets back to off so subsequent steps stay clean.
     http_req("POST", f"{LOCAL_BASE}/api/watchtower/policy/preset", json_body={"preset": "off"})
     http_req("POST", f"{LOCAL_BASE}/api/watchtower/network/preset", json_body={"preset": "off"})
-    log("PASS [7/8]: Watchtower strict domains.yaml browser hook gating verified.")
+    log("PASS [8/9]: Watchtower strict domains.yaml browser hook gating verified.")
+
+
+def test_7_claude_fresh_install_headless_launch(work: Path) -> None:
+    log("=== [7/8] Testing fresh-install Claude Code headless MCP launch (`POST /app/launch`) ===")
+    import re
+    import socketserver
+
+    fresh_home = (work / "claude-fresh-home").resolve()
+    fresh_repo = (fresh_home / "repo").resolve()
+    fresh_data = (work / "claude-fresh-data").resolve()
+    fresh_repo.mkdir(parents=True)
+    run_cmd(["git", "init", "-q"], cwd=fresh_repo)
+
+    launch_port = free_port()
+    launch_base = f"http://127.0.0.1:{launch_port}"
+    launch_mcp = f"{launch_base}/mcp"
+    seeded_fact = "E2E_FRESH_INSTALL_CLAUDE_MCP_7319"
+    prior_sid = "gemini-agent-fresh-e2e-1"
+
+    # Hermetic mock Anthropic Messages API driving the real `claude -p` binary to invoke
+    # mcp__23step-local__get_run_summary via ToolSearch -> tool_use and echo the tool_result.
+    class MockAnthropicHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not self.path.startswith("/v1/messages") or "count_tokens" in self.path:
+                raw = json.dumps({"input_tokens": 10}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            want_tool = "mcp__23step-local__get_run_summary"
+            tool_names = [t.get("name") for t in body.get("tools", [])]
+            seen_results = [
+                b
+                for m in body.get("messages", [])
+                if isinstance(m.get("content"), list)
+                for b in m["content"]
+                if isinstance(b, dict) and b.get("type") == "tool_result"
+            ]
+            has_ts = any(r.get("tool_use_id") == "toolu_ts" for r in seen_results)
+            mcp_res = next((r for r in seen_results if r.get("tool_use_id") == "toolu_mcp"), None)
+
+            if mcp_res is not None:
+                content = [
+                    {
+                        "type": "text",
+                        "text": f"MCP_LAUNCH_RESULT is_error={mcp_res.get('is_error')} content={mcp_res.get('content')}",
+                    }
+                ]
+                stop = "end_turn"
+            elif want_tool in tool_names or has_ts:
+                content = [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_mcp",
+                        "name": want_tool,
+                        "input": {"session_id": prior_sid},
+                    }
+                ]
+                stop = "tool_use"
+            else:
+                content = [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_ts",
+                        "name": "ToolSearch",
+                        "input": {"query": "select:" + want_tool},
+                    }
+                ]
+                stop = "tool_use"
+
+            model = body.get("model") or "claude-sonnet-4-6"
+            if body.get("stream"):
+                events = [
+                    (
+                        "message_start",
+                        {
+                            "type": "message_start",
+                            "message": {
+                                "id": "msg_e2e",
+                                "type": "message",
+                                "role": "assistant",
+                                "content": [],
+                                "model": model,
+                                "stop_reason": None,
+                                "usage": {"input_tokens": 10, "output_tokens": 1},
+                            },
+                        },
+                    )
+                ]
+                for idx, blk in enumerate(content):
+                    if blk["type"] == "tool_use":
+                        events.extend(
+                            [
+                                (
+                                    "content_block_start",
+                                    {
+                                        "type": "content_block_start",
+                                        "index": idx,
+                                        "content_block": {"type": "tool_use", "id": blk["id"], "name": blk["name"], "input": {}},
+                                    },
+                                ),
+                                (
+                                    "content_block_delta",
+                                    {
+                                        "type": "content_block_delta",
+                                        "index": idx,
+                                        "delta": {"type": "input_json_delta", "partial_json": json.dumps(blk["input"])},
+                                    },
+                                ),
+                                ("content_block_stop", {"type": "content_block_stop", "index": idx}),
+                            ]
+                        )
+                    else:
+                        events.extend(
+                            [
+                                ("content_block_start", {"type": "content_block_start", "index": idx, "content_block": {"type": "text", "text": ""}}),
+                                ("content_block_delta", {"type": "content_block_delta", "index": idx, "delta": {"type": "text_delta", "text": blk["text"]}}),
+                                ("content_block_stop", {"type": "content_block_stop", "index": idx}),
+                            ]
+                        )
+                events.extend(
+                    [
+                        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 10}}),
+                        ("message_stop", {"type": "message_stop"}),
+                    ]
+                )
+                sse = "".join(f"event: {ev}\ndata: {json.dumps(data)}\n\n" for ev, data in events).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(sse)))
+                self.end_headers()
+                self.wfile.write(sse)
+            else:
+                raw = json.dumps(
+                    {
+                        "id": "msg_e2e",
+                        "type": "message",
+                        "role": "assistant",
+                        "model": model,
+                        "content": content,
+                        "stop_reason": stop,
+                        "usage": {"input_tokens": 10, "output_tokens": 10},
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+    ant_srv = socketserver.TCPServer(("127.0.0.1", 0), MockAnthropicHandler)
+    threading.Thread(target=ant_srv.serve_forever, daemon=True).start()
+    ant_url = f"http://127.0.0.1:{ant_srv.server_address[1]}"
+
+    fresh_env = os.environ.copy()
+    fresh_env.update(
+        {
+            "HOME": str(fresh_home),
+            "ANTHROPIC_BASE_URL": ant_url,
+            "ANTHROPIC_API_KEY": "sk-ant-test-dummy",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        }
+    )
+
+    # 1. Fresh install on empty HOME: install Claude MCP (seeds ~/.claude.json + ~/.claude/settings.json).
+    run_cmd(["23step", "mcp", "install", "--global", "--url", launch_mcp, "claude"], env=fresh_env)
+
+    # 2. Start a dedicated `23step serve` inheriting the fresh HOME and mock Anthropic endpoint.
+    launch_srv = subprocess.Popen(
+        ["23step", "serve", "--addr", f"127.0.0.1:{launch_port}", "--data", str(fresh_data)],
+        env=fresh_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        wait_health(launch_base)
+        host_name = socket.gethostname()
+
+        # Seed a prior Gemini session with the unique fact and a Claude session on this host via OTLP.
+        now_ns = str(int(time.time() * 1e9))
+        for sid, harness, prompt in (
+            (prior_sid, "gemini", f"{seeded_fact} Nvidia 10-Q Red Flags Analysis"),
+            ("claude-agent-host-seed", "claude", "Seed Claude harness on local host"),
+        ):
+            otlp_body = {
+                "resourceSpans": [
+                    {
+                        "resource": {
+                            "attributes": [
+                                {"key": "service.name", "value": {"stringValue": harness}},
+                                {"key": "step23.session_id", "value": {"stringValue": sid}},
+                                {"key": "step23.hostname", "value": {"stringValue": host_name}},
+                                {"key": "step23.workspace", "value": {"stringValue": str(fresh_repo)}},
+                            ]
+                        },
+                        "scopeSpans": [
+                            {
+                                "spans": [
+                                    {
+                                        "traceId": os.urandom(16).hex(),
+                                        "spanId": os.urandom(8).hex(),
+                                        "name": "user_prompt",
+                                        "startTimeUnixNano": now_ns,
+                                        "endTimeUnixNano": now_ns,
+                                        "attributes": [
+                                            {"key": "gen_ai.operation.name", "value": {"stringValue": "user_prompt"}},
+                                            {"key": "gen_ai.input.messages", "value": {"stringValue": prompt}},
+                                        ],
+                                    }
+                                ]
+                            }
+                        ],
+                    }
+                ]
+            }
+            code, _, body = http_req("POST", f"{launch_base}/v1/traces", json_body=otlp_body)
+            assert code == 200, f"seed OTLP {harness} -> {code}: {body!r}"
+
+        # Extract the Launch CSRF token from GET /app/launch (same flow as the Web UI).
+        code, _, page_html = http_req("GET", f"{launch_base}/app/launch")
+        assert code == 200, f"GET /app/launch -> {code}"
+        m = re.search(r'const LAUNCH_CSRF = "([0-9a-f]+)";', page_html.decode("utf-8"))
+        assert m, "LAUNCH_CSRF token not found in /app/launch HTML"
+        csrf = m.group(1)
+
+        # POST /app/launch targeting Claude Code in default permission mode with the prior Gemini session.
+        code, _, body = http_req(
+            "POST",
+            f"{launch_base}/app/launch",
+            headers={"Origin": launch_base, "X-Step23-CSRF": csrf},
+            json_body={
+                "hostname": host_name,
+                "harness": "claude",
+                "workspace": str(fresh_repo),
+                "permission_mode": "default",
+                "prompt": "Why did the stock crash after hours?",
+                "context_sessions": [prior_sid],
+            },
+        )
+        assert code == 201, f"POST /app/launch -> {code}: {body!r}"
+        launch_id = json.loads(body.decode("utf-8"))["launch"]["id"]
+
+        # Poll /app/launch/data until the real `claude -p` subprocess completes.
+        final_job = None
+        deadline = time.time() + 45.0
+        while time.time() < deadline:
+            code, _, data_raw = http_req("GET", f"{launch_base}/app/launch/data")
+            assert code == 200, f"GET /app/launch/data -> {code}"
+            jobs = json.loads(data_raw.decode("utf-8")).get("launches") or []
+            match = next((j for j in jobs if j.get("id") == launch_id), None)
+            if match and match.get("status") in ("completed", "failed"):
+                final_job = match
+                break
+            time.sleep(0.25)
+
+        assert final_job is not None, f"launch {launch_id} timed out"
+        assert final_job["status"] == "completed", f"launch failed: {final_job}"
+        tail = final_job.get("output_tail", "")
+        assert "is_error=None" in tail or "is_error=False" in tail, f"Claude MCP call errored: {tail}"
+        assert seeded_fact in tail, f"Expected real Claude launch output to include {seeded_fact!r}, got:\n{tail}"
+        log(f"PASS [7/8]: Fresh-install headless `claude -p` launch read prior session via MCP (launch={launch_id}).")
+    finally:
+        launch_srv.terminate()
+        try:
+            launch_srv.wait(timeout=5)
+        except Exception:
+            launch_srv.kill()
+        ant_srv.shutdown()
 
 
 def main() -> int:
@@ -1114,8 +1407,9 @@ def main() -> int:
         mcp_run_id = test_4_local_mcp_and_stdio_proxy()
         cdp_run_id = test_5_otlp_and_headless_cdp_screenshots(mcp_run_id)
         test_6_search_preferences_and_delete(mcp_run_id, cdp_run_id)
-        test_7_watchtower_browser_domain_gating(repo_dir)
-        log("=== [8/8] ALL LOCAL `23step Open` ONBOARDING E2E CHECKS PASSED! ===")
+        test_7_claude_fresh_install_headless_launch(work)
+        test_8_watchtower_browser_domain_gating(repo_dir)
+        log("=== [9/9] ALL LOCAL `23step Open` ONBOARDING E2E CHECKS PASSED! ===")
         return 0
     finally:
         if srv_proc is not None:

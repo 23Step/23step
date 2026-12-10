@@ -447,10 +447,50 @@
     });
   }
 
+  function initScenarioStrip(stripEl) {
+    const tabs = Array.from(stripEl.querySelectorAll('[data-scenario-tab]'));
+    const panels = Array.from(stripEl.querySelectorAll('[data-scenario-panel]'));
+    if (!tabs.length || !panels.length) return;
+
+    function select(nextTab, focus) {
+      const id = nextTab.getAttribute('data-scenario-tab');
+      tabs.forEach((tab) => {
+        const active = tab === nextTab;
+        tab.classList.toggle('is-active', active);
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.tabIndex = active ? 0 : -1;
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.getAttribute('data-scenario-panel') !== id;
+      });
+      if (focus) nextTab.focus();
+    }
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener('click', () => select(tab, false));
+      tab.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          select(tabs[(idx + 1) % tabs.length], true);
+        } else if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          select(tabs[(idx - 1 + tabs.length) % tabs.length], true);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          select(tabs[0], true);
+        } else if (event.key === 'End') {
+          event.preventDefault();
+          select(tabs[tabs.length - 1], true);
+        }
+      });
+    });
+  }
+
   initMobileNav();
   document.querySelectorAll('[data-tab-group]').forEach(initTabGroup);
   document.querySelectorAll('[data-hero-prompt]').forEach(initHeroPrompt);
   document.querySelectorAll('[data-search-demo]').forEach(initSearchDemo);
   document.querySelectorAll('[data-hero-video-shell]').forEach(initHeroVideo);
   document.querySelectorAll('[data-hero-media-stage]').forEach(initHeroSandbox);
+  document.querySelectorAll('[data-scenario-strip]').forEach(initScenarioStrip);
 })();

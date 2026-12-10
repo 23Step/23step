@@ -108,8 +108,9 @@
     var runVisEls = document.querySelectorAll("[data-run-access] .js-run-vis");
     if (!runVisEls.length) return;
     var seenV = {}, seenD = {}, vCnt = 0, dCnt = 0;
-    var lastV = runVisEls[runVisEls.length - 1].value || "private";
+    var lastV = runVisEls[0].value || "private";
     var lastD = "hidden";
+    var pickedFg = false;
     for (var i = 0; i < runVisEls.length; i++) {
       var v = runVisEls[i].value || "private";
       if (!seenV[v]) { seenV[v] = true; vCnt++; }
@@ -117,10 +118,15 @@
       var dEl = holder ? holder.querySelector(".js-run-disc") : null;
       var d = dEl ? (dEl.value || "hidden") : "hidden";
       if (!seenD[d]) { seenD[d] = true; dCnt++; }
-      var card = runVisEls[i].closest("li.step-card");
-      if (!card || !card.classList.contains("is-background") || i === 0) {
+      if (i === 0) {
         lastV = v;
         lastD = d;
+      }
+      var card = runVisEls[i].closest("li.step-card");
+      if (!pickedFg && (!card || !card.classList.contains("is-background"))) {
+        lastV = v;
+        lastD = d;
+        pickedFg = true;
       }
     }
     var sv = detailHero.querySelector(".js-session-vis");

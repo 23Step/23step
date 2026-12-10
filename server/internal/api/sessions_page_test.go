@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
 	"github.com/23Step/23step/server/internal/tenant"
@@ -159,7 +160,7 @@ func TestSessionsPageGroupsRunsAndSurfacesMetadata(t *testing.T) {
 		}
 	}
 
-	// 6. Verify GET /app/sessions/{id} detail page renders both runs in chronological order + workspace & conversation_id.
+	// 6. Verify GET /app/sessions/{id} detail page renders both runs latest-first + workspace & conversation_id.
 	detailRes := sessionReq(t, http.MethodGet, ts.URL+"/app/sessions/gemini-agent-conv-alpha", "", testOwner)
 	detailBody := readBody(t, detailRes)
 	if detailRes.StatusCode != http.StatusOK {
@@ -176,6 +177,25 @@ func TestSessionsPageGroupsRunsAndSurfacesMetadata(t *testing.T) {
 		if !strings.Contains(detailBody, want) {
 			t.Fatalf("GET /app/sessions/{id} HTML missing %q", want)
 		}
+	}
+	subIdx := strings.Index(detailBody, `data-run-id="`+sub.RunID+`"`)
+	fg1Idx := strings.Index(detailBody, `data-run-id="`+fg1.RunID+`"`)
+	if subIdx < 0 || fg1Idx < 0 || subIdx >= fg1Idx {
+		t.Fatalf("GET /app/sessions/{id} HTML expected latest run (%s) before earlier run (%s), got indices sub=%d fg1=%d", sub.RunID, fg1.RunID, subIdx, fg1Idx)
+	}
+	detailJSONReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/sessions/gemini-agent-conv-alpha", nil)
+	detailJSONReq.Header.Set("Accept", "application/json")
+	detailJSONReq.AddCookie(stepCookie(testOwner))
+	detailJSONRes, err := http.DefaultClient.Do(detailJSONReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detailPayload listedSession
+	if err := decodeJSON(t, detailJSONRes, &detailPayload); err != nil {
+		t.Fatal(err)
+	}
+	if len(detailPayload.PreviewRuns) != 2 || detailPayload.PreviewRuns[0].ID != sub.RunID || detailPayload.PreviewRuns[1].ID != fg1.RunID {
+		t.Fatalf("GET /app/sessions/{id} JSON expected latest-first runs [%s, %s], got %+v", sub.RunID, fg1.RunID, detailPayload.PreviewRuns)
 	}
 
 	// 7. Verify GET /app/runs and canonical MCP tools (get_run_summary with view=sessions & view=runs, inspect_step) work with runs:read!
@@ -203,4 +223,87 @@ func TestSessionsPageGroupsRunsAndSurfacesMetadata(t *testing.T) {
 	}
 	var checkJSON map[string]any
 	_ = json.Unmarshal([]byte(`{"ok":true}`), &checkJSON)
+}
+
+func TestSessionDetailPageSortsRunsLatestFirst(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := New(Config{
+		Token: testToken, MediaKey: testMediaKey, Storage: "local", LocalDir: dir,
+		OwnerEmail: testOwner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	const sid = "sess-sort-latest-first"
+	createRun := func(prompt, prevID string, isBg bool) string {
+		t.Helper()
+		payload := map[string]any{
+			"screen_w":      1440,
+			"screen_h":      900,
+			"scale":         1,
+			"session_id":    sid,
+			"session_title": "Session Ordering Verification",
+			"prompt":        prompt,
+			"is_background": isBg,
+		}
+		if prevID != "" {
+			payload["previous_step"] = prevID
+		}
+		if isBg {
+			payload["background_kind"] = "subagent"
+		}
+		raw, _ := json.Marshal(payload)
+		res := authed(t, ts, http.MethodPost, "/runs", string(raw))
+		var out contract.CreateRunResponse
+		if err := decodeJSON(t, res, &out); err != nil {
+			t.Fatal(err)
+		}
+		authed(t, ts, http.MethodPost, "/runs/"+out.RunID+"/commands", `{"command":"echo ok","exit_code":0,"duration_ms":50}`).Body.Close()
+		authed(t, ts, http.MethodPost, "/runs/"+out.RunID+"/finalize", `{"outcome":"completed"}`).Body.Close()
+		return out.RunID
+	}
+
+	r1 := createRun("", "", false)
+	time.Sleep(2 * time.Millisecond)
+	r2 := createRun("Second turn subagent", r1, true)
+	time.Sleep(2 * time.Millisecond)
+	r3 := createRun("", r1, false)
+
+	// HTML should list r3 (latest, fallback label "Run 3"), then r2, then r1 (earliest, fallback label "Run 1").
+	detailRes := sessionReq(t, http.MethodGet, ts.URL+"/app/sessions/"+sid, "", testOwner)
+	if detailRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET /app/sessions/%s status=%d", sid, detailRes.StatusCode)
+	}
+	body := readBody(t, detailRes)
+	i3 := strings.Index(body, `data-run-id="`+r3+`"`)
+	i2 := strings.Index(body, `data-run-id="`+r2+`"`)
+	i1 := strings.Index(body, `data-run-id="`+r1+`"`)
+	if i3 < 0 || i2 < 0 || i1 < 0 || !(i3 < i2 && i2 < i1) {
+		t.Fatalf("expected HTML run cards latest-first (r3 < r2 < r1), got indices r3=%d r2=%d r1=%d", i3, i2, i1)
+	}
+	lbl3 := strings.Index(body, ">Run 3</a>")
+	lbl1 := strings.Index(body, ">Run 1</a>")
+	if lbl3 < 0 || lbl1 < 0 || lbl3 >= lbl1 {
+		t.Fatalf("expected chronological fallback labels rendered latest-first (Run 3 before Run 1), got lbl3=%d lbl1=%d", lbl3, lbl1)
+	}
+
+	// JSON should return runs in the same latest-first order.
+	jReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/sessions/"+sid, nil)
+	jReq.Header.Set("Accept", "application/json")
+	jReq.AddCookie(stepCookie(testOwner))
+	jRes, err := http.DefaultClient.Do(jReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessDoc listedSession
+	if err := decodeJSON(t, jRes, &sessDoc); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessDoc.PreviewRuns) != 3 || sessDoc.PreviewRuns[0].ID != r3 || sessDoc.PreviewRuns[1].ID != r2 || sessDoc.PreviewRuns[2].ID != r1 {
+		t.Fatalf("expected JSON runs [%s, %s, %s], got %+v", r3, r2, r1, sessDoc.PreviewRuns)
+	}
 }

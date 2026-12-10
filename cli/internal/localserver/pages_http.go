@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1279,6 +1280,14 @@ func (s *Server) handleSessionDetailPage(w http.ResponseWriter, r *http.Request)
 		listed[i].Launch = ll
 		listed[i].LaunchHref = ll.Href
 	}
+	// Sort runs latest-first on the specific session detail view (JSON + HTML).
+	slices.Reverse(session.PreviewRuns)
+	sort.SliceStable(listed, func(i, j int) bool {
+		if listed[i].CreatedUnix != listed[j].CreatedUnix {
+			return listed[i].CreatedUnix > listed[j].CreatedUnix
+		}
+		return listed[i].ID > listed[j].ID
+	})
 	if wantsJSONAccept(r) {
 		writeJSON(w, http.StatusOK, session)
 		return

@@ -56,6 +56,8 @@ TAP_TOKEN="${TAP_TOKEN:-}"
 TAP_SSH_KEY="${TAP_SSH_KEY:-}"
 OVERLAY_MACOS_SIGNED="${OVERLAY_MACOS_SIGNED:-false}"
 RENDERED_DIR="${RENDERED_DIR:-rendered-tap}"
+MERGE_MAX_ATTEMPTS="${MERGE_MAX_ATTEMPTS:-5}"
+MERGE_RETRY_DELAY_SECONDS="${MERGE_RETRY_DELAY_SECONDS:-2}"
 
 if [[ -z "${TAP_REPO}" || -z "${TAG}" ]]; then
   die "TAP_REPO and TAG are required to update the Homebrew tap."
@@ -209,7 +211,7 @@ else
   list_body="${work}/list-body"
   list_err="${work}/list-err"
   list_status=0
-  gh api "repos/${TAP_REPO}/pulls" -f "head=${owner}:${branch}" -f state=open >"${list_body}" 2>"${list_err}" || list_status=$?
+  gh api --method GET "repos/${TAP_REPO}/pulls" -f "head=${owner}:${branch}" -f base=main -f state=open >"${list_body}" 2>"${list_err}" || list_status=$?
   if [[ "${list_status}" -ne 0 ]]; then
     die "A pull request for ${branch} already exists on ${TAP_REPO}, but it could not be listed." "$(cat "${list_body}" "${list_err}")"
   fi
@@ -259,14 +261,16 @@ print("true" if data.get("merged") is True else "false")
 merged_ok=false
 MERGE_ERROR=""
 for method in rebase squash merge; do
-  if merge_one "${method}"; then
-    merged_ok=true
-    break
-  fi
-  if [[ "${MERGE_ERROR}" == *"approving review"* ]]; then
-    die \
-      "Opened ${pr_url} but could not merge it: Protect main requires an approving review and this token cannot bypass that rule." \
-      "GitHub's response:
+  attempt=1
+  while true; do
+    if merge_one "${method}"; then
+      merged_ok=true
+      break 2
+    fi
+    if [[ "${MERGE_ERROR}" == *"approving review"* ]]; then
+      die \
+        "Opened ${pr_url} but could not merge it: Protect main requires an approving review and this token cannot bypass that rule." \
+        "GitHub's response:
 ${MERGE_ERROR}
 
 ${TAP_REPO} ruleset Protect main requires a pull request with 1 approving review before main changes. The author of a pull request cannot approve it. The only bypass actor is an organization admin, and only when merging a pull request (a direct push to main stays rejected). This workflow merges with PUT /repos/{repo}/pulls/{n}/merge, which applies that bypass when HOMEBREW_TAP_TOKEN belongs to an organization owner.
@@ -276,11 +280,19 @@ The merge was rejected, so the token is not covered by that bypass. A repository
 - Have a different account with write access approve ${pr_url}, then merge it.
 
 This job does not change the ruleset, does not push to main, and does not approve its own pull request."
-  fi
-  if [[ "${MERGE_ERROR}" == *"are not allowed on this repository"* ]]; then
-    continue
-  fi
-  die "Could not merge ${pr_url} with ${method}." "${MERGE_ERROR}"
+    fi
+    if [[ "${MERGE_ERROR}" == *"are not allowed on this repository"* ]]; then
+      break
+    fi
+    if [[ "${attempt}" -lt "${MERGE_MAX_ATTEMPTS}" && ( "${MERGE_ERROR}" == *"Pull Request is not mergeable"* || "${MERGE_ERROR}" == *"Head branch was modified"* ) ]]; then
+      attempt=$((attempt + 1))
+      if [[ "${MERGE_RETRY_DELAY_SECONDS}" != "0" ]]; then
+        sleep "${MERGE_RETRY_DELAY_SECONDS}"
+      fi
+      continue
+    fi
+    die "Could not merge ${pr_url} with ${method}." "${MERGE_ERROR}"
+  done
 done
 
 if [[ "${merged_ok}" != "true" ]]; then

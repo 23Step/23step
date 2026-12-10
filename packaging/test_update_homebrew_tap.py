@@ -46,18 +46,22 @@ if args[:1] != ["api"]:
     sys.stderr.write("unexpected gh invocation\n")
     sys.exit(2)
 
-method = "GET"
+method = None
+has_params = False
 positionals = []
 it = iter(args[1:])
 for arg in it:
-    if arg == "--method":
+    if arg in ("--method", "-X"):
         method = next(it)
-    elif arg in ("--input", "-f", "--raw-field"):
+    elif arg in ("--input", "-f", "--raw-field", "-F", "--field"):
+        has_params = True
         next(it)
     elif arg.startswith("-"):
         continue
     else:
         positionals.append(arg)
+if method is None:
+    method = "POST" if has_params else "GET"
 path = positionals[0] if positionals else ""
 
 def emit(status, body="", err=""):
@@ -93,6 +97,15 @@ if method == "PUT" and path.endswith("/merge"):
         emit(1, "", f"{label} merges are not allowed on this repository.\n")
     if os.environ.get("GH_FAKE_MERGE") == "review":
         emit(1, "", '{"message":"At least 1 approving review is required by reviewers with write access."}\n')
+    transient_file = os.environ.get("GH_FAKE_TRANSIENT_FILE", "")
+    if transient_file and os.path.exists(transient_file):
+        with open(transient_file, encoding="utf-8") as fh:
+            remaining = [line for line in fh.read().splitlines() if line]
+        if remaining:
+            msg = remaining.pop(0)
+            with open(transient_file, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(remaining) + ("\n" if remaining else ""))
+            emit(1, "", json.dumps({"message": msg}) + "\n")
     emit(0, '{"sha":"abc","merged":true,"message":"Pull Request successfully merged"}\n')
 
 if method == "DELETE":
@@ -368,12 +381,45 @@ class UpdateHomebrewTapTest(unittest.TestCase):
         paths = []
         for call in self._api_calls():
             args = call["args"]
-            method = args[args.index("--method") + 1] if "--method" in args else "GET"
+            has_params = any(flag in args for flag in ("--input", "-f", "--raw-field", "-F", "--field"))
+            if "--method" in args:
+                method = args[args.index("--method") + 1]
+            elif "-X" in args:
+                method = args[args.index("-X") + 1]
+            else:
+                method = "POST" if has_params else "GET"
             path = next(arg for arg in args if arg.startswith("repos/"))
             paths.append((method, path))
         self.assertIn(("GET", f"repos/{TAP_REPO}/pulls"), paths)
         self.assertIn(("PUT", f"repos/{TAP_REPO}/pulls/9/merge"), paths)
         self.assertEqual(self._refs(bare)["refs/heads/main"], main_sha)
+
+    def test_retries_transient_merge_errors_after_pr_create_or_push(self) -> None:
+        bare, main_sha = self._seed_tap("old\n")
+        transient = self.root / "transient-errors.txt"
+        transient.write_text(
+            "Pull Request is not mergeable\nHead branch was modified. Review and try the merge again.\n",
+            encoding="utf-8",
+        )
+        proc = self._run(self._env(
+            bare,
+            TAP_TOKEN=FAKE_TOKEN,
+            GH_FAKE_TRANSIENT_FILE=str(transient),
+            MERGE_RETRY_DELAY_SECONDS="0",
+            RENDERED_DIR=str(self._rendered("new\n")),
+        ))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        put_calls = [
+            call for call in self._api_calls()
+            if "--method" in call["args"] and call["args"][call["args"].index("--method") + 1] == "PUT"
+        ]
+        self.assertEqual(len(put_calls), 3)
+        self.assertEqual(
+            [json.loads(call["input"])["merge_method"] for call in put_calls],
+            ["rebase", "rebase", "rebase"],
+        )
+        self.assertEqual(self._refs(bare)["refs/heads/main"], main_sha)
+        self._assert_secret_free(proc)
 
     def test_rebase_disabled_falls_back_to_squash(self) -> None:
         bare, _main_sha = self._seed_tap("old\n")

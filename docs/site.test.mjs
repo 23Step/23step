@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -424,4 +427,189 @@ test("open-site replaces above-the-fold trust strip with interactive Option C sc
   const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
   assert.match(appJs, /initScenarioStrip/);
   assert.match(appJs, /\[data-scenario-strip\]/);
+});
+
+function findOpenSiteChrome() {
+  const isFile = (p) => {
+    try {
+      return Boolean(p) && fs.statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (isFile(process.env.CHROME_BIN)) return process.env.CHROME_BIN;
+  if (process.platform === "darwin") {
+    for (const cand of [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    ]) {
+      if (isFile(cand)) return cand;
+    }
+  }
+  for (const dir of (process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+    for (const bin of ["chrome-headless-shell", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
+      const p = path.join(dir, bin);
+      if (isFile(p)) return p;
+    }
+  }
+  return "";
+}
+
+test("open-site Watchtower hero preset sandbox and feature tabs work interactively in headless Chrome", async (t) => {
+  const chromeBin = findOpenSiteChrome();
+  if (!chromeBin) {
+    t.skip("headless Chrome not available");
+    return;
+  }
+
+  const mime = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+  };
+  const server = http.createServer((req, res) => {
+    const cleanPath = (req.url || "/").split("?")[0];
+    const rel = cleanPath === "/" ? "index.html" : cleanPath.replace(/^\/+/, "");
+    const abs = path.resolve(root, rel);
+    if (!abs.startsWith(root) || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+      res.writeHead(404);
+      res.end("not found");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": mime[path.extname(abs)] || "application/octet-stream" });
+    fs.createReadStream(abs).pipe(res);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}/`;
+
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "s23-open-site-"));
+  const isShell = /headless[-_]shell/i.test(path.basename(chromeBin));
+  const args = [
+    ...(isShell ? [] : ["--headless=new"]),
+    ...(process.platform === "darwin" && !isShell ? ["--window-position=-32000,-32000"] : []),
+    "--no-sandbox",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${userDataDir}`,
+    baseUrl,
+  ];
+  const chrome = spawn(chromeBin, args, { stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  chrome.stderr.on("data", (d) => {
+    stderr += d.toString();
+  });
+
+  let ws = null;
+  let msgId = 0;
+  try {
+    let wsUrl = "";
+    const deadline = Date.now() + 12000;
+    while (Date.now() < deadline && !wsUrl) {
+      const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) {
+        const dp = new URL(m[1]).port;
+        try {
+          const list = await (await fetch(`http://127.0.0.1:${dp}/json/list`)).json();
+          const page = list.find((x) => x.type === "page" && x.webSocketDebuggerUrl);
+          if (page) wsUrl = page.webSocketDebuggerUrl;
+        } catch {}
+      }
+      if (!wsUrl) await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(wsUrl, `Chrome DevTools URL not found; stderr=${stderr}`);
+
+    ws = new WebSocket(wsUrl);
+    await new Promise((res, rej) => {
+      ws.addEventListener("open", res, { once: true });
+      ws.addEventListener("error", rej, { once: true });
+    });
+
+    const send = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = ++msgId;
+        const onMsg = (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.id !== id) return;
+          ws.removeEventListener("message", onMsg);
+          if (msg.error) reject(new Error(msg.error.message));
+          else resolve(msg.result);
+        };
+        ws.addEventListener("message", onMsg);
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    const evalJS = async (expression) => {
+      const res = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+      if (res.exceptionDetails) throw new Error(res.exceptionDetails.text || "JS exception");
+      return res.result?.value;
+    };
+
+    // Wait for page load + app.js initialization.
+    for (let i = 0; i < 40; i++) {
+      const ready = await evalJS(`document.readyState === 'complete' && Boolean(document.querySelector('[data-hero-sandbox]'))`);
+      if (ready) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    const result = await evalJS(`(() => {
+      const rows = ['shell', 'mcp-dlp', 'mcp-pin', 'domain'];
+      const presets = ['off', 'relaxed', 'balanced', 'strict'];
+      const verdicts = {};
+      for (const p of presets) {
+        const btn = document.querySelector('[data-hero-preset="' + p + '"]');
+        btn && btn.click();
+        verdicts[p] = {
+          readout: document.querySelector('[data-hero-preset-readout]')?.textContent.trim(),
+          pressed: btn?.getAttribute('aria-pressed'),
+          rows: Object.fromEntries(rows.map((r) => [r, document.querySelector('[data-sandbox-row="' + r + '"] [data-sandbox-badge]')?.textContent.trim()]))
+        };
+      }
+      const videoTab = document.querySelector('[data-hero-view="video"]');
+      const sandboxTab = document.querySelector('[data-hero-view="sandbox"]');
+      videoTab && videoTab.click();
+      const videoVisible = !document.querySelector('[data-hero-video-panel]')?.hidden;
+      sandboxTab && sandboxTab.click();
+      const sandboxVisible = !document.querySelector('[data-hero-sandbox]')?.hidden;
+
+      const wtTabs = ['wt-policy', 'wt-proxy', 'wt-inventory', 'wt-scanner'];
+      const tabStates = {};
+      for (const tid of wtTabs) {
+        const tbtn = document.querySelector('[role="tab"][aria-controls="' + tid + '"]');
+        tbtn && tbtn.click();
+        tabStates[tid] = {
+          selected: tbtn?.getAttribute('aria-selected'),
+          visible: !document.getElementById(tid)?.hidden
+        };
+      }
+      return { verdicts, videoVisible, sandboxVisible, tabStates };
+    })()`);
+
+    assert.deepEqual(result.verdicts.off.rows, { shell: "PASSIVE", "mcp-dlp": "PASSIVE", "mcp-pin": "PASSIVE", domain: "PASSIVE" });
+    assert.deepEqual(result.verdicts.relaxed.rows, { shell: "ASK", "mcp-dlp": "ASK", "mcp-pin": "ASK", domain: "ASK" });
+    assert.deepEqual(result.verdicts.balanced.rows, { shell: "ASK", "mcp-dlp": "DENY", "mcp-pin": "ASK", domain: "DENY" });
+    assert.deepEqual(result.verdicts.strict.rows, { shell: "DENY", "mcp-dlp": "DENY", "mcp-pin": "DENY", domain: "DENY" });
+    for (const p of ["off", "relaxed", "balanced", "strict"]) {
+      assert.equal(result.verdicts[p].readout, p);
+      assert.equal(result.verdicts[p].pressed, "true");
+    }
+    assert.equal(result.videoVisible, true);
+    assert.equal(result.sandboxVisible, true);
+    for (const tid of ["wt-policy", "wt-proxy", "wt-inventory", "wt-scanner"]) {
+      assert.deepEqual(result.tabStates[tid], { selected: "true", visible: true }, `Watchtower tab ${tid} failed`);
+    }
+  } finally {
+    try {
+      ws?.close();
+    } catch {}
+    chrome.kill("SIGKILL");
+    await new Promise((r) => server.close(r));
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
 });

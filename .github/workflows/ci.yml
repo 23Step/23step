@@ -196,9 +196,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Desktop Overlay security, updater & preferences tests
+      - name: Desktop Overlay security, updater, preferences & Watchtower tests
         working-directory: desktop
-        run: node --test test/security.test.js test/updater.test.js test/preferences.test.js test/login-item.test.js
+        run: node --test test/security.test.js test/updater.test.js test/preferences.test.js test/login-item.test.js test/watchtower.test.js
       - name: Python hook syntax & sync check
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-hooks.py --check

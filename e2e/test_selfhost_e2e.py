@@ -1068,6 +1068,101 @@ def verify_selfhost_launch_e2e(
         shutil.rmtree(launch_work, ignore_errors=True)
 
 
+def verify_selfhost_watchtower(base_url: str, cookie: str, api_key: str, run_id: str, share_id: str, label: str) -> None:
+    """Exercises Watchtower end-to-end (UI/CSP/CSRF, presets, inventory+MCP, eval+upvote, step flagging) on a self-hosted server."""
+    # 1. /app/watchtower renders HTML with CSP and embedded CSRF token.
+    code, hdrs, _, html = http_req("GET", f"{base_url}/app/watchtower", cookie=cookie, headers={"Accept": "text/html"})
+    assert code == 200 and b"data-wt-root" in html, f"[{label}] GET /app/watchtower -> {code}"
+    assert hdrs.get("content-security-policy"), f"[{label}] missing CSP on /app/watchtower"
+    m = re.search(r'<script id="watchtower-bootstrap" type="application/json">(.*?)</script>', html.decode("utf-8"), re.S)
+    assert m, f"[{label}] watchtower-bootstrap JSON missing"
+    boot = json.loads(m.group(1).replace(r"<\/", "</"))
+    csrf = boot.get("csrf", "")
+    assert csrf and boot.get("can_manage") is True, f"[{label}] unexpected bootstrap: {boot}"
+
+    # 2. Session write WITHOUT CSRF token MUST return 403!
+    code, _, _, _ = http_req("POST", f"{base_url}/api/watchtower/policy/preset", cookie=cookie, json_body={"preset": "strict"})
+    assert code == 403, f"[{label}] missing CSRF preset change expected 403, got {code}"
+
+    # 3. Apply strict policy & network presets with valid CSRF.
+    for ep in ("/api/watchtower/policy/preset", "/api/watchtower/network/preset"):
+        code, _, _, body = http_req("POST", f"{base_url}{ep}", cookie=cookie, headers={"X-CSRF-Token": csrf}, json_body={"preset": "strict"})
+        assert code == 200, f"[{label}] {ep} -> {code}: {body!r}"
+
+    # 4. Passive inventory upsert + schema drift + read-only MCP tool `list_watchtower_inventory`.
+    auth_hdr = {"Authorization": f"Bearer {api_key}"}
+    for hsh in ("sha256:selfhost_v1", "sha256:selfhost_v2"):
+        code, _, _, body = http_req(
+            "POST",
+            f"{base_url}/api/watchtower/inventory",
+            headers=auth_hdr,
+            json_body={"items": [{"kind": "mcp_tool", "server_name": "sh-mcp", "name": "deploy_prod", "schema_hash": hsh, "call_increment": 1}]},
+        )
+        assert code == 200, f"[{label}] POST inventory -> {code}: {body!r}"
+    assert json.loads(body.decode("utf-8")).get("drifted") == 1, body
+    code, _, _, mcp_body = http_req(
+        "POST",
+        f"{base_url}/mcp",
+        headers=auth_hdr,
+        json_body={"jsonrpc": "2.0", "id": 41, "method": "tools/call", "params": {"name": "list_watchtower_inventory", "arguments": {"drifted_only": True}}},
+    )
+    assert code == 200 and b"deploy_prod" in mcp_body, f"[{label}] MCP list_watchtower_inventory -> {code}: {mcp_body!r}"
+
+    # 5. Eval triggers DENY alert -> upvote recorded cleanly.
+    code, _, _, eval_body = http_req(
+        "POST",
+        f"{base_url}/api/watchtower/eval",
+        headers=auth_hdr,
+        json_body={"wait": False, "input": {"session_id": f"wt-{label}", "run_id": run_id, "event_type": "shell_commands", "tool_name": "Bash", "text": "git push --force origin main"}},
+    )
+    assert code == 200, f"[{label}] POST eval -> {code}: {eval_body!r}"
+    eval_obj = json.loads(eval_body.decode("utf-8"))
+    assert eval_obj.get("decision") == "deny" and eval_obj.get("alert_id"), eval_obj
+    code, _, _, up_body = http_req(
+        "POST",
+        f"{base_url}/api/watchtower/alerts/{eval_obj['alert_id']}/resolve",
+        cookie=cookie,
+        headers={"X-CSRF-Token": csrf},
+        json_body={"decision": "upvote"},
+    )
+    assert code == 200 and json.loads(up_body.decode("utf-8")).get("upvotes", 0) >= 1, f"[{label}] upvote -> {code}: {up_body!r}"
+
+    # 6. Step Flagging: flag step from recorded run -> test suggested rule -> block into policy.yaml.
+    if share_id:
+        code, _, _, f_body = http_req(
+            "POST",
+            f"{base_url}/api/watchtower/flags",
+            cookie=cookie,
+            headers={"X-CSRF-Token": csrf},
+            json_body={"share_id": share_id, "step_index": 2, "reason": f"Self-host {label} E2E review", "severity": "high", "suggested_action": "deny"},
+        )
+        assert code == 201, f"[{label}] POST flags -> {code}: {f_body!r}"
+        flag_obj = json.loads(f_body.decode("utf-8"))
+        sug = flag_obj.get("suggested_rule") or {}
+        if sug.get("rule_id"):
+            code, _, _, blk_body = http_req(
+                "POST",
+                f"{base_url}/api/watchtower/flags/{flag_obj['id']}/block",
+                cookie=cookie,
+                headers={"X-CSRF-Token": csrf},
+                json_body={
+                    "source": sug.get("source") or "policy",
+                    "config_file": sug.get("config_file") or "policy.yaml",
+                    "rule_id": sug["rule_id"],
+                    "rule_name": sug.get("rule_name") or "Self-host E2E block",
+                    "action": "deny",
+                    "types": sug.get("types") or ["shell_commands"],
+                    "pattern": sug.get("pattern") or "pytest",
+                },
+            )
+            assert code == 200 and json.loads(blk_body.decode("utf-8")).get("flag", {}).get("status") == "blocked", f"[{label}] block flag -> {code}: {blk_body!r}"
+
+    # 7. Reset presets to off so subsequent steps stay clean.
+    for ep in ("/api/watchtower/policy/preset", "/api/watchtower/network/preset"):
+        http_req("POST", f"{base_url}{ep}", cookie=cookie, headers={"X-CSRF-Token": csrf}, json_body={"preset": "off"})
+    log(f"  Verified Watchtower E2E (CSP/CSRF, presets, inventory+MCP, eval+upvote, step flagging) on {label}.")
+
+
 def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
     log("=== [Path 3A] 1-Container Embedded SQLite + Non-Interactive Admin Bootstrap + CLI/CDP/MCP ===")
     # 1. Health & edition check
@@ -1133,6 +1228,9 @@ def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
         code, _, _, _ = http_req("GET", f"{SQLITE_URL}{oss_svg_path}", headers={"If-None-Match": oss_etag})
         assert code == 304, f"Expected 304 Not Modified on OSS codestamp.svg, got {code}"
         log(f"  Direct OSS CodeStamp PR flow verified: svg={oss_svg_path} step={urllib.parse.urlparse(oss_step_url).path}")
+
+        # Verify Watchtower end-to-end on self-hosted SQLite container
+        verify_selfhost_watchtower(SQLITE_URL, cookie, api_key, run_id, share_id, "sqlite-3a")
 
         # Real Headless Chromium CDP screenshot upload to self-hosted Docker container!
         fixture_port = free_port()
@@ -1333,8 +1431,9 @@ def test_path_3b_postgres_forced_rls(repo_dir: Path) -> None:
             share_id=share_id,
             prompt_phrase="Postgres 16 forced RLS",
         )
-        log(f"  Recorded run, verified MCP & browser search E2E over Postgres 16 forced RLS: run_id={run_id}")
         verify_selfhost_launch_e2e(PG_URL, proxy.url, cookie, api_key, repo_dir, "sh-pg-launch-host", "postgres-rls")
+        verify_selfhost_watchtower(PG_URL, cookie, api_key, run_id, share_id, "postgres-rls-3b")
+        log(f"  Recorded run, MCP, browser search, launch & Watchtower verified over Postgres 16 forced RLS: run_id={run_id}")
     finally:
         proxy.close()
 

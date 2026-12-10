@@ -32,16 +32,16 @@ _PRSYNC_PR_INTENT_RE = re.compile(
 )
 
 
-_GH_PR_CREATE_RE = re.compile(r"(?:^|[;&|(\s])gh\s+pr\s+create(?:\s|$)")
+_GH_PR_CREATE_RE = re.compile(r"(?:^|[;&|(\s])(?:\S+/)?gh\s+(?:(?:-R|--repo)\s+\S+\s+)?pr\s+create(?:\s|$)")
 
 
-_GLAB_MR_CREATE_RE = re.compile(r"(?:^|[;&|(\s])glab\s+mr\s+create(?:\s|$)")
+_GLAB_MR_CREATE_RE = re.compile(r"(?:^|[;&|(\s])(?:\S+/)?glab\s+mr\s+create(?:\s|$)")
 
 
-_GH_PR_URL_RE = re.compile(r"https://[^\s\"'<>()]+/[^/\s\"'<>()]+/[^/\s\"'<>()]+/pull/\d+")
+_GH_PR_URL_RE = re.compile(r"https?://[^\s\"'<>()]+/[^/\s\"'<>()]+/[^/\s\"'<>()]+/pull/\d+")
 
 
-_GLAB_MR_URL_RE = re.compile(r"https://[^\s\"'<>()]+/[^\s\"'<>()]+/-/merge_requests/\d+")
+_GLAB_MR_URL_RE = re.compile(r"https?://[^\s\"'<>()]+/[^\s\"'<>()]+/-/merge_requests/\d+")
 
 
 _SHELL_TOOL_NAMES = {
@@ -71,11 +71,39 @@ def prompt_has_prsync_intent(prompt_text: str, prsync_cfg: dict) -> bool:
     return False
 
 
-def _derive_step_badge_url(step_url: str, explicit_url: str = "") -> str:
+def _is_relayed_url(url: str) -> bool:
+    u = (url or "").strip()
+    if not u:
+        return False
+    try:
+        path = urllib.parse.urlparse(u).path or ""
+        return path.startswith("/x/")
+    except Exception:
+        return False
+
+
+def _is_step_share_url(url: str) -> bool:
+    u = (url or "").strip()
+    if not u:
+        return False
+    try:
+        path = (urllib.parse.urlparse(u).path or "").rstrip("/")
+        parts = [p for p in path.split("/") if p]
+        return len(parts) == 2 and parts[0] == "s" and bool(parts[1])
+    except Exception:
+        return False
+
+
+def _derive_step_badge_url(step_url: str, explicit_url: str = "", codestamp: bool = False) -> str:
     ex = (explicit_url or "").strip()
+    su = (step_url or "").strip()
+    if ex and _is_relayed_url(ex):
+        return ex
+    want_codestamp = bool(codestamp or ex.endswith("/codestamp.svg"))
+    if want_codestamp and _is_step_share_url(su):
+        return su.rstrip("/") + "/codestamp.svg"
     if ex:
         return ex
-    su = (step_url or "").strip()
     if not su:
         return ""
     try:
@@ -172,8 +200,15 @@ def format_prsync_instruction(prsync_cfg: dict, current_step_url: str = "") -> s
         return ""
     inc_commits = bool(prsync_cfg.get("include_commits"))
     inc_prs = bool(prsync_cfg.get("include_prs"))
-    step_url = str(current_step_url or prsync_cfg.get("step_url") or "").strip()
-    step_badge_url = _derive_step_badge_url(step_url, str(prsync_cfg.get("step_badge_url") or ""))
+    cfg_step_url = str(prsync_cfg.get("step_url") or "").strip()
+    if _is_relayed_url(cfg_step_url):
+        step_url = cfg_step_url
+    else:
+        step_url = str(current_step_url or cfg_step_url).strip()
+    raw_badge_url = str(prsync_cfg.get("step_badge_url") or "").strip()
+    state_low = str(prsync_cfg.get("state") or "").strip().lower()
+    is_codestamp = state_low.startswith("cs:") or raw_badge_url.endswith("/codestamp.svg") or _is_relayed_url(raw_badge_url)
+    step_badge_url = _derive_step_badge_url(step_url, raw_badge_url, codestamp=is_codestamp)
     lastlook_url = str(prsync_cfg.get("lastlook_url") or "").strip()
     lastlook_badge_url = str(prsync_cfg.get("lastlook_badge_url") or "").strip()
     want_step = bool(prsync_cfg.get("include_step_link")) and bool(step_url)
@@ -201,10 +236,17 @@ def format_prsync_instruction(prsync_cfg: dict, current_step_url: str = "") -> s
         action_phrase = "creating or updating a pull or merge request"
         only_phrase = "creating or updating a PR/MR"
 
-    lines = [
-        "[23step CR Badges]",
-        f"CR Badges is enabled for this workspace (standing rule for this entire session — apply on this turn and all later turns). Whenever {action_phrase}, ALWAYS include these 23step references:",
-    ]
+    single_codestamp = bool(is_codestamp and not want_plugins)
+    if single_codestamp:
+        lines = [
+            "[23step CodeStamp]",
+            f"CodeStamp is enabled for this workspace (standing rule for this entire session — apply on this turn and all later turns). Whenever {action_phrase}, ALWAYS include these 23step references:",
+        ]
+    else:
+        lines = [
+            "[23step CR Badges]",
+            f"CR Badges is enabled for this workspace (standing rule for this entire session — apply on this turn and all later turns). Whenever {action_phrase}, ALWAYS include these 23step references:",
+        ]
     if inc_commits:
         trailers = []
         if want_step:
@@ -223,10 +265,11 @@ def format_prsync_instruction(prsync_cfg: dict, current_step_url: str = "") -> s
         for pb in plugin_badges:
             footer_parts.append(f"[![{pb['label']}]({pb['badge_url']})]({pb['url']})")
         if want_step:
+            step_label = "23step CodeStamp" if single_codestamp else "23step replay"
             if step_badge_url:
-                footer_parts.append(f"[![23step replay]({step_badge_url})]({step_url})")
+                footer_parts.append(f"[![{step_label}]({step_badge_url})]({step_url})")
             else:
-                footer_parts.append(f"[23step replay]({step_url})")
+                footer_parts.append(f"[{step_label}]({step_url})")
         preview_lines = [
             f"  [![{pp['label']} preview]({pp['preview_url']})]({pp['url']})"
             for pp in plugin_previews
@@ -238,7 +281,9 @@ def format_prsync_instruction(prsync_cfg: dict, current_step_url: str = "") -> s
             pr_blocks.append("\n".join(preview_lines))
         if pr_blocks:
             lines.append("- Pull / Merge Requests (`gh pr create`, `glab mr create`, or PR tools): include this footer in the PR description:\n  ---\n" + "\n\n".join(pr_blocks))
-    if want_plugins and want_step:
+    if single_codestamp:
+        lines.append(f"On later turns in this session, pair the current turn's `[23step Active Step]` link (`/s/<id>`) with `/s/<id>/codestamp.svg`. Only include these when actually {only_phrase} (skip for normal chat replies).")
+    elif want_plugins and want_step:
         lines.append(f"On later turns in this session, keep using the plugin badge & preview URLs above paired with the current turn's `[23step Active Step]` link. Only include these when actually {only_phrase} (skip for normal chat replies).")
     elif want_step:
         lines.append(f"On later turns in this session, use the current turn's `[23step Active Step]` link. Only include these when actually {only_phrase} (skip for normal chat replies).")
@@ -286,21 +331,37 @@ def merge_prsync_footer_into_body(
         if pu not in text and (cu.rstrip("/") + "/preview.svg") not in text:
             missing_previews.append(pp)
 
-    has_step = (
-        bool(step_u and step_u in text)
+    is_codestamp_badge = bool(
+        step_badge_u
+        and (
+            step_badge_u.endswith("/codestamp.svg")
+            or (not badges and not previews and _is_relayed_url(step_badge_u))
+        )
+    )
+    has_step_markdown = (
+        bool(step_badge_u and step_badge_u in text)
+        or bool(step_u and f"]({step_u})" in text)
+        or ("[![23step CodeStamp](" in text)
+        or ("[23step CodeStamp](" in text)
+        or ("/codestamp.svg)" in text)
         or ("[![23step replay](" in text)
         or ("[23step replay](" in text)
     )
+    # When a CodeStamp badge SVG is configured, a bare commit trailer (`23step: https://.../s/...`
+    # copied into the PR description by `gh pr create --fill`) must NOT suppress attaching the
+    # live CodeStamp card image.
+    has_step = has_step_markdown or (bool(step_u and step_u in text) and not is_codestamp_badge)
     need_step = bool(want_step and step_u and not has_step)
     if not missing_badges and not need_step and not missing_previews:
         return text, False
 
     missing_md_parts = [f"[![{pb['label']}]({pb['badge_url']})]({pb['url']})" for pb in missing_badges]
     missing_md = " ".join(missing_md_parts)
+    step_label = "23step CodeStamp" if is_codestamp_badge else "23step replay"
     step_md = (
-        f"[![23step replay]({step_badge_u})]({step_u})"
+        f"[![{step_label}]({step_badge_u})]({step_u})"
         if (step_u and step_badge_u)
-        else (f"[23step replay]({step_u})" if step_u else "")
+        else (f"[{step_label}]({step_u})" if step_u else "")
     )
     missing_preview_md = "\n".join(
         f"[![{pp['label']} preview]({pp['preview_url']})]({pp['url']})"
@@ -387,6 +448,11 @@ def _extract_shell_command_and_cwd(tool_name: str, tool_args: str, payload: dict
         cwd = first_str(payload, ("cwd", "Cwd", "workdir", "working_directory", "workingDirectory"))
         for k in ("toolCall", "tool_call", "tool_input", "toolInput", "toolArgs", "tool_args", "arguments", "args"):
             sub = payload.get(k)
+            if isinstance(sub, str) and sub.strip().startswith("{"):
+                try:
+                    sub = json.loads(sub)
+                except Exception:
+                    sub = None
             if isinstance(sub, dict):
                 sub_args = sub.get("args") if isinstance(sub.get("args"), dict) else sub.get("arguments") if isinstance(sub.get("arguments"), dict) else sub
                 if isinstance(sub_args, dict):
@@ -413,12 +479,32 @@ def _extract_shell_command_and_cwd(tool_name: str, tool_args: str, payload: dict
 def _extract_post_tool_output_text(payload: dict) -> str:
     if not isinstance(payload, dict):
         return ""
-    for k in ("toolResponse", "tool_response", "toolOutput", "tool_output", "result_json", "resultJson", "result", "output"):
+    for k in (
+        "toolResponse",
+        "tool_response",
+        "toolResult",
+        "tool_result",
+        "toolOutput",
+        "tool_output",
+        "result_json",
+        "resultJson",
+        "result",
+        "output",
+    ):
         if k in payload and payload[k] is not None:
-            res_str, _ = unwrap_tool_result(payload[k], "ok")
+            val = payload[k]
+            if isinstance(val, dict):
+                parts = []
+                for fk in ("stdout", "output", "textResultForLlm", "llmContent", "text", "stderr"):
+                    fv = val.get(fk)
+                    if isinstance(fv, str) and fv.strip():
+                        parts.append(fv)
+                if parts:
+                    return "\n".join(parts)
+            res_str, _ = unwrap_tool_result(val, "ok")
             if res_str:
                 return res_str
-            return stringify(payload[k])
+            return stringify(val)
     return ""
 
 
@@ -452,10 +538,13 @@ def maybe_auto_attach_prsync_after_tool(
         return False
 
     cur_step_url = (
-        read_last_step_url(state_dir, run_id=run_id, api_base=api_base)
-        or str(prsync_cfg.get("step_url") or "").strip()
+        str(prsync_cfg.get("step_url") or "").strip()
+        or read_last_step_url(state_dir, run_id=run_id, api_base=api_base)
     )
-    step_badge_url = _derive_step_badge_url(cur_step_url, str(prsync_cfg.get("step_badge_url") or ""))
+    raw_badge_url = str(prsync_cfg.get("step_badge_url") or "").strip()
+    state_low = str(prsync_cfg.get("state") or "").strip().lower()
+    is_codestamp = state_low.startswith("cs:") or raw_badge_url.endswith("/codestamp.svg") or _is_relayed_url(raw_badge_url)
+    step_badge_url = _derive_step_badge_url(cur_step_url, raw_badge_url, codestamp=is_codestamp)
     lastlook_url = str(prsync_cfg.get("lastlook_url") or "").strip()
     lastlook_badge_url = str(prsync_cfg.get("lastlook_badge_url") or "").strip()
     want_step = bool(prsync_cfg.get("include_step_link")) and bool(cur_step_url)

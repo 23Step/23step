@@ -182,7 +182,11 @@ def _collect_agent_injections(ctx: dict, sent_prompt_in_batch: bool) -> str:
             )
             if fb_items:
                 feedback_text = format_feedback_for_agent(fb_items)
-                if ("[23step CR Badges]" in feedback_text or "[23step PR Sync]" in feedback_text) and run_id:
+                if (
+                    "[23step CodeStamp]" in feedback_text
+                    or "[23step CR Badges]" in feedback_text
+                    or "[23step PR Sync]" in feedback_text
+                ) and run_id:
                     claim_step_link_injection(state_dir, run_id, "prsync_intent")
                 if feedback_text and ev_lower == "stop":
                     ctx["is_stop_event"] = False
@@ -192,6 +196,7 @@ def _collect_agent_injections(ctx: dict, sent_prompt_in_batch: bool) -> str:
                 not ctx["is_bg_step"]
                 and run_id
                 and ev_lower != "stop"
+                and "[23step CodeStamp]" not in feedback_text
                 and "[23step CR Badges]" not in feedback_text
                 and "[23step PR Sync]" not in feedback_text
             ):

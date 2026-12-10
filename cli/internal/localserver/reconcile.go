@@ -699,7 +699,8 @@ func (s *Store) reconcileOneSessionLocked(
 				continue
 			}
 			userMovedBg := er.IsBackground && strings.EqualFold(er.BackgroundKind, "background") && !prepped[i].isBg
-			if len(existingRuns) > 1 && !sess.IsBackground && er.IsBackground != prepped[i].isBg && !userMovedBg {
+			grokRepairBg := harness == "grokbot" && !er.IsBackground && prepped[i].isBg
+			if len(existingRuns) > 1 && !sess.IsBackground && er.IsBackground != prepped[i].isBg && !userMovedBg && !grokRepairBg {
 				continue
 			}
 			if sameUserPromptText(er.Prompt, prepped[i].prompt) ||
@@ -871,12 +872,34 @@ func (s *Store) reconcileOneSessionLocked(
 			}
 		}
 
+		if harness == "grokbot" && cur.Source == "reconcile" && prepped[i].isBg {
+			if s.cleanupMisfiledGrokPromptStepLocked(ctx, cur.ID, redactPII, prepped[i].in.Steps) {
+				runChanged = true
+			}
+		}
+
 		insCount, enrCount := s.reconcileRunStepsLocked(ctx, cur, harness, host, prepped[i].in.Model, redactPII, prepped[i].in.Steps, prepped[i].createdTime)
 		resp.StepsInserted += insCount
 		resp.StepsEnriched += enrCount
 		if insCount > 0 || enrCount > 0 {
 			runChanged = true
 			s.recomputeRunCountersLocked(ctx, cur.ID)
+		}
+
+		if cur.Finalized && prepped[i].in.Finalized && insCount > 0 && strings.TrimSpace(prepped[i].in.FinalizedAt) != "" {
+			if nextFin, ok := contract.ParseStepTime(prepped[i].in.FinalizedAt); ok {
+				if nextFin.After(now) {
+					nextFin = now
+				}
+				curFin, hasCurFin := contract.ParseStepTime(cur.FinalizedAt)
+				if !hasCurFin || nextFin.After(curFin) {
+					cur.FinalizedAt = nextFin.UTC().Format(time.RFC3339Nano)
+					cur.UpdatedUnix = now.UnixNano()
+					_, _ = s.db.ExecContext(ctx, `UPDATE runs SET finalized_at = ?, updated_unix = ? WHERE id = ?`, cur.FinalizedAt, cur.UpdatedUnix, cur.ID)
+					s.writeRunJSON(cur)
+					runChanged = true
+				}
+			}
 		}
 
 		var liveActUnix int64
@@ -922,7 +945,23 @@ func (s *Store) reconcileOneSessionLocked(
 		if runChanged {
 			resp.RunsUpdated++
 		}
+		prepped[i].resolvedRun = cur
 	}
+
+	var grokSlots []localGrokReconcilePrep
+	if harness == "grokbot" {
+		grokSlots = make([]localGrokReconcilePrep, len(prepped))
+		for i := range prepped {
+			grokSlots[i] = localGrokReconcilePrep{
+				HasRun:  prepped[i].hasRun,
+				Prompt:  prepped[i].prompt,
+				Created: prepped[i].createdTime,
+				Run:     prepped[i].resolvedRun,
+				Steps:   prepped[i].in.Steps,
+			}
+		}
+	}
+	retired := s.retireMisfiledGrokRunsLocked(ctx, harness, redactPII, existingRuns, grokSlots, resp)
 
 	// Backfill background/parent link on any unmatched runs belonging to a background child session.
 	if sess.IsBackground {
@@ -931,7 +970,7 @@ func (s *Store) reconcileOneSessionLocked(
 			fallbackKind = "subagent"
 		}
 		for j, er := range existingRuns {
-			if usedExisting[j] {
+			if usedExisting[j] || retired[er.ID] {
 				continue
 			}
 			needBg := !er.IsBackground
@@ -959,7 +998,7 @@ func (s *Store) reconcileOneSessionLocked(
 	// only leftover UNMATCHED unfinalized runs in this session older than reconcileIdleMinRunAge.
 	if sess.Idle {
 		for j, er := range existingRuns {
-			if usedExisting[j] || er.Finalized {
+			if usedExisting[j] || retired[er.ID] || er.Finalized {
 				continue
 			}
 			if er.CreatedUnix > 0 && now.UnixNano()-er.CreatedUnix < int64(reconcileIdleMinRunAge) {
@@ -1682,4 +1721,158 @@ func (s *Store) mergeLiveDuplicateTraceEventLocked(ctx context.Context, runID st
 		)
 	}
 	return true
+}
+
+type localGrokReconcilePrep struct {
+	HasRun  bool
+	Prompt  string
+	Created time.Time
+	Run     RunRecord
+	Steps   []contract.ReconcileStep
+}
+
+// cleanupMisfiledGrokPromptStepLocked removes a legacy reconciled `user_prompt`
+// step from an autonomous/background Grok Bot run when the repaired parser now
+// classifies that exact message as a bot `assistant_response` or `subagent` step.
+func (s *Store) cleanupMisfiledGrokPromptStepLocked(ctx context.Context, runID string, redactPII bool, steps []contract.ReconcileStep) bool {
+	if len(steps) == 0 {
+		return false
+	}
+	var botTexts []string
+	for _, st := range steps {
+		k := strings.ToLower(strings.TrimSpace(st.Kind))
+		if k == "user_prompt" {
+			return false
+		}
+		if k != "assistant_response" && k != "subagent" {
+			continue
+		}
+		if raw := strings.TrimSpace(st.Text); raw != "" {
+			botTexts = append(botTexts, raw)
+			if red, _, _ := contract.RedactTracePII(raw, redactPII); red != "" && red != raw {
+				botTexts = append(botTexts, red)
+			}
+			if pr, _, _ := contract.PreparePromptPII(raw, redactPII); pr != "" && pr != raw {
+				botTexts = append(botTexts, pr)
+			}
+		}
+	}
+	if len(botTexts) == 0 {
+		return false
+	}
+	traces, err := s.listEventsLocked(ctx, runID)
+	if err != nil || len(traces) == 0 {
+		return false
+	}
+	removed := false
+	for _, te := range traces {
+		if te.Kind != "user_prompt" {
+			continue
+		}
+		for _, bt := range botTexts {
+			if sameUserPromptText(te.Text, bt) || normalizeCompareText(te.Text) == normalizeCompareText(bt) {
+				if _, derr := s.db.ExecContext(ctx, `DELETE FROM trace_events WHERE run_id = ? AND id = ?`, runID, te.ID); derr == nil {
+					removed = true
+				}
+				break
+			}
+		}
+	}
+	return removed
+}
+
+// retireMisfiledGrokRunsLocked folds agent replies that an older reconcile stored
+// as their own prompt runs back into the enclosing turn, then deletes the bogus run.
+func (s *Store) retireMisfiledGrokRunsLocked(
+	ctx context.Context,
+	harness string,
+	redactPII bool,
+	existing []RunRecord,
+	prepped []localGrokReconcilePrep,
+	resp *contract.ReconcileResponse,
+) map[string]bool {
+	retired := map[string]bool{}
+	if harness != "grokbot" || len(existing) == 0 || len(prepped) == 0 {
+		return retired
+	}
+	type slot struct {
+		run     RunRecord
+		created time.Time
+		replies []string
+	}
+	var slots []slot
+	kept := map[string]bool{}
+	for i := range prepped {
+		if !prepped[i].HasRun || strings.TrimSpace(prepped[i].Prompt) == "" {
+			continue
+		}
+		sl := slot{run: prepped[i].Run, created: prepped[i].Created}
+		kept[sl.run.ID] = true
+		for _, st := range prepped[i].Steps {
+			k := strings.ToLower(strings.TrimSpace(st.Kind))
+			if k != "assistant_response" && k != "subagent" {
+				continue
+			}
+			if text, _, _ := contract.PreparePromptPII(st.Text, redactPII); text != "" {
+				sl.replies = append(sl.replies, text)
+				if raw := strings.TrimSpace(st.Text); raw != "" && raw != text {
+					sl.replies = append(sl.replies, raw)
+				}
+			}
+		}
+		slots = append(slots, sl)
+	}
+	if len(slots) == 0 {
+		return retired
+	}
+	for _, er := range existing {
+		if kept[er.ID] || strings.TrimSpace(er.Prompt) == "" {
+			continue
+		}
+		// Never silently delete a run that already has captured frames or commands.
+		if er.FrameCount > 0 {
+			continue
+		}
+		var cmdCnt int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM trace_events WHERE run_id = ? AND kind = 'command'`, er.ID).Scan(&cmdCnt); err == nil && cmdCnt > 0 {
+			continue
+		}
+		erTime := time.Unix(0, er.CreatedUnix).UTC()
+		var host *slot
+		for i := range slots {
+			if er.CreatedUnix != 0 && erTime.Before(slots[i].created) {
+				continue
+			}
+			if i+1 < len(slots) && !erTime.Before(slots[i+1].created) {
+				continue
+			}
+			host = &slots[i]
+			break
+		}
+		if host == nil || len(host.replies) == 0 {
+			continue
+		}
+		match := false
+		for _, reply := range host.replies {
+			if sameUserPromptText(er.Prompt, reply) || normalizeCompareText(er.Prompt) == normalizeCompareText(reply) {
+				match = true
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		_, _ = s.db.ExecContext(ctx, `UPDATE runs SET previous_run_id = ? WHERE previous_run_id = ?`, host.run.ID, er.ID)
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM runs WHERE id = ?`, er.ID); err != nil {
+			continue
+		}
+		if dir, perr := s.safePath("runs/" + er.ID); perr == nil {
+			_ = os.RemoveAll(dir)
+		}
+		retired[er.ID] = true
+		if resp != nil {
+			resp.RunsUpdated++
+		}
+	}
+	return retired
 }

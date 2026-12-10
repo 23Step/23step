@@ -284,7 +284,8 @@ func (s *Server) reconcileOneSession(ctx context.Context, p tenant.Principal, ow
 				continue
 			}
 			userMovedBg := er.IsBackground && strings.EqualFold(er.BackgroundKind, "background") && !prepped[i].isBg
-			if len(existingRuns) > 1 && !sess.IsBackground && er.IsBackground != prepped[i].isBg && !userMovedBg {
+			grokRepairBg := harness == "grokbot" && !er.IsBackground && prepped[i].isBg
+			if len(existingRuns) > 1 && !sess.IsBackground && er.IsBackground != prepped[i].isBg && !userMovedBg && !grokRepairBg {
 				continue
 			}
 			if tenant.SameUserPromptText(er.Prompt, prepped[i].prompt) ||
@@ -842,7 +843,8 @@ func (s *Server) retireMisfiledGrokRuns(ctx context.Context, p tenant.Principal,
 		sl := slot{run: prepped[i].Run, created: prepped[i].Created}
 		kept[sl.run.ID] = true
 		for _, st := range prepped[i].Steps {
-			if st.Kind != "assistant_response" {
+			k := strings.ToLower(strings.TrimSpace(st.Kind))
+			if k != "assistant_response" && k != "subagent" {
 				continue
 			}
 			if text, _, _ := contract.PreparePromptPII(st.Text, redactPII); text != "" {

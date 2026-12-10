@@ -487,18 +487,21 @@ func TestMultiHarnessReconcilerEndToEndAndIdempotency(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Include BOTH ('send-message', text) AND ('message', 'user') with same requestId to verify deduplication!
+		// Real Grok Bot transcript schema: human prompt (`kind=message, role=user`),
+		// cache echo (`fromAgent` with same requestId), cloud-agent card, and bot send-message reply.
 		transcriptBlob := map[string]any{
 			"schemaVersion": 1,
 			"value": map[string]any{
 				"entries": []map[string]any{
 					{
-						"id":          "ge1",
-						"kind":        "send-message",
+						"id":          "t0u",
+						"kind":        "message",
+						"role":        "user",
 						"seq":         1,
 						"timestampMs": t2.UnixMilli(),
+						"clientNonce": "nonce-grok-1",
 						"requestId":   "req-grok-1",
-						"message":     map[string]any{"type": "text", "content": "Spawn cloud agent and summarize status"},
+						"content":     "Spawn cloud agent and summarize status",
 					},
 					{
 						"id":          "ge2",
@@ -511,20 +514,20 @@ func TestMultiHarnessReconcilerEndToEndAndIdempotency(t *testing.T) {
 						"content":     "Spawn cloud agent and summarize status",
 					},
 					{
-						"id":          "ge3",
+						"id":          "t0s0",
 						"kind":        "send-message",
 						"seq":         3,
 						"timestampMs": t2.Add(2 * time.Second).UnixMilli(),
+						"requestId":   "req-grok-1",
 						"message":     map[string]any{"type": "cursor-agent", "bcId": grokSpawnedBC, "title": "Fix flaky test"},
 					},
 					{
-						"id":          "ge4",
-						"kind":        "message",
+						"id":          "t0s1",
+						"kind":        "send-message",
 						"seq":         4,
 						"timestampMs": t3.UnixMilli(),
-						"role":        "assistant",
-						"isStreaming": false,
-						"content":     "Cloud agent finished and status is green.",
+						"requestId":   "req-grok-1b",
+						"message":     map[string]any{"type": "text", "content": "Cloud agent finished and status is green."},
 					},
 				},
 			},

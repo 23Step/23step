@@ -82,7 +82,7 @@ Authentication:
 		},
 		Summary: "Connect Claude Code, Codex, Cursor, Antigravity, Gemini CLI, Cline, OpenRouter SDK, and Grok Bot from the signed CLI (`23step hooks install`).",
 		Content: `Supported coding agents & hook setup (zero curl | sh via signed CLI):
-- Out-of-the-box signed CLI hook setup supports Claude Code, Codex, Cursor, Cursor Cloud Agents, Antigravity, Gemini CLI, Cline, OpenRouter SDK, and Grok Bot. Also works with Windsurf, Devin, OpenHands, and any custom framework sending OTLP/HTTP GenAI traces/logs.
+- Out-of-the-box signed CLI hook setup supports Claude Code, Codex, Cursor, Cursor Cloud Agents, Antigravity, Gemini CLI, Cline, and OpenRouter SDK, plus the ` + "`23step-grokbot-turn`" + ` adapter for Grok Bot (Grok Bot runs in a cloud box without native lifecycle hooks; local ` + "`23step reconcile`" + ` syncs desktop chat replicas and approval/permission/cloud-agent cards automatically, while full internal cloud tool calls require running ` + "`23step-grokbot-turn`" + ` inside the Grok Bot box). Also works with Windsurf, Devin, OpenHands, and any custom framework sending OTLP/HTTP GenAI traces/logs.
 - Install in one repository: ` + "`23step hooks install <agent>`" + ` (e.g. ` + "`claude`" + `, ` + "`codex`" + `, ` + "`cursor`" + `, ` + "`antigravity`" + `, ` + "`gemini`" + `, ` + "`cline`" + `, ` + "`openrouter-sdk`" + `, ` + "`grokbot`" + `).
 - Install globally on your machine: ` + "`23step hooks install --global <agent>`" + `.
 - Standalone fallback without CLI: ` + "`curl -fsSL https://23step.com/install/hooks.sh | sh -s -- <agent>`" + ` (add ` + "`--global`" + ` before the agent name for global install).

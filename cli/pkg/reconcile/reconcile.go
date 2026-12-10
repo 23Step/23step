@@ -27,7 +27,7 @@ const (
 	maxIdleLoopInterval        = 2 * time.Minute
 	maxBatchSessions           = 4
 	stateRetentionDays         = 7
-	stateSchemaVersion         = 2
+	stateSchemaVersion         = 3
 	// Grace windows before finalizing an open server run whose local conversation
 	// store no longer contains it (e.g. deleted from Antigravity/IDE without a Stop hook).
 	deletedConvMinAge  = 15 * time.Second

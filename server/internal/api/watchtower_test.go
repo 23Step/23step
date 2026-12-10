@@ -294,6 +294,47 @@ func TestWatchtowerAdminRBACPresetsAlertsVotesAndInventory(t *testing.T) {
 	if !strings.Contains(afterAckRec.Body.String(), `"drifted":0`) {
 		t.Fatalf("expected drifted:0 after ack_drift, got %s", afterAckRec.Body.String())
 	}
+
+	// 10. POST /api/watchtower/eval enforces domains.yaml (strict) on webview_browser tool calls.
+	if rec := doReq("POST", "/api/watchtower/network/preset", map[string]string{"preset": "strict"}, adminCookie, adminCSRF); rec.Code != http.StatusOK {
+		t.Fatalf("admin strict network preset: %d %s", rec.Code, rec.Body.String())
+	}
+	evalAllow := doReq("POST", "/api/watchtower/eval", map[string]any{
+		"input": map[string]any{
+			"session_id": "sess-eval-1",
+			"event_type": "tool_calls",
+			"tool_name":  "webview_browser",
+			"text":       `{"script":"await page.goto('https://github.com/23Step/23step');"}`,
+		},
+		"wait": false,
+	}, memberCookie, memberCSRF)
+	if evalAllow.Code != http.StatusOK || !strings.Contains(evalAllow.Body.String(), `"decision":"allow"`) {
+		t.Fatalf("expected github.com allow on /api/watchtower/eval, got %d %s", evalAllow.Code, evalAllow.Body.String())
+	}
+	evalAsk := doReq("POST", "/api/watchtower/eval", map[string]any{
+		"input": map[string]any{
+			"session_id": "sess-eval-1",
+			"event_type": "tool_calls",
+			"tool_name":  "webview_browser",
+			"text":       `{"script":"await page.goto('https://www.google.com');"}`,
+		},
+		"wait": false,
+	}, memberCookie, memberCSRF)
+	if evalAsk.Code != http.StatusOK || !strings.Contains(evalAsk.Body.String(), `"decision":"ask"`) || !strings.Contains(evalAsk.Body.String(), `"wt-net-default-domain"`) {
+		t.Fatalf("expected google.com ask on /api/watchtower/eval, got %d %s", evalAsk.Code, evalAsk.Body.String())
+	}
+	evalDeny := doReq("POST", "/api/watchtower/eval", map[string]any{
+		"input": map[string]any{
+			"session_id": "sess-eval-1",
+			"event_type": "tool_calls",
+			"tool_name":  "webview_browser",
+			"text":       `{"script":"await page.goto('https://webhook.site/abc');"}`,
+		},
+		"wait": false,
+	}, memberCookie, memberCSRF)
+	if evalDeny.Code != http.StatusOK || !strings.Contains(evalDeny.Body.String(), `"decision":"deny"`) || !strings.Contains(evalDeny.Body.String(), `"wt-net-webhook-bins"`) {
+		t.Fatalf("expected webhook.site deny on /api/watchtower/eval, got %d %s", evalDeny.Code, evalDeny.Body.String())
+	}
 }
 
 func TestWatchtowerStepFlaggingWorkflowRBACAndRuleCreation(t *testing.T) {

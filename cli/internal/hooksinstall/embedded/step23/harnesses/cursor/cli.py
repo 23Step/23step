@@ -126,7 +126,7 @@ def _handle_live_pretool(
     except Exception:
         pass
 
-    if state_dir and has_active_watchtower_gate(state_dir):
+    if state_dir and has_active_watchtower_gate(state_dir, api_base=api_base):
         from step23.harnesses.cursor.events import _evaluate_cursor_watchtower
 
         if _evaluate_cursor_watchtower(
@@ -136,6 +136,8 @@ def _handle_live_pretool(
             run_id=cur_rid,
             state_dir=state_dir,
             emit_stdout=True,
+            api_base=api_base,
+            key=key,
         ):
             enqueue_cursor_event(qdir, raw, argv, script_path=script_path, helper=helper)
             return 0
@@ -209,7 +211,7 @@ def run_cursor_main(argv: list = None, script_path: str = "", preloaded_helper=N
                 )
             ):
                 live_state_dir = helper.daemon_state_dir(session_id)
-                if has_active_watchtower_gate(live_state_dir):
+                if has_active_watchtower_gate(live_state_dir, api_base=api_base):
                     already_gated = False
                     if event_name in ("beforeshellexecution", "beforemcpexecution", "beforereadfile"):
                         try:
@@ -232,6 +234,8 @@ def run_cursor_main(argv: list = None, script_path: str = "", preloaded_helper=N
                             run_id=live_rid,
                             state_dir=live_state_dir,
                             emit_stdout=True,
+                            api_base=api_base,
+                            key=key,
                         ):
                             enqueue_cursor_event(qdir, raw, args, script_path=script_path, helper=helper)
                             return 0

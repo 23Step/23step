@@ -19,6 +19,7 @@ import (
 
 	"github.com/23Step/23step/cli/pkg/contract"
 	otelmap "github.com/23Step/23step/cli/pkg/otel"
+	"github.com/23Step/23step/cli/pkg/watchtower"
 )
 
 const (
@@ -57,6 +58,10 @@ type Server struct {
 	launchLogDir   string
 	launchLookPath func(string) (string, error)
 	launchCSRF     string
+	wtMu           sync.Mutex
+	wtEngine       *watchtower.Engine
+	wtEngineETag   string
+	wtBundle       watchtower.ConfigBundle
 }
 
 // New opens the local store and builds the HTTP server handler.

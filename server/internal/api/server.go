@@ -257,6 +257,8 @@ type Server struct {
 	statusSiteURL        string
 	statusClient         *http.Client
 	statusCache          *statusCache
+	wtEnginesMu          sync.Mutex
+	wtEngines            map[string]*cachedOrgWatchtowerEngine
 }
 
 // New fails closed when the bearer token is missing or too short.

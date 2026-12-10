@@ -491,6 +491,7 @@ func (e *Engine) EvaluateEvent(in EvalInput) EvalMatch {
 	e.mu.RLock()
 	pol := e.policy
 	pRules := e.policyRules
+	domCfg := e.domains
 	taintCfg := e.taint
 	taintFile := e.taintFile
 	tSources := e.taintSources
@@ -612,8 +613,31 @@ func (e *Engine) EvaluateEvent(in EvalInput) EvalMatch {
 		}
 	}
 
+	// 3. Evaluate domains.yaml (and host-based taint flows) for outbound URL/browser/network tool calls.
+	var domainMatch EvalMatch
+	if (domCfg.Enabled || taintCfg.Enabled) && isPreToolType(evType) {
+		for _, tgt := range extractOutboundDomainTargets(in, evType) {
+			dm := e.EvaluateDomain(in.SessionID, tgt.method, tgt.host, tgt.path)
+			if !dm.Matched {
+				continue
+			}
+			if dm.ToolName == "" && in.ToolName != "" {
+				dm.ToolName = in.ToolName
+			}
+			if actionRank(dm.Action) > actionRank(domainMatch.Action) {
+				domainMatch = dm
+			}
+			if domainMatch.Action == ActionDeny {
+				break
+			}
+		}
+	}
+
 	if taintMatch.Matched && actionRank(taintMatch.Action) > actionRank(best.Action) {
-		return taintMatch
+		best = taintMatch
+	}
+	if domainMatch.Matched && actionRank(domainMatch.Action) > actionRank(best.Action) {
+		best = domainMatch
 	}
 	if best.Matched {
 		return best

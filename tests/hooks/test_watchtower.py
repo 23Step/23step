@@ -838,6 +838,108 @@ class WatchtowerHookWiringTests(unittest.TestCase):
             http_srv.shutdown()
             http_srv.server_close()
 
+    def test_http_eval_fallback_when_daemon_socket_absent(self):
+        eval_calls = []
+
+        class EvalHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(length)
+                if self.path == "/api/watchtower/eval":
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                    eval_calls.append(body)
+                    inp = body.get("input") or {}
+                    if inp.get("tool_name") == "webview_browser":
+                        resp = {
+                            "ok": True,
+                            "decision": "deny",
+                            "status": "denied",
+                            "match": {
+                                "matched": True,
+                                "action": "ask",
+                                "source": "network",
+                                "config_file": "domains.yaml",
+                                "rule_id": "wt-net-default-domain",
+                                "rule_name": "Unlisted outbound domain",
+                                "target": "www.google.com/",
+                                "message": 'Domain "www.google.com" is not in allow_domains (default_action=ask).',
+                            },
+                            "alert_id": "wta_http_1",
+                            "message": 'Domain "www.google.com" is not in allow_domains (default_action=ask).',
+                        }
+                    else:
+                        resp = {"ok": True, "decision": "allow"}
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(resp).encode("utf-8"))
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("X-Step23-Run-Id", "run-wt-http")
+                self.end_headers()
+                self.wfile.write(b'{"partialSuccess":{}}')
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"items":[]}')
+
+        http_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), EvalHandler)
+        port = http_srv.server_address[1]
+        t = threading.Thread(target=http_srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="s23ht-", dir="/tmp") as state_root, tempfile.TemporaryDirectory() as ws:
+                env = os.environ.copy()
+                env["HOME"] = ws
+                env["STEP23_STATE_ROOT"] = state_root
+                env["STEP23_OTEL_KEY"] = "st_test_http_eval_key"
+                env["STEP23_OTEL_ENDPOINT"] = f"http://127.0.0.1:{port}"
+                env["STEP23_API"] = f"http://127.0.0.1:{port}"
+                env["STEP23_DAEMON"] = "0"
+                env["STEP23_DISABLE_DAEMON"] = "1"
+                env["STEP23_NO_WATCHER"] = "1"
+
+                # No 23step.sock exists -> hook falls back to POST /api/watchtower/eval and blocks google.com.
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(ENTRYPOINT), "--no-step-link"],
+                    input=json.dumps(
+                        {
+                            "hookEventName": "PreToolUse",
+                            "conversationId": "agy-http-1",
+                            "cwd": ws,
+                            "toolCall": {
+                                "name": "webview_browser",
+                                "args": {
+                                    "intention": "Navigate to google.com",
+                                    "script": "await page.goto('https://www.google.com');",
+                                },
+                            },
+                        }
+                    ).encode("utf-8"),
+                    capture_output=True,
+                    env=env,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr.decode("utf-8", errors="replace"))
+                out = json.loads(proc.stdout.decode("utf-8").strip())
+                self.assertEqual(out.get("decision"), "deny")
+                self.assertIn("wt-net-default-domain", out.get("reason", ""))
+                self.assertIn("www.google.com", out.get("reason", ""))
+                self.assertEqual(len(eval_calls), 1)
+                self.assertEqual(eval_calls[0]["input"]["tool_name"], "webview_browser")
+                parsed_args = json.loads(eval_calls[0]["input"]["text"])
+                self.assertEqual(parsed_args.get("script"), "await page.goto('https://www.google.com');")
+        finally:
+            http_srv.shutdown()
+            http_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

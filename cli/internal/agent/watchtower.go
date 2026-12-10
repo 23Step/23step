@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -162,6 +163,19 @@ func (pc *watchtowerProxyController) stop() {
 	}
 }
 
+func isLoopbackAPIURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.Trim(strings.ToLower(u.Hostname()), "[]")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func startWatchtower(ctx context.Context, cl *client.Client, opt Options, host string, currentRunFn func() (string, string)) (*wtinternal.Manager, func()) {
 	var apiClient wtinternal.APIClient
 	if cl != nil && strings.TrimSpace(opt.API) != "" {
@@ -190,8 +204,15 @@ func startWatchtower(ctx context.Context, cl *client.Client, opt Options, host s
 	// Reconcile immediately from cached config in case domains.yaml is already enabled.
 	pc.reconcile()
 
-	hasAuth := apiClient != nil && (opt.TokenSource != nil || strings.TrimSpace(opt.Token) != "")
-	if hasAuth {
+	canSync := apiClient != nil && (opt.TokenSource != nil || strings.TrimSpace(opt.Token) != "" || isLoopbackAPIURL(opt.API))
+	if canSync {
+		// Perform one bounded initial sync synchronously before exposing the daemon socket /
+		// status.json so the very first tool call in a fresh session evaluates the live policy.
+		initCtx, initCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		if _, _, err := mgr.Sync(initCtx); err != nil && ctx.Err() == nil && !client.IsUnsupportedStatus(err) {
+			log.Printf("watchtower: initial sync error (using cached config): %v", err)
+		}
+		initCancel()
 		go mgr.RunSyncLoop(ctx, wtinternal.DefaultSyncInterval)
 	}
 

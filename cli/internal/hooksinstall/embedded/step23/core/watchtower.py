@@ -13,6 +13,7 @@ import socket
 import time
 from typing import NamedTuple
 
+from step23.core.auth import _auth_headers, is_loopback_url
 from step23.core.posttool import extract_post_tool_result_str, extract_tool_info
 from step23.core.state import daemon_state_dir, read_json_file
 from step23.core.utils import first_str, parse_tool_args_dict, resolve_hostname, stringify
@@ -32,6 +33,8 @@ from step23.core.watchtower_inventory import (
 
 DEFAULT_EVAL_TIMEOUT_S = 125.0
 DEFAULT_NOWAIT_TIMEOUT_S = 0.5
+DEFAULT_REMOTE_OFF_TTL_S = 30.0
+DEFAULT_UNSUPPORTED_TTL_S = 60.0
 MAX_EVAL_TEXT_CHARS = 65536
 MAX_EVAL_TARGET_CHARS = 512
 MAX_SOCKET_READ_BYTES = 1024 * 1024
@@ -136,7 +139,41 @@ def _fail_closed_response(reason: str) -> dict:
     }
 
 
-def has_active_watchtower_gate(state_dir: str) -> bool:
+def _eval_neg_cache_path(api_base: str) -> str:
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    norm = (api_base or "").strip().rstrip("/").lower()
+    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
+    return f"/tmp/s23-{uid}-wt-eval-off-{digest}.json"
+
+
+def _remote_eval_neg_cache_active(api_base: str) -> bool:
+    if not api_base or is_loopback_url(api_base):
+        return False
+    data = read_json_file(_eval_neg_cache_path(api_base))
+    if not isinstance(data, dict):
+        return False
+    try:
+        until = float(data.get("until") or 0)
+        return time.time() < until
+    except (TypeError, ValueError):
+        return False
+
+
+def _write_remote_eval_neg_cache(api_base: str, ttl_s: float, reason: str = "") -> None:
+    if not api_base or is_loopback_url(api_base) or ttl_s <= 0:
+        return
+    path = _eval_neg_cache_path(api_base)
+    try:
+        tmp = f"{path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"until": time.time() + float(ttl_s), "reason": reason}, fh)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def has_active_watchtower_gate(state_dir: str, api_base: str = "") -> bool:
     """Fast stat-only check for whether synchronous pre-execution gating is needed."""
     if is_watchtower_disabled():
         return False
@@ -147,6 +184,11 @@ def has_active_watchtower_gate(state_dir: str) -> bool:
         if sock_path and os.path.exists(sock_path):
             return True
         if _cached_config_fail_closed(_read_cached_watchtower_config(state_dir)):
+            return True
+    if api_base:
+        if is_loopback_url(api_base):
+            return True
+        if not _remote_eval_neg_cache_active(api_base):
             return True
     return False
 
@@ -302,7 +344,13 @@ def build_watchtower_eval_input(
         target = f"{server_name}/{clean_tn}" if (server_name and clean_tn) else (server_name or clean_tn)
         text = tool_args or target
     elif ev_type == "tool_calls":
-        target = first_str(args_dict, ("url", "Url", "uri", "query", "file_path", "path", "Path", "command")) or clean_tn
+        target = (
+            first_str(
+                args_dict,
+                ("url", "Url", "URL", "uri", "Uri", "target_url", "targetUrl", "page_url", "pageUrl", "href", "query", "file_path", "path", "Path", "command"),
+            )
+            or clean_tn
+        )
         text = tool_args or target
     elif ev_type in ("mcp_results", "tool_results"):
         text = extract_post_tool_result_str(pl, initial_steps or [])
@@ -349,6 +397,60 @@ def _normalize_eval_response(parsed, cached_cfg: dict = None) -> dict:
     return out
 
 
+def _eval_watchtower_via_http(
+    api_base: str,
+    key: str,
+    wire_input: dict,
+    wait: bool,
+    create_alert: bool,
+    eff_timeout: float,
+    eff_state_dir: str,
+) -> dict:
+    """Evaluate one Watchtower event via HTTP POST /api/watchtower/eval when daemon socket is absent."""
+    base = (api_base or "").strip().rstrip("/")
+    if not base:
+        return {"decision": "allow"}
+    cached_cfg = _read_cached_watchtower_config(eff_state_dir)
+    if not is_loopback_url(base) and not _should_fail_closed(cached_cfg) and _remote_eval_neg_cache_active(base):
+        return {"decision": "allow"}
+
+    import urllib.error
+    import urllib.request
+
+    url = f"{base}/api/watchtower/eval"
+    body = json.dumps(
+        {"input": wire_input, "wait": bool(wait), "create_alert": bool(create_alert)},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    headers = _auth_headers(key, {"Content-Type": "application/json", "User-Agent": "23step-hook"})
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    # Never route loopback API calls through HTTP_PROXY/HTTPS_PROXY (which may be Watchtower itself).
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if is_loopback_url(base) else urllib.request.build_opener()
+    try:
+        with opener.open(req, timeout=eff_timeout) as resp:
+            raw = resp.read(MAX_SOCKET_READ_BYTES).decode("utf-8", errors="replace").strip()
+        if not raw:
+            return _fail_closed_response("Empty Watchtower HTTP eval response") if _should_fail_closed(cached_cfg) else {"decision": "allow"}
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict) and not is_loopback_url(base):
+            pp = str(parsed.get("policy_preset") or "").strip().lower()
+            np = str(parsed.get("network_preset") or "").strip().lower()
+            if pp == "off" and np == "off":
+                _write_remote_eval_neg_cache(base, DEFAULT_REMOTE_OFF_TTL_S, "off")
+        need_cfg = not isinstance(parsed, dict) or parsed.get("ok") is False
+        return _normalize_eval_response(parsed, cached_cfg=cached_cfg if need_cfg else None)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 405, 501):
+            _write_remote_eval_neg_cache(base, DEFAULT_UNSUPPORTED_TTL_S, f"http_{exc.code}")
+        if _should_fail_closed(cached_cfg):
+            return _fail_closed_response(f"Watchtower API eval failed (HTTP {exc.code})")
+        return {"decision": "allow"}
+    except Exception as exc:
+        if _should_fail_closed(cached_cfg):
+            return _fail_closed_response(f"Watchtower API eval failed ({type(exc).__name__})")
+        return {"decision": "allow"}
+
+
 def eval_watchtower_event(
     input_dict: dict,
     wait: bool = True,
@@ -356,8 +458,10 @@ def eval_watchtower_event(
     timeout_s: float = DEFAULT_EVAL_TIMEOUT_S,
     state_dir: str = "",
     socket_path: str = "",
+    api_base: str = "",
+    key: str = "",
 ) -> dict:
-    """Evaluate one Watchtower policy event against the local 23step daemon Unix socket."""
+    """Evaluate one Watchtower policy event via daemon Unix socket or /api/watchtower/eval fallback."""
     if is_watchtower_disabled():
         return {"decision": "allow"}
 
@@ -365,18 +469,6 @@ def eval_watchtower_event(
     eff_state_dir = (state_dir or str(src.get("state_dir") or "")).strip()
     if not eff_state_dir and src.get("session_id"):
         eff_state_dir = daemon_state_dir(str(src["session_id"]))
-
-    if not hasattr(socket, "AF_UNIX"):
-        return _fail_closed_response("Unix sockets unavailable") if _should_fail_closed(_read_cached_watchtower_config(eff_state_dir)) else {"decision": "allow"}
-
-    sock_path = (socket_path or "").strip() or watchtower_socket_path(eff_state_dir)
-    if not sock_path or not os.path.exists(sock_path):
-        if _env_flag_true("STEP23_WATCHTOWER_FAIL_CLOSED"):
-            return _fail_closed_response("Watchtower daemon socket is not running")
-        cached_cfg = _read_cached_watchtower_config(eff_state_dir)
-        if _cached_config_fail_closed(cached_cfg):
-            return _fail_closed_response("Watchtower daemon socket is not running")
-        return {"decision": "allow"}
 
     wire_input = {}
     for k in _EVAL_INPUT_KEYS:
@@ -387,6 +479,32 @@ def eval_watchtower_event(
             sval = sval[:MAX_EVAL_TARGET_CHARS]
         wire_input[k] = sval
 
+    try:
+        eff_timeout = float(timeout_s)
+    except (TypeError, ValueError):
+        eff_timeout = DEFAULT_EVAL_TIMEOUT_S
+    eff_timeout = max(eff_timeout, 0.05) if wait else min(max(eff_timeout, 0.05), DEFAULT_NOWAIT_TIMEOUT_S)
+
+    sock_path = (socket_path or "").strip() or (watchtower_socket_path(eff_state_dir) if hasattr(socket, "AF_UNIX") else "")
+    if not hasattr(socket, "AF_UNIX") or not sock_path or not os.path.exists(sock_path):
+        eff_api = (api_base or "").strip()
+        if eff_api:
+            return _eval_watchtower_via_http(
+                api_base=eff_api,
+                key=key,
+                wire_input=wire_input,
+                wait=wait,
+                create_alert=create_alert,
+                eff_timeout=eff_timeout,
+                eff_state_dir=eff_state_dir,
+            )
+        if _env_flag_true("STEP23_WATCHTOWER_FAIL_CLOSED"):
+            return _fail_closed_response("Watchtower daemon socket is not running")
+        cached_cfg = _read_cached_watchtower_config(eff_state_dir)
+        if _cached_config_fail_closed(cached_cfg):
+            return _fail_closed_response("Watchtower daemon socket is not running")
+        return {"decision": "allow"}
+
     req_line = (
         json.dumps(
             {"action": "watchtower_eval", "input": wire_input, "wait": bool(wait), "create_alert": bool(create_alert)},
@@ -394,12 +512,6 @@ def eval_watchtower_event(
         )
         + "\n"
     ).encode("utf-8")
-
-    try:
-        eff_timeout = float(timeout_s)
-    except (TypeError, ValueError):
-        eff_timeout = DEFAULT_EVAL_TIMEOUT_S
-    eff_timeout = max(eff_timeout, 0.05) if wait else min(max(eff_timeout, 0.05), DEFAULT_NOWAIT_TIMEOUT_S)
 
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -417,11 +529,41 @@ def eval_watchtower_event(
                 break
         raw = b"".join(chunks).decode("utf-8", errors="replace").strip()
         if not raw:
+            if (api_base or "").strip():
+                return _eval_watchtower_via_http(
+                    api_base=api_base,
+                    key=key,
+                    wire_input=wire_input,
+                    wait=wait,
+                    create_alert=create_alert,
+                    eff_timeout=eff_timeout,
+                    eff_state_dir=eff_state_dir,
+                )
             return _fail_closed_response("Empty response from Watchtower daemon") if _should_fail_closed(_read_cached_watchtower_config(eff_state_dir)) else {"decision": "allow"}
         parsed = json.loads(raw.splitlines()[0])
+        if isinstance(parsed, dict) and parsed.get("ok") is False and (api_base or "").strip():
+            return _eval_watchtower_via_http(
+                api_base=api_base,
+                key=key,
+                wire_input=wire_input,
+                wait=wait,
+                create_alert=create_alert,
+                eff_timeout=eff_timeout,
+                eff_state_dir=eff_state_dir,
+            )
         need_cfg = not isinstance(parsed, dict) or parsed.get("ok") is False
         return _normalize_eval_response(parsed, cached_cfg=_read_cached_watchtower_config(eff_state_dir) if need_cfg else None)
     except Exception as exc:
+        if (api_base or "").strip():
+            return _eval_watchtower_via_http(
+                api_base=api_base,
+                key=key,
+                wire_input=wire_input,
+                wait=wait,
+                create_alert=create_alert,
+                eff_timeout=eff_timeout,
+                eff_state_dir=eff_state_dir,
+            )
         if _should_fail_closed(_read_cached_watchtower_config(eff_state_dir)):
             return _fail_closed_response(f"Watchtower daemon check failed ({type(exc).__name__})")
         return {"decision": "allow"}
@@ -450,7 +592,6 @@ def format_watchtower_deny_reason(result: dict) -> str:
         head = "[23step Watchtower] Blocked by security policy"
     body = f"{head}: {message}" if message else f"{head}."
     return f"{body} ({step_url})" if step_url else body
-
 
 def discover_and_report_inventory(
     workspace_dir: str,

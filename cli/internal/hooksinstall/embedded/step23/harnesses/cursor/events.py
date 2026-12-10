@@ -50,6 +50,8 @@ def _evaluate_cursor_watchtower(
     state_dir: str,
     repo: str = "",
     emit_stdout: bool = True,
+    api_base: str = "",
+    key: str = "",
 ) -> bool:
     """Evaluate Watchtower policy for a Cursor hook event; return True if deny JSON was emitted."""
     try:
@@ -70,6 +72,8 @@ def _evaluate_cursor_watchtower(
             wait=should_wait,
             create_alert=True,
             state_dir=state_dir,
+            api_base=api_base,
+            key=key,
         )
         if should_wait and emit_stdout and str(res.get("decision") or "").strip().lower() == "deny":
             reason = format_watchtower_deny_reason(res)
@@ -666,6 +670,8 @@ def process_hook_event(
                     state_dir=state_dir,
                     repo=str(c_meta.get("git_repo") or ""),
                     emit_stdout=emit_stdout,
+                    api_base=api_base,
+                    key=key,
                 )
                 if wt_denied:
                     wrote_stdout = True

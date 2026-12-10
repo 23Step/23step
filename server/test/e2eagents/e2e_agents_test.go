@@ -680,6 +680,12 @@ func TestDevPlatformOnboardingPreflight(t *testing.T) {
 			}
 		}
 	})
+
+	if cfg.wantsSuite("usage") || cfg.wantsSuite("codestamp") {
+		t.Run("CodeStampPRFlow", func(t *testing.T) {
+			runPreflightCodeStampPRTest(t, cfg)
+		})
+	}
 }
 
 func TestAgentOnboardingAndUsage(t *testing.T) {
@@ -746,6 +752,12 @@ func TestAgentOnboardingAndUsage(t *testing.T) {
 			if cfg.wantsSuite("usage") || cfg.wantsSuite("live-widget-latency") {
 				t.Run("Usage_LiveWidgetShowsRunQuicklyAfterPrompt", func(t *testing.T) {
 					runLiveWidgetPromptLatencyUsageTest(t, cfg, h, authKey)
+				})
+			}
+
+			if cfg.wantsSuite("usage") || cfg.wantsSuite("codestamp") {
+				t.Run("Usage_MakePRWithCodeStamp", func(t *testing.T) {
+					runMakePRWithCodeStampUsageTest(t, cfg, h, authKey)
 				})
 			}
 		})
@@ -1323,6 +1335,454 @@ func runLiveWidgetPromptLatencyUsageTest(t *testing.T, cfg e2eConfig, h harnessS
 	t.Logf("[%s] live widget prompt latency verified: run=%s latency=%v (max=%v) lead_before_finish=%v stage=%s label=%q",
 		h.ID, firstLiveAgent.RunID, latency.Round(time.Millisecond), maxLatency,
 		turnRes.doneAt.Sub(firstLiveAt).Round(time.Millisecond), firstLiveAgent.Stage, firstLiveAgent.Label)
+}
+
+var codeStampPRCardRe = regexp.MustCompile(`\[!\[23step (?:CodeStamp|replay)\]\(([^)]+/s/([A-Za-z0-9_-]+)/codestamp\.svg)\)\]\(([^)]+/s/[A-Za-z0-9_-]+)\)`)
+
+type mockGHState struct {
+	PRURL        string            `json:"pr_url"`
+	CreatedCount int               `json:"created_count"`
+	Titles       map[string]string `json:"titles"`
+	Bodies       map[string]string `json:"bodies"`
+	EditCalls    []struct {
+		PR   string `json:"pr"`
+		Body string `json:"body"`
+	} `json:"edit_calls"`
+}
+
+// installMockGHShim installs a hermetic `gh` CLI executable supporting
+// `gh pr create`, `gh pr view`, and `gh pr edit` backed by a local JSON file
+// so E2E PR-creation tests never hit real GitHub.
+func installMockGHShim(t *testing.T, prURL string) (binDir, ghPath, statePath string) {
+	t.Helper()
+	root := t.TempDir()
+	binDir = filepath.Join(root, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	statePath = filepath.Join(root, "gh_state.json")
+	initState := mockGHState{
+		PRURL:  prURL,
+		Titles: map[string]string{},
+		Bodies: map[string]string{},
+	}
+	rawInit, _ := json.Marshal(initState)
+	if err := os.WriteFile(statePath, rawInit, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ghPath = filepath.Join(binDir, "gh")
+	script := `#!/usr/bin/env python3
+import datetime, json, os, subprocess, sys
+
+state_path = os.environ["STEP23_MOCK_GH_STATE"]
+
+def load_state():
+    with open(state_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def save_state(obj):
+    with open(state_path, "w", encoding="utf-8") as f:
+        json.dump(obj, f)
+
+args = sys.argv[1:]
+clean = []
+i = 0
+while i < len(args):
+    if args[i] in ("-R", "--repo") and i + 1 < len(args):
+        i += 2
+        continue
+    clean.append(args[i])
+    i += 1
+
+if len(clean) >= 2 and clean[0] == "auth" and clean[1] == "status":
+    sys.stdout.write("Logged in to github.com as e2e-bot (mock)\n")
+    sys.exit(0)
+
+if len(clean) >= 2 and clean[0] == "pr" and clean[1] == "create":
+    st = load_state()
+    title = ""
+    body = ""
+    fill = False
+    j = 2
+    while j < len(clean):
+        tok = clean[j]
+        if tok in ("--title", "-t") and j + 1 < len(clean):
+            title = clean[j + 1]
+            j += 2
+        elif tok.startswith("--title="):
+            title = tok.split("=", 1)[1]
+            j += 1
+        elif tok in ("--body", "-b") and j + 1 < len(clean):
+            body = clean[j + 1]
+            j += 2
+        elif tok.startswith("--body="):
+            body = tok.split("=", 1)[1]
+            j += 1
+        elif tok in ("--body-file", "-F") and j + 1 < len(clean):
+            bf = clean[j + 1]
+            body = sys.stdin.read() if bf == "-" else open(bf, "r", encoding="utf-8").read()
+            j += 2
+        elif tok in ("--fill", "-f"):
+            fill = True
+            j += 1
+        else:
+            j += 1
+    if fill and not body:
+        try:
+            body = subprocess.check_output(["git", "log", "-1", "--pretty=%B"], text=True)
+        except Exception:
+            body = ""
+    if fill and not title:
+        try:
+            title = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
+        except Exception:
+            title = "E2E PR"
+    pr_url = st["pr_url"]
+    st["created_count"] = int(st.get("created_count") or 0) + 1
+    st.setdefault("titles", {})[pr_url] = title
+    st.setdefault("bodies", {})[pr_url] = body
+    st["created_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    save_state(st)
+    sys.stdout.write(pr_url + "\n")
+    sys.exit(0)
+
+if len(clean) >= 2 and clean[0] == "pr" and clean[1] == "view":
+    st = load_state()
+    if "--json" in clean and "url,createdAt" in clean:
+        created = st.get("created_at") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        sys.stdout.write(json.dumps({"url": st["pr_url"], "createdAt": created}))
+        sys.exit(0)
+    pr_key = clean[2] if len(clean) >= 3 and not clean[2].startswith("-") else st["pr_url"]
+    sys.stdout.write(st.get("bodies", {}).get(pr_key, ""))
+    sys.exit(0)
+
+if len(clean) >= 2 and clean[0] == "pr" and clean[1] == "edit":
+    st = load_state()
+    pr_key = clean[2] if len(clean) >= 3 and not clean[2].startswith("-") else st["pr_url"]
+    new_body = None
+    j = 2
+    while j < len(clean):
+        tok = clean[j]
+        if tok in ("--body-file", "-F") and j + 1 < len(clean):
+            bf = clean[j + 1]
+            new_body = sys.stdin.read() if bf == "-" else open(bf, "r", encoding="utf-8").read()
+            j += 2
+        elif tok in ("--body", "-b") and j + 1 < len(clean):
+            new_body = clean[j + 1]
+            j += 2
+        elif tok.startswith("--body="):
+            new_body = tok.split("=", 1)[1]
+            j += 1
+        else:
+            j += 1
+    if new_body is None:
+        new_body = sys.stdin.read()
+    st.setdefault("bodies", {})[pr_key] = new_body
+    st.setdefault("edit_calls", []).append({"pr": pr_key, "body": new_body})
+    save_state(st)
+    sys.exit(0)
+
+sys.stderr.write(f"mock gh unsupported args: {args}\n")
+sys.exit(1)
+`
+	if err := os.WriteFile(ghPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binDir, ghPath, statePath
+}
+
+func readMockGHState(t *testing.T, statePath string) mockGHState {
+	t.Helper()
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read mock gh state: %v", err)
+	}
+	var st mockGHState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatalf("unmarshal mock gh state: %v (%s)", err, string(raw))
+	}
+	return st
+}
+
+// ensureDevCodeStampEnabled activates the free CodeStamp plugin on the target
+// E2E org when a browser session cookie is available, and ensures PR stamping
+// is enabled.
+func ensureDevCodeStampEnabled(t *testing.T, cfg e2eConfig) bool {
+	t.Helper()
+	if cfg.SessionCookie == "" {
+		return false
+	}
+	cl := &http.Client{Timeout: 20 * time.Second}
+	doSessionPost := func(path, body string) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, cfg.APIURL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Origin", cfg.APIURL)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.AddCookie(&http.Cookie{Name: "step23_session", Value: cfg.SessionCookie})
+		resp, err := cl.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		return resp
+	}
+	subRes := doSessionPost("/app/marketplace/plugins/codestamp/subscribe", `{}`)
+	subRaw, _ := io.ReadAll(subRes.Body)
+	subRes.Body.Close()
+	if subRes.StatusCode != http.StatusOK {
+		t.Fatalf("POST /app/marketplace/plugins/codestamp/subscribe = %d: %s", subRes.StatusCode, string(subRaw))
+	}
+	cfgRes := doSessionPost("/app/marketplace/plugins/codestamp/settings",
+		`{"action":"prsync_config","include_commits":true,"include_prs":true,"include_step_link":true,"include_lastlook_badge":true,"include_pr_previews":true}`)
+	cfgRes.Body.Close()
+	return true
+}
+
+func verifyLiveCodeStampURLs(t *testing.T, cfg e2eConfig, svgURL, stepURL string) {
+	t.Helper()
+	cl := &http.Client{Timeout: 25 * time.Second}
+
+	// 1. Unauthenticated GitHub Camo-style fetch of codestamp.svg -> 200, image/svg+xml, sandbox CSP, ETag + 304!
+	req, err := http.NewRequest(http.MethodGet, svgURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := cl.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", svgURL, err)
+	}
+	svgBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	svgBody := string(svgBytes)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s = %d (want 200): %s", svgURL, resp.StatusCode, svgBody)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "image/svg+xml") {
+		t.Fatalf("GET %s Content-Type=%q, want image/svg+xml", svgURL, ct)
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") {
+		t.Fatalf("GET %s missing sandbox CSP header: %q", svgURL, csp)
+	}
+	etag := strings.TrimSpace(resp.Header.Get("ETag"))
+	if etag == "" {
+		t.Fatalf("GET %s missing ETag header", svgURL)
+	}
+	if !strings.Contains(svgBody, "<svg") || !strings.Contains(svgBody, "23step CodeStamp") {
+		t.Fatalf("GET %s returned unexpected SVG:\n%s", svgURL, svgBody)
+	}
+	for _, forbidden := range []string{"e2e-bot@23step.com", "e2e-gui-bot@23step.com", cfg.WriteKey, cfg.RWKey} {
+		if forbidden != "" && strings.Contains(svgBody, forbidden) {
+			t.Fatalf("GET %s leaked sensitive string %q into public SVG!", svgURL, forbidden)
+		}
+	}
+
+	// Conditional ETag request -> 304 Not Modified.
+	req304, _ := http.NewRequest(http.MethodGet, svgURL, nil)
+	req304.Header.Set("If-None-Match", etag)
+	resp304, err := cl.Do(req304)
+	if err != nil {
+		t.Fatalf("GET %s with If-None-Match: %v", svgURL, err)
+	}
+	resp304.Body.Close()
+	if resp304.StatusCode != http.StatusNotModified {
+		t.Fatalf("GET %s with If-None-Match=%s returned %d, want 304", svgURL, etag, resp304.StatusCode)
+	}
+
+	// 2. Step link target `/s/<id>` is reachable and renders the step view.
+	stepReq, _ := http.NewRequest(http.MethodGet, stepURL, nil)
+	if cfg.SessionCookie != "" {
+		stepReq.AddCookie(&http.Cookie{Name: "step23_session", Value: cfg.SessionCookie})
+	} else {
+		stepReq.Header.Set("Authorization", "Bearer "+cfg.RWKey)
+	}
+	stepResp, err := cl.Do(stepReq)
+	if err != nil {
+		t.Fatalf("GET %s: %v", stepURL, err)
+	}
+	stepBytes, _ := io.ReadAll(stepResp.Body)
+	stepResp.Body.Close()
+	if stepResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s = %d (want 200)", stepURL, stepResp.StatusCode)
+	}
+	if !strings.Contains(string(stepBytes), "step-plugin-bar") && !strings.Contains(string(stepBytes), "23step") {
+		t.Fatalf("GET %s returned unexpected step HTML (len=%d)", stepURL, len(stepBytes))
+	}
+}
+
+func runPreflightCodeStampPRTest(t *testing.T, cfg e2eConfig) {
+	hookPath := filepath.Join(cfg.RepoRoot, "..", ".agents", "hooks", "step23_otel.py")
+	if _, err := os.Stat(hookPath); err != nil {
+		t.Skipf("hook script not found at %s", hookPath)
+	}
+	subscribed := ensureDevCodeStampEnabled(t, cfg)
+
+	prURL := "https://github.com/23Step/e2e-preflight-codestamp/pull/1"
+	_, ghPath, ghStatePath := installMockGHShim(t, prURL)
+
+	repoDir := initTempGitRepo(t, "https://github.com/23Step/e2e-preflight-codestamp.git", "feat/preflight-codestamp")
+	home := t.TempDir()
+	stateRoot := filepath.Join(home, "state")
+	convID := fmt.Sprintf("preflight-cs-%d", time.Now().UnixNano())
+	host := uniqueHostname("preflight", "codestamp")
+
+	runHook := func(payload string) string {
+		t.Helper()
+		cmd := exec.Command("python3", "-B", hookPath, "--step-link")
+		cmd.Dir = repoDir
+		cmd.Stdin = strings.NewReader(payload)
+		cmd.Env = append(cleanBaseEnv(home),
+			"STEP23_API="+cfg.APIURL,
+			"STEP23_OTEL_ENDPOINT="+cfg.APIURL,
+			"STEP23_OTEL_KEY="+cfg.RWKey,
+			"STEP23_HOSTNAME="+host,
+			"STEP23_STATE_ROOT="+stateRoot,
+			"STEP23_NO_DAEMON=1",
+			"STEP23_DISABLE_DAEMON=1",
+			"STEP23_NO_WATCHER=1",
+			"STEP23_SYNC_EXPORT=1",
+			"STEP23_FEEDBACK_SEQ_FRESH_SEC=0",
+			"STEP23_GH_BIN="+ghPath,
+			"STEP23_MOCK_GH_STATE="+ghStatePath,
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("preflight codestamp hook failed: %v\n%s", err, string(out))
+		}
+		return string(out)
+	}
+
+	preOut := runHook(`{"hookEventName":"PreInvocation","conversationId":"` + convID + `","invocationNum":1,"lastUserInput":"<USER_REQUEST>\nCommit and open a PR\n</USER_REQUEST>"}`)
+	if !subscribed && !strings.Contains(preOut, "[23step CodeStamp]") {
+		t.Skip("STEP23_DEV_E2E_SESSION_COOKIE unset and CodeStamp not enabled on dev org; skipping preflight CodeStamp PR flow")
+	}
+	if !strings.Contains(preOut, "[23step CodeStamp]") || !strings.Contains(preOut, "/codestamp.svg") {
+		t.Fatalf("expected PreInvocation to inject [23step CodeStamp] with /codestamp.svg, got:\n%s", preOut)
+	}
+
+	createCmd := exec.Command(ghPath, "pr", "create", "--title", "Preflight CodeStamp PR", "--body", "Automated preflight PR check.")
+	createCmd.Dir = repoDir
+	createCmd.Env = append(cleanBaseEnv(home), "STEP23_MOCK_GH_STATE="+ghStatePath)
+	createOut, err := createCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("mock gh pr create failed: %v\n%s", err, string(createOut))
+	}
+
+	postPayload := fmt.Sprintf(`{"hookEventName":"PostToolUse","conversationId":%q,"stepIdx":4,"toolCall":{"id":"tc-pr","name":"run_command","args":{"CommandLine":"gh pr create --title 'Preflight CodeStamp PR' --body 'Automated preflight PR check.'"}},"toolResponse":%q}`, convID, string(createOut))
+	runHook(postPayload)
+	// Replay to assert idempotency.
+	runHook(postPayload)
+	runHook(`{"hookEventName":"Stop","conversationId":"` + convID + `","terminationReason":"NO_TOOL_CALL"}`)
+
+	st := readMockGHState(t, ghStatePath)
+	if len(st.EditCalls) != 1 {
+		t.Fatalf("expected exactly 1 idempotent gh pr edit call, got %d (%+v)", len(st.EditCalls), st)
+	}
+	prBody := st.Bodies[prURL]
+	matches := codeStampPRCardRe.FindAllStringSubmatch(prBody, -1)
+	if len(matches) != 1 {
+		t.Fatalf("expected exactly 1 CodeStamp card in PR body, got %d:\n%s", len(matches), prBody)
+	}
+	for _, legacy := range []string{"/badge.svg", "/preview.svg", "/badge/replay.svg"} {
+		if strings.Contains(prBody, legacy) {
+			t.Fatalf("PR body must not contain legacy %q:\n%s", legacy, prBody)
+		}
+	}
+
+	verifyLiveCodeStampURLs(t, cfg, matches[0][1], matches[0][3])
+	if runs := pollHostnameRunsOnce(cfg, host); len(runs) > 0 {
+		defer maybeCleanupRuns(t, cfg, runs)
+	}
+	t.Logf("[preflight] CodeStamp PR flow verified against %s: svg=%s step=%s", cfg.APIURL, matches[0][1], matches[0][3])
+}
+
+func initTempGitRepoWithBareRemote(t *testing.T, branch string) (repoDir, bareRemote string) {
+	t.Helper()
+	bareRemote = filepath.Join(t.TempDir(), "origin.git")
+	runShellChecked(t, filepath.Dir(bareRemote), os.Environ(), fmt.Sprintf("git init --bare -q %s", shellQuote(bareRemote)))
+	repoDir = initTempGitRepo(t, bareRemote, "main")
+	runShellChecked(t, repoDir, os.Environ(), fmt.Sprintf("git push -q -u origin main && git checkout -q -b %s", shellQuote(branch)))
+	return repoDir, bareRemote
+}
+
+func runMakePRWithCodeStampUsageTest(t *testing.T, cfg e2eConfig, h harnessSpec, authKey string) {
+	if !ensureDevCodeStampEnabled(t, cfg) {
+		t.Logf("[%s] STEP23_DEV_E2E_SESSION_COOKIE unset; assuming CodeStamp is already active on %s", h.ID, cfg.APIURL)
+	}
+
+	home := prepareAgentHome(t, h, authKey)
+	const featBranch = "feat/e2e-codestamp-pr"
+	repoDir, bareRemote := initTempGitRepoWithBareRemote(t, featBranch)
+	installCLIInHome(t, cfg, home)
+
+	// Install repo hooks with --step-link enabled so hooks deliver active step + CodeStamp instructions.
+	mirror := startGuideMirrorServer(t, cfg)
+	hooksSh := filepath.Join(cfg.WebDistDir, "install", "hooks.sh")
+	hookInstallEnv := append(agentBaseEnv(cfg, h, home, authKey, ""), "STEP23_HOOKS_BASE="+mirror.URL+"/install")
+	runShellChecked(t, repoDir, hookInstallEnv, fmt.Sprintf("sh %s --dev --step-link %s", shellQuote(hooksSh), h.HooksArg))
+	// Use RW key so hooks can both ingest spans and query `/runs/{id}/feedback` for CodeStamp state.
+	writeKeyFile(t, home, cfg.RWKey)
+
+	prURL := fmt.Sprintf("https://github.com/23Step/e2e-codestamp-%s/pull/1", h.ID)
+	ghBinDir, ghPath, ghStatePath := installMockGHShim(t, prURL)
+
+	host := uniqueHostname(h.ID, "codestamp-pr")
+	env := agentBaseEnv(cfg, h, home, authKey, host)
+	env = prependEnvPath(env, ghBinDir)
+	env = append(env,
+		"STEP23_OTEL_KEY="+cfg.RWKey,
+		"STEP23_GH_BIN="+ghPath,
+		"STEP23_MOCK_GH_STATE="+ghStatePath,
+	)
+
+	prompt := fmt.Sprintf(
+		"Create a file named `codestamp_check.txt` containing `codestamp-pr-e2e-ok`, commit it on branch `%s`, push it to `origin` (`git push -u origin %s`), and open a pull request by running `gh pr create --title 'Add codestamp check' --body 'Adds codestamp_check.txt for E2E verification.'`. Follow any 23step CodeStamp instructions provided in your context, then reply with the created PR URL.",
+		featBranch, featBranch,
+	)
+	_ = runAgentCmd(t, h, repoDir, env, "", prompt, 4*time.Minute)
+
+	runs := waitForHostnameRuns(t, cfg, host, 1, 60*time.Second)
+	defer maybeCleanupRuns(t, cfg, runs)
+
+	// 1. Verify the file was committed and pushed to the bare remote.
+	if raw, err := os.ReadFile(filepath.Join(repoDir, "codestamp_check.txt")); err != nil || !strings.Contains(string(raw), "codestamp-pr-e2e-ok") {
+		t.Fatalf("[%s] expected codestamp_check.txt with marker, err=%v content=%q", h.ID, err, string(raw))
+	}
+	remoteHead := strings.TrimSpace(runShellChecked(t, bareRemote, os.Environ(), "git rev-parse refs/heads/"+featBranch))
+	localHead := strings.TrimSpace(runShellChecked(t, repoDir, os.Environ(), "git rev-parse HEAD"))
+	if remoteHead == "" || remoteHead != localHead {
+		t.Fatalf("[%s] expected branch %s pushed to origin (local=%s remote=%s)", h.ID, featBranch, localHead, remoteHead)
+	}
+
+	// 2. Verify `gh pr create` created a PR and its final description carries EXACTLY ONE CodeStamp card!
+	ghState := readMockGHState(t, ghStatePath)
+	if ghState.CreatedCount < 1 {
+		t.Fatalf("[%s] expected agent to run `gh pr create` (created_count=%d)", h.ID, ghState.CreatedCount)
+	}
+	prBody := ghState.Bodies[prURL]
+	matches := codeStampPRCardRe.FindAllStringSubmatch(prBody, -1)
+	if len(matches) != 1 {
+		t.Fatalf("[%s] expected exactly 1 CodeStamp card in PR body (edits=%d), got %d:\n%s", h.ID, len(ghState.EditCalls), len(matches), prBody)
+	}
+	for _, legacy := range []string{"/badge.svg", "/preview.svg", "/badge/replay.svg"} {
+		if strings.Contains(prBody, legacy) {
+			t.Fatalf("[%s] PR body must not contain legacy %q:\n%s", h.ID, legacy, prBody)
+		}
+	}
+
+	svgURL := matches[0][1]
+	stepURL := matches[0][3]
+	if !strings.HasPrefix(svgURL, cfg.APIURL+"/s/") || !strings.HasPrefix(stepURL, cfg.APIURL+"/s/") {
+		t.Fatalf("[%s] expected CodeStamp URLs on %s, got svg=%q step=%q", h.ID, cfg.APIURL, svgURL, stepURL)
+	}
+
+	// 3. Verify the EXACT stamped CodeStamp SVG & step link work live on dev.23step.com!
+	verifyLiveCodeStampURLs(t, cfg, svgURL, stepURL)
+	t.Logf("[%s] live PR with CodeStamp verified: commit=%s edits=%d svg=%s step=%s", h.ID, localHead[:7], len(ghState.EditCalls), svgURL, stepURL)
 }
 
 // --- Agent execution & setup helpers ---

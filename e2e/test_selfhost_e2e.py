@@ -47,6 +47,7 @@ import glob
 import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -414,6 +415,136 @@ def record_turn_via_cli_hooks(loopback_url: str, api_key: str, repo_dir: Path, s
     return f"claude-agent-{session_id}"
 
 
+def verify_codestamp_pr_via_cli_hooks(
+    loopback_url: str,
+    api_key: str,
+    repo_dir: Path,
+    session_id: str,
+    pr_url: str,
+    initial_body: str,
+    expect_relayed_base: str = "",
+) -> tuple[str, str, str]:
+    """Exercises real installed Claude Code hooks making a PR with CodeStamp (`gh pr create --fill`)
+    and verifies a single live CodeStamp card is stamped onto the PR body idempotently."""
+    claude_cmd = extract_claude_hook_cmd()
+    tmp_dir = Path(tempfile.mkdtemp(prefix="sh-codestamp-pr-"))
+    try:
+        pr_body_file = tmp_dir / "pr_body.md"
+        edit_cnt_file = tmp_dir / "edit_count.txt"
+        pr_body_file.write_text(initial_body, encoding="utf-8")
+        edit_cnt_file.write_text("0", encoding="utf-8")
+
+        mock_gh = tmp_dir / "gh"
+        mock_gh.write_text(
+            """#!/usr/bin/env python3
+import os, sys
+body_file = os.environ["MOCK_PR_BODY_FILE"]
+cnt_file = os.environ["MOCK_EDIT_COUNT_FILE"]
+args = sys.argv[1:]
+if len(args) >= 2 and args[0] == "pr" and args[1] == "view":
+    with open(body_file, "r", encoding="utf-8") as f:
+        sys.stdout.write(f.read())
+    sys.exit(0)
+if len(args) >= 2 and args[0] == "pr" and args[1] == "edit":
+    with open(body_file, "w", encoding="utf-8") as f:
+        f.write(sys.stdin.read())
+    with open(cnt_file, "r", encoding="utf-8") as f:
+        c = int((f.read() or "0").strip())
+    with open(cnt_file, "w", encoding="utf-8") as f:
+        f.write(str(c + 1))
+    sys.exit(0)
+sys.exit(1)
+""",
+            encoding="utf-8",
+        )
+        os.chmod(mock_gh, 0o755)
+
+        hook_env = {
+            "STEP23_NO_DAEMON": "1",
+            "STEP23_DISABLE_DAEMON": "1",
+            "STEP23_NO_WATCHER": "1",
+            "STEP23_DISABLE_AUTO_UPDATE": "1",
+            "STEP23_SYNC_EXPORT": "1",
+            "STEP23_FEEDBACK_SEQ_FRESH_SEC": "0",
+            "STEP23_API": loopback_url,
+            "STEP23_OTEL_ENDPOINT": loopback_url,
+            "STEP23_OTEL_KEY": api_key,
+            "STEP23_GH_BIN": str(mock_gh),
+            "MOCK_PR_BODY_FILE": str(pr_body_file),
+            "MOCK_EDIT_COUNT_FILE": str(edit_cnt_file),
+        }
+
+        turn_start_out = run_cmd(
+            claude_cmd,
+            shell=True,
+            cwd=repo_dir,
+            env=hook_env,
+            stdin_text=json.dumps(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": session_id,
+                    "cwd": str(repo_dir),
+                    "prompt": "Commit changes and create a PR with CodeStamp",
+                }
+            ),
+        ).stdout
+        assert "[23step CodeStamp]" in turn_start_out, (
+            f"Expected [23step CodeStamp] instruction on UserPromptSubmit, got: {turn_start_out!r}"
+        )
+
+        post_payload = json.dumps(
+            {
+                "hook_event_name": "PostToolUse",
+                "session_id": session_id,
+                "cwd": str(repo_dir),
+                "tool_name": "Bash",
+                "tool_input": {"command": "gh pr create --fill"},
+                "tool_response": {"stdout": pr_url + "\n", "stderr": "", "exit_code": 0},
+            }
+        )
+        run_cmd(claude_cmd, shell=True, cwd=repo_dir, env=hook_env, stdin_text=post_payload)
+        # Replay the same PostToolUse event -> must be strictly idempotent (1 edit total).
+        run_cmd(claude_cmd, shell=True, cwd=repo_dir, env=hook_env, stdin_text=post_payload)
+        run_cmd(
+            claude_cmd,
+            shell=True,
+            cwd=repo_dir,
+            env=hook_env,
+            stdin_text=json.dumps(
+                {
+                    "hook_event_name": "Stop",
+                    "session_id": session_id,
+                    "cwd": str(repo_dir),
+                    "last_assistant_message": f"Opened PR {pr_url}",
+                }
+            ),
+        )
+
+        edit_count = int(edit_cnt_file.read_text(encoding="utf-8").strip() or "0")
+        pr_body = pr_body_file.read_text(encoding="utf-8")
+        assert edit_count == 1, f"Expected exactly 1 idempotent gh pr edit, got {edit_count}; body:\n{pr_body}"
+        matches = re.findall(r"\[!\[23step CodeStamp\]\(([^)]+)\)\]\(([^)]+)\)", pr_body)
+        assert len(matches) == 1, f"Expected exactly 1 CodeStamp card in PR body, got {len(matches)}:\n{pr_body}"
+        svg_url, step_url = matches[0]
+        if expect_relayed_base:
+            rel_base = expect_relayed_base.rstrip("/")
+            assert svg_url.startswith(f"{rel_base}/x/") and svg_url.endswith("/badge.svg"), (
+                f"Expected relayed badge URL on {rel_base}/x/..., got svg={svg_url!r} body:\n{pr_body}"
+            )
+            assert step_url.startswith(f"{rel_base}/x/"), (
+                f"Expected relayed redirect URL on {rel_base}/x/..., got step={step_url!r} body:\n{pr_body}"
+            )
+            assert loopback_url not in pr_body, f"Internal loopback URL leaked into relayed PR body:\n{pr_body}"
+        else:
+            assert svg_url.endswith("/codestamp.svg"), f"Expected direct /codestamp.svg URL, got {svg_url!r}"
+            assert "/badge.svg" not in pr_body and "/preview.svg" not in pr_body and "/badge/replay.svg" not in pr_body, (
+                f"Unexpected legacy badge URL in CodeStamp PR body:\n{pr_body}"
+            )
+        return svg_url, step_url, pr_body
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def find_run_id_for_session(base_url: str, cookie: str, session_id: str) -> tuple[str, str]:
     """Resolves (run_id, share_id) for a recorded session via `/app/sessions/<session_id>` JSON."""
     deadline = time.time() + 12.0
@@ -467,6 +598,39 @@ def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
 
         # Verify Authenticated MCP against self-hosted container
         verify_authenticated_mcp(SQLITE_URL, api_key, run_id)
+
+        # Enable free CodeStamp on OSS SQLite and verify real hook PR creation (`gh pr create --fill`)
+        # stamps a single live direct `/s/<id>/codestamp.svg` card onto the PR body!
+        code, _, _, cs_sub = http_req(
+            "POST",
+            f"{SQLITE_URL}/app/marketplace/plugins/codestamp/subscribe",
+            cookie=cookie,
+            headers={"Sec-Fetch-Site": "same-origin", "Accept": "application/json"},
+            json_body={},
+        )
+        assert code == 200, f"OSS subscribe codestamp -> {code}: {cs_sub!r}"
+        oss_svg_url, oss_step_url, _ = verify_codestamp_pr_via_cli_hooks(
+            proxy.url,
+            api_key,
+            repo_dir,
+            "sh-sqlite-codestamp-pr-1",
+            "https://github.com/acme/selfhost-oss/pull/42",
+            "feat: harden SQLite self-host\n\nAdds automated checks.\n",
+        )
+        # Fetch the exact stamped `/s/<id>/codestamp.svg` directly from SQLITE_URL unauthenticated!
+        oss_svg_path = urllib.parse.urlparse(oss_svg_url).path
+        code, oss_hdrs, _, oss_svg_body = http_req("GET", f"{SQLITE_URL}{oss_svg_path}")
+        assert code == 200, f"GET OSS stamped {oss_svg_path} -> {code}: {oss_svg_body!r}"
+        assert "image/svg+xml" in oss_hdrs.get("content-type", ""), oss_hdrs
+        assert "sandbox" in oss_hdrs.get("content-security-policy", ""), oss_hdrs
+        oss_etag = oss_hdrs.get("etag", "")
+        assert oss_etag and b"<svg" in oss_svg_body and b"23step CodeStamp" in oss_svg_body, (
+            f"Unexpected OSS codestamp.svg: hdrs={oss_hdrs} body={oss_svg_body[:300]!r}"
+        )
+        assert b"founder@acme.internal" not in oss_svg_body, "Owner email leaked into OSS codestamp.svg!"
+        code, _, _, _ = http_req("GET", f"{SQLITE_URL}{oss_svg_path}", headers={"If-None-Match": oss_etag})
+        assert code == 304, f"Expected 304 Not Modified on OSS codestamp.svg, got {code}"
+        log(f"  Direct OSS CodeStamp PR flow verified: svg={oss_svg_path} step={urllib.parse.urlparse(oss_step_url).path}")
 
         # Real Headless Chromium CDP screenshot upload to self-hosted Docker container!
         fixture_port = free_port()
@@ -800,6 +964,30 @@ def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     )
     assert redirect_url.startswith(f"{CLOUD_RELAY_URL}/x/"), f"Unexpected step_url: {redirect_url}"
     log(f"  Relayed CodeStamp PR badge: svg={badge_url} redirect={redirect_url}")
+
+    # 6b. Exercise real installed CLI hook making a PR against `sh-enterprise` -> must stamp ONLY relayed Cloud URLs!
+    ent_proxy = LoopbackTCPProxy(ENTERPRISE_URL)
+    try:
+        rel_pr_svg, rel_pr_link, _ = verify_codestamp_pr_via_cli_hooks(
+            ent_proxy.url,
+            ent_key,
+            repo_dir,
+            "sh-ent-codestamp-pr-1",
+            "https://github.com/acme-corp/internal-api/pull/303",
+            "feat: enterprise OIDC rollout\n",
+            expect_relayed_base=CLOUD_RELAY_URL,
+        )
+        code, rel_pr_hdrs, _, rel_pr_body = http_req("GET", rel_pr_svg)
+        assert code == 200 and "image/svg+xml" in rel_pr_hdrs.get("content-type", "") and b"<svg" in rel_pr_body, (
+            f"GET hook-stamped relayed badge {rel_pr_svg} -> {code}: {rel_pr_body[:200]!r}"
+        )
+        code, rel_red_hdrs, _, _ = http_req("GET", rel_pr_link)
+        assert code == 302 and rel_red_hdrs.get("location", "").startswith("https://23step.internal.corp/s/"), (
+            f"GET hook-stamped relayed redirect {rel_pr_link} -> {code} loc={rel_red_hdrs.get('location')!r}"
+        )
+        log(f"  Enterprise hook PR CodeStamp relay verified: svg={rel_pr_svg} link={rel_pr_link}")
+    finally:
+        ent_proxy.close()
 
     # 7. Public unauthenticated GitHub Camo SVG fetch -> 200, image/svg+xml, sandbox CSP, ETag + 304, zero PII!
     code, svg_hdrs, _, svg_body = http_req("GET", badge_url)

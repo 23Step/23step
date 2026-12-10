@@ -170,8 +170,8 @@
       navHref: "/app/plugins",
       kicker: "Plugins",
       title: "Optional AI Plugins \u2014 Cloud or Self-Host",
-      body: "Local mode keeps full replay, search, Launch, screenshots, annotations, and keyless MCP free and offline forever. Whenever you want automated PR CodeStamps, BYOK LastLook pre-merge reviews, or the full suite of 12+ AI plugins (including TechRadar, DebtRadar, Aegis, Polygraph, and Skilled), connect 23step Cloud or self-host AGPL-3.0 23step in Docker or Kubernetes.",
-      badges: ["Local stays free forever", "Cloud or AGPLv3 Docker"],
+      body: "Local mode keeps full replay, Watchtower security, semantic search, Launch, screenshots, annotations, and keyless MCP free and offline forever. Whenever you want free CodeStamp PR badges, BYOK LastLook pre-merge reviews, org-synced Watchtower, or all 12 AI plugins (including on-demand ADR, DebtRadar, Aegis, Polygraph, and Skilled), connect 23step Cloud or self-host AGPL-3.0 23step in Docker or Kubernetes.",
+      badges: ["Local stays free forever", "Cloud or AGPL-3.0 Docker & K8s"],
       matchPath: function (p) { return p === "/app/plugins"; },
       resolveRoute: function () { return "/app/plugins"; },
       targets: [".local-plugins-hero", ".local-plugins-grid", '.site-nav a[href="/app/plugins"]']

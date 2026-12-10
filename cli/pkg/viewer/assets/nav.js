@@ -1374,7 +1374,7 @@
             '<div class="agent-upsell-head">' +
               '<span class="agent-upsell-kicker">Local mode \u00b7 Plugins</span>' +
               '<h3 class="agent-upsell-title">Run AI plugins on every session</h3>' +
-              '<p class="agent-upsell-copy">Local mode keeps traces strictly on this machine. Connect 23step Cloud or a Self-Hosted server for automated reviews and PR badges.</p>' +
+              '<p class="agent-upsell-copy">Local mode keeps traces and Watchtower strictly on this machine. Connect 23step Cloud or a Self-Hosted server for AI reviews and PR badges.</p>' +
             '</div>' +
             '<div class="agent-upsell-options">' +
               '<div class="agent-upsell-option is-cloud">' +
@@ -1382,15 +1382,15 @@
                   '<strong>23step Cloud</strong>' +
                   '<span class="agent-upsell-tag">Managed</span>' +
                 '</div>' +
-                '<p>Managed workspace with 11+ automated AI review plugins, shared search &amp; hosted PR badges.</p>' +
+                '<p>12 AI plugins (shared credits), org Watchtower, Team Brain &amp; free CodeStamp PR badges.</p>' +
                 '<a class="agent-upsell-btn is-cloud" data-upsell-cloud href="https://23step.com" target="_blank" rel="noopener">Try 23step Cloud \u2192</a>' +
               '</div>' +
               '<div class="agent-upsell-option is-selfhost">' +
                 '<div class="agent-upsell-opt-head">' +
                   '<strong>Self-Host</strong>' +
-                  '<span class="agent-upsell-tag">AGPLv3 \u00b7 Docker</span>' +
+                  '<span class="agent-upsell-tag">AGPL-3.0 \u00b7 Docker &amp; K8s</span>' +
                 '</div>' +
-                '<p>1-container Docker server in your VPC with unlimited local users, LastLook (BYOK) &amp; optional Enterprise SSO + Badge Relay.</p>' +
+                '<p>Docker &amp; K8s server in your VPC with Watchtower org console, unlimited local users, LastLook (BYOK) &amp; optional Enterprise SSO + Badge Relay.</p>' +
                 '<a class="agent-upsell-btn is-selfhost" data-upsell-selfhost href="https://open.23step.com/#self-host" target="_blank" rel="noopener">Self-Host Guide \u2192</a>' +
               '</div>' +
             '</div>' +

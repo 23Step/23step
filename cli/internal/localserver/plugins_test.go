@@ -35,13 +35,27 @@ func TestLocalPluginsPageAndNavigation(t *testing.T) {
 		`data-local-plugins-page="1"`,
 		`data-plugins-tier="cloud"`,
 		`data-plugins-tier="selfhost"`,
+		`data-plugins-catalog="1"`,
 		`https://app.23step.com/auth/start`,
+		`https://23step.com/marketplace`,
 		`https://23step.com/pricing`,
 		`https://open.23step.com/#self-host`,
 		`https://github.com/23Step/23step`,
 		`ghcr.io/23step/23step:latest`,
+		`ghcr.io/23step/23step-ee`,
 		`23step login --api http://localhost:8080`,
+		`All 12 live 1st-party AI plugins`,
+		`Watchtower`,
 		`LastLook (BYOK)`,
+		`CodeStamp`,
+		`<strong>ADR</strong>`,
+		`Architecture Decision Records`,
+		`<strong>Polygraph</strong>`,
+		`<strong>Skilled</strong>`,
+		`<strong>Attest</strong>`,
+		`Kubernetes`,
+		`Cloud Badge Relay`,
+		`href="/app/watchtower"`,
 		`href="/app/sessions"`,
 		`href="/app/settings"`,
 		localAssetURL("viewer.css"),
@@ -51,9 +65,18 @@ func TestLocalPluginsPageAndNavigation(t *testing.T) {
 			t.Errorf("GET /app/plugins missing %q", want)
 		}
 	}
+	for _, stale := range []string{
+		`architecture wiki sync`,
+		`All 11+`,
+		`>Lore<`,
+	} {
+		if strings.Contains(html, stale) {
+			t.Errorf("GET /app/plugins still contains stale copy %q", stale)
+		}
+	}
 
 	// 2. All other local top-level pages expose the Plugins nav tab.
-	for _, p := range []string{"/app/dashboard", "/app/sessions", "/app/runs", "/app/settings"} {
+	for _, p := range []string{"/app/dashboard", "/app/sessions", "/app/runs", "/app/launch", "/app/watchtower", "/app/settings"} {
 		r, err := http.Get(ts.URL + p)
 		if err != nil {
 			t.Fatalf("GET %s: %v", p, err)

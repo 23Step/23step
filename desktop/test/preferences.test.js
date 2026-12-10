@@ -102,6 +102,11 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(indexHtml, /data-upsell-cloud/);
   assert.match(indexHtml, /data-upsell-selfhost/);
   assert.match(indexHtml, /data-upsell-settings/);
+  assert.match(indexHtml, /12 AI plugins/);
+  assert.match(indexHtml, /Watchtower org console/);
+  assert.match(indexHtml, /optional Enterprise SSO \+ Badge Relay/);
+  assert.doesNotMatch(indexHtml, /11\+ AI plugins/, "index.html upsell must not reference stale 11+ plugin count");
+  assert.doesNotMatch(indexHtml, /OIDC\/SSO &amp; free Badge Relay/, "index.html upsell must not claim Enterprise SSO/Badge Relay are free in AGPL OSS");
   assert.match(indexHtml, /data-prompt-tooltip/);
   assert.match(indexHtml, /data-pop-session-list/);
   assert.doesNotMatch(indexHtml, /data-pop-title-expand/, "static index.html uses dynamic session cards in dot popover");

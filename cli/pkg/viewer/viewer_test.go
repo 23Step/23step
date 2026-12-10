@@ -326,3 +326,68 @@ func TestLaunchPageCollapseAndLeftAlignedTitles(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchtowerSharedUIAssetsCleanAndComplete(t *testing.T) {
+	if len(WatchtowerCSS) == 0 || len(WatchtowerJS) == 0 || len(WatchtowerBodyHTML) == 0 {
+		t.Fatalf("Watchtower embedded assets must be non-empty")
+	}
+	// Security guard: watchtower.js must never use innerHTML.
+	if strings.Contains(string(WatchtowerJS), "innerHTML") {
+		t.Errorf("watchtower.js must render dynamic content safely via DOM APIs / textContent without innerHTML")
+	}
+	// Open-source hygiene: no Cloud-only tokens leaked into Watchtower assets.
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"WatchtowerBodyHTML", WatchtowerBodyHTML},
+		{"watchtower.css", string(WatchtowerCSS)},
+		{"watchtower.js", string(WatchtowerJS)},
+	} {
+		low := strings.ToLower(tc.text)
+		for _, bad := range []string{"/app/marketplace", "/app/billing", "/app/brain", "/app/admin", "smartlook", "support_chat"} {
+			if strings.Contains(low, bad) {
+				t.Errorf("%s leaked Cloud-only token %q", tc.name, bad)
+			}
+		}
+	}
+	// Key redesigned UI & UX affordances present across HTML, CSS, and JS.
+	for _, needle := range []string{
+		`data-wt-quickstart`,
+		`data-wt-modal`,
+		`data-wt-rule-filter="all"`,
+		`data-wt-sample-text="git push --force origin main"`,
+		`data-wt-net-summary`,
+		`data-wt-flag-status-pills`,
+		`data-wt-kpi-kind="mcp_server"`,
+	} {
+		if !strings.Contains(WatchtowerBodyHTML, needle) {
+			t.Errorf("WatchtowerBodyHTML missing %q", needle)
+		}
+	}
+	for _, needle := range []string{
+		`.wt-hero-shell`,
+		`.wt-kpi-groups`,
+		`.wt-gov-seg`,
+		`.wt-code-shell`,
+		`.wt-flag-compare`,
+		`.wt-ctx-rail`,
+		`.wt-toast`,
+		`.wt-modal-backdrop`,
+	} {
+		if !strings.Contains(string(WatchtowerCSS), needle) {
+			t.Errorf("watchtower.css missing %q", needle)
+		}
+	}
+	for _, needle := range []string{
+		`openModal(`,
+		`parseNetSummary(`,
+		`runPolicyDryTest(`,
+		`syncQuickstartBanner(`,
+		`syncFlagStatusPills(`,
+	} {
+		if !strings.Contains(string(WatchtowerJS), needle) {
+			t.Errorf("watchtower.js missing %q", needle)
+		}
+	}
+}

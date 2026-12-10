@@ -15,6 +15,33 @@
     "prompts", "thoughts", "tool_calls", "tool_results",
     "shell_commands", "file_reads", "file_edits", "mcp_calls", "mcp_results", "all"
   ];
+  var TAB_ORDER = ["inventory", "policy", "network", "alerts", "flagged"];
+
+  var KIND_META = {
+    mcp_server: { label: "MCP Server", cls: "wt-badge-mcp" },
+    mcp_tool: { label: "MCP Tool", cls: "wt-badge-domains" },
+    tool: { label: "Built-in Tool", cls: "" },
+    skill: { label: "Skill", cls: "wt-badge-active" },
+    rule_file: { label: "Rule File", cls: "wt-badge-pol" },
+    hook: { label: "Hook", cls: "wt-badge-ask" }
+  };
+
+  var NET_FILE_DESCS = {
+    "domains.yaml": "Outbound HTTP/HTTPS host & path rules",
+    "mcp.yaml": "MCP server allowlist & schema pinning",
+    "dlp.yaml": "Secret, PII & entropy payload scanning",
+    "taint.yaml": "Lethal-trifecta stateful flow tracking"
+  };
+
+  var ALERT_STATUS_LABELS = {
+    pending: "Pending ASK",
+    approved: "Approved",
+    approved_downvoted: "Approved · Downvoted",
+    denied: "Denied",
+    upvoted: "Upvoted → ASK",
+    timed_out: "Timed out",
+    alert: "Alert only"
+  };
 
   var state = {
     canManage: !!bootstrap.can_manage,
@@ -27,14 +54,21 @@
     inventory: [],
     invCounts: {},
     invChip: "all",
+    ruleFilter: "all",
+    ruleSearch: "",
     alerts: [],
     votes: [],
     voteMap: {},
     flags: [],
     flagCounts: { open: 0, blocked: 0, dismissed: 0, total: 0 },
     openFlagComposers: {},
+    quickstartDismissed: false,
     toastTimer: null
   };
+
+  try {
+    state.quickstartDismissed = sessionStorage.getItem("wt_quickstart_dismissed") === "1";
+  } catch (_) {}
 
   function qs(sel) { return root.querySelector(sel); }
   function qsa(sel) { return Array.prototype.slice.call(root.querySelectorAll(sel)); }
@@ -62,18 +96,95 @@
     return node;
   }
 
+  function svgEl(paths) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.75");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    paths.forEach(function (d) {
+      var p = document.createElementNS(ns, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    });
+    return svg;
+  }
+
   function clearNode(node) {
     while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function countLines(text) {
+    if (!text) return 0;
+    return String(text).split(/\r?\n/).length;
   }
 
   function showToast(msg, kind) {
     var banner = qs("[data-wt-toast]");
     if (!banner) return;
-    banner.textContent = msg;
-    banner.className = "wt-banner " + (kind === "err" ? "wt-banner-err" : "wt-banner-ok");
+    var msgEl = qs("[data-wt-toast-msg]");
+    if (msgEl) msgEl.textContent = msg;
+    else banner.textContent = msg;
+    banner.className = "wt-toast " + (kind === "err" ? "wt-banner-err" : "wt-banner-ok");
     banner.hidden = false;
     if (state.toastTimer) clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(function () { banner.hidden = true; }, 5000);
+    state.toastTimer = setTimeout(function () { banner.hidden = true; }, 5200);
+  }
+
+  /* Accessible in-app modal dialog replacing native confirm() / prompt() */
+  var activeModalResolve = null;
+  function closeModal(result) {
+    var backdrop = qs("[data-wt-modal]");
+    if (backdrop) backdrop.hidden = true;
+    var cb = activeModalResolve;
+    activeModalResolve = null;
+    if (cb) cb(result);
+  }
+
+  function openModal(opts) {
+    var backdrop = qs("[data-wt-modal]");
+    if (!backdrop) {
+      if (opts && opts.withInput) {
+        var r = window.prompt(opts.body || opts.title || "", opts.initialValue || "");
+        return Promise.resolve(r === null ? { confirmed: false, value: "" } : { confirmed: true, value: r });
+      }
+      return Promise.resolve({ confirmed: window.confirm(opts.body || opts.title || ""), value: "" });
+    }
+    var titleEl = qs("[data-wt-modal-title]");
+    var bodyEl = qs("[data-wt-modal-body]");
+    var inWrap = qs("[data-wt-modal-input-wrap]");
+    var inLabel = qs("[data-wt-modal-input-label]");
+    var inputEl = qs("[data-wt-modal-input]");
+    var confirmBtn = qs("[data-wt-modal-confirm]");
+    var cancelBtn = qs("[data-wt-modal-cancel]");
+
+    if (titleEl) titleEl.textContent = opts.title || "Confirm action";
+    if (bodyEl) bodyEl.textContent = opts.body || "";
+    if (inWrap) inWrap.hidden = !opts.withInput;
+    if (inLabel && opts.inputLabel) inLabel.textContent = opts.inputLabel;
+    if (inputEl) {
+      inputEl.value = opts.initialValue || "";
+      inputEl.placeholder = opts.inputPlaceholder || "Optional note…";
+    }
+    if (confirmBtn) {
+      confirmBtn.textContent = opts.confirmLabel || "Confirm";
+      confirmBtn.className = "btn btn-sm" + (opts.danger ? " wt-btn-block" : "");
+    }
+    if (cancelBtn) cancelBtn.textContent = opts.cancelLabel || "Cancel";
+
+    backdrop.hidden = false;
+    setTimeout(function () {
+      if (opts.withInput && inputEl) inputEl.focus();
+      else if (confirmBtn) confirmBtn.focus();
+    }, 10);
+
+    return new Promise(function (resolve) {
+      activeModalResolve = resolve;
+    });
   }
 
   function apiFetch(url, opts) {
@@ -118,6 +229,52 @@
     }
   }
 
+  function netKindBadgeClass(kindOrFile) {
+    var s = String(kindOrFile || "").toLowerCase();
+    if (s.indexOf("mcp") !== -1) return "wt-badge-mcp";
+    if (s.indexOf("dlp") !== -1) return "wt-badge-dlp";
+    if (s.indexOf("taint") !== -1) return "wt-badge-taint";
+    if (s.indexOf("domain") !== -1) return "wt-badge-domains";
+    return "wt-badge-net";
+  }
+
+  function parseNetSummary(file) {
+    var txt = (file && file.content) || "";
+    var stats = [];
+    var enabledMatch = txt.match(/^\s*enabled\s*:\s*(true|false)/m);
+    var isEnabled = enabledMatch ? enabledMatch[1] === "true" : false;
+    stats.push({ label: isEnabled ? "Enabled" : "Disabled", tone: isEnabled ? "is-on" : "is-off" });
+
+    var defAct = txt.match(/^\s*default_action\s*:\s*([a-zA-Z_]+)/m);
+    if (defAct) stats.push({ key: "Default", val: defAct[1].toUpperCase() });
+
+    var pinMatch = txt.match(/^\s*pin_schemas\s*:\s*(true|false)/m);
+    if (pinMatch) stats.push({ key: "Schema pin", val: pinMatch[1] === "true" ? "ON" : "OFF" });
+
+    var lanMatch = txt.match(/^\s*block_lan_bind\s*:\s*(true|false)/m);
+    if (lanMatch && lanMatch[1] === "true") stats.push({ key: "0.0.0.0 bind", val: "BLOCKED" });
+
+    var dlpSec = txt.match(/^\s*use_builtin_secret_rules\s*:\s*(true|false)/m);
+    if (dlpSec && dlpSec[1] === "true") {
+      var dlpAct = txt.match(/^\s*builtin_secret_action\s*:\s*([a-zA-Z_]+)/m);
+      stats.push({ key: "Built-in secrets", val: dlpAct ? dlpAct[1].toUpperCase() : "ON" });
+    }
+    var entMatch = txt.match(/^\s*entropy_enabled\s*:\s*(true|false)/m);
+    if (entMatch && entMatch[1] === "true") stats.push({ key: "Entropy scan", val: "ON" });
+
+    var redMatch = txt.match(/^\s*redact_responses\s*:\s*(true|false)/m);
+    if (redMatch && redMatch[1] === "true") stats.push({ key: "Response redaction", val: "ON" });
+
+    var ttlMatch = txt.match(/^\s*ttl_minutes\s*:\s*(\d+)/m);
+    if (ttlMatch) stats.push({ key: "Taint TTL", val: ttlMatch[1] + "m" });
+
+    var idMatches = txt.match(/^\s*-\s*id\s*:/gm);
+    if (idMatches && idMatches.length) {
+      stats.push({ key: file.kind === "taint" ? "Sources & flows" : "Rules", val: String(idMatches.length) });
+    }
+    return { enabled: isEnabled, stats: stats };
+  }
+
   function applyRoleVisibility() {
     var roleBadge = qs("[data-wt-role-badge]");
     var roBanner = qs("[data-wt-readonly-banner]");
@@ -135,10 +292,19 @@
     var nEd = qs("[data-wt-net-editor]");
     if (pEd) pEd.readOnly = !state.canManage;
     if (nEd) nEd.readOnly = !state.canManage;
+    syncQuickstartBanner();
+  }
+
+  function syncQuickstartBanner() {
+    var banner = qs("[data-wt-quickstart]");
+    if (!banner) return;
+    var b = state.bundle;
+    var bothOff = b && (b.policy_preset || "off") === "off" && (b.network_preset || "off") === "off";
+    banner.hidden = !(bothOff && state.canManage && !state.quickstartDismissed);
   }
 
   function setTab(next) {
-    if (["inventory", "policy", "network", "alerts", "flagged"].indexOf(next) === -1) next = "inventory";
+    if (TAB_ORDER.indexOf(next) === -1) next = "inventory";
     var changed = state.tab !== next;
     state.tab = next;
     qsa("[data-wt-tab]").forEach(function (btn) {
@@ -166,15 +332,25 @@
     var b = state.bundle;
     if (!b) return;
     var pb = qs("[data-wt-policy-badge]");
+    var pbTxt = qs("[data-wt-policy-badge-text]");
     var nb = qs("[data-wt-network-badge]");
+    var nbTxt = qs("[data-wt-network-badge-text]");
+    var polPreset = b.policy_preset || "off";
+    var netPreset = b.network_preset || "off";
+
     if (pb) {
-      pb.textContent = "Policy: " + (b.policy_preset || "off");
-      pb.className = "wt-badge " + (b.policy_preset === "off" ? "wt-badge-off" : (b.policy_preset === "strict" ? "wt-badge-strict" : "wt-badge-active"));
+      if (pbTxt) pbTxt.textContent = "Policy: " + polPreset;
+      else pb.textContent = "Policy: " + polPreset;
+      pb.className = "wt-status-pill wt-badge " + (polPreset === "off" ? "wt-badge-off" : (polPreset === "strict" ? "wt-badge-strict" : "wt-badge-active"));
     }
     if (nb) {
-      nb.textContent = "Network proxy: " + (b.network_preset || "off");
-      nb.className = "wt-badge " + (b.network_preset === "off" ? "wt-badge-off" : (b.network_preset === "strict" ? "wt-badge-strict" : "wt-badge-net"));
+      if (nbTxt) nbTxt.textContent = "Network proxy: " + netPreset;
+      else nb.textContent = "Network proxy: " + netPreset;
+      nb.className = "wt-status-pill wt-badge " + (netPreset === "off" ? "wt-badge-off" : (netPreset === "strict" ? "wt-badge-strict" : "wt-badge-net"));
     }
+    var customBadge = qs("[data-wt-policy-custom-badge]");
+    if (customBadge) customBadge.hidden = polPreset !== "custom";
+
     var rules = (state.parsedPolicy && state.parsedPolicy.rules) || [];
     var pc = qs("[data-wt-tab-policy-count]");
     if (pc) pc.textContent = String(rules.length);
@@ -187,20 +363,38 @@
       if (b.policy_updated_by) bits.push("by " + b.policy_updated_by);
       pm.textContent = bits.join(" · ");
     }
+    syncQuickstartBanner();
   }
 
   function renderKPIs() {
     var c = state.invCounts || {};
     var set = function (k, val) {
+      var n = val || 0;
       var el = qs('[data-kpi="' + k + '"]');
-      if (el) el.textContent = String(val || 0);
+      if (el) {
+        el.textContent = String(n);
+        var card = el.closest(".wt-kpi");
+        if (card) card.classList.toggle("is-nonzero", n > 0);
+      }
     };
-    set("mcp_server", c.mcp_server || 0);
-    set("mcp_tool", c.mcp_tool || 0);
-    set("tool", c.tool || 0);
-    set("skills_rules", (c.skill || 0) + (c.rule_file || 0) + (c.hook || 0));
+    var mcpSrv = c.mcp_server || 0;
+    var mcpTool = c.mcp_tool || 0;
+    var builtIn = c.tool || 0;
+    var skillsRules = (c.skill || 0) + (c.rule_file || 0) + (c.hook || 0);
+    set("mcp_server", mcpSrv);
+    set("mcp_tool", mcpTool);
+    set("tool", builtIn);
+    set("skills_rules", skillsRules);
     set("drifted", c.drifted || 0);
     set("risk", c.risk || 0);
+
+    var totalInv = mcpSrv + mcpTool + builtIn + skillsRules;
+    var invPill = qs("[data-wt-tab-inv-count]");
+    if (invPill) {
+      invPill.textContent = String(totalInv);
+      invPill.hidden = totalInv === 0;
+    }
+
     ["drifted", "risk", "unlisted"].forEach(function (k) {
       var badge = qs('[data-wt-chip-count="' + k + '"]');
       if (badge) {
@@ -209,6 +403,7 @@
         badge.hidden = n === 0;
       }
     });
+
     var pending = 0;
     (state.alerts || []).forEach(function (a) { if (a.status === "pending") pending++; });
     set("pending_ask", pending);
@@ -217,13 +412,19 @@
       pill.textContent = String(pending);
       pill.hidden = pending === 0;
     }
-    var openFlags = (state.flagCounts && state.flagCounts.open) || 0;
+
+    var fc = state.flagCounts || { open: 0, blocked: 0, dismissed: 0, total: 0 };
+    var openFlags = fc.open || 0;
     set("open_flags", openFlags);
     var flagPill = qs("[data-wt-tab-flag-count]");
     if (flagPill) {
       flagPill.textContent = String(openFlags);
       flagPill.hidden = openFlags === 0;
     }
+    ["open", "blocked", "dismissed", "total"].forEach(function (k) {
+      var cntEl = qs('[data-wt-flag-cnt="' + k + '"]');
+      if (cntEl) cntEl.textContent = String(fc[k] || 0);
+    });
   }
 
   var RISK_LABELS = {
@@ -326,25 +527,81 @@
     return h("td", { title: tipParts.join("\n") }, h("div", { class: "wt-cell-stack" }, nodes));
   }
 
+  function buildEmptyState(title, desc, extraNodes) {
+    var box = h("div", { class: "wt-empty-box" }, [
+      h("div", { class: "wt-empty-ico" }, [
+        svgEl(["M12 2.5 4.5 5.6v5.7c0 4.9 3.2 9.2 7.5 10.7 4.3-1.5 7.5-5.8 7.5-10.7V5.6L12 2.5Z", "M9.2 12.2 11.1 14.1 15.2 10"])
+      ]),
+      h("div", { class: "wt-empty-title", text: title }),
+      h("div", { class: "wt-empty-desc", text: desc })
+    ]);
+    (extraNodes || []).forEach(function (n) { if (n) box.appendChild(n); });
+    return box;
+  }
+
+  function hasActiveInventoryFilter() {
+    var kind = (qs("[data-wt-inv-kind]") || {}).value || "all";
+    var q = ((qs("[data-wt-inv-search]") || {}).value || "").trim();
+    return kind !== "all" || q !== "" || state.invChip !== "all";
+  }
+
+  function resetInventoryFilters() {
+    var kindSel = qs("[data-wt-inv-kind]");
+    var searchIn = qs("[data-wt-inv-search]");
+    if (kindSel) kindSel.value = "all";
+    if (searchIn) searchIn.value = "";
+    setInvChip("all");
+  }
+
   function renderInventory() {
     var tbody = qs("[data-wt-inv-tbody]");
     if (!tbody) return;
     clearNode(tbody);
+
+    var filtered = hasActiveInventoryFilter();
+    var sumEl = qs("[data-wt-inv-summary]");
+    var resetBtn = qs("[data-wt-inv-reset]");
+    if (sumEl) {
+      sumEl.textContent = state.inventory.length + (state.inventory.length === 1 ? " item" : " items");
+    }
+    if (resetBtn) resetBtn.hidden = !filtered;
+
     if (!state.inventory.length) {
-      var emptyMsg = state.invChip !== "all"
-        ? "No inventory items match the active filter."
-        : "No MCP servers, tools, skills, or rule files observed yet. Run an agent session with 23step hooks or `23step watchtower scan-local`.";
-      tbody.appendChild(h("tr", null, h("td", { colspan: "7", class: "muted", text: emptyMsg })));
+      var emptyBox;
+      if (filtered) {
+        emptyBox = buildEmptyState(
+          "No matching inventory items",
+          "Try widening your search query or clearing the active kind and risk filter chips.",
+          [h("button", { type: "button", class: "btn ghost btn-sm", text: "Reset filters", onClick: resetInventoryFilters })]
+        );
+      } else {
+        var scanCmd = "23step watchtower scan-local";
+        emptyBox = buildEmptyState(
+          "No MCP servers, tools, or skills discovered yet",
+          "Inventory fills automatically as agents run with 23step hooks—or run a quick local scan from your terminal to discover installed MCP configs and skills right now.",
+          [h("div", { class: "wt-empty-cmd" }, [
+            h("span", { text: "$ " + scanCmd }),
+            h("button", {
+              type: "button",
+              class: "wt-copy-mini",
+              text: "Copy",
+              onClick: function () { copyTextToClipboard(scanCmd, "Copied scan-local command."); }
+            })
+          ])]
+        );
+      }
+      tbody.appendChild(h("tr", null, h("td", { colspan: "7" }, emptyBox)));
       return;
     }
+
     state.inventory.forEach(function (it) {
       var meta = parseInvMeta(it);
       var posture = it.posture || null;
       var signals = it.signals || [];
       var riskFlags = meta.risk_flags || [];
 
-      // 1. Kind + operational signals (shadow, unused, unwrapped)
-      var kindNodes = [h("span", { class: "wt-badge " + (it.kind.indexOf("mcp") === 0 ? "wt-badge-net" : ""), text: it.kind })];
+      var km = KIND_META[it.kind] || { label: it.kind, cls: "" };
+      var kindNodes = [h("span", { class: "wt-badge " + km.cls, text: km.label, title: it.kind })];
       if (signals.length) {
         kindNodes.push(h("div", { class: "wt-cell-row" }, signals.map(function (sig) {
           var sCls = "wt-badge wt-badge-sig" + (sig === "shadow" ? " wt-badge-sig-shadow" : "");
@@ -352,8 +609,7 @@
         })));
       }
 
-      // 2. Name + metadata details + hygiene risk pills
-      var nameNodes = [h("div", { class: "wt-mono wt-nowrap", text: it.name })];
+      var nameNodes = [h("div", { class: "wt-mono wt-item-name wt-nowrap", text: it.name })];
       var subBits = [];
       if (meta.transport) subBits.push(meta.transport);
       if (meta.command) subBits.push(meta.command);
@@ -371,7 +627,6 @@
         })));
       }
 
-      // 3. Scope / Path
       var scopeVal = it.source_path || it.server_name || it.endpoint || "—";
       var scopeNodes = [h("span", { class: "wt-code-chip wt-mono", title: scopeVal, text: scopeVal })];
       if (it.kind === "mcp_tool" && it.server_name && it.source_path) {
@@ -380,7 +635,6 @@
         scopeNodes.push(h("span", { class: "wt-sub wt-mono", text: it.endpoint }));
       }
 
-      // 4. Posture & Schema Hash / Drift
       var postureNodes = [];
       var topRow = [];
       if (it.kind === "mcp_server" || it.kind === "mcp_tool" || it.kind === "tool") {
@@ -392,7 +646,13 @@
       if (topRow.length) postureNodes.push(h("div", { class: "wt-cell-row" }, topRow));
 
       if (it.schema_hash) {
-        var hRow = [h("code", { class: "wt-code-chip wt-mono", title: it.schema_hash, text: it.schema_hash.slice(0, 12) })];
+        var hashChip = h("code", {
+          class: "wt-code-chip wt-mono is-copyable",
+          title: "Click to copy SHA-256: " + it.schema_hash,
+          text: it.schema_hash.slice(0, 12),
+          onClick: function () { copyTextToClipboard(it.schema_hash, "Copied schema hash for " + it.name + "."); }
+        });
+        var hRow = [hashChip];
         if (it.hash_change_count > 0) {
           hRow.push(h("span", {
             class: "wt-badge wt-badge-drift",
@@ -411,30 +671,26 @@
         postureNodes.push(h("span", { class: "muted", text: "—" }));
       }
 
-      // 5. Reach (blast radius)
       var reachCell = buildReachCell(it, meta);
-
-      // 6. Activity (calls + last seen)
       var actCell = h("td", { title: it.last_seen_at || "" }, h("div", { class: "wt-cell-stack" }, [
         h("div", { class: "wt-nowrap", text: String(it.call_count || 0) + (it.call_count === 1 ? " call" : " calls") }),
         h("div", { class: "wt-sub wt-nowrap", text: fmtTime(it.last_seen_at) })
       ]));
 
-      // 7. Actions (1-click governance + mcp-wrap copy + ack drift + step link)
       var govBtns = [];
       var extraBtns = [];
       if (state.canManage && (it.kind === "mcp_server" || it.kind === "mcp_tool")) {
         var curSt = (posture && posture.status) || "off";
         var srvName = it.kind === "mcp_server" ? (it.server_name || it.name) : it.server_name;
         [
-          { act: "allow", label: "Allow", match: "allowed", cls: "wt-btn-approve" },
-          { act: "ask", label: "ASK", match: "ask", cls: "wt-btn-vote" },
-          { act: "deny", label: "Deny", match: "deny", cls: "wt-btn-deny" }
+          { act: "allow", label: "Allow", match: "allowed", cls: "wt-gov-allow" },
+          { act: "ask", label: "ASK", match: "ask", cls: "wt-gov-ask" },
+          { act: "deny", label: "Deny", match: "deny", cls: "wt-gov-deny" }
         ].forEach(function (spec) {
           var isCur = curSt === spec.match && posture && posture.enforced;
           govBtns.push(h("button", {
             type: "button",
-            class: "btn ghost wt-btn-sm " + spec.cls + (isCur ? " wt-btn-is-active" : ""),
+            class: "wt-gov-btn " + spec.cls + (isCur ? " wt-btn-is-active" : ""),
             title: "Set " + it.name + " to " + spec.label + " in mcp.yaml",
             text: spec.label,
             onClick: function () {
@@ -475,13 +731,14 @@
         extraBtns.push(h("a", { class: "btn ghost wt-btn-sm", href: it.last_step_url, text: "Step →" }));
       }
       var actRows = [];
-      if (govBtns.length) actRows.push(h("div", { class: "wt-inv-actions" }, govBtns));
+      if (govBtns.length) actRows.push(h("div", { class: "wt-gov-seg", role: "group", "aria-label": "Governance posture" }, govBtns));
       if (extraBtns.length) actRows.push(h("div", { class: "wt-inv-actions" }, extraBtns));
       var actionsCell = actRows.length
         ? h("td", null, h("div", { class: "wt-inv-actions-stack" }, actRows))
         : h("td", { class: "muted", text: "—" });
 
-      tbody.appendChild(h("tr", null, [
+      var rowCls = it.hash_change_count > 0 ? "wt-row-drift" : (riskFlags.length ? "wt-row-risk" : "");
+      tbody.appendChild(h("tr", { class: rowCls }, [
         h("td", null, h("div", { class: "wt-cell-stack" }, kindNodes)),
         h("td", null, h("div", { class: "wt-cell-stack" }, nameNodes)),
         h("td", null, h("div", { class: "wt-cell-stack" }, scopeNodes)),
@@ -550,47 +807,117 @@
       var selected = activePreset === p.id;
       var sub = isNetwork
         ? p.network_mode
-        : (p.id === "off" ? "0 active rules" : (p.policy_rules + " rules (" + p.ask_rules + " ASK · " + p.deny_rules + " DENY)"));
+        : (p.id === "off" ? "0 active rules · passive only" : (p.policy_rules + " rules (" + p.ask_rules + " ASK · " + p.deny_rules + " DENY)"));
+
+      var meter = null;
+      if (!isNetwork && p.policy_rules > 0) {
+        var askPct = Math.round((p.ask_rules / p.policy_rules) * 100);
+        var denyPct = Math.max(0, 100 - askPct);
+        var askBar = h("span", { class: "wt-preset-meter-ask" });
+        var denyBar = h("span", { class: "wt-preset-meter-deny" });
+        askBar.style.flex = String(askPct);
+        denyBar.style.flex = String(denyPct);
+        meter = h("div", { class: "wt-preset-meter", title: p.ask_rules + " ASK / " + p.deny_rules + " DENY" }, [
+          askPct > 0 ? askBar : null,
+          denyPct > 0 ? denyBar : null
+        ]);
+      }
+
+      var rightBadge = selected
+        ? h("span", { class: "wt-badge wt-badge-active", text: "Active" })
+        : (p.id === "balanced" ? h("span", { class: "wt-badge wt-badge-recommended", text: "Recommended" }) : null);
+
       var btn = h("button", {
         type: "button",
         class: "wt-preset-card" + (selected ? " is-selected" : ""),
+        "data-preset-id": p.id,
         disabled: !state.canManage,
         onClick: function () {
           if (!state.canManage) return;
           var label = isNetwork ? "network proxy" : "policy";
-          if (!confirm("Apply the '" + p.label + "' " + label + " preset for this organization?")) return;
-          var url = isNetwork ? "/api/watchtower/network/preset" : "/api/watchtower/policy/preset";
-          apiFetch(url, { method: "POST", body: JSON.stringify({ preset: p.id }) })
-            .then(function (data) {
-              applyConfigResponse(data);
-              showToast("Applied '" + p.label + "' " + label + " preset.", "ok");
-            })
-            .catch(function (err) { showToast(err.message, "err"); });
+          var impact = isNetwork
+            ? ("This updates domains.yaml, mcp.yaml, dlp.yaml, and taint.yaml to the '" + p.label + "' baseline (" + p.network_mode + ") and syncs automatically to connected daemons.")
+            : ("This replaces policy.yaml with the '" + p.label + "' preset (" + sub + ") and syncs automatically to connected daemons.");
+          openModal({
+            title: "Apply " + p.label + " " + label + " preset?",
+            body: impact,
+            confirmLabel: "Apply " + p.label,
+            danger: p.id === "strict"
+          }).then(function (res) {
+            if (!res.confirmed) return;
+            var url = isNetwork ? "/api/watchtower/network/preset" : "/api/watchtower/policy/preset";
+            apiFetch(url, { method: "POST", body: JSON.stringify({ preset: p.id }) })
+              .then(function (data) {
+                applyConfigResponse(data);
+                showToast("Applied '" + p.label + "' " + label + " preset.", "ok");
+              })
+              .catch(function (err) { showToast(err.message, "err"); });
+          });
         }
       }, [
         h("div", { class: "wt-preset-top" }, [
-          h("span", { text: p.label }),
-          selected ? h("span", { class: "wt-badge wt-badge-active", text: "Active" }) : null
+          h("span", { class: "wt-preset-name" }, [
+            h("span", { class: "wt-preset-dot", "aria-hidden": "true" }),
+            document.createTextNode(p.label)
+          ]),
+          rightBadge
         ]),
         h("div", { class: "wt-preset-desc", text: p.description }),
-        h("div", { class: "wt-preset-counts", text: sub })
+        h("div", { class: "wt-preset-foot" }, [
+          meter,
+          h("div", { class: "wt-preset-counts", text: sub })
+        ])
       ]);
       box.appendChild(btn);
     });
   }
 
-  function runRuleAction(source, configFile, ruleID, action, confirmMsg) {
+  function runRuleAction(source, configFile, ruleID, action, confirmOpts) {
     if (!state.canManage) return;
-    if (confirmMsg && !confirm(confirmMsg)) return;
-    apiFetch("/api/watchtower/rule-action", {
-      method: "POST",
-      body: JSON.stringify({ source: source, config_file: configFile, rule_id: ruleID, action: action })
-    })
-      .then(function (data) {
-        applyConfigResponse(data);
-        showToast("Updated rule " + ruleID + " (" + action.replace(/_/g, " ") + ").", "ok");
+    var exec = function () {
+      apiFetch("/api/watchtower/rule-action", {
+        method: "POST",
+        body: JSON.stringify({ source: source, config_file: configFile, rule_id: ruleID, action: action })
       })
-      .catch(function (err) { showToast(err.message, "err"); });
+        .then(function (data) {
+          applyConfigResponse(data);
+          showToast("Updated rule " + ruleID + " (" + action.replace(/_/g, " ") + ").", "ok");
+        })
+        .catch(function (err) { showToast(err.message, "err"); });
+    };
+    if (confirmOpts) {
+      openModal(confirmOpts).then(function (res) { if (res.confirmed) exec(); });
+    } else {
+      exec();
+    }
+  }
+
+  function syncPolicyEditorMeta() {
+    var editor = qs("[data-wt-policy-editor]");
+    var linesEl = qs("[data-wt-policy-lines]");
+    var dirtyEl = qs("[data-wt-policy-dirty]");
+    var resetBtn = qs("[data-wt-reset-policy]");
+    if (!editor) return;
+    var saved = (state.bundle && state.bundle.policy_yaml) || "";
+    var dirty = editor.value !== saved;
+    if (linesEl) linesEl.textContent = countLines(editor.value) + " lines";
+    if (dirtyEl) dirtyEl.hidden = !dirty;
+    if (resetBtn) resetBtn.hidden = !dirty || !state.canManage;
+  }
+
+  function syncNetEditorMeta() {
+    var editor = qs("[data-wt-net-editor]");
+    var linesEl = qs("[data-wt-net-lines]");
+    var dirtyEl = qs("[data-wt-net-dirty]");
+    var resetBtn = qs("[data-wt-reset-net-file]");
+    if (!editor) return;
+    var files = (state.bundle && state.bundle.network_files) || [];
+    var active = files.find(function (f) { return f.name === state.activeNetFile; });
+    var saved = (active && active.content) || "";
+    var dirty = editor.value !== saved;
+    if (linesEl) linesEl.textContent = countLines(editor.value) + " lines";
+    if (dirtyEl) dirtyEl.hidden = !dirty;
+    if (resetBtn) resetBtn.hidden = !dirty || !state.canManage;
   }
 
   function renderPolicyTab() {
@@ -600,25 +927,69 @@
     if (editor && editor.value !== state.bundle.policy_yaml) {
       editor.value = state.bundle.policy_yaml || "";
     }
+    syncPolicyEditorMeta();
+
     var tbody = qs("[data-wt-policy-rules-tbody]");
     if (!tbody) return;
     clearNode(tbody);
-    var rules = (state.parsedPolicy && state.parsedPolicy.rules) || [];
-    if (!rules.length) {
-      tbody.appendChild(h("tr", null, h("td", { colspan: state.canManage ? "8" : "7", class: "muted", text: "No rules configured. Choose a preset above (Relaxed / Balanced / Strict) or click + Add rule." })));
+
+    var allRules = (state.parsedPolicy && state.parsedPolicy.rules) || [];
+    var hasVotes = allRules.some(function (r) {
+      var vs = state.voteMap[voteKey("policy", "policy.yaml", r.id)] || {};
+      return (vs.downvotes || 0) > 0 || (vs.upvotes || 0) > 0;
+    });
+    var votedBtn = qs("[data-wt-rule-voted-btn]");
+    if (votedBtn) votedBtn.hidden = !hasVotes;
+
+    var q = (state.ruleSearch || "").trim().toLowerCase();
+    var filtered = allRules.filter(function (r) {
+      if (state.ruleFilter === "ask" && r.action !== "ask") return false;
+      if (state.ruleFilter === "deny" && r.action !== "deny") return false;
+      if (state.ruleFilter === "disabled" && r.enabled) return false;
+      if (state.ruleFilter === "voted") {
+        var vs = state.voteMap[voteKey("policy", "policy.yaml", r.id)] || {};
+        if (!((vs.downvotes || 0) > 0 || (vs.upvotes || 0) > 0)) return false;
+      }
+      if (q) {
+        var hay = [r.id, r.name, r.message, r.pattern, (r.types || []).join(" "), r.severity].join(" ").toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    var countEl = qs("[data-wt-rule-count]");
+    if (countEl) {
+      countEl.textContent = allRules.length === filtered.length
+        ? (allRules.length + (allRules.length === 1 ? " rule" : " rules"))
+        : ("Showing " + filtered.length + " of " + allRules.length);
+    }
+
+    if (!allRules.length) {
+      tbody.appendChild(h("tr", null, h("td", { colspan: state.canManage ? "8" : "7" },
+        buildEmptyState(
+          "No policy rules active",
+          "Choose a safety preset above (Relaxed, Balanced, or Strict) to turn on battle-tested RE2 guardrails, or click + Add rule to craft a custom rule."
+        )
+      )));
       return;
     }
-    rules.forEach(function (r) {
+
+    if (!filtered.length) {
+      tbody.appendChild(h("tr", null, h("td", { colspan: state.canManage ? "8" : "7", class: "wt-table-loading muted", text: "No rules match the current filter." })));
+      return;
+    }
+
+    filtered.forEach(function (r) {
       var vs = state.voteMap[voteKey("policy", "policy.yaml", r.id)] || {};
       var actBadge = h("span", {
         class: "wt-badge " + (r.action === "deny" ? "wt-badge-deny" : "wt-badge-ask"),
         text: (r.action || "ask").toUpperCase()
       });
-      var typeChips = (r.types || []).map(function (t) {
+      var typeChips = h("div", { class: "wt-cell-row" }, (r.types || []).map(function (t) {
         return h("span", { class: "wt-code-chip wt-mono", text: t });
-      });
+      }));
       var voteNodes = [];
-      if (vs.hit_count > 0) voteNodes.push(h("span", { class: "wt-code-chip", text: vs.hit_count + " hits" }));
+      if (vs.hit_count > 0) voteNodes.push(h("span", { class: "wt-code-chip wt-mono", text: vs.hit_count + (vs.hit_count === 1 ? " hit" : " hits") }));
       if (r.action === "ask" && vs.downvotes > 0) {
         voteNodes.push(h("span", {
           class: "wt-badge wt-badge-vote-down",
@@ -633,23 +1004,33 @@
           text: "👍 " + vs.upvotes + " → ASK"
         }));
       }
-      if (!voteNodes.length) voteNodes.push(h("span", { class: "muted", text: "0" }));
+      if (!voteNodes.length) voteNodes.push(h("span", { class: "muted", text: "—" }));
+
+      var sev = (r.severity || "medium").toLowerCase();
+      var sevBadge = h("span", { class: "wt-badge wt-badge-sev-" + sev, text: sev.toUpperCase() });
+
+      var patChip = h("code", {
+        class: "wt-code-chip wt-mono is-copyable",
+        title: "Click to copy regex: " + r.pattern,
+        text: r.pattern,
+        onClick: function () { copyTextToClipboard(r.pattern, "Copied regex for " + r.id + "."); }
+      });
 
       var stepCell = vs.last_step_url
-        ? h("td", null, h("a", { href: vs.last_step_url, text: "Open step →", title: vs.last_match_brief || "" }))
+        ? h("td", null, h("a", { class: "btn ghost wt-btn-sm", href: vs.last_step_url, text: "Step →", title: vs.last_match_brief || "" }))
         : h("td", { class: "muted", text: "—" });
 
       var cols = [
         h("td", null, actBadge),
-        h("td", null, [
-          h("strong", { text: r.name || r.id }),
-          h("div", { class: "wt-mono muted", text: r.id }),
-          r.message ? h("div", { class: "muted", text: r.message }) : null
-        ]),
+        h("td", null, h("div", { class: "wt-cell-stack" }, [
+          h("strong", { class: "wt-item-name", text: r.name || r.id }),
+          h("div", { class: "wt-mono wt-sub", text: r.id }),
+          r.message ? h("div", { class: "wt-sub", text: r.message }) : null
+        ])),
         h("td", null, typeChips),
-        h("td", null, h("code", { class: "wt-code-chip wt-mono", title: r.pattern, text: r.pattern })),
-        h("td", { text: r.severity || "medium" }),
-        h("td", null, voteNodes),
+        h("td", null, patChip),
+        h("td", null, sevBadge),
+        h("td", null, h("div", { class: "wt-cell-row" }, voteNodes)),
         stepCell
       ];
       if (state.canManage) {
@@ -657,11 +1038,13 @@
         if (r.action === "deny") {
           btns.push(h("button", {
             type: "button", class: "btn ghost wt-btn-sm", text: "→ ASK",
+            title: "Relax this rule from DENY to ASK",
             onClick: function () { runRuleAction("policy", "policy.yaml", r.id, "change_to_ask"); }
           }));
         } else {
           btns.push(h("button", {
             type: "button", class: "btn ghost wt-btn-sm", text: "→ DENY",
+            title: "Tighten this rule from ASK to DENY",
             onClick: function () { runRuleAction("policy", "policy.yaml", r.id, "change_to_deny"); }
           }));
         }
@@ -671,11 +1054,39 @@
         }));
         btns.push(h("button", {
           type: "button", class: "btn ghost wt-btn-sm wt-btn-danger", text: "Remove",
-          onClick: function () { runRuleAction("policy", "policy.yaml", r.id, "remove_rule", "Remove rule " + r.id + " from policy.yaml?"); }
+          onClick: function () {
+            runRuleAction("policy", "policy.yaml", r.id, "remove_rule", {
+              title: "Remove policy rule?",
+              body: "Remove rule '" + (r.name || r.id) + "' (" + r.id + ") from policy.yaml? Connected daemons will sync automatically.",
+              confirmLabel: "Remove rule",
+              danger: true
+            });
+          }
         }));
         cols.push(h("td", null, h("div", { class: "wt-actions" }, btns)));
       }
       tbody.appendChild(h("tr", { class: r.enabled ? "" : "is-disabled" }, cols));
+    });
+  }
+
+  function renderNetSummaryBar(activeFile) {
+    var box = qs("[data-wt-net-summary]");
+    if (!box) return;
+    clearNode(box);
+    if (!activeFile) return;
+    var parsed = parseNetSummary(activeFile);
+    parsed.stats.forEach(function (st) {
+      if (st.label) {
+        box.appendChild(h("span", { class: "wt-net-stat " + (st.tone || "") }, [
+          h("span", { class: "wt-file-dot" + (st.tone === "is-on" ? " is-on" : ""), "aria-hidden": "true" }),
+          document.createTextNode(st.label)
+        ]));
+      } else {
+        box.appendChild(h("span", { class: "wt-net-stat" }, [
+          document.createTextNode(st.key + ": "),
+          h("strong", { text: st.val })
+        ]));
+      }
     });
   }
 
@@ -694,6 +1105,8 @@
         (state.votes || []).forEach(function (v) {
           if (v.source === "network" && v.config_file === f.name) voteCount += (v.downvotes || 0) + (v.upvotes || 0);
         });
+        var summary = parseNetSummary(f);
+        var desc = NET_FILE_DESCS[f.name] || ("Custom " + f.kind + " config");
         listEl.appendChild(h("li", null, h("button", {
           type: "button",
           class: "wt-file-btn" + (active && active.name === f.name ? " is-active" : ""),
@@ -702,28 +1115,43 @@
             renderNetworkTab();
           }
         }, [
-          h("span", { class: "wt-mono", text: f.name }),
-          voteCount > 0
-            ? h("span", { class: "wt-tab-pill", text: String(voteCount) })
-            : h("span", { class: "muted", text: f.kind })
+          h("div", { class: "wt-file-btn-top" }, [
+            h("span", { class: "wt-file-name-wrap" }, [
+              h("span", { class: "wt-file-dot" + (summary.enabled ? " is-on" : ""), "aria-hidden": "true" }),
+              h("span", { class: "wt-mono", text: f.name })
+            ]),
+            voteCount > 0
+              ? h("span", { class: "wt-tab-pill wt-tab-pill-flag", text: String(voteCount) })
+              : h("span", { class: "wt-badge " + netKindBadgeClass(f.kind), text: f.kind })
+          ]),
+          h("span", { class: "wt-file-desc", text: desc })
         ])));
       });
     }
 
     if (active) {
       var nameEl = qs("[data-wt-net-active-name]");
+      var barNameEl = qs("[data-wt-net-bar-name]");
+      var kindEl = qs("[data-wt-net-active-kind]");
       var metaEl = qs("[data-wt-net-active-meta]");
       var ed = qs("[data-wt-net-editor]");
       var delBtn = qs("[data-wt-delete-net-file]");
       if (nameEl) nameEl.textContent = active.name;
+      if (barNameEl) barNameEl.textContent = active.name;
+      if (kindEl) {
+        kindEl.textContent = active.kind;
+        kindEl.className = "wt-badge " + netKindBadgeClass(active.kind);
+      }
       if (metaEl) {
-        var bits = ["kind: " + active.kind];
+        var bits = [NET_FILE_DESCS[active.name] || ("kind: " + active.kind)];
         if (active.updated_at) bits.push("updated " + fmtTime(active.updated_at));
         if (active.updated_by) bits.push("by " + active.updated_by);
         metaEl.textContent = bits.join(" · ");
       }
       if (ed) ed.value = active.content || "";
       if (delBtn) delBtn.hidden = !state.canManage || STANDARD_NET_FILES.indexOf(active.name) !== -1;
+      renderNetSummaryBar(active);
+      syncNetEditorMeta();
 
       var fileVotes = (state.votes || []).filter(function (v) {
         return v.source === "network" && v.config_file === active.name;
@@ -737,16 +1165,28 @@
         clearNode(vBody);
         fileVotes.forEach(function (v) {
           var rowCols = [
-            h("td", null, [h("strong", { text: v.rule_name || v.rule_id }), h("div", { class: "wt-mono muted", text: v.rule_id })]),
-            h("td", { text: String(v.hit_count || 0) }),
+            h("td", null, [h("strong", { class: "wt-item-name", text: v.rule_name || v.rule_id }), h("div", { class: "wt-mono wt-sub", text: v.rule_id })]),
+            h("td", { class: "wt-mono", text: String(v.hit_count || 0) }),
             h("td", null, v.downvotes > 0 ? h("span", { class: "wt-badge wt-badge-vote-down", text: "👎 " + v.downvotes }) : h("span", { class: "muted", text: "0" })),
             h("td", null, v.upvotes > 0 ? h("span", { class: "wt-badge wt-badge-vote-up", text: "👍 " + v.upvotes }) : h("span", { class: "muted", text: "0" })),
-            v.last_step_url ? h("td", null, h("a", { href: v.last_step_url, text: "Open step →" })) : h("td", { class: "muted", text: "—" })
+            v.last_step_url ? h("td", null, h("a", { class: "btn ghost wt-btn-sm", href: v.last_step_url, text: "Step →" })) : h("td", { class: "muted", text: "—" })
           ];
           if (state.canManage) {
             rowCols.push(h("td", null, h("div", { class: "wt-actions" }, [
               h("button", { type: "button", class: "btn ghost wt-btn-sm", text: "→ ASK", onClick: function () { runRuleAction("network", active.name, v.rule_id, "change_to_ask"); } }),
-              h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-danger", text: "Remove", onClick: function () { runRuleAction("network", active.name, v.rule_id, "remove_rule", "Remove rule " + v.rule_id + " from " + active.name + "?"); } })
+              h("button", {
+                type: "button",
+                class: "btn ghost wt-btn-sm wt-btn-danger",
+                text: "Remove",
+                onClick: function () {
+                  runRuleAction("network", active.name, v.rule_id, "remove_rule", {
+                    title: "Remove network rule?",
+                    body: "Remove rule '" + v.rule_id + "' from " + active.name + "?",
+                    confirmLabel: "Remove rule",
+                    danger: true
+                  });
+                }
+              })
             ])));
           }
           vBody.appendChild(h("tr", null, rowCols));
@@ -772,49 +1212,89 @@
     if (!tbody) return;
     clearNode(tbody);
     if (!state.alerts.length) {
-      tbody.appendChild(h("tr", null, h("td", { colspan: "8", class: "muted", text: "No Watchtower alerts match the current filter." })));
+      var bothOff = state.bundle && (state.bundle.policy_preset || "off") === "off" && (state.bundle.network_preset || "off") === "off";
+      var extras = [];
+      if (bothOff) {
+        extras.push(h("button", {
+          type: "button",
+          class: "btn btn-sm",
+          text: "Configure Policy Presets →",
+          onClick: function () { setTab("policy"); }
+        }));
+      }
+      tbody.appendChild(h("tr", null, h("td", { colspan: "8" },
+        buildEmptyState(
+          "No Watchtower alerts recorded",
+          bothOff
+            ? "Policy and network presets are currently off. Enable Relaxed, Balanced, or Strict to start gating risky commands and MCP calls live."
+            : "No security gate alerts match the active source and status filters. Pending ASK prompts appear here automatically in real time.",
+          extras
+        )
+      )));
       return;
     }
+
     state.alerts.forEach(function (a) {
       var isNet = a.source === "network";
-      var actButtons = [];
-      if (a.action === "ask" && a.status === "pending") {
-        actButtons.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-approve", text: "Approve", onClick: function () { resolveAlert(a.id, "approve"); } }));
-        actButtons.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-deny", text: "Deny", onClick: function () { resolveAlert(a.id, "deny"); } }));
-        actButtons.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-vote", title: "Approve once & vote to remove rule", text: "👎 Downvote", onClick: function () { resolveAlert(a.id, "downvote"); } }));
+      var isPending = a.action === "ask" && a.status === "pending";
+      var primaryActs = [];
+      var secondaryActs = [];
+      if (isPending) {
+        primaryActs.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-approve", text: "Approve", onClick: function () { resolveAlert(a.id, "approve"); } }));
+        primaryActs.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-deny", text: "Deny", onClick: function () { resolveAlert(a.id, "deny"); } }));
+        primaryActs.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-vote", title: "Approve once & vote to remove rule", text: "👎 Downvote", onClick: function () { resolveAlert(a.id, "downvote"); } }));
       } else if (a.action === "deny") {
-        actButtons.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-vote", title: "Vote to relax DENY rule to ASK", text: "👍 Upvote", onClick: function () { resolveAlert(a.id, "upvote"); } }));
+        primaryActs.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-vote", title: "Vote to relax DENY rule to ASK", text: "👍 Upvote", onClick: function () { resolveAlert(a.id, "upvote"); } }));
       }
       if (a.step_url) {
-        actButtons.push(h("a", { class: "btn ghost wt-btn-sm", href: a.step_url, text: "Open step →" }));
+        if (isPending) secondaryActs.push(h("a", { class: "btn ghost wt-btn-sm", href: a.step_url, text: "Step →" }));
+        else primaryActs.push(h("a", { class: "btn ghost wt-btn-sm", href: a.step_url, text: "Step →" }));
       }
+      var actRows = [];
+      if (primaryActs.length) actRows.push(h("div", { class: "wt-alert-actions-row" }, primaryActs));
+      if (secondaryActs.length) actRows.push(h("div", { class: "wt-alert-actions-row" }, secondaryActs));
+      var actCell = actRows.length
+        ? h("td", null, h("div", { class: "wt-alert-actions-stack" }, actRows))
+        : h("td", { class: "muted", text: "—" });
+
       var votes = [];
       if (a.downvotes > 0) votes.push(h("span", { class: "wt-badge wt-badge-vote-down", text: "👎 " + a.downvotes }));
       if (a.upvotes > 0) votes.push(h("span", { class: "wt-badge wt-badge-vote-up", text: "👍 " + a.upvotes }));
       if (!votes.length) votes.push(h("span", { class: "muted", text: "—" }));
 
-      tbody.appendChild(h("tr", null, [
-        h("td", { text: fmtTime(a.created_at), title: a.created_at }),
-        h("td", null, [
-          h("span", { class: "wt-badge " + (isNet ? "wt-badge-net" : "wt-badge-pol"), text: isNet ? "NETWORK" : "POLICY" }),
-          h("div", { class: "wt-mono muted", text: a.config_file })
-        ]),
-        h("td", null, [
+      var srcCls = isNet ? netKindBadgeClass(a.config_file) : "wt-badge-pol";
+      var statusLabel = ALERT_STATUS_LABELS[a.status] || a.status || "—";
+      var previewTxt = a.match_preview || a.message || "";
+
+      tbody.appendChild(h("tr", { class: isPending ? "wt-row-pending" : "" }, [
+        h("td", { class: "wt-nowrap wt-sub", text: fmtTime(a.created_at), title: a.created_at }),
+        h("td", null, h("div", { class: "wt-cell-stack" }, [
+          h("span", { class: "wt-badge " + srcCls, text: isNet ? "NETWORK" : "POLICY" }),
+          h("div", { class: "wt-mono wt-sub", text: a.config_file })
+        ])),
+        h("td", null, h("div", { class: "wt-cell-stack" }, [
           h("span", { class: "wt-badge " + (a.action === "deny" ? "wt-badge-deny" : "wt-badge-ask"), text: (a.action || "").toUpperCase() }),
-          h("div", { class: "wt-mono muted", text: a.status })
-        ]),
-        h("td", null, [
-          h("strong", { text: a.rule_name || a.rule_id }),
-          h("div", { class: "wt-mono muted", text: a.rule_id })
-        ]),
-        h("td", null, [
+          h("div", { class: "wt-sub wt-nowrap", text: statusLabel })
+        ])),
+        h("td", null, h("div", { class: "wt-cell-stack" }, [
+          h("strong", { class: "wt-item-name", text: a.rule_name || a.rule_id }),
+          h("div", { class: "wt-mono wt-sub", text: a.rule_id })
+        ])),
+        h("td", null, h("div", { class: "wt-cell-stack" }, [
           a.event_type ? h("span", { class: "wt-code-chip wt-mono", text: a.event_type }) : null,
-          a.tool_name ? h("div", { class: "wt-mono muted", text: a.tool_name }) : null,
-          a.target ? h("div", { class: "wt-mono muted", text: a.target }) : null
-        ]),
-        h("td", { class: "wt-preview wt-mono", text: a.match_preview || a.message || "—" }),
-        h("td", null, votes),
-        h("td", null, h("div", { class: "wt-actions" }, actButtons))
+          a.tool_name ? h("div", { class: "wt-mono wt-sub", text: a.tool_name }) : null,
+          a.target ? h("div", { class: "wt-mono wt-sub", text: a.target }) : null
+        ])),
+        h("td", null, previewTxt
+          ? h("div", {
+              class: "wt-preview wt-mono",
+              title: "Click to copy preview",
+              text: previewTxt,
+              onClick: function () { copyTextToClipboard(previewTxt, "Copied alert match preview."); }
+            })
+          : h("span", { class: "muted", text: "—" })),
+        h("td", null, h("div", { class: "wt-cell-row" }, votes)),
+        actCell
       ]));
     });
   }
@@ -950,6 +1430,12 @@
 
     var form = h("form", { class: "wt-flag-composer" + (actVal === "ask" ? " is-ask" : ""), "data-wt-flag-composer": flag.id });
 
+    var composerTitle = h("strong", { text: actVal === "ask" ? "Create ASK approval gate from flagged step" : "Create DENY blocking rule from flagged step" });
+    form.appendChild(h("div", { class: "wt-form-head" }, [
+      composerTitle,
+      h("span", { class: "muted", text: "Pre-filled & validated with ReDoS-safe Go RE2" })
+    ]));
+
     var targetSel = h("select", { name: "config_file" }, [
       h("option", { value: "policy.yaml", text: "policy.yaml (Agent Policy)" }),
       h("option", { value: "domains.yaml", text: "domains.yaml (Outbound Domain Proxy)" }),
@@ -978,7 +1464,6 @@
     var msgInput = h("input", { name: "message", value: sug.message || flag.reason || ("Blocked by Watchtower from flagged step #" + (flag.step_index || 1)) });
     var resNoteInput = h("input", { name: "resolution_note", placeholder: "Optional admin review note…" });
 
-    // Policy fields
     var typeWrap = h("div", { class: "wt-type-checks" });
     var initTypes = (sug.types && sug.types.length) ? sug.types : [flag.watchtower_event_type || "tool_calls"];
     EVENT_TYPES.forEach(function (t) {
@@ -997,7 +1482,6 @@
       ])
     ]);
 
-    // Domain fields
     var domHostIn = h("input", { name: "host_pattern", class: "wt-mono", value: sug.host_pattern || sug.extracted_host || "", placeholder: "evil.example.com or *.ngrok-free.app" });
     var domPathIn = h("input", { name: "path_pattern", class: "wt-mono", value: sug.path_pattern || "", placeholder: "Optional path regex (e.g. ^/raw/)" });
     var domainsGroup = h("div", { class: "wt-form-grid" }, [
@@ -1005,7 +1489,6 @@
       h("label", null, ["Path Pattern (optional RE2)", domPathIn])
     ]);
 
-    // MCP fields
     var mcpSrvIn = h("input", { name: "server_pattern", class: "wt-mono", value: sug.server_pattern || (flag.mcp_server ? ("^" + flag.mcp_server.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$") : ""), placeholder: "^github$" });
     var mcpToolIn = h("input", { name: "mcp_tool_pattern", class: "wt-mono", value: sug.tool_pattern || "", placeholder: "^delete_repository$" });
     var mcpArgsIn = h("input", { name: "args_pattern", class: "wt-mono", value: sug.args_pattern || "", placeholder: "Optional arguments regex" });
@@ -1015,7 +1498,6 @@
       h("label", null, ["MCP Args Pattern (optional RE2)", mcpArgsIn])
     ]);
 
-    // DLP fields
     var dlpDirSel = h("select", { name: "direction" }, [
       h("option", { value: "both", text: "both (request & response)" }),
       h("option", { value: "request", text: "request" }),
@@ -1038,7 +1520,11 @@
       var alertOpt = actionSel.querySelector('option[value="alert"]');
       if (alertOpt) alertOpt.disabled = cf !== "dlp.yaml";
       if (cf !== "dlp.yaml" && actionSel.value === "alert") actionSel.value = "deny";
-      form.classList.toggle("is-ask", actionSel.value === "ask");
+      var isAsk = actionSel.value === "ask";
+      form.classList.toggle("is-ask", isAsk);
+      composerTitle.textContent = isAsk
+        ? "Create ASK approval gate from flagged step"
+        : (actionSel.value === "alert" ? "Create DLP ALERT rule from flagged step" : "Create DENY blocking rule from flagged step");
     }
     targetSel.addEventListener("change", syncTargetFields);
     actionSel.addEventListener("change", syncTargetFields);
@@ -1092,15 +1578,15 @@
             if (data && data.matched) {
               var act = (data.match && data.match.action ? data.match.action : payload.action).toUpperCase();
               testStatus.textContent = "✓ Valid & matches this flagged step (" + act + ")";
-              testStatus.style.color = "#10b981";
+              testStatus.style.color = "#6ee7b7";
             } else {
               testStatus.textContent = "⚠ Valid syntax, but does NOT match this step — adjust pattern or types";
-              testStatus.style.color = "#f59e0b";
+              testStatus.style.color = "#fde68a";
             }
           })
           .catch(function (err) {
             testStatus.textContent = "✕ " + err.message;
-            testStatus.style.color = "#ef4444";
+            testStatus.style.color = "#fca5a5";
           });
       }
     });
@@ -1133,7 +1619,7 @@
         .catch(function (err) {
           submitBtn.disabled = false;
           testStatus.textContent = "✕ " + err.message;
-          testStatus.style.color = "#ef4444";
+          testStatus.style.color = "#fca5a5";
           showToast("Failed to save rule: " + err.message, "err");
         });
     });
@@ -1172,16 +1658,25 @@
       .catch(function (err) { showToast(err.message, "err"); });
   }
 
+  function syncFlagStatusPills() {
+    var st = (qs("[data-wt-flag-status]") || {}).value || "open";
+    qsa("[data-wt-flag-pill]").forEach(function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-wt-flag-pill") === st);
+    });
+  }
+
   function renderFlags() {
+    syncFlagStatusPills();
     var list = qs("[data-wt-flags-list]");
     if (!list) return;
     clearNode(list);
     if (!state.flags.length) {
       var stVal = (qs("[data-wt-flag-status]") || {}).value || "open";
-      var emptyMsg = stVal === "open"
-        ? "No open flagged steps awaiting review. Flag any risky step from a replay (or click + Flag step above) to queue it here with full context."
-        : "No flagged steps match the current filter.";
-      list.appendChild(h("p", { class: "muted", text: emptyMsg }));
+      var emptyTitle = stVal === "open" ? "Review queue is all clear" : "No flagged steps match this filter";
+      var emptyDesc = stVal === "open"
+        ? "No open flagged steps awaiting review. Flag any risky step from a replay (or click + Flag step above) to queue it here with full prompt, command, screenshot, and timeline context."
+        : "Try switching status tabs or clearing your search query.";
+      list.appendChild(buildEmptyState(emptyTitle, emptyDesc));
       return;
     }
 
@@ -1194,7 +1689,7 @@
 
       var card = h("article", { class: cardCls, "data-wt-flag-id": f.id });
 
-      // 1. Header row with status, severity, suggested action, live coverage, reporter, optional replay link
+      // 1. Header row
       var stBadgeCls = f.status === "blocked" ? "wt-badge-blocked" : (f.status === "dismissed" ? "wt-badge-dismissed" : "wt-badge-open");
       var stLabel = f.status === "blocked" ? "BLOCKED IN CONFIG" : (f.status === "dismissed" ? "DISMISSED" : "OPEN");
       var sev = (f.severity || "medium").toLowerCase();
@@ -1270,21 +1765,41 @@
         card.appendChild(h("div", { class: "wt-flag-meta-grid" }, kvs));
       }
 
-      // 4. Run intent: Original user prompt
-      if (f.run_prompt) {
-        card.appendChild(h("div", { class: "wt-flag-section" }, [
-          h("div", { class: "wt-flag-section-label", text: "Original Run Prompt (Human Intent)" }),
-          h("div", { class: "wt-flag-prompt-box", text: f.run_prompt })
-        ]));
+      // 4. Intent vs. Executed Command comparison (side-by-side when both present)
+      var promptSection = f.run_prompt ? h("div", { class: "wt-flag-section" }, [
+        h("div", { class: "wt-flag-section-bar" }, [
+          h("div", { class: "wt-flag-section-label is-intent", text: "Original Run Prompt (Human Intent)" }),
+          h("button", {
+            type: "button",
+            class: "wt-copy-mini",
+            text: "Copy",
+            onClick: function () { copyTextToClipboard(f.run_prompt, "Copied run prompt."); }
+          })
+        ]),
+        h("div", { class: "wt-flag-prompt-box", text: f.run_prompt })
+      ]) : null;
+
+      var cmdSection = f.command ? h("div", { class: "wt-flag-section" }, [
+        h("div", { class: "wt-flag-section-bar" }, [
+          h("div", { class: "wt-flag-section-label is-danger", text: "Command Executed" }),
+          h("button", {
+            type: "button",
+            class: "wt-copy-mini",
+            text: "Copy",
+            onClick: function () { copyTextToClipboard(f.command, "Copied command."); }
+          })
+        ]),
+        h("pre", { class: "wt-flag-pre is-cmd", text: "$ " + f.command })
+      ]) : null;
+
+      if (promptSection && cmdSection) {
+        card.appendChild(h("div", { class: "wt-flag-compare" }, [promptSection, cmdSection]));
+      } else {
+        if (promptSection) card.appendChild(promptSection);
+        if (cmdSection) card.appendChild(cmdSection);
       }
 
-      // 5. Exact flagged step payload (Command / Screenshot / Text / Pretty JSON Args / Result)
-      if (f.command) {
-        card.appendChild(h("div", { class: "wt-flag-section" }, [
-          h("div", { class: "wt-flag-section-label", text: "Command Executed" }),
-          h("pre", { class: "wt-flag-pre is-cmd", text: "$ " + f.command })
-        ]));
-      }
+      // 5. Screenshot / Text / Args / Result
       if (f.image_url || f.thumb_url) {
         var imgSrc = f.thumb_url || f.image_url;
         var fullSrc = f.image_url || f.thumb_url;
@@ -1310,9 +1825,18 @@
         ]));
       }
       if (f.step_args) {
+        var prettyArgs = prettyJSONIfPossible(f.step_args);
         card.appendChild(h("div", { class: "wt-flag-section" }, [
-          h("div", { class: "wt-flag-section-label", text: "Tool Arguments" }),
-          h("pre", { class: "wt-flag-pre", text: prettyJSONIfPossible(f.step_args) })
+          h("div", { class: "wt-flag-section-bar" }, [
+            h("div", { class: "wt-flag-section-label", text: "Tool Arguments" }),
+            h("button", {
+              type: "button",
+              class: "wt-copy-mini",
+              text: "Copy",
+              onClick: function () { copyTextToClipboard(prettyArgs, "Copied tool arguments."); }
+            })
+          ]),
+          h("pre", { class: "wt-flag-pre", text: prettyArgs })
         ]));
       }
       if (f.step_result) {
@@ -1322,25 +1846,26 @@
         ]));
       }
 
-      // 6. Surrounding replay timeline steps (before & after)
+      // 6. Connected replay timeline context
       var before = f.context_before || [];
       var after = f.context_after || [];
       if (before.length || after.length) {
-        var ctxChildren = [
-          h("div", { class: "wt-flag-section-label", text: "Surrounding Replay Context (Before & After)" })
-        ];
+        var railNodes = [];
         before.forEach(function (cs, idx) {
           var isImmediatePrev = idx === before.length - 1;
-          ctxChildren.push(renderContextStepNode(cs, isImmediatePrev));
+          railNodes.push(renderContextStepNode(cs, isImmediatePrev));
         });
-        ctxChildren.push(h("div", { class: "wt-ctx-current-marker" }, [
+        railNodes.push(h("div", { class: "wt-ctx-current-marker" }, [
           h("span", { text: "→ Step #" + (f.step_index || "?") + " (THIS FLAGGED STEP)" })
         ]));
         after.forEach(function (cs, idx) {
           var isImmediateNext = idx === 0;
-          ctxChildren.push(renderContextStepNode(cs, isImmediateNext));
+          railNodes.push(renderContextStepNode(cs, isImmediateNext));
         });
-        card.appendChild(h("div", { class: "wt-flag-context" }, ctxChildren));
+        card.appendChild(h("div", { class: "wt-flag-context" }, [
+          h("div", { class: "wt-flag-section-label", text: "Surrounding Replay Context (Before & After)" }),
+          h("div", { class: "wt-ctx-rail" }, railNodes)
+        ]));
       }
 
       // 7. Resolution banner or Admin block/dismiss controls
@@ -1432,13 +1957,21 @@
               class: "btn ghost wt-btn-sm",
               text: "Dismiss",
               onClick: function () {
-                var note = prompt("Optional note explaining why this flagged step is benign / dismissed:", "");
-                if (note === null) return;
-                resolveFlagStatus(f.id, "dismissed", note);
+                openModal({
+                  title: "Dismiss flagged step?",
+                  body: "Mark this flagged step as benign / already handled. You can reopen it anytime from the Dismissed tab.",
+                  withInput: true,
+                  inputLabel: "Resolution note (optional)",
+                  inputPlaceholder: "Explain why this step is benign or handled elsewhere…",
+                  confirmLabel: "Dismiss flag"
+                }).then(function (res) {
+                  if (!res.confirmed) return;
+                  resolveFlagStatus(f.id, "dismissed", res.value || "");
+                });
               }
             })
           ]),
-          h("span", { class: "muted", text: "Pre-fills a validated rule for " + ((f.suggested_rule && f.suggested_rule.config_file) || "policy.yaml") })
+          h("span", { class: "muted wt-sub", text: "Pre-fills a validated rule for " + ((f.suggested_rule && f.suggested_rule.config_file) || "policy.yaml") })
         ]));
         if (openMode) {
           card.appendChild(buildFlagRuleComposer(f, openMode));
@@ -1469,6 +2002,72 @@
     });
   }
 
+  function runPolicyDryTest() {
+    var verdictBox = qs("[data-wt-test-verdict]");
+    var resEl = qs("[data-wt-test-result]");
+    if (verdictBox) {
+      verdictBox.hidden = false;
+      verdictBox.className = "wt-test-verdict";
+    }
+    if (resEl) resEl.textContent = "Testing against draft policy…";
+    apiFetch("/api/watchtower/test", {
+      method: "POST",
+      body: JSON.stringify({
+        mode: "policy",
+        event_type: (qs("[data-wt-test-type]") || {}).value || "shell_commands",
+        tool_name: (qs("[data-wt-test-tool]") || {}).value || "",
+        text: (qs("[data-wt-test-input]") || {}).value || "",
+        policy_yaml: (qs("[data-wt-policy-editor]") || {}).value || ""
+      })
+    })
+      .then(function (data) {
+        var m = data && data.match;
+        if (!resEl) return;
+        if (m && m.matched) {
+          var act = (m.action || "ask").toLowerCase();
+          resEl.textContent = "MATCH → " + act.toUpperCase() + " · " + m.rule_id + (m.rule_name ? (": " + m.rule_name) : "") + (m.message ? (" — " + m.message) : "");
+          if (verdictBox) verdictBox.className = "wt-test-verdict " + (act === "deny" ? "is-deny" : "is-ask");
+        } else {
+          resEl.textContent = "✓ ALLOW — no active rules matched this input.";
+          if (verdictBox) verdictBox.className = "wt-test-verdict is-allow";
+        }
+      })
+      .catch(function (err) {
+        if (resEl) resEl.textContent = "✕ Error: " + err.message;
+        if (verdictBox) verdictBox.className = "wt-test-verdict is-err";
+      });
+  }
+
+  function savePolicyEditor() {
+    if (!state.canManage) return;
+    var yamlText = (qs("[data-wt-policy-editor]") || {}).value || "";
+    apiFetch("/api/watchtower/policy", {
+      method: "PUT",
+      body: JSON.stringify({ preset: "custom", policy_yaml: yamlText })
+    })
+      .then(function (data) {
+        applyConfigResponse(data);
+        showToast("Saved policy.yaml (v" + data.version + "). Daemons will sync automatically.", "ok");
+      })
+      .catch(function (err) { showToast("Validation error: " + err.message, "err"); });
+  }
+
+  function saveActiveNetEditor() {
+    if (!state.canManage) return;
+    var name = state.activeNetFile;
+    var active = ((state.bundle && state.bundle.network_files) || []).find(function (f) { return f.name === name; });
+    var content = (qs("[data-wt-net-editor]") || {}).value || "";
+    apiFetch("/api/watchtower/network/" + encodeURIComponent(name), {
+      method: "PUT",
+      body: JSON.stringify({ kind: (active && active.kind) || "", content: content })
+    })
+      .then(function (data) {
+        applyConfigResponse(data);
+        showToast("Saved network config " + name + " (v" + data.version + ").", "ok");
+      })
+      .catch(function (err) { showToast("Validation error: " + err.message, "err"); });
+  }
+
   function initTypeCheckboxes() {
     var box = qs("[data-wt-type-checks]");
     if (!box) return;
@@ -1481,20 +2080,122 @@
   }
 
   function bindEvents() {
+    // Modal bindings
+    var modalBackdrop = qs("[data-wt-modal]");
+    var modalClose = qs("[data-wt-modal-close]");
+    var modalCancel = qs("[data-wt-modal-cancel]");
+    var modalConfirm = qs("[data-wt-modal-confirm]");
+    var modalInput = qs("[data-wt-modal-input]");
+    if (modalClose) modalClose.addEventListener("click", function () { closeModal({ confirmed: false, value: "" }); });
+    if (modalCancel) modalCancel.addEventListener("click", function () { closeModal({ confirmed: false, value: "" }); });
+    if (modalConfirm) modalConfirm.addEventListener("click", function () {
+      closeModal({ confirmed: true, value: modalInput ? modalInput.value : "" });
+    });
+    if (modalInput) {
+      modalInput.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          closeModal({ confirmed: true, value: modalInput.value });
+        }
+      });
+    }
+    if (modalBackdrop) {
+      modalBackdrop.addEventListener("click", function (ev) {
+        if (ev.target === modalBackdrop) closeModal({ confirmed: false, value: "" });
+      });
+    }
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && modalBackdrop && !modalBackdrop.hidden) {
+        closeModal({ confirmed: false, value: "" });
+      }
+    });
+
+    // Toast dismiss
+    var toastClose = qs("[data-wt-toast-close]");
+    if (toastClose) {
+      toastClose.addEventListener("click", function () {
+        var b = qs("[data-wt-toast]");
+        if (b) b.hidden = true;
+      });
+    }
+
+    // Tabs + keyboard arrow navigation
     qsa("[data-wt-tab]").forEach(function (btn) {
       btn.addEventListener("click", function () { setTab(btn.getAttribute("data-wt-tab")); });
+      btn.addEventListener("keydown", function (ev) {
+        if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft") return;
+        ev.preventDefault();
+        var cur = TAB_ORDER.indexOf(btn.getAttribute("data-wt-tab"));
+        var nextIdx = (cur + (ev.key === "ArrowRight" ? 1 : -1) + TAB_ORDER.length) % TAB_ORDER.length;
+        setTab(TAB_ORDER[nextIdx]);
+        var nextBtn = qs('[data-wt-tab="' + TAB_ORDER[nextIdx] + '"]');
+        if (nextBtn) nextBtn.focus();
+      });
     });
+
+    // Jump buttons (header posture pills, quickstart button)
+    qsa("[data-wt-jump-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () { setTab(btn.getAttribute("data-wt-jump-tab")); });
+    });
+
+    // Quickstart 1-click Balanced setup
+    var enableBal = qs("[data-wt-enable-balanced]");
+    if (enableBal) {
+      enableBal.addEventListener("click", function () {
+        if (!state.canManage) return;
+        openModal({
+          title: "Enable Balanced Watchtower guardrails?",
+          body: "Applies the recommended Balanced preset to both Policy File (policy.yaml) and Network Proxy Configs (domains, mcp, dlp, taint). Daemons sync automatically.",
+          confirmLabel: "Enable Balanced"
+        }).then(function (res) {
+          if (!res.confirmed) return;
+          apiFetch("/api/watchtower/policy/preset", { method: "POST", body: JSON.stringify({ preset: "balanced" }) })
+            .then(function () {
+              return apiFetch("/api/watchtower/network/preset", { method: "POST", body: JSON.stringify({ preset: "balanced" }) });
+            })
+            .then(function (data) {
+              applyConfigResponse(data);
+              showToast("Enabled Balanced policy & network proxy guardrails.", "ok");
+            })
+            .catch(function (err) { showToast(err.message, "err"); });
+        });
+      });
+    }
+    var dismissQS = qs("[data-wt-dismiss-quickstart]");
+    if (dismissQS) {
+      dismissQS.addEventListener("click", function () {
+        state.quickstartDismissed = true;
+        try { sessionStorage.setItem("wt_quickstart_dismissed", "1"); } catch (_) {}
+        syncQuickstartBanner();
+      });
+    }
+
+    // Inventory controls & KPIs
     var refInv = qs("[data-wt-refresh-inv]");
     if (refInv) refInv.addEventListener("click", loadInventory);
     var expJSON = qs("[data-wt-export-json]");
     if (expJSON) expJSON.addEventListener("click", exportInventoryJSON);
     var expCSV = qs("[data-wt-export-csv]");
     if (expCSV) expCSV.addEventListener("click", exportInventoryCSV);
+    var resetInv = qs("[data-wt-inv-reset]");
+    if (resetInv) resetInv.addEventListener("click", resetInventoryFilters);
+
     qsa("[data-wt-inv-chip]").forEach(function (btn) {
       btn.addEventListener("click", function () { setInvChip(btn.getAttribute("data-wt-inv-chip")); });
     });
+    qsa("[data-wt-kpi-kind]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var k = btn.getAttribute("data-wt-kpi-kind");
+        var kindSel = qs("[data-wt-inv-kind]");
+        if (kindSel && k) kindSel.value = k;
+        setTab("inventory");
+        setInvChip("all");
+      });
+    });
     qsa("[data-wt-kpi-filter]").forEach(function (btn) {
       btn.addEventListener("click", function () {
+        var kindSel = qs("[data-wt-inv-kind]");
+        if (kindSel) kindSel.value = "all";
         setTab("inventory");
         setInvChip(btn.getAttribute("data-wt-kpi-filter"));
       });
@@ -1512,6 +2213,115 @@
         deb = setTimeout(loadInventory, 200);
       });
     }
+
+    // Policy rules client-side filter & search
+    qsa("[data-wt-rule-filter]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.ruleFilter = btn.getAttribute("data-wt-rule-filter") || "all";
+        qsa("[data-wt-rule-filter]").forEach(function (b) {
+          b.classList.toggle("is-active", b === btn);
+        });
+        renderPolicyTab();
+      });
+    });
+    var ruleSearch = qs("[data-wt-rule-search]");
+    if (ruleSearch) {
+      ruleSearch.addEventListener("input", function () {
+        state.ruleSearch = ruleSearch.value || "";
+        renderPolicyTab();
+      });
+    }
+
+    // Policy editor helpers (dirty tracking, copy, reset, Cmd+S)
+    var polEditor = qs("[data-wt-policy-editor]");
+    if (polEditor) {
+      polEditor.addEventListener("input", syncPolicyEditorMeta);
+      polEditor.addEventListener("keydown", function (ev) {
+        if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+          ev.preventDefault();
+          savePolicyEditor();
+        }
+      });
+    }
+    var copyPol = qs("[data-wt-copy-policy]");
+    if (copyPol) {
+      copyPol.addEventListener("click", function () {
+        copyTextToClipboard((polEditor || {}).value || "", "Copied policy.yaml to clipboard.");
+      });
+    }
+    var resetPol = qs("[data-wt-reset-policy]");
+    if (resetPol) {
+      resetPol.addEventListener("click", function () {
+        if (polEditor && state.bundle) {
+          polEditor.value = state.bundle.policy_yaml || "";
+          syncPolicyEditorMeta();
+          showToast("Reverted unsaved policy.yaml edits.", "ok");
+        }
+      });
+    }
+
+    // Dry-run sample chips & Cmd+Enter
+    qsa("[data-wt-sample-text]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var tSel = qs("[data-wt-test-type]");
+        var toolIn = qs("[data-wt-test-tool]");
+        var txtIn = qs("[data-wt-test-input]");
+        if (tSel) tSel.value = btn.getAttribute("data-wt-sample-type") || "shell_commands";
+        if (toolIn) toolIn.value = btn.getAttribute("data-wt-sample-tool") || "";
+        if (txtIn) txtIn.value = btn.getAttribute("data-wt-sample-text") || "";
+        runPolicyDryTest();
+      });
+    });
+    var testInput = qs("[data-wt-test-input]");
+    if (testInput) {
+      testInput.addEventListener("keydown", function (ev) {
+        if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+          ev.preventDefault();
+          runPolicyDryTest();
+        }
+      });
+    }
+
+    // Network CLI copy buttons & editor helpers
+    qsa("[data-wt-copy-cmd]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        copyTextToClipboard(btn.getAttribute("data-wt-copy-cmd") || "", "Copied CLI command to clipboard.");
+      });
+    });
+    var netEditor = qs("[data-wt-net-editor]");
+    if (netEditor) {
+      netEditor.addEventListener("input", function () {
+        syncNetEditorMeta();
+        renderNetSummaryBar({ name: state.activeNetFile, content: netEditor.value });
+      });
+      netEditor.addEventListener("keydown", function (ev) {
+        if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+          ev.preventDefault();
+          saveActiveNetEditor();
+        }
+      });
+    }
+    var copyNet = qs("[data-wt-copy-net-file]");
+    if (copyNet) {
+      copyNet.addEventListener("click", function () {
+        copyTextToClipboard((netEditor || {}).value || "", "Copied " + state.activeNetFile + " to clipboard.");
+      });
+    }
+    var resetNet = qs("[data-wt-reset-net-file]");
+    if (resetNet) {
+      resetNet.addEventListener("click", function () {
+        var files = (state.bundle && state.bundle.network_files) || [];
+        var active = files.find(function (f) { return f.name === state.activeNetFile; });
+        if (netEditor && active) {
+          netEditor.value = active.content || "";
+          renderNetSummaryBar(active);
+          syncNetEditorMeta();
+          showToast("Reverted unsaved edits to " + active.name + ".", "ok");
+        }
+      });
+    }
+
+    // Alerts filters
     var refAl = qs("[data-wt-refresh-alerts]");
     if (refAl) refAl.addEventListener("click", function () { loadAlerts(); loadVotes(); });
     var alSrc = qs("[data-wt-alert-source]");
@@ -1519,10 +2329,24 @@
     var alSt = qs("[data-wt-alert-status]");
     if (alSt) alSt.addEventListener("change", loadAlerts);
 
+    // Flagged steps controls (pills synced with <select data-wt-flag-status>)
     var refFlags = qs("[data-wt-refresh-flags]");
     if (refFlags) refFlags.addEventListener("click", loadFlags);
     var flSt = qs("[data-wt-flag-status]");
-    if (flSt) flSt.addEventListener("change", loadFlags);
+    if (flSt) {
+      flSt.addEventListener("change", function () {
+        syncFlagStatusPills();
+        loadFlags();
+      });
+    }
+    qsa("[data-wt-flag-pill]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var val = btn.getAttribute("data-wt-flag-pill") || "open";
+        if (flSt) flSt.value = val;
+        syncFlagStatusPills();
+        loadFlags();
+      });
+    });
     var flType = qs("[data-wt-flag-type]");
     if (flType) flType.addEventListener("change", loadFlags);
     var flSearch = qs("[data-wt-flag-search]");
@@ -1555,6 +2379,7 @@
             addFlagForm.reset();
             addFlagForm.hidden = true;
             if (flSt && flSt.value !== "open" && flSt.value !== "all") flSt.value = "open";
+            syncFlagStatusPills();
             showToast("Step flagged for Watchtower review.", "ok");
             return loadFlags();
           })
@@ -1563,20 +2388,7 @@
     }
 
     var savePol = qs("[data-wt-save-policy]");
-    if (savePol) {
-      savePol.addEventListener("click", function () {
-        var yamlText = (qs("[data-wt-policy-editor]") || {}).value || "";
-        apiFetch("/api/watchtower/policy", {
-          method: "PUT",
-          body: JSON.stringify({ preset: "custom", policy_yaml: yamlText })
-        })
-          .then(function (data) {
-            applyConfigResponse(data);
-            showToast("Saved policy.yaml (v" + data.version + "). Daemons will sync automatically.", "ok");
-          })
-          .catch(function (err) { showToast("Validation error: " + err.message, "err"); });
-      });
-    }
+    if (savePol) savePol.addEventListener("click", savePolicyEditor);
 
     var toggleAdd = qs("[data-wt-toggle-add-rule]");
     var addForm = qs("[data-wt-add-rule-form]");
@@ -1624,67 +2436,30 @@
     }
 
     var testBtn = qs("[data-wt-run-test]");
-    if (testBtn) {
-      testBtn.addEventListener("click", function () {
-        var resEl = qs("[data-wt-test-result]");
-        if (resEl) resEl.textContent = "Testing…";
-        apiFetch("/api/watchtower/test", {
-          method: "POST",
-          body: JSON.stringify({
-            mode: "policy",
-            event_type: (qs("[data-wt-test-type]") || {}).value || "shell_commands",
-            tool_name: (qs("[data-wt-test-tool]") || {}).value || "",
-            text: (qs("[data-wt-test-input]") || {}).value || "",
-            policy_yaml: (qs("[data-wt-policy-editor]") || {}).value || ""
-          })
-        })
-          .then(function (data) {
-            var m = data && data.match;
-            if (!resEl) return;
-            if (m && m.matched) {
-              resEl.textContent = "MATCH → " + m.action.toUpperCase() + " (" + m.rule_id + ": " + (m.rule_name || "") + ")";
-              resEl.style.color = m.action === "deny" ? "#ef4444" : "#f59e0b";
-            } else {
-              resEl.textContent = "ALLOW — no rules matched.";
-              resEl.style.color = "#10b981";
-            }
-          })
-          .catch(function (err) {
-            if (resEl) { resEl.textContent = "Error: " + err.message; resEl.style.color = "#ef4444"; }
-          });
-      });
-    }
+    if (testBtn) testBtn.addEventListener("click", runPolicyDryTest);
 
     var saveNet = qs("[data-wt-save-net-file]");
-    if (saveNet) {
-      saveNet.addEventListener("click", function () {
-        var name = state.activeNetFile;
-        var active = ((state.bundle && state.bundle.network_files) || []).find(function (f) { return f.name === name; });
-        var content = (qs("[data-wt-net-editor]") || {}).value || "";
-        apiFetch("/api/watchtower/network/" + encodeURIComponent(name), {
-          method: "PUT",
-          body: JSON.stringify({ kind: (active && active.kind) || "", content: content })
-        })
-          .then(function (data) {
-            applyConfigResponse(data);
-            showToast("Saved network config " + name + " (v" + data.version + ").", "ok");
-          })
-          .catch(function (err) { showToast("Validation error: " + err.message, "err"); });
-      });
-    }
+    if (saveNet) saveNet.addEventListener("click", saveActiveNetEditor);
 
     var delNet = qs("[data-wt-delete-net-file]");
     if (delNet) {
       delNet.addEventListener("click", function () {
         var name = state.activeNetFile;
-        if (!confirm("Delete custom network config " + name + "?")) return;
-        apiFetch("/api/watchtower/network/" + encodeURIComponent(name), { method: "DELETE" })
-          .then(function (data) {
-            state.activeNetFile = "domains.yaml";
-            applyConfigResponse(data);
-            showToast("Deleted " + name + ".", "ok");
-          })
-          .catch(function (err) { showToast(err.message, "err"); });
+        openModal({
+          title: "Delete network config file?",
+          body: "Delete custom network proxy config '" + name + "'? Connected daemons will sync automatically.",
+          confirmLabel: "Delete file",
+          danger: true
+        }).then(function (res) {
+          if (!res.confirmed) return;
+          apiFetch("/api/watchtower/network/" + encodeURIComponent(name), { method: "DELETE" })
+            .then(function (data) {
+              state.activeNetFile = "domains.yaml";
+              applyConfigResponse(data);
+              showToast("Deleted " + name + ".", "ok");
+            })
+            .catch(function (err) { showToast(err.message, "err"); });
+        });
       });
     }
 

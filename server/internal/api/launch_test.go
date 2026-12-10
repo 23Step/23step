@@ -1561,3 +1561,340 @@ func TestCloudLaunchDropdownsModelsAndKeyboardUX(t *testing.T) {
 		waitJS(t, ws, `document.getElementById("launch-model").value === "" && document.getElementById("launch-opt-label").textContent === "Options"`)
 	})
 }
+
+func TestCloudLaunchHistoryCollapseAndTitleAlignment(t *testing.T) {
+	requireChrome(t)
+
+	dir := t.TempDir()
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   dir,
+		OwnerEmail: testOwner,
+		Team:       testMember,
+		ServeMCP:   "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+	ctx := context.Background()
+
+	aliceP, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "alice-launch", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeLaunch})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postBearer := func(path string, payload any) (int, string) {
+		t.Helper()
+		b, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+launchKey)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, readBody(t, resp)
+	}
+
+	// Seed 2 sessions across 2 workspaces so Quick Resume and Workspace chips both render.
+	for _, s := range []struct {
+		sid, conv, title, ws string
+	}{
+		{"claude-agent-ui-1", "ui-1", "Short", "/Users/alice/app"},
+		{"claude-agent-ui-2", "ui-2", "Fix login redirect edge case", "/Users/alice/other-repo"},
+	} {
+		code, body := postBearer("/runs/reconcile", contract.ReconcileRequest{
+			Hostname: "alice-mbp",
+			Sessions: []contract.ReconcileSession{{
+				Harness: "claude", SessionID: s.sid, ConversationID: s.conv, SessionTitle: s.title,
+				Workspace: s.ws, Hostname: "alice-mbp", CreateMissingRuns: true,
+				Runs: []contract.ReconcileRun{{
+					Prompt: s.title, Model: "claude-sonnet-4-6", CreateIfMissing: true, Finalized: true,
+					Steps: []contract.ReconcileStep{{Key: "s1", Kind: "thought", Text: "ok", Status: "ok"}},
+				}},
+			}},
+		})
+		if code != http.StatusOK {
+			t.Fatalf("seed %s got %d: %s", s.sid, code, body)
+		}
+	}
+
+	createJob := func(prompt string) string {
+		t.Helper()
+		code, body := postBearer("/app/launch", createLaunchBody{
+			Hostname:  "alice-mbp",
+			Harness:   "claude",
+			Workspace: "/Users/alice/app",
+			Prompt:    prompt,
+		})
+		if code != http.StatusCreated {
+			t.Fatalf("create launch %q got %d: %s", prompt, code, body)
+		}
+		var out struct {
+			Launch tenant.SessionLaunchJob `json:"launch"`
+		}
+		if err := json.Unmarshal([]byte(body), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Launch.ID
+	}
+
+	failedID := createJob("Short fail")
+	completedID := createJob("Completed refactor task")
+	runningID := createJob("Run")
+	if code, body := postBearer("/sessions/launches/claim", claimLaunchesBody{Hostname: "alice-mbp", Limit: 10}); code != http.StatusOK {
+		t.Fatalf("claim got %d: %s", code, body)
+	}
+	if code, body := postBearer("/sessions/launches/"+failedID+"/status", tenant.UpdateSessionLaunchStatusInput{
+		Status:     tenant.LaunchStatusFailed,
+		Error:      "claude binary exited with status 1",
+		OutputTail: "Error: API token expired",
+	}); code != http.StatusOK {
+		t.Fatalf("mark failed got %d: %s", code, body)
+	}
+	if code, body := postBearer("/sessions/launches/"+completedID+"/status", tenant.UpdateSessionLaunchStatusInput{
+		Status:     tenant.LaunchStatusCompleted,
+		OutputTail: "All done",
+	}); code != http.StatusOK {
+		t.Fatalf("mark completed got %d: %s", code, body)
+	}
+	if code, body := postBearer("/sessions/launches/"+runningID+"/status", tenant.UpdateSessionLaunchStatusInput{
+		Status: tenant.LaunchStatusRunning,
+		PID:    9999,
+	}); code != http.StatusOK {
+		t.Fatalf("mark running got %d: %s", code, body)
+	}
+	_ = createJob("Very long pending launch prompt that should cleanly left-align and truncate with ellipsis when horizontal space is constrained in the launches list")
+
+	port, ws, logBuf := launchChrome(t, append([]string{"--force-device-scale-factor=1"}, devToolsLoopbackArgs()...)...)
+	setChromeWindow(t, port, ws, 1366, 900)
+	cdpCall(t, ws, "Network.setCookie", map[string]any{
+		"name": sessionCookie, "value": stepCookie(testOwner).Value, "url": ts.URL,
+	})
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/launch"})
+	time.Sleep(250 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `document.querySelectorAll("#launch-history .launch-job").length === 4`)
+
+	// 1. All launches (including failed, running, completed, pending) must start collapsed by default.
+	initialJSON := evalJS(t, ws, `JSON.stringify({
+		total: document.querySelectorAll("#launch-history .launch-job").length,
+		expandedPanels: document.querySelectorAll("#launch-history .launch-job-exp").length,
+		expandedToggles: Array.from(document.querySelectorAll("#launch-history .launch-job-toggle")).filter((b) => b.getAttribute("aria-expanded") !== "false").length,
+		statuses: Array.from(document.querySelectorAll("#launch-history .launch-job")).map((el) => ({
+			status: (el.querySelector(".launch-badge") && el.querySelector(".launch-badge").textContent) || "",
+			expanded: el.querySelector(".launch-job-toggle").getAttribute("aria-expanded"),
+			hasExp: !!el.querySelector(".launch-job-exp")
+		}))
+	})`)
+	var initial struct {
+		Total           int `json:"total"`
+		ExpandedPanels  int `json:"expandedPanels"`
+		ExpandedToggles int `json:"expandedToggles"`
+		Statuses        []struct {
+			Status   string `json:"status"`
+			Expanded string `json:"expanded"`
+			HasExp   bool   `json:"hasExp"`
+		} `json:"statuses"`
+	}
+	if err := json.Unmarshal([]byte(initialJSON), &initial); err != nil {
+		t.Fatal(err)
+	}
+	if initial.Total != 4 || initial.ExpandedPanels != 0 || initial.ExpandedToggles != 0 {
+		t.Fatalf("expected all 4 launches collapsed by default, got %+v", initial)
+	}
+
+	// 2. Clicking a failed launch expands it (showing error details), and clicking again collapses it.
+	evalJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Short fail"));
+		row.querySelector(".launch-job-toggle").click();
+	})()`)
+	waitJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Short fail"));
+		return !!row && row.querySelector(".launch-job-toggle").getAttribute("aria-expanded") === "true" && !!row.querySelector(".launch-job-exp") && row.querySelector(".launch-job-exp").textContent.includes("claude binary exited with status 1");
+	})()`)
+	evalJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Short fail"));
+		row.querySelector(".launch-job-toggle").click();
+	})()`)
+	waitJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Short fail"));
+		return !!row && row.querySelector(".launch-job-toggle").getAttribute("aria-expanded") === "false" && !row.querySelector(".launch-job-exp");
+	})()`)
+
+	// 3. Submitting a new launch also leaves launches collapsed by default, and it can be expanded/collapsed.
+	evalJS(t, ws, `(() => {
+		const ta = document.getElementById("launch-prompt");
+		ta.value = "Newly submitted launch";
+		ta.dispatchEvent(new Event("input", {bubbles:true}));
+		document.getElementById("launch-submit").click();
+	})()`)
+	waitJS(t, ws, `document.querySelectorAll("#launch-history .launch-job").length === 5`)
+	afterSubmitExp := evalJS(t, ws, `String(document.querySelectorAll("#launch-history .launch-job-exp").length)`)
+	if afterSubmitExp != "0" {
+		t.Fatalf("expected newly submitted launch to start collapsed by default, got %s expanded panels", afterSubmitExp)
+	}
+	evalJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Newly submitted launch"));
+		row.querySelector(".launch-job-toggle").click();
+	})()`)
+	waitJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Newly submitted launch"));
+		return !!row && row.querySelector(".launch-job-toggle").getAttribute("aria-expanded") === "true" && !!row.querySelector(".launch-job-exp");
+	})()`)
+	evalJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Newly submitted launch"));
+		row.querySelector(".launch-job-toggle").click();
+	})()`)
+	waitJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Newly submitted launch"));
+		return !!row && row.querySelector(".launch-job-toggle").getAttribute("aria-expanded") === "false" && !row.querySelector(".launch-job-exp");
+	})()`)
+
+	// 4. Verify titles and row toggles are left-aligned (not centered by global button CSS).
+	geomJSON := evalJS(t, ws, `JSON.stringify((() => {
+		const colRect = document.querySelector(".launch-col").getBoundingClientRect();
+		const h1Rect = document.querySelector(".launch-top h1").getBoundingClientRect();
+		const histH2Rect = document.querySelector(".launch-hist-head h2").getBoundingClientRect();
+		const jobs = Array.from(document.querySelectorAll("#launch-history .launch-job")).map((el) => {
+			const tog = el.querySelector(".launch-job-toggle");
+			const caret = tog.firstElementChild;
+			const badge = tog.querySelector(".launch-badge");
+			const prompt = tog.querySelector(".launch-job-prompt-inline");
+			const togR = tog.getBoundingClientRect();
+			const caretR = caret.getBoundingClientRect();
+			const badgeR = badge.getBoundingClientRect();
+			const promptR = prompt.getBoundingClientRect();
+			const cs = getComputedStyle(tog);
+			const pcs = getComputedStyle(prompt);
+			return {
+				text: prompt.textContent,
+				justify: cs.justifyContent,
+				textAlign: pcs.textAlign,
+				caretOffsetFromTogLeft: Math.round(caretR.left - togR.left),
+				promptGapFromBadge: Math.round(promptR.left - badgeR.right),
+				caretLeft: Math.round(caretR.left),
+				promptLeft: Math.round(promptR.left),
+				togMidX: Math.round(togR.left + togR.width / 2),
+			};
+		});
+		const qbtns = Array.from(document.querySelectorAll("#launch-quick-grid .launch-qbtn")).map((b) => {
+			const cs = getComputedStyle(b);
+			const br = b.getBoundingClientRect();
+			const tr = b.querySelector(".launch-qbtn-title").getBoundingClientRect();
+			return {
+				justify: cs.justifyContent,
+				textAlign: getComputedStyle(b.querySelector(".launch-qbtn-title")).textAlign,
+				titleOffsetFromBtnLeft: Math.round(tr.left - br.left),
+			};
+		});
+		const cmdTog = document.getElementById("launch-cmd-toggle");
+		const cmdJustify = getComputedStyle(cmdTog).justifyContent;
+		document.getElementById("launch-ws-trigger").click();
+		const wsChips = Array.from(document.querySelectorAll("#launch-ws-chips .launch-ws-chip")).map((b) => {
+			const cs = getComputedStyle(b);
+			return { display: cs.display, justify: cs.justifyContent, textAlign: cs.textAlign };
+		});
+		document.getElementById("launch-ws-trigger").click();
+		return {
+			colLeft: Math.round(colRect.left),
+			h1Left: Math.round(h1Rect.left),
+			histH2Left: Math.round(histH2Rect.left),
+			jobs,
+			qbtns,
+			cmdJustify,
+			wsChips,
+		};
+	})())`)
+	var geom struct {
+		ColLeft    int `json:"colLeft"`
+		H1Left     int `json:"h1Left"`
+		HistH2Left int `json:"histH2Left"`
+		Jobs       []struct {
+			Text                   string `json:"text"`
+			Justify                string `json:"justify"`
+			TextAlign              string `json:"textAlign"`
+			CaretOffsetFromTogLeft int    `json:"caretOffsetFromTogLeft"`
+			PromptGapFromBadge     int    `json:"promptGapFromBadge"`
+			CaretLeft              int    `json:"caretLeft"`
+			PromptLeft             int    `json:"promptLeft"`
+			TogMidX                int    `json:"togMidX"`
+		} `json:"jobs"`
+		Qbtns []struct {
+			Justify                string `json:"justify"`
+			TextAlign              string `json:"textAlign"`
+			TitleOffsetFromBtnLeft int    `json:"titleOffsetFromBtnLeft"`
+		} `json:"qbtns"`
+		CmdJustify string `json:"cmdJustify"`
+		WSChips    []struct {
+			Display   string `json:"display"`
+			Justify   string `json:"justify"`
+			TextAlign string `json:"textAlign"`
+		} `json:"wsChips"`
+	}
+	if err := json.Unmarshal([]byte(geomJSON), &geom); err != nil {
+		t.Fatal(err)
+	}
+	if absInt(geom.H1Left-geom.ColLeft) > 2 || absInt(geom.HistH2Left-geom.ColLeft) > 2 {
+		t.Fatalf("headings not left-aligned with column: col=%d h1=%d h2=%d", geom.ColLeft, geom.H1Left, geom.HistH2Left)
+	}
+	if len(geom.Jobs) != 5 {
+		t.Fatalf("expected 5 jobs in geometry check, got %d", len(geom.Jobs))
+	}
+	isStartJustify := func(v string) bool {
+		return v == "flex-start" || v == "flow-start" || v == "start" || v == "left"
+	}
+	firstCaretLeft := geom.Jobs[0].CaretLeft
+	for _, j := range geom.Jobs {
+		if !isStartJustify(j.Justify) || j.TextAlign != "left" {
+			t.Errorf("launch row %q not left-aligned: justify=%q textAlign=%q", j.Text, j.Justify, j.TextAlign)
+		}
+		if j.CaretOffsetFromTogLeft > 2 {
+			t.Errorf("launch row %q caret offset from toggle left=%dpx (want <=2px, centered?)", j.Text, j.CaretOffsetFromTogLeft)
+		}
+		if absInt(j.CaretLeft-firstCaretLeft) > 1 {
+			t.Errorf("launch row %q caret left=%dpx differs from row 0 (%dpx)", j.Text, j.CaretLeft, firstCaretLeft)
+		}
+		if j.PromptGapFromBadge < 0 || j.PromptGapFromBadge > 12 {
+			t.Errorf("launch row %q prompt gap from status badge=%dpx (want 0..12px)", j.Text, j.PromptGapFromBadge)
+		}
+		if j.PromptLeft >= j.TogMidX {
+			t.Errorf("launch row %q prompt starts at %dpx >= toggle midpoint %dpx (not left-aligned)", j.Text, j.PromptLeft, j.TogMidX)
+		}
+	}
+	for i, q := range geom.Qbtns {
+		if !isStartJustify(q.Justify) || q.TextAlign != "left" {
+			t.Errorf("quick resume card %d not left-aligned: %+v", i, q)
+		}
+	}
+	if !isStartJustify(geom.CmdJustify) {
+		t.Errorf("command preview toggle not left-aligned: justify=%q", geom.CmdJustify)
+	}
+	for i, w := range geom.WSChips {
+		if w.TextAlign != "left" || (w.Display != "block" && w.Justify != "space-between" && !isStartJustify(w.Justify)) {
+			t.Errorf("workspace chip %d not left-aligned: %+v", i, w)
+		}
+	}
+}
+
+func absInt(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}

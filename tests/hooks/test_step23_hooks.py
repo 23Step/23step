@@ -1560,5 +1560,238 @@ class ThinkingLevelExtractionTests(unittest.TestCase):
             self.assertEqual(self._span_attrs(sp_cur1[0]).get("gen_ai.request.reasoning_effort"), "low")
 
 
+class UnrecoveredGenericErrorTests(unittest.TestCase):
+    def _import_finalize(self):
+        if str(REPO_ROOT / ".agents" / "hooks") not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT / ".agents" / "hooks"))
+        from step23.core.finalize import classify_unfinalized_turn, extract_stop_outcome
+
+        return extract_stop_outcome, classify_unfinalized_turn
+
+    def test_unrecovered_generic_error_classifies_as_error_not_stopped_by_user(self):
+        extract_stop_outcome, classify_unfinalized_turn = self._import_finalize()
+        err_msg = (
+            'permission check failed for mcp "23step-local/get_run_summary": '
+            "user denied permission for mcp(23step-local/get_run_summary)\n"
+            "Do not attempt to circumvent this denial."
+        )
+        steps = [
+            {"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "Inspect the runs"},
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "content": "I'll inspect the runs.",
+                "tool_calls": [
+                    {
+                        "name": "call_mcp_tool",
+                        "args": {"ServerName": "23step-local", "ToolName": "get_run_summary"},
+                    }
+                ],
+            },
+            {
+                "step_index": 2,
+                "type": "GENERIC",
+                "status": "ERROR",
+                "error": err_msg,
+                "content": f"Created At: 2026-12-10T04:03:24+01:00\nEncountered error: {err_msg}",
+            },
+        ]
+
+        # Watcher / unfinalized turn with empty payload classifies as error with the tool's error detail.
+        outcome, raw_status, reason = classify_unfinalized_turn(steps, {}, has_transcript=True)
+        self.assertEqual(outcome, "error")
+        self.assertEqual(raw_status, "ERROR")
+        self.assertEqual(reason, err_msg)
+
+        # SessionEnd (which ignores generic payload.reason="other") also picks up the trailing GENERIC error.
+        se_outcome, se_status, se_reason = extract_stop_outcome(
+            {"hookEventName": "SessionEnd", "reason": "other"}, steps
+        )
+        self.assertEqual((se_outcome, se_status, se_reason), ("error", "ERROR", err_msg))
+
+        # Parallel sibling GENERIC DONE after GENERIC ERROR with no later PLANNER_RESPONSE still classifies as error.
+        parallel_steps = steps + [
+            {"step_index": 3, "type": "GENERIC", "status": "DONE", "content": "sibling finished"}
+        ]
+        p_outcome, p_status, p_reason = classify_unfinalized_turn(parallel_steps, {}, has_transcript=True)
+        self.assertEqual((p_outcome, p_status, p_reason), ("error", "ERROR", err_msg))
+
+        # Content-only GENERIC FAILED step falls back to content when error field is absent.
+        content_only_steps = steps[:2] + [
+            {"step_index": 2, "type": "GENERIC", "status": "FAILED", "content": "tool crashed unexpectedly"}
+        ]
+        c_outcome, c_status, c_reason = classify_unfinalized_turn(content_only_steps, {}, has_transcript=True)
+        self.assertEqual((c_outcome, c_status, c_reason), ("error", "ERROR", "tool crashed unexpectedly"))
+
+        # Quota / explicit user-cancel phrases in a GENERIC error still map to their specific outcomes.
+        quota_steps = steps[:2] + [
+            {"step_index": 2, "type": "GENERIC", "status": "ERROR", "error": "HTTP 429: quota exceeded"}
+        ]
+        self.assertEqual(classify_unfinalized_turn(quota_steps, {}, has_transcript=True)[0], "quota_exceeded")
+
+        cancel_steps = steps[:2] + [
+            {"step_index": 2, "type": "GENERIC", "status": "ERROR", "error": "Tool execution canceled by user"}
+        ]
+        self.assertEqual(classify_unfinalized_turn(cancel_steps, {}, has_transcript=True)[0], "stopped_by_user")
+
+    def test_recovered_generic_error_and_stop_hook_completion_are_preserved(self):
+        extract_stop_outcome, classify_unfinalized_turn = self._import_finalize()
+        base = [
+            {"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "Read missing file"},
+            {
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [{"name": "read_file", "args": {"Path": "/missing.txt"}}],
+            },
+            {"step_index": 2, "type": "GENERIC", "status": "ERROR", "error": "file does not exist"},
+        ]
+
+        # 1. Recovered via a subsequent final PLANNER_RESPONSE -> completed.
+        recovered = base + [
+            {"step_index": 3, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "That file does not exist."}
+        ]
+        self.assertEqual(classify_unfinalized_turn(recovered, {}, has_transcript=True)[0], "completed")
+
+        # 2. Recovered into a later PLANNER_RESPONSE with tool_calls, then interrupted -> stopped_by_user.
+        recovered_then_interrupted = base + [
+            {
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "sleep 60"}}],
+            }
+        ]
+        self.assertEqual(
+            classify_unfinalized_turn(recovered_then_interrupted, {}, has_transcript=True)[0], "stopped_by_user"
+        )
+
+        # 3. Normal Stop hook (terminationReason=NO_TOOL_CALL or explicit response) must not be turned
+        # into an error if transcript_full.jsonl lagged behind on an earlier GENERIC ERROR.
+        self.assertEqual(
+            extract_stop_outcome({"hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL"}, base)[0],
+            "completed",
+        )
+        self.assertEqual(
+            extract_stop_outcome(
+                {"hookEventName": "Stop", "prompt_response": "That file does not exist."}, base
+            )[0],
+            "completed",
+        )
+
+    def test_watcher_finalizes_unrecovered_generic_error_as_error(self):
+        import time
+
+        if str(REPO_ROOT / ".agents" / "hooks") not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT / ".agents" / "hooks"))
+        from step23.core.markers import save_active_run_id
+        from step23.core.state import daemon_state_dir, save_conv_info, write_json_file_atomic
+        from step23.core.watcher import watch_turn_loop
+
+        helper = WaitingForUserDeletionTests()
+        srv, finalized, fin_event = helper._setup_mock_api()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        api_base = f"http://127.0.0.1:{srv.server_port}"
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state_root = root / "state_root"
+            state_root.mkdir()
+            conv_id = "headless-mcp-denied-conv-1"
+            sess_id = f"gemini-agent-{conv_id}"
+            run_id = "76103963-8529-4a1e-a59c-81f365a31ee4"
+
+            agy_dir = root / "antigravity-cli"
+            logs_dir = agy_dir / "brain" / conv_id / ".system_generated" / "logs"
+            logs_dir.mkdir(parents=True)
+            tp = logs_dir / "transcript_full.jsonl"
+            err_msg = 'permission check failed for mcp "23step-local/get_run_summary": user denied permission'
+            tp.write_text(
+                "\n".join(
+                    json.dumps(x)
+                    for x in [
+                        {"step_index": 0, "type": "USER_INPUT", "status": "DONE", "content": "Inspect prior runs"},
+                        {
+                            "step_index": 1,
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "tool_calls": [
+                                {
+                                    "name": "call_mcp_tool",
+                                    "args": {"ServerName": "23step-local", "ToolName": "get_run_summary"},
+                                }
+                            ],
+                        },
+                        {"step_index": 2, "type": "GENERIC", "status": "ERROR", "error": err_msg},
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            db_path = agy_dir / "conversation_summaries.db"
+            helper._create_agy_db(db_path, conv_id, "CASCADE_RUN_STATUS_IDLE")
+
+            saved_env = {}
+            overrides = {
+                "STEP23_STATE_ROOT": str(state_root),
+                "STEP23_OTEL_KEY": "test-key",
+                "STEP23_TURN_POLL_SECONDS": "0.05",
+                "STEP23_TURN_MAX_SECONDS": "10",
+            }
+            for k, v in overrides.items():
+                saved_env[k] = os.environ.get(k)
+                os.environ[k] = v
+            try:
+                st_dir = Path(daemon_state_dir(sess_id))
+                st_dir.mkdir(parents=True, exist_ok=True)
+                save_active_run_id(str(st_dir), run_id, api_base=api_base)
+                save_conv_info(
+                    conv_id,
+                    {
+                        "run_id": run_id,
+                        "session_id": sess_id,
+                        "conversation_id": conv_id,
+                        "transcript_path": str(tp),
+                        "finalized": False,
+                        "harness": "gemini",
+                        "client_name": "antigravity-cli",
+                        "harness_pid": os.getpid(),
+                    },
+                    api_base=api_base,
+                )
+                spec_path = st_dir / "turn_watch.json"
+                write_json_file_atomic(
+                    str(spec_path),
+                    {
+                        "raw_session": conv_id,
+                        "session_id": sess_id,
+                        "state_dir": str(st_dir),
+                        "transcript_path": str(tp),
+                        "endpoint": api_base,
+                        "api_base": api_base,
+                        "harness": "gemini",
+                        "client_name": "antigravity-cli",
+                        "harness_pid": os.getpid(),
+                        "db_path": str(db_path),
+                        "started_at": time.time() - 5.0,
+                    },
+                )
+
+                watch_turn_loop(str(spec_path))
+                self.assertTrue(fin_event.wait(2.0), "watcher did not finalize unrecovered GENERIC ERROR run")
+                self.assertEqual(len(finalized), 1)
+                self.assertEqual(finalized[0].get("outcome"), "error")
+                self.assertEqual(finalized[0].get("status"), "ERROR")
+                self.assertEqual(finalized[0].get("reason"), err_msg)
+            finally:
+                for k, old in saved_env.items():
+                    if old is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = old
+
+
 if __name__ == "__main__":
     unittest.main()

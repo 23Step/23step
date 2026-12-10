@@ -40,10 +40,15 @@ Usage:
 Agents:
   antigravity (agy, antigravity-cli), claude (claude-code), codex, copilot (github-copilot, copilot-cli), cursor, gemini (gemini-cli), all
 
-Note:
-  Installing for antigravity also adds "mcp(<name>/*)" under permissions.allow
-  in ~/.gemini/antigravity-cli/settings.json so headless "agy -p" runs can call
-  23step MCP tools without interactive approval.
+Notes:
+  - Installing for antigravity also adds "mcp(<name>/*)" under permissions.allow
+    in ~/.gemini/antigravity-cli/settings.json so headless "agy -p" runs can call
+    23step MCP tools without interactive approval.
+  - Installing for claude also adds read-only 23step MCP tool rules
+    (get_run_summary, inspect_step, search_run_logs, get_step_image) under
+    permissions.allow in ~/.claude/settings.json (or .claude/settings.json with
+    --repo) so headless "claude -p" launches can read 23step context without
+    interactive approval.
 
 Examples:
   23step mcp install --global --local claude cursor codex gemini antigravity
@@ -274,6 +279,13 @@ func mcpStatusCmd(args []string) int {
 				fmt.Printf("  %-12s %-42s %s\n", "", fmt.Sprintf("headless CLI allowed (mcp(%s/*))", rep.ServerName), a.CLISettingsPath)
 			} else {
 				fmt.Printf("  %-12s %-42s %s\n", "", fmt.Sprintf("headless CLI missing mcp(%s/*) — re-run `23step mcp install`", rep.ServerName), a.CLISettingsPath)
+			}
+		}
+		if a.Agent == "claude" && a.Configured && a.CLIAutoApproved != nil {
+			if *a.CLIAutoApproved {
+				fmt.Printf("  %-12s %-42s %s\n", "", fmt.Sprintf("headless CLI read-only allowed (mcp__%s__*)", rep.ServerName), a.CLISettingsPath)
+			} else {
+				fmt.Printf("  %-12s %-42s %s\n", "", fmt.Sprintf("headless CLI missing read-only mcp__%s__* allow rules — re-run `23step mcp install`", rep.ServerName), a.CLISettingsPath)
 			}
 		}
 	}

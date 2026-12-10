@@ -5,15 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/23Step/23step/cli/internal/hooksinstall"
 	"github.com/23Step/23step/cli/pkg/contract"
 )
 
@@ -815,4 +819,503 @@ func TestLocalLaunchObservedModelsPerHarness(t *testing.T) {
 	if len(codexModels) != 1 || codexModels[0] != "gpt-5.2-codex" {
 		t.Fatalf("expected codex models [gpt-5.2-codex], got %+v", codexModels)
 	}
+}
+
+// TestLocalLaunchClaudeMCPFreshInstallEndToEnd verifies the exact cross-harness
+// launch scenario after a fresh `23step mcp install --global claude`:
+// a prior non-Claude session is selected as MCP context and launched in Claude Code
+// with permission_mode="default" (headless `claude -p`).
+func TestLocalLaunchClaudeMCPFreshInstallEndToEnd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell / Claude CLI test")
+	}
+	evalDir := func(p string) string {
+		if real, err := filepath.EvalSymlinks(p); err == nil && real != "" {
+			return real
+		}
+		return p
+	}
+
+	rootDir := evalDir(t.TempDir())
+	ws := filepath.Join(rootDir, "repo")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(Config{DataDir: filepath.Join(rootDir, "data"), Version: "v0.4.16-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.localHostname = "launch-e2e-mac.local"
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	mcpURL := ts.URL + "/mcp"
+
+	const (
+		priorSessionID = "gemini-agent-320cb601-e2e"
+		seededFact     = "FACT_E2E_NVDA_AFTER_HOURS_9481"
+	)
+
+	ctx := context.Background()
+	priorRun, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+		SessionID:      priorSessionID,
+		ConversationID: "320cb601-e2e",
+		Hostname:       "launch-e2e-mac.local",
+		Workspace:      ws,
+		Prompt:         seededFact + " Nvidia 10-Q Red Flags Analysis",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'gemini', session_title = ? WHERE id = ?`, "Nvidia 10-Q Red Flags Analysis", priorRun.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Seed a prior Claude run on the same host so the Launch API enables Claude on this host.
+	claudeSeed, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+		SessionID:      "claude-agent-seed-1",
+		ConversationID: "seed-1",
+		Hostname:       "launch-e2e-mac.local",
+		Workspace:      ws,
+		Prompt:         "Prior claude session on host",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'claude' WHERE id = ?`, claudeSeed.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	postLaunch := func(t *testing.T, body contract.CreateSessionLaunchRequest) contract.SessionLaunchJob {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/app/launch", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("X-Step23-CSRF", srv.LaunchCSRFToken())
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /app/launch: %v", err)
+		}
+		defer resp.Body.Close()
+		respBytes, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("POST /app/launch got %d: %s", resp.StatusCode, string(respBytes))
+		}
+		var out struct {
+			Launch contract.SessionLaunchJob `json:"launch"`
+		}
+		if err := json.Unmarshal(respBytes, &out); err != nil {
+			t.Fatalf("unmarshal launch: %v (%s)", err, string(respBytes))
+		}
+		return out.Launch
+	}
+
+	waitLaunch := func(t *testing.T, id string, timeout time.Duration) contract.SessionLaunchJob {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			j, err := srv.store.GetSessionLaunch(ctx, id)
+			if err == nil && (j.Status == contract.LaunchStatusCompleted || j.Status == contract.LaunchStatusFailed) {
+				return j
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		j, _ := srv.store.GetSessionLaunch(ctx, id)
+		t.Fatalf("launch %s did not finish within %s (last=%+v)", id, timeout, j)
+		return contract.SessionLaunchJob{}
+	}
+
+	t.Run("FreshInstallConfigAndMCPFlow", func(t *testing.T) {
+		freshHome := evalDir(t.TempDir())
+		logDir := filepath.Join(freshHome, "logs")
+
+		// Simulate fresh `23step mcp install --global --url <local>/mcp claude`.
+		res, err := hooksinstall.InstallMCP(hooksinstall.MCPInstallOptions{
+			Agents:  []string{"claude"},
+			Global:  true,
+			RootDir: freshHome,
+			HomeDir: freshHome,
+			MCPURL:  mcpURL,
+		})
+		if err != nil {
+			t.Fatalf("InstallMCP claude: %v", err)
+		}
+		if res.ServerName != "23step-local" {
+			t.Fatalf("ServerName = %q, want 23step-local", res.ServerName)
+		}
+		rep := hooksinstall.StatusMCP(freshHome, freshHome, "23step-local", true, "")
+		foundClaude := false
+		for _, a := range rep.Agents {
+			if a.Agent == "claude" {
+				foundClaude = true
+				if !a.Configured || a.CLIAutoApproved == nil || !*a.CLIAutoApproved {
+					t.Fatalf("expected Claude configured & CLIAutoApproved=true after fresh install, got %+v", a)
+				}
+			}
+		}
+		if !foundClaude {
+			t.Fatalf("claude missing from StatusMCP: %+v", rep.Agents)
+		}
+
+		// Mock claude binary that checks ~/.claude/settings.json permissions.allow
+		// (enforcing headless default-mode permission rules) before calling /mcp.
+		mockClaude := filepath.Join(freshHome, "mock-claude")
+		script := `#!/bin/sh
+set -eu
+python3 - "$@" <<'PY'
+import json, os, sys, urllib.request
+args = sys.argv[1:]
+if "-p" not in args:
+    sys.stderr.write(f"missing -p flag: {args}\n")
+    sys.exit(2)
+if "--dangerously-skip-permissions" in args:
+    sys.stderr.write(f"unexpected --dangerously-skip-permissions in default mode: {args}\n")
+    sys.exit(2)
+home = os.environ["HOME"]
+with open(os.path.join(home, ".claude.json"), encoding="utf-8") as f:
+    mcp_url = json.load(f)["mcpServers"]["23step-local"]["url"]
+with open(os.path.join(home, ".claude", "settings.json"), encoding="utf-8") as f:
+    allow = json.load(f).get("permissions", {}).get("allow", [])
+for req in (
+    "mcp__23step-local__get_run_summary",
+    "mcp__23step-local__inspect_step",
+    "mcp__23step-local__search_run_logs",
+    "mcp__23step-local__get_step_image",
+):
+    if req not in allow:
+        print(f"Claude requested permissions to use {req}, but you haven't granted it yet.")
+        sys.exit(0)
+payload = json.dumps({
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {"name": "get_run_summary", "arguments": {"session_id": "` + priorSessionID + `"}},
+}).encode("utf-8")
+req = urllib.request.Request(mcp_url, data=payload, headers={"Content-Type": "application/json", "Accept": "application/json"})
+with urllib.request.urlopen(req, timeout=10) as resp:
+    data = json.loads(resp.read().decode("utf-8"))
+print(data["result"]["content"][0]["text"])
+PY
+`
+		if err := os.WriteFile(mockClaude, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Setenv("HOME", freshHome)
+		srv.launchHomeDir = freshHome
+		srv.launchLogDir = logDir
+		srv.launchLookPath = func(file string) (string, error) {
+			if file == "claude" {
+				return mockClaude, nil
+			}
+			return "", os.ErrNotExist
+		}
+
+		created := postLaunch(t, contract.CreateSessionLaunchRequest{
+			Hostname:        "launch-e2e-mac.local",
+			Harness:         "claude",
+			Workspace:       ws,
+			PermissionMode:  "default",
+			Prompt:          "Why did the stock crash after hours?",
+			ContextSessions: []string{priorSessionID},
+		})
+		if created.Mode != contract.LaunchModeMCPContext {
+			t.Fatalf("Mode = %q, want %q", created.Mode, contract.LaunchModeMCPContext)
+		}
+		done := waitLaunch(t, created.ID, 10*time.Second)
+		if done.Status != contract.LaunchStatusCompleted {
+			t.Fatalf("expected completed launch, got %+v", done)
+		}
+		if !strings.Contains(done.OutputTail, seededFact) {
+			t.Fatalf("expected launch output to contain seeded prior session fact %q, got:\n%s", seededFact, done.OutputTail)
+		}
+	})
+
+	t.Run("RealClaudeCLIHeadlessLaunch", func(t *testing.T) {
+		realClaude, err := exec.LookPath("claude")
+		if err != nil {
+			if os.Getenv("STEP23_REQUIRE_REAL_CLAUDE_E2E") == "1" {
+				t.Fatalf("STEP23_REQUIRE_REAL_CLAUDE_E2E=1 but claude binary not found: %v", err)
+			}
+			t.Skipf("claude CLI not installed on PATH (%v); skipping real Claude CLI E2E subtest", err)
+		}
+
+		// Hermetic mock Anthropic Messages API that directs the real `claude -p`
+		// binary to invoke a configured 23step MCP tool via ToolSearch -> tool_use
+		// and reports the exact tool_result back as final text.
+		var (
+			mu         sync.Mutex
+			targetTool string
+			targetArgs map[string]any
+		)
+		setTarget := func(tool string, args map[string]any) {
+			mu.Lock()
+			defer mu.Unlock()
+			targetTool = tool
+			targetArgs = args
+		}
+		mockAnthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/v1/messages") || strings.Contains(r.URL.Path, "count_tokens") {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"input_tokens":10}`))
+				return
+			}
+			var req struct {
+				Model    string `json:"model"`
+				Stream   bool   `json:"stream"`
+				Tools    []struct {
+					Name string `json:"name"`
+				} `json:"tools"`
+				Messages []struct {
+					Content any `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Model == "" {
+				req.Model = "claude-sonnet-4-6"
+			}
+
+			mu.Lock()
+			wantTool := targetTool
+			wantArgs := targetArgs
+			mu.Unlock()
+
+			hasWantTool := false
+			for _, tl := range req.Tools {
+				if tl.Name == wantTool {
+					hasWantTool = true
+					break
+				}
+			}
+
+			type toolRes struct {
+				ToolUseID string
+				IsError   bool
+				Text      string
+			}
+			var results []toolRes
+			for _, m := range req.Messages {
+				blocks, ok := m.Content.([]any)
+				if !ok {
+					continue
+				}
+				for _, rawBlk := range blocks {
+					blk, ok := rawBlk.(map[string]any)
+					if !ok || blk["type"] != "tool_result" {
+						continue
+					}
+					tr := toolRes{
+						ToolUseID: fmt.Sprint(blk["tool_use_id"]),
+						IsError:   blk["is_error"] == true,
+					}
+					switch c := blk["content"].(type) {
+					case string:
+						tr.Text = c
+					default:
+						b, _ := json.Marshal(c)
+						tr.Text = string(b)
+					}
+					results = append(results, tr)
+				}
+			}
+
+			hasTSResult := false
+			var finalResult *toolRes
+			for i := range results {
+				if results[i].ToolUseID == "toolu_ts" {
+					hasTSResult = true
+				}
+				if results[i].ToolUseID == "toolu_mcp" {
+					finalResult = &results[i]
+				}
+			}
+
+			var (
+				blocks     []map[string]any
+				stopReason string
+			)
+			switch {
+			case finalResult != nil:
+				blocks = []map[string]any{{
+					"type": "text",
+					"text": fmt.Sprintf("MCP_TOOL_RESULT is_error=%v body=%s", finalResult.IsError, finalResult.Text),
+				}}
+				stopReason = "end_turn"
+			case hasWantTool || hasTSResult:
+				blocks = []map[string]any{{
+					"type":  "tool_use",
+					"id":    "toolu_mcp",
+					"name":  wantTool,
+					"input": wantArgs,
+				}}
+				stopReason = "tool_use"
+			default:
+				blocks = []map[string]any{{
+					"type":  "tool_use",
+					"id":    "toolu_ts",
+					"name":  "ToolSearch",
+					"input": map[string]any{"query": "select:" + wantTool},
+				}}
+				stopReason = "tool_use"
+			}
+
+			if !req.Stream {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id":          "msg_e2e",
+					"type":        "message",
+					"role":        "assistant",
+					"model":       req.Model,
+					"content":     blocks,
+					"stop_reason": stopReason,
+					"usage":       map[string]any{"input_tokens": 10, "output_tokens": 10},
+				})
+				return
+			}
+
+			writeEvent := func(ev string, payload any) {
+				b, _ := json.Marshal(payload)
+				_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev, b)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			writeEvent("message_start", map[string]any{
+				"type": "message_start",
+				"message": map[string]any{
+					"id": "msg_e2e", "type": "message", "role": "assistant",
+					"content": []any{}, "model": req.Model, "stop_reason": nil,
+					"usage": map[string]any{"input_tokens": 10, "output_tokens": 1},
+				},
+			})
+			for i, blk := range blocks {
+				if blk["type"] == "tool_use" {
+					inputJSON, _ := json.Marshal(blk["input"])
+					writeEvent("content_block_start", map[string]any{
+						"type": "content_block_start", "index": i,
+						"content_block": map[string]any{"type": "tool_use", "id": blk["id"], "name": blk["name"], "input": map[string]any{}},
+					})
+					writeEvent("content_block_delta", map[string]any{
+						"type": "content_block_delta", "index": i,
+						"delta": map[string]any{"type": "input_json_delta", "partial_json": string(inputJSON)},
+					})
+					writeEvent("content_block_stop", map[string]any{"type": "content_block_stop", "index": i})
+				} else {
+					writeEvent("content_block_start", map[string]any{
+						"type": "content_block_start", "index": i,
+						"content_block": map[string]any{"type": "text", "text": ""},
+					})
+					writeEvent("content_block_delta", map[string]any{
+						"type": "content_block_delta", "index": i,
+						"delta": map[string]any{"type": "text_delta", "text": blk["text"]},
+					})
+					writeEvent("content_block_stop", map[string]any{"type": "content_block_stop", "index": i})
+				}
+			}
+			writeEvent("message_delta", map[string]any{
+				"type":  "message_delta",
+				"delta": map[string]any{"stop_reason": stopReason, "stop_sequence": nil},
+				"usage": map[string]any{"output_tokens": 10},
+			})
+			writeEvent("message_stop", map[string]any{"type": "message_stop"})
+		}))
+		defer mockAnthropic.Close()
+
+		t.Setenv("ANTHROPIC_BASE_URL", mockAnthropic.URL)
+		t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test-dummy")
+		t.Setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+		srv.launchLookPath = func(file string) (string, error) {
+			if file == "claude" {
+				return realClaude, nil
+			}
+			return "", os.ErrNotExist
+		}
+
+		// Phase 1 (negative regression control): without ~/.claude/settings.json permissions.allow,
+		// real `claude -p` denies mcp__23step-local__get_run_summary in default permission mode.
+		noPermHome := evalDir(t.TempDir())
+		noPermCfg, _ := json.Marshal(map[string]any{
+			"mcpServers": map[string]any{
+				"23step-local": map[string]any{"type": "http", "url": mcpURL},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(noPermHome, ".claude.json"), noPermCfg, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", noPermHome)
+		srv.launchHomeDir = noPermHome
+		srv.launchLogDir = filepath.Join(noPermHome, "logs")
+		setTarget("mcp__23step-local__get_run_summary", map[string]any{"session_id": priorSessionID})
+
+		negCreated := postLaunch(t, contract.CreateSessionLaunchRequest{
+			Hostname:        "launch-e2e-mac.local",
+			Harness:         "claude",
+			Workspace:       ws,
+			PermissionMode:  "default",
+			Prompt:          "Why did the stock crash after hours?",
+			ContextSessions: []string{priorSessionID},
+		})
+		negDone := waitLaunch(t, negCreated.ID, 30*time.Second)
+		if negDone.Status != contract.LaunchStatusCompleted {
+			t.Fatalf("negative control launch failed unexpectedly: %+v", negDone)
+		}
+		if !strings.Contains(negDone.OutputTail, "is_error=true") || !strings.Contains(negDone.OutputTail, "haven't granted it yet") {
+			t.Fatalf("expected negative control without settings.json to deny MCP tool, got:\n%s", negDone.OutputTail)
+		}
+
+		// Phase 2 (fresh install with fix): run hooksinstall.InstallMCP on a completely empty HOME,
+		// then launch via POST /app/launch with permission_mode="default". Real `claude -p` must
+		// allow mcp__23step-local__get_run_summary, call localserver /mcp, and return the seeded fact.
+		freshHome := evalDir(t.TempDir())
+		if _, err := hooksinstall.InstallMCP(hooksinstall.MCPInstallOptions{
+			Agents:  []string{"claude"},
+			Global:  true,
+			RootDir: freshHome,
+			HomeDir: freshHome,
+			MCPURL:  mcpURL,
+		}); err != nil {
+			t.Fatalf("fresh InstallMCP claude: %v", err)
+		}
+		t.Setenv("HOME", freshHome)
+		srv.launchHomeDir = freshHome
+		srv.launchLogDir = filepath.Join(freshHome, "logs")
+		setTarget("mcp__23step-local__get_run_summary", map[string]any{"session_id": priorSessionID})
+
+		posCreated := postLaunch(t, contract.CreateSessionLaunchRequest{
+			Hostname:        "launch-e2e-mac.local",
+			Harness:         "claude",
+			Workspace:       ws,
+			PermissionMode:  "default",
+			Prompt:          "Why did the stock crash after hours?",
+			ContextSessions: []string{priorSessionID},
+		})
+		posDone := waitLaunch(t, posCreated.ID, 30*time.Second)
+		if posDone.Status != contract.LaunchStatusCompleted {
+			t.Fatalf("fresh-install claude launch failed: %+v", posDone)
+		}
+		if !strings.Contains(posDone.OutputTail, "is_error=false") || !strings.Contains(posDone.OutputTail, seededFact) {
+			t.Fatalf("expected fresh-install real claude -p to read prior session fact %q via MCP, got:\n%s", seededFact, posDone.OutputTail)
+		}
+
+		// Phase 3 (least privilege): write tool annotate_run remains denied in default mode.
+		setTarget("mcp__23step-local__annotate_run", map[string]any{"run_id": priorRun.ID, "note": "should-be-denied"})
+		writeCreated := postLaunch(t, contract.CreateSessionLaunchRequest{
+			Hostname:        "launch-e2e-mac.local",
+			Harness:         "claude",
+			Workspace:       ws,
+			PermissionMode:  "default",
+			Prompt:          "Annotate the prior run",
+			ContextSessions: []string{priorSessionID},
+		})
+		writeDone := waitLaunch(t, writeCreated.ID, 30*time.Second)
+		if writeDone.Status != contract.LaunchStatusCompleted {
+			t.Fatalf("least-privilege launch failed unexpectedly: %+v", writeDone)
+		}
+		if !strings.Contains(writeDone.OutputTail, "is_error=true") || !strings.Contains(writeDone.OutputTail, "haven't granted it yet") {
+			t.Fatalf("expected write tool annotate_run to remain denied after fresh install, got:\n%s", writeDone.OutputTail)
+		}
+	})
 }

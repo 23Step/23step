@@ -99,6 +99,47 @@ func TestMCPInstallAndStatusAntigravityHeadlessPermission(t *testing.T) {
 	}
 }
 
+func TestMCPInstallAndStatusClaudeHeadlessPermission(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+
+	code := mcpCmd([]string{"install", "--global", "--local", "--dir", homeDir, "claude"})
+	if code != 0 {
+		t.Fatalf("mcp install exited %d, want 0", code)
+	}
+	settingsPath := filepath.Join(homeDir, ".claude", "settings.json")
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", settingsPath, err)
+	}
+	for _, want := range []string{
+		`"mcp__23step-local__get_run_summary"`,
+		`"mcp__23step-local__inspect_step"`,
+		`"mcp__23step-local__search_run_logs"`,
+		`"mcp__23step-local__get_step_image"`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("expected %s in %s, got:\n%s", want, settingsPath, raw)
+		}
+	}
+	if strings.Contains(string(raw), "annotate_run") {
+		t.Fatalf("write tool annotate_run must not be auto-allowed:\n%s", raw)
+	}
+	if code := mcpCmd([]string{"status", "--global", "--local", "--dir", homeDir}); code != 0 {
+		t.Fatalf("mcp status exited %d, want 0", code)
+	}
+	if code := mcpCmd([]string{"uninstall", "--global", "--local", "--dir", homeDir, "claude"}); code != 0 {
+		t.Fatalf("mcp uninstall exited %d, want 0", code)
+	}
+	after, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("read %s after uninstall: %v", settingsPath, err)
+	}
+	if strings.Contains(string(after), "mcp__23step-local__") {
+		t.Fatalf("expected mcp__23step-local__* rules removed after uninstall, got:\n%s", after)
+	}
+}
+
 func TestParseRetentionDuration(t *testing.T) {
 	d, err := parseRetentionDuration("14d")
 	if err != nil || d.Hours() != 14*24 {

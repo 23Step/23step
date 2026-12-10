@@ -1319,6 +1319,8 @@ and check which runs still have errors."</pre>
 
 <span class="cm">// Claude Code (~/.claude.json or .mcp.json)</span>
 { "mcpServers": { "23step-local": { "type": "http", "url": "http://127.0.0.1:8787/mcp" } } }
+<span class="cm">// + read-only headless `claude -p` allow rules (~/.claude/settings.json; added automatically by `23step mcp install`)</span>
+{ "permissions": { "allow": ["mcp__23step-local__get_run_summary", "mcp__23step-local__inspect_step", "mcp__23step-local__search_run_logs", "mcp__23step-local__get_step_image"] } }
 
 <span class="cm">// GitHub Copilot CLI (~/.copilot/mcp-config.json or .github/mcp.json)</span>
 { "mcpServers": { "23step-local": { "type": "http", "url": "http://127.0.0.1:8787/mcp", "tools": ["*"] } } }

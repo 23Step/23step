@@ -43,6 +43,14 @@ func TestInstallStatusUninstallMCPGlobalHTTPPreservesExisting(t *testing.T) {
 			"23step": map[string]any{"type": "http", "url": "https://mcp.23step.com/mcp"},
 		},
 	})
+	claudeSettingsPath := seedJSON(".claude/settings.json", map[string]any{
+		"theme": "auto",
+		"hooks": map[string]any{"PreToolUse": []any{}},
+		"permissions": map[string]any{
+			"allow": []string{"Bash(git status)"},
+			"deny":  []string{"Bash(rm -rf *)"},
+		},
+	})
 	cursorPath := seedJSON(".cursor/mcp.json", map[string]any{
 		"mcpServers": map[string]any{
 			"other": map[string]any{"command": "node", "args": []string{"srv.js"}},
@@ -84,8 +92,8 @@ url = "https://mcp.23step.com/mcp"
 	if res.Scope != "global" || res.Transport != "http" {
 		t.Fatalf("unexpected res metadata: %+v", res)
 	}
-	if len(res.UpdatedFiles) != len(AllMCPAgents)+1 {
-		t.Fatalf("UpdatedFiles = %v, want %d (configs + antigravity-cli settings)", res.UpdatedFiles, len(AllMCPAgents)+1)
+	if len(res.UpdatedFiles) != len(AllMCPAgents)+2 {
+		t.Fatalf("UpdatedFiles = %v, want %d (configs + antigravity-cli & claude settings.json)", res.UpdatedFiles, len(AllMCPAgents)+2)
 	}
 
 	// Verify each harness received the right Streamable HTTP schema while preserving existing entries.
@@ -134,6 +142,34 @@ url = "https://mcp.23step.com/mcp"
 	claudeLocal := claudeServers["23step-local"].(map[string]any)
 	if claudeLocal["type"] != "http" || claudeLocal["url"] != "http://127.0.0.1:8787/mcp" {
 		t.Fatalf("claude local entry = %v", claudeLocal)
+	}
+	claudeSettings := readDoc(claudeSettingsPath)
+	if claudeSettings["theme"] != "auto" {
+		t.Fatalf("claude settings theme lost: %v", claudeSettings)
+	}
+	if _, ok := claudeSettings["hooks"]; !ok {
+		t.Fatalf("claude settings hooks lost: %v", claudeSettings)
+	}
+	claudePerms := claudeSettings["permissions"].(map[string]any)
+	claudeAllow := claudePerms["allow"].([]any)
+	wantClaudeAllow := []string{
+		"Bash(git status)",
+		"mcp__23step-local__get_run_summary",
+		"mcp__23step-local__inspect_step",
+		"mcp__23step-local__search_run_logs",
+		"mcp__23step-local__get_step_image",
+	}
+	if len(claudeAllow) != len(wantClaudeAllow) {
+		t.Fatalf("claude permissions.allow = %v, want %v", claudeAllow, wantClaudeAllow)
+	}
+	for i, want := range wantClaudeAllow {
+		if claudeAllow[i] != want {
+			t.Fatalf("claude permissions.allow[%d] = %v, want %q (full=%v)", i, claudeAllow[i], want, claudeAllow)
+		}
+	}
+	claudeDeny := claudePerms["deny"].([]any)
+	if len(claudeDeny) != 1 || claudeDeny[0] != "Bash(rm -rf *)" {
+		t.Fatalf("claude permissions.deny lost: %v", claudeDeny)
 	}
 
 	cursorDoc := readDoc(cursorPath)
@@ -185,6 +221,11 @@ url = "https://mcp.23step.com/mcp"
 				t.Fatalf("StatusMCP[antigravity] CLI approval = %+v, want true at %s", a, agyCLISettingsPath)
 			}
 		}
+		if a.Agent == "claude" {
+			if a.CLIAutoApproved == nil || !*a.CLIAutoApproved || a.CLISettingsPath != claudeSettingsPath {
+				t.Fatalf("StatusMCP[claude] CLI approval = %+v, want true at %s", a, claudeSettingsPath)
+			}
+		}
 	}
 
 	// UninstallMCP should remove 23step-local cleanly while keeping existing entries intact.
@@ -198,8 +239,8 @@ url = "https://mcp.23step.com/mcp"
 	if err != nil {
 		t.Fatalf("UninstallMCP: %v", err)
 	}
-	if len(unres.UpdatedFiles) != len(AllMCPAgents)+1 {
-		t.Fatalf("UninstallMCP UpdatedFiles = %v, want %d", unres.UpdatedFiles, len(AllMCPAgents)+1)
+	if len(unres.UpdatedFiles) != len(AllMCPAgents)+2 {
+		t.Fatalf("UninstallMCP UpdatedFiles = %v, want %d", unres.UpdatedFiles, len(AllMCPAgents)+2)
 	}
 	repAfter := StatusMCP(home, home, "", true, "")
 	for _, a := range repAfter.Agents {
@@ -208,6 +249,9 @@ url = "https://mcp.23step.com/mcp"
 		}
 		if a.Agent == "antigravity" && (a.CLIAutoApproved == nil || *a.CLIAutoApproved) {
 			t.Fatalf("StatusMCP[antigravity] still CLIAutoApproved after uninstall: %+v", a)
+		}
+		if a.Agent == "claude" && (a.CLIAutoApproved == nil || *a.CLIAutoApproved) {
+			t.Fatalf("StatusMCP[claude] still CLIAutoApproved after uninstall: %+v", a)
 		}
 	}
 	agySettingsAfter := readDoc(agyCLISettingsPath)
@@ -218,6 +262,21 @@ url = "https://mcp.23step.com/mcp"
 	}
 	if denyAfter := agyPermsAfter["deny"].([]any); len(denyAfter) != 1 || denyAfter[0] != "command(rm -rf)" {
 		t.Fatalf("antigravity-cli permissions.deny damaged after uninstall: %v", denyAfter)
+	}
+	claudeSettingsAfter := readDoc(claudeSettingsPath)
+	if claudeSettingsAfter["theme"] != "auto" {
+		t.Fatalf("claude settings theme damaged after uninstall: %v", claudeSettingsAfter)
+	}
+	if _, ok := claudeSettingsAfter["hooks"]; !ok {
+		t.Fatalf("claude settings hooks damaged after uninstall: %v", claudeSettingsAfter)
+	}
+	claudePermsAfter := claudeSettingsAfter["permissions"].(map[string]any)
+	claudeAllowAfter := claudePermsAfter["allow"].([]any)
+	if len(claudeAllowAfter) != 1 || claudeAllowAfter[0] != "Bash(git status)" {
+		t.Fatalf("claude permissions.allow after uninstall = %v, want [Bash(git status)]", claudeAllowAfter)
+	}
+	if claudeDenyAfter := claudePermsAfter["deny"].([]any); len(claudeDenyAfter) != 1 || claudeDenyAfter[0] != "Bash(rm -rf *)" {
+		t.Fatalf("claude permissions.deny damaged after uninstall: %v", claudeDenyAfter)
 	}
 	codexAfter, _ := os.ReadFile(codexPath)
 	if strings.Contains(string(codexAfter), "23step-local") {
@@ -279,6 +338,29 @@ func TestInstallMCPRepoScopeAndStdioTransport(t *testing.T) {
 	}
 	if !strings.Contains(string(agySettingsRaw), `"mcp(23step-local/*)"`) {
 		t.Fatalf("antigravity-cli settings.json missing allow rule:\n%s", string(agySettingsRaw))
+	}
+	// Repo-scoped Claude MCP install also seeds read-only allow rules in <repo>/.claude/settings.json.
+	claudeRepoSettings := filepath.Join(repo, ".claude", "settings.json")
+	claudeSettingsRaw, err := os.ReadFile(claudeRepoSettings)
+	if err != nil {
+		t.Fatalf("expected repo-scope claude settings.json: %v", err)
+	}
+	for _, want := range []string{
+		`"mcp__23step-local__get_run_summary"`,
+		`"mcp__23step-local__inspect_step"`,
+		`"mcp__23step-local__search_run_logs"`,
+		`"mcp__23step-local__get_step_image"`,
+	} {
+		if !strings.Contains(string(claudeSettingsRaw), want) {
+			t.Fatalf("repo .claude/settings.json missing %s:\n%s", want, string(claudeSettingsRaw))
+		}
+	}
+	for _, a := range rep.Agents {
+		if a.Agent == "claude" {
+			if a.CLIAutoApproved == nil || !*a.CLIAutoApproved || a.CLISettingsPath != claudeRepoSettings {
+				t.Fatalf("repo StatusMCP[claude] = %+v, want CLIAutoApproved=true at %s", a, claudeRepoSettings)
+			}
+		}
 	}
 }
 
@@ -388,5 +470,184 @@ func TestInstallMCPAntigravityCLISettingsCloudIdempotentAndPrecedence(t *testing
 	}
 	if _, err := upsertAntigravityMCPAllowRule(badPath, "23step"); err == nil {
 		t.Fatalf("expected error for non-object permissions field")
+	}
+}
+
+func TestInstallMCPClaudeSettingsCloudIdempotentAndPrecedence(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+
+	// Fresh cloud install via `claude-code` alias creates ~/.claude/settings.json (0600)
+	// with only the 4 read-only mcp__23step__* tool rules (no write tools).
+	res1, err := InstallMCP(MCPInstallOptions{
+		Agents:  []string{"claude-code"},
+		Global:  true,
+		RootDir: home,
+		HomeDir: home,
+		MCPURL:  "https://mcp.23step.com/mcp",
+	})
+	if err != nil {
+		t.Fatalf("InstallMCP cloud: %v", err)
+	}
+	if res1.ServerName != "23step" {
+		t.Fatalf("ServerName = %q, want 23step", res1.ServerName)
+	}
+	if len(res1.UpdatedFiles) != 2 {
+		t.Fatalf("UpdatedFiles = %v, want 2 (.claude.json + .claude/settings.json)", res1.UpdatedFiles)
+	}
+	st, err := os.Stat(settingsPath)
+	if err != nil {
+		t.Fatalf("stat settings.json: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if perm := st.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("settings.json perm = %o, want 0600", perm)
+		}
+	}
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("read settings.json: %v", err)
+	}
+	for _, forbid := range []string{"annotate_run", "record_command", "set_run_prompt"} {
+		if strings.Contains(string(raw), forbid) {
+			t.Fatalf("write tool %q must not be auto-allowed:\n%s", forbid, raw)
+		}
+	}
+
+	// Re-installing is idempotent: no duplicate rules and settings.json is not rewritten.
+	res2, err := InstallMCP(MCPInstallOptions{
+		Agents:  []string{"claude"},
+		Global:  true,
+		RootDir: home,
+		HomeDir: home,
+		MCPURL:  "https://mcp.23step.com/mcp",
+	})
+	if err != nil {
+		t.Fatalf("re-InstallMCP cloud: %v", err)
+	}
+	if len(res2.UpdatedFiles) != 1 {
+		t.Fatalf("re-InstallMCP UpdatedFiles = %v, want 1 (.claude.json only)", res2.UpdatedFiles)
+	}
+
+	// Server-level wildcards (mcp__23step__* and bare mcp__23step) satisfy status
+	// and prevent InstallMCP from appending redundant per-tool rules.
+	for _, wild := range []string{"mcp__23step__*", "mcp__23step"} {
+		if err := saveJSONMap(settingsPath, map[string]any{
+			"permissions": map[string]any{"allow": []string{wild}},
+		}, 0o600); err != nil {
+			t.Fatalf("write wildcard settings: %v", err)
+		}
+		if !hasClaudeMCPAllowRules(settingsPath, "23step") {
+			t.Fatalf("expected hasClaudeMCPAllowRules=true for wildcard %q", wild)
+		}
+		changed, err := upsertClaudeMCPAllowRules(settingsPath, "23step")
+		if err != nil || changed {
+			t.Fatalf("upsert with existing wildcard %q = (%v, %v), want (false, nil)", wild, changed, err)
+		}
+	}
+
+	// Precedence & strictness checks: Deny > Ask > Allow; bare mcp__* is invalid in allow;
+	// partial tool coverage is false; bypassPermissions allows unless denied/asked.
+	cases := []struct {
+		name string
+		doc  map[string]any
+		want bool
+	}{
+		{
+			name: "deny exact tool overrides allow",
+			doc: map[string]any{"permissions": map[string]any{
+				"allow": claudeMCPAllowRules("23step"),
+				"deny":  []string{"mcp__23step__get_run_summary"},
+			}},
+			want: false,
+		},
+		{
+			name: "deny server wildcard overrides allow",
+			doc: map[string]any{"permissions": map[string]any{
+				"allow": claudeMCPAllowRules("23step"),
+				"deny":  []string{"mcp__23step__*"},
+			}},
+			want: false,
+		},
+		{
+			name: "deny global mcp wildcard overrides allow",
+			doc: map[string]any{"permissions": map[string]any{
+				"allow": claudeMCPAllowRules("23step"),
+				"deny":  []string{"mcp__*"},
+			}},
+			want: false,
+		},
+		{
+			name: "ask overrides allow",
+			doc: map[string]any{"permissions": map[string]any{
+				"allow": claudeMCPAllowRules("23step"),
+				"ask":   []string{"mcp__23step__inspect_step"},
+			}},
+			want: false,
+		},
+		{
+			name: "global mcp__* in allow is rejected by Claude Code",
+			doc:  map[string]any{"permissions": map[string]any{"allow": []string{"mcp__*"}}},
+			want: false,
+		},
+		{
+			name: "missing one read-only tool returns false",
+			doc: map[string]any{"permissions": map[string]any{
+				"allow": []string{
+					"mcp__23step__get_run_summary",
+					"mcp__23step__inspect_step",
+					"mcp__23step__search_run_logs",
+				},
+			}},
+			want: false,
+		},
+		{
+			name: "bypassPermissions allows when not denied or asked",
+			doc:  map[string]any{"permissions": map[string]any{"defaultMode": "bypassPermissions"}},
+			want: true,
+		},
+		{
+			name: "deny overrides bypassPermissions",
+			doc: map[string]any{"permissions": map[string]any{
+				"defaultMode": "bypassPermissions",
+				"deny":        []string{"mcp__23step"},
+			}},
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		if err := saveJSONMap(settingsPath, tc.doc, 0o600); err != nil {
+			t.Fatalf("%s: save: %v", tc.name, err)
+		}
+		if got := hasClaudeMCPAllowRules(settingsPath, "23step"); got != tc.want {
+			t.Fatalf("%s: hasClaudeMCPAllowRules = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// Uninstall cleans up empty permissions object when only 23step rules existed, while keeping other keys.
+	if err := saveJSONMap(settingsPath, map[string]any{
+		"theme":       "dark",
+		"permissions": map[string]any{"allow": claudeMCPAllowRules("23step")},
+	}, 0o600); err != nil {
+		t.Fatalf("seed uninstall settings: %v", err)
+	}
+	if _, err := UninstallMCP(MCPInstallOptions{
+		Agents:  []string{"claude"},
+		Global:  true,
+		RootDir: home,
+		HomeDir: home,
+		MCPURL:  "https://mcp.23step.com/mcp",
+	}); err != nil {
+		t.Fatalf("UninstallMCP cloud: %v", err)
+	}
+	docAfter, err := loadJSONMap(settingsPath)
+	if err != nil {
+		t.Fatalf("load after uninstall: %v", err)
+	}
+	if docAfter["theme"] != "dark" {
+		t.Fatalf("theme lost after uninstall: %v", docAfter)
+	}
+	if _, hasPerms := docAfter["permissions"]; hasPerms {
+		t.Fatalf("expected empty permissions key removed, got %v", docAfter)
 	}
 }

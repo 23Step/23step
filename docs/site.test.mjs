@@ -53,6 +53,7 @@ test("open-site documents local MCP context sharing with valid interactive tabs"
   assert.match(html, /inspect_step/);
   assert.match(html, /search_run_logs/);
   assert.match(html, /get_step_image/);
+  assert.match(html, /mcp__23step-local__get_run_summary/);
 
   const controls = [...html.matchAll(/aria-controls="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(controls.length >= 10, `expected tab controls, got ${controls.length}`);

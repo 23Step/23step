@@ -57,6 +57,7 @@ type Share struct {
 	CreatedAt  string `json:"created_at"`
 	OwnerEmail string `json:"owner_email,omitempty"`
 	Visibility string `json:"visibility,omitempty"`
+	CodeStamp  bool   `json:"code_stamp,omitempty"`
 }
 
 // Per-step retention override modes.

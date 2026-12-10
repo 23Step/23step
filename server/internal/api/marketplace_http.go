@@ -347,10 +347,16 @@ func (s *Server) pluginsEntry(w http.ResponseWriter, r *http.Request) {
 	subs, _ := s.accounts.ListOrgPluginSubscriptions(r.Context(), p.OrgID)
 	subs, subMap := s.syncSuiteChildrenForOrg(r.Context(), p.OrgID, subs, now)
 	isEntAdmin := s.accounts.IsEnterpriseAdmin(r.Context(), p)
+	codeStampAllowed := s.codeStampAllowedForOrg(r.Context(), p.OrgID)
 	visibleSubs := make([]tenant.PluginSubscription, 0, len(subs))
 	for _, sub := range subs {
-		if spec, ok := s.plugins.Resolve(sub.PluginID); ok && spec.EnterpriseAdminOnly && !isEntAdmin {
-			continue
+		if spec, ok := s.plugins.Resolve(sub.PluginID); ok {
+			if spec.EnterpriseAdminOnly && !isEntAdmin {
+				continue
+			}
+			if spec.PaidPlanOnly && !codeStampAllowed {
+				continue
+			}
 		}
 		visibleSubs = append(visibleSubs, sub)
 	}
@@ -371,8 +377,13 @@ func (s *Server) pluginsEntry(w http.ResponseWriter, r *http.Request) {
 		tenant.PluginSkilled,
 	}
 	for _, pid := range primaryOrder {
-		if spec, ok := s.plugins.Resolve(pid); ok && spec.EnterpriseAdminOnly && !isEntAdmin {
-			continue
+		if spec, ok := s.plugins.Resolve(pid); ok {
+			if spec.EnterpriseAdminOnly && !isEntAdmin {
+				continue
+			}
+			if spec.PaidPlanOnly && !codeStampAllowed {
+				continue
+			}
 		}
 		if sub, ok := subMap[pid]; ok && sub.Active(now) {
 			slug := billing.PluginSlug(sub.PluginID)
@@ -687,6 +698,7 @@ type marketplaceSubbarData struct {
 	SettingsActive     bool
 	SettingsHref       string
 	CRBadgesActive     bool
+	CodeStampAllowed   bool
 	CRBadgesIconSVG    template.HTML
 	UnitSingular       string
 	UnitPlural         string
@@ -905,6 +917,7 @@ func (s *Server) buildMarketplaceSubbar(ctx context.Context, p tenant.Principal,
 	var tabs []marketplaceSubbarTab
 	var curSub *tenant.PluginSubscription
 	var curSpec billing.PluginSpec
+	codeStampAllowed := s.codeStampAllowedForOrg(ctx, p.OrgID)
 	sawPrimarySuite := false
 	addedDivider := false
 
@@ -918,6 +931,9 @@ func (s *Server) buildMarketplaceSubbar(ctx context.Context, p tenant.Principal,
 			continue
 		}
 		if ok && spec.EnterpriseAdminOnly && !isEntAdmin {
+			continue
+		}
+		if ok && spec.PaidPlanOnly && !codeStampAllowed {
 			continue
 		}
 		name := sub.PluginID
@@ -992,12 +1008,13 @@ func (s *Server) buildMarketplaceSubbar(ctx context.Context, p tenant.Principal,
 		}
 	}
 	crSub, hasCR := subMap[billing.PluginPRSync]
-	crActive := hasCR && crSub.Active(now)
+	crActive := codeStampAllowed && hasCR && crSub.Active(now)
 	out := marketplaceSubbarData{
 		Tabs:             tabs,
 		CatalogActive:    currentTab == "catalog",
 		SettingsActive:   strings.HasSuffix(currentTab, "_settings"),
 		CRBadgesActive:   crActive,
+		CodeStampAllowed: codeStampAllowed,
 		CRBadgesIconSVG:  pluginIconSVG(billing.PluginPRSync),
 		CurrentPlugin:    curSub,
 		CurrentSpec:      curSpec,
@@ -1020,6 +1037,10 @@ func (s *Server) buildMarketplaceSubbar(ctx context.Context, p tenant.Principal,
 			out.TierBadge = "Free · 0 credits"
 			out.CreditCostLabel = "Free · 0 credits"
 			out.OverageRateLabel = "free on every plan"
+		} else if curSpec.PaidPlanOnly {
+			out.TierBadge = "Included · 0 credits"
+			out.CreditCostLabel = "Included · 0 credits"
+			out.OverageRateLabel = "included on paid plans"
 		} else if out.IsIncludedPlugin {
 			depth := curSub.EffectiveAnalysisDepth()
 			stdCost := tenant.PluginCreditCost(curSub.PluginID)
@@ -1054,7 +1075,7 @@ func (s *Server) buildMarketplaceSubbar(ctx context.Context, p tenant.Principal,
 			out.IncludedDocs = org.PlanAICreditLimit()
 			out.ExtraCredits = org.ExtraAICredits()
 			out.TotalRemaining = org.TotalAICreditsRemaining(now)
-			if !curSpec.Free {
+			if !curSpec.Free && !curSpec.PaidPlanOnly {
 				if out.IncludedDocs > 0 {
 					out.QuotaPct = (out.UsedDocs * 100) / out.IncludedDocs
 					if out.QuotaPct > 100 {
@@ -1095,9 +1116,10 @@ type catalogPluginCard struct {
 	IsFreeTier        bool               `json:"is_free_tier,omitempty"`
 	TierID            string             `json:"tier_id,omitempty"`
 	TierBadge         string             `json:"tier_badge,omitempty"`
-	IncludedDocs      int                `json:"included_docs"`
-	IsIncluded        bool               `json:"is_included,omitempty"`
-	HasStripeSub      bool               `json:"has_stripe_sub,omitempty"`
+	IncludedDocs        int                `json:"included_docs"`
+	IsIncluded          bool               `json:"is_included,omitempty"`
+	RequiresPaidUpgrade bool               `json:"requires_paid_upgrade,omitempty"`
+	HasStripeSub        bool               `json:"has_stripe_sub,omitempty"`
 	CreditCostLabel   string             `json:"credit_cost_label,omitempty"`
 	CreditBadge       string             `json:"credit_badge,omitempty"`
 	FreeEligible      bool               `json:"free_eligible,omitempty"`
@@ -1121,10 +1143,12 @@ func (s *Server) buildCatalogCardForSpec(spec billing.PluginSpec, subMap map[str
 	billSpec := spec
 	parentSuiteName := ""
 	sub, has := subMap[spec.ID]
-	active := has && sub.Active(now)
+	paidAllowed := orgPaid || !s.codeStampRequiresPaidPlan()
+	requiresPaidUpgrade := spec.PaidPlanOnly && !paidAllowed
+	active := has && sub.Active(now) && !requiresPaidUpgrade
 
 	isFirstParty := spec.IsFirstParty()
-	isIncluded := spec.IncludedInPlan || (spec.EnterpriseOnly && isEnterprise)
+	isIncluded := spec.IncludedInPlan || (spec.PaidPlanOnly && paidAllowed) || (spec.EnterpriseOnly && isEnterprise)
 	if spec.ParentSuiteID != "" {
 		if ps, ok := s.plugins.Get(spec.ParentSuiteID); ok {
 			parentSuiteName = ps.Name
@@ -1156,6 +1180,9 @@ func (s *Server) buildCatalogCardForSpec(spec billing.PluginSpec, subMap map[str
 		if billSpec.Free {
 			tierBadge = "Free"
 			hasNext = false
+		} else if billSpec.PaidPlanOnly {
+			tierBadge = "Included · 0 cr"
+			hasNext = false
 		} else if isFirstParty {
 			if spec.EnterpriseAdminOnly {
 				tierBadge = "Enterprise Admin Only · shared AI credits"
@@ -1180,6 +1207,14 @@ func (s *Server) buildCatalogCardForSpec(spec billing.PluginSpec, subMap map[str
 	if spec.Free {
 		creditCostLabel = "0 AI credits · Free"
 		creditBadge = "Free"
+	} else if spec.PaidPlanOnly {
+		if requiresPaidUpgrade {
+			creditCostLabel = "Pro, Team & Enterprise · 0 AI credits"
+			creditBadge = "Paid plans"
+		} else {
+			creditCostLabel = "0 AI credits · Included in plan"
+			creditBadge = "Included · 0 cr"
+		}
 	} else if spec.IsBundle {
 		creditCostLabel = "1–2 AI credits / run"
 		creditBadge = "1–2 credits / run"
@@ -1196,6 +1231,12 @@ func (s *Server) buildCatalogCardForSpec(spec billing.PluginSpec, subMap map[str
 	capNote := "flat cap · zero overages"
 	if billSpec.Free {
 		capNote = "Free on every plan · 0 credits"
+	} else if spec.PaidPlanOnly {
+		if requiresPaidUpgrade {
+			capNote = "Requires Pro, Team, or Enterprise plan · 0 credits"
+		} else {
+			capNote = "Included on Pro, Team & Enterprise · 0 credits"
+		}
 	} else if spec.EnterpriseAdminOnly {
 		capNote = "Enterprise Admin Only · shared AI credits"
 	} else if spec.EnterpriseOnly {
@@ -1288,9 +1329,10 @@ func (s *Server) buildCatalogCardForSpec(spec billing.PluginSpec, subMap map[str
 		IsFreeTier:        active && sub.IsFreeTier(),
 		TierID:            tierID,
 		TierBadge:         tierBadge,
-		IncludedDocs:      inc,
-		IsIncluded:        isIncluded || (isFirstParty && !spec.Free),
-		HasStripeSub:      hasStripeSub,
+		IncludedDocs:        inc,
+		IsIncluded:          isIncluded || (isFirstParty && !spec.Free && !spec.PaidPlanOnly),
+		RequiresPaidUpgrade: requiresPaidUpgrade,
+		HasStripeSub:        hasStripeSub,
 		CreditCostLabel:   creditCostLabel,
 		CreditBadge:       creditBadge,
 		FreeEligible:      !isFirstParty && orgPaid && billSpec.MonthlyFreeDocs > 0 && !billActive,
@@ -1363,7 +1405,7 @@ func (s *Server) renderMarketplaceCatalog(w http.ResponseWriter, r *http.Request
 
 	var suiteCards []catalogPluginCard
 	for _, spec := range s.plugins.Ordered() {
-		if !spec.Available || spec.Free {
+		if !spec.Available || spec.Free || spec.PaidPlanOnly {
 			continue
 		}
 		if spec.EnterpriseAdminOnly && !isEnterpriseAdmin {
@@ -1399,7 +1441,7 @@ func (s *Server) renderMarketplaceCatalog(w http.ResponseWriter, r *http.Request
 		}
 		if c.Subscribed {
 			activePluginCount++
-		} else if spec.IncludedInPlan && !spec.Free {
+		} else if spec.IncludedInPlan && !spec.Free && !spec.PaidPlanOnly {
 			allAIEnabled = false
 		}
 		if !seenDetail[spec.ID] {
@@ -1514,6 +1556,8 @@ func marketplaceNoticeText(code string) string {
 		return "Plugin disabled. Existing documents remain accessible, and your base 23step plan is unchanged."
 	case "enterprise_only":
 		return "Attest is part of the Enterprise Governance Suite. Email " + supportEmail + " to upgrade to Enterprise."
+	case "codestamp_paid_only":
+		return "CodeStamp requires a paid 23step Cloud plan (Pro, Team, or Enterprise). Upgrade in Billing to attach live CodeStamp cards to commits and pull requests."
 	case "ok":
 		return "Plugin subscription active! Completed sessions from the past 7 days are ready for synthesis."
 	case "local_ok":
@@ -1581,7 +1625,7 @@ func (s *Server) computeMarketplaceToggleState(ctx context.Context, p tenant.Pri
 		if c.Subscribed {
 			out.ActivePluginCount++
 			out.EnabledSlugs = append(out.EnabledSlugs, c.Slug)
-		} else if spec.IncludedInPlan && !spec.Free {
+		} else if spec.IncludedInPlan && !spec.Free && !spec.PaidPlanOnly {
 			out.AllAIEnabled = false
 		}
 		seen[spec.ID] = true
@@ -1670,10 +1714,21 @@ func (s *Server) pluginSubscribe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "plugin is not available")
 		return
 	}
-	if spec.Free {
+	if spec.Free || spec.PaidPlanOnly {
 		org, err := s.accounts.Org(r.Context(), p.OrgID)
 		if err != nil {
 			s.fail(w, err)
+			return
+		}
+		if spec.PaidPlanOnly && s.codeStampRequiresPaidPlan() && !org.Paid() {
+			if wantsHTML(r) && !wantsJSON(r) {
+				http.Redirect(w, r, "/app/marketplace/catalog?sub=codestamp_paid_only", http.StatusSeeOther)
+				return
+			}
+			writeJSON(w, http.StatusPaymentRequired, map[string]any{
+				"error":       "CodeStamp requires a paid 23step Cloud plan (Pro, Team, or Enterprise)",
+				"upgrade_url": "/app/billing?plan=pro",
+			})
 			return
 		}
 		sub, err := s.accounts.UpsertPluginSubscription(r.Context(), tenant.PluginSubscription{
@@ -1695,6 +1750,10 @@ func (s *Server) pluginSubscribe(w http.ResponseWriter, r *http.Request) {
 		}
 		s.notifyLive(org.ID, "plugin_updated", pluginID)
 		openSuccessPath := "/app/marketplace/" + billing.PluginSlug(pluginID)
+		mode := "included"
+		if spec.Free {
+			mode = "free"
+		}
 		if wantsJSON(r) {
 			st := s.computeMarketplaceToggleState(r.Context(), p, time.Now().UTC())
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -1703,7 +1762,7 @@ func (s *Server) pluginSubscribe(w http.ResponseWriter, r *http.Request) {
 				"slug":                billing.PluginSlug(pluginID),
 				"enabled":             true,
 				"url":                 openSuccessPath + "?sub=prsync_ok",
-				"mode":                "free",
+				"mode":                mode,
 				"subscription":        sub,
 				"active_plugin_count": st.ActivePluginCount,
 				"all_ai_enabled":      st.AllAIEnabled,
@@ -2231,6 +2290,17 @@ func (s *Server) pluginSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if spec, ok := s.plugins.Resolve(pluginID); ok && spec.EnterpriseAdminOnly && !s.accounts.IsEnterpriseAdmin(r.Context(), p) {
 		writeErr(w, http.StatusForbidden, "this plugin is restricted to Enterprise organization admins")
+		return
+	}
+	if spec, ok := s.plugins.Resolve(pluginID); ok && spec.PaidPlanOnly && !s.codeStampAllowedForOrg(r.Context(), p.OrgID) {
+		if wantsHTML(r) && !wantsJSON(r) {
+			http.Redirect(w, r, "/app/marketplace/catalog?sub=codestamp_paid_only", http.StatusSeeOther)
+			return
+		}
+		writeJSON(w, http.StatusPaymentRequired, map[string]any{
+			"error":       "CodeStamp requires a paid 23step Cloud plan (Pro, Team, or Enterprise)",
+			"upgrade_url": "/app/billing?plan=pro",
+		})
 		return
 	}
 
@@ -4492,16 +4562,18 @@ const marketplaceSubbarPartial = `
   <div class="mp-cr-nudge" data-codestamp-nudge>
     <div class="mp-cr-nudge-copy">
       <span class="mp-tab-spark is-review" aria-hidden="true">{{.Subbar.CRBadgesIconSVG}}</span>
-      <span class="mp-recommended-pill">Start here · Free</span>
-      <span class="mp-cr-nudge-text"><strong>CodeStamp</strong> stamps a single live review &amp; replay card onto pull requests so any reviewer can open the step view and run plugins.</span>
+      {{if .Subbar.CodeStampAllowed}}<span class="mp-recommended-pill">Included · 0 cr</span>{{else}}<span class="mp-recommended-pill">Pro, Team &amp; Enterprise</span>{{end}}
+      <span class="mp-cr-nudge-text"><strong>CodeStamp</strong> stamps a single live review &amp; replay card onto pull requests so signed-in reviewers can open the step view and run plugins.</span>
     </div>
     <div class="mp-cr-nudge-actions">
-      {{if .Subbar.CanManageBilling}}
+      {{if not .Subbar.CodeStampAllowed}}
+      <a class="btn btn-xs" href="/app/billing?plan=pro" title="Upgrade to Pro, Team, or Enterprise to enable CodeStamp" data-plugin-tip="Upgrade to Pro, Team, or Enterprise to enable CodeStamp">Upgrade to Pro →</a>
+      {{else if .Subbar.CanManageBilling}}
       <form method="POST" action="/app/marketplace/plugins/codestamp/subscribe">
-        <button class="btn btn-xs" type="submit" title="Enable CodeStamp (Free · 0 credits) — Attach a single live CodeStamp card to PRs and replay links to commits" data-plugin-tip="Enable CodeStamp (Free · 0 credits) — Attach a single live CodeStamp card to PRs and replay links to commits">Enable CodeStamp free</button>
+        <button class="btn btn-xs" type="submit" title="Enable CodeStamp (0 credits on paid plans) — Attach a single live CodeStamp card to PRs and replay links to commits" data-plugin-tip="Enable CodeStamp (0 credits on paid plans) — Attach a single live CodeStamp card to PRs and replay links to commits">Enable CodeStamp</button>
       </form>
       {{else}}
-      <a class="btn btn-xs" href="/app/marketplace#plugin-codestamp" title="CodeStamp — Free plugin for a single live PR summary card and commit replay link" data-plugin-tip="CodeStamp — Free plugin for a single live PR summary card and commit replay link">Learn about CodeStamp →</a>
+      <a class="btn btn-xs" href="/app/marketplace#plugin-codestamp" title="CodeStamp — Single live PR summary card and commit replay link (Pro, Team &amp; Enterprise)" data-plugin-tip="CodeStamp — Single live PR summary card and commit replay link (Pro, Team &amp; Enterprise)">Learn about CodeStamp →</a>
       {{end}}
     </div>
   </div>
@@ -5241,7 +5313,7 @@ __APP_HEAD__</head><body>
   <div class="mp-plugins-empty-copy">
     <span class="kicker">Plugins</span>
     <h1 data-mp-empty-title>No plugins enabled yet</h1>
-    <p class="mp-hero-lede">Start with free <strong>CodeStamp</strong> to stamp a single live review &amp; replay card onto pull requests (and a replay link onto commits), then pair it with <strong>LastLook</strong> for pre-merge code reviews. Turn on any 23step plugin below or in the Marketplace.</p>
+    <p class="mp-hero-lede">Enable <strong>LastLook</strong> for pre-merge code reviews and pair it with <strong>CodeStamp</strong> (included on Pro, Team, and Enterprise plans at 0 AI credits; requires a 23step account to stamp and view) to attach a single live review &amp; replay card onto pull requests. Turn on any 23step plugin below or in the Marketplace.</p>
     <div class="mp-hero-actions" data-mp-empty-actions>
       <a class="btn btn-sm" href="/app/marketplace">Browse Marketplace →</a>
     </div>
@@ -5287,7 +5359,7 @@ __APP_HEAD__</head><body>
       data-plugin-free="{{if .Spec.Free}}1{{else}}0{{end}}"
       data-plugin-included="{{if .IsIncluded}}1{{else}}0{{end}}"
       data-plugin-credit-label="{{.CreditCostLabel}}"
-      data-plugin-can-toggle="{{if and $.CanBilling .Spec.Available (or .Spec.Free .IsIncluded)}}1{{else}}0{{end}}">
+      data-plugin-can-toggle="{{if and $.CanBilling .Spec.Available (not .RequiresPaidUpgrade) (or .Spec.Free .IsIncluded)}}1{{else}}0{{end}}">
       <div class="mp-dir-tile-top">
         <span class="mp-icon-badge mp-icon-sm is-{{.Spec.Tone}}" aria-hidden="true">{{pluginIconSVG .Spec.ID}}</span>
         <div class="mp-dir-tile-meta">
@@ -5297,15 +5369,17 @@ __APP_HEAD__</head><body>
           </div>
           <div class="mp-dir-meta-sub">
             <span class="mp-dir-cat-label">{{.Spec.Category}}</span>
-            {{if eq .Slug "codestamp"}}<span class="mp-recommended-pill">Start here</span>{{end}}
+            {{if eq .Slug "codestamp"}}<span class="mp-recommended-pill">{{if .RequiresPaidUpgrade}}Paid plans{{else}}Start here{{end}}</span>{{end}}
           </div>
         </div>
       </div>
       <p class="mp-dir-desc">{{.Spec.Tagline}}</p>
       <div class="mp-dir-foot">
-        {{if $.CanBilling}}
+        {{if .RequiresPaidUpgrade}}
+          <a class="btn btn-xs" href="/app/billing?plan=pro" title="CodeStamp requires a Pro, Team, or Enterprise plan" data-plugin-tip="CodeStamp requires a Pro, Team, or Enterprise plan">Upgrade to Pro →</a>
+        {{else if $.CanBilling}}
         <form method="POST" action="/app/marketplace/plugins/{{.Slug}}/subscribe" data-plugin-toggle-form="{{.Slug}}" data-plugin-toggle-action="on">
-          <button class="btn btn-xs" type="submit" title="Enable {{.Spec.Name}}{{if .Spec.Free}} (Free · 0 credits){{else}} — {{.CreditCostLabel}} from your shared monthly pool{{end}}" data-plugin-tip="Enable {{.Spec.Name}}{{if .Spec.Free}} (Free · 0 credits){{else}} — {{.CreditCostLabel}} from your shared monthly pool{{end}}">{{if .Spec.Free}}Enable free{{else}}Enable{{end}}</button>
+          <button class="btn btn-xs" type="submit" title="Enable {{.Spec.Name}}{{if .Spec.Free}} (Free · 0 credits){{else if .Spec.PaidPlanOnly}} (Included on paid plans · 0 credits){{else}} — {{.CreditCostLabel}} from your shared monthly pool{{end}}" data-plugin-tip="Enable {{.Spec.Name}}{{if .Spec.Free}} (Free · 0 credits){{else if .Spec.PaidPlanOnly}} (Included on paid plans · 0 credits){{else}} — {{.CreditCostLabel}} from your shared monthly pool{{end}}">{{if .Spec.Free}}Enable free{{else}}Enable{{end}}</button>
         </form>
         {{end}}
         <a class="ghost btn btn-xs mp-details-btn" href="/app/marketplace#plugin-{{.Slug}}">Details</a>
@@ -5354,7 +5428,7 @@ __APP_HEAD__</head><body>
   <div class="mp-hero-copy">
     <span class="kicker">23step Marketplace</span>
     <h1>Marketplace</h1>
-    <p class="mp-hero-lede">Start with free <strong>CodeStamp</strong> to stamp a single live review &amp; replay card onto every pull request and attach replay links to commits. All <strong>{{.AvailDirCount}} 1st-party plugins</strong> are included in your plan — turn on only the ones you want in one click.</p>
+    <p class="mp-hero-lede">All <strong>{{.AvailDirCount}} 1st-party plugins</strong> are built by 23step — AI review, security, and release plugins share your plan's monthly AI credits, and paid plans (Pro, Team, Enterprise) include <strong>CodeStamp</strong> live PR cards at 0 credits.</p>
     <div class="mp-hero-actions" data-mp-hero-actions data-can-billing="{{if $.CanBilling}}1{{else}}0{{end}}">
       {{if gt .ActivePluginCount 0}}
         <a class="btn btn-sm" href="/app/plugins" data-mp-open-plugins title="Plugins — Open your enabled plugin workspaces" data-plugin-tip="Plugins — Open your enabled plugin workspaces">Open Plugins ({{.ActivePluginCount}} active) →</a>
@@ -5413,7 +5487,7 @@ __APP_HEAD__</head><body>
       <div>
         <strong>Simple cost per AI report</strong>
         <ul class="mp-cost-breakdown">
-          <li><span class="mp-cost-tag is-free">0 cr</span><span>CodeStamp, turning plugins on/off, viewing &amp; sharing reports</span></li>
+          <li><span class="mp-cost-tag is-free">0 cr</span><span>CodeStamp (Pro, Team &amp; Enterprise), turning plugins on/off, viewing &amp; sharing reports</span></li>
           <li><span class="mp-cost-tag">1 cr</span><span>LastLook, DebtRadar, Polygraph, SchemaWatch, Stride, ShipLog, GuideCraft, TechRadar</span></li>
           <li><span class="mp-cost-tag is-deep">2 cr</span><span>Aegis (security), TestForge (E2E suites), Skilled (reusable skills)</span></li>
           <li><span class="mp-cost-tag is-deep">2× cr</span><span>Optional Deep analysis mode on LastLook, Aegis, TestForge, ADR, and Skilled (switchable anytime)</span></li>
@@ -5462,7 +5536,7 @@ __APP_HEAD__</head><body>
       data-plugin-included="{{if .IsIncluded}}1{{else}}0{{end}}"
       data-plugin-credit-label="{{.CreditCostLabel}}"
       data-plugin-has-stripe="{{if .HasStripeSub}}1{{else}}0{{end}}"
-      data-plugin-can-toggle="{{if and $.CanBilling .Spec.Available (or .Spec.Free .IsIncluded) (not .HasStripeSub)}}1{{else}}0{{end}}"
+      data-plugin-can-toggle="{{if and $.CanBilling .Spec.Available (not .RequiresPaidUpgrade) (or .Spec.Free .IsIncluded) (not .HasStripeSub)}}1{{else}}0{{end}}"
       data-dir-cat="{{.CategoryKey}}"
       data-dir-search="{{.SearchText}}">
       <div class="mp-dir-tile-top">
@@ -5472,6 +5546,8 @@ __APP_HEAD__</head><body>
             <h3><a class="mp-card-title-link" href="#plugin-{{.Slug}}" data-open-plugin-detail="{{.Slug}}">{{.Spec.Name}}</a></h3>
             {{if .Spec.Free}}
               <span class="mp-cost-pill is-free">Free</span>
+            {{else if .RequiresPaidUpgrade}}
+              <span class="mp-cost-pill">Paid plans</span>
             {{else if .IsIncluded}}
               <span class="mp-cost-pill">{{.CreditBadge}}</span>
             {{else}}
@@ -5482,7 +5558,7 @@ __APP_HEAD__</head><body>
             <span class="mp-dir-cat-label">{{.Spec.Category}}</span>
             {{if and .Spec.Publisher (ne .Spec.Publisher "Built by 23step")}}<span class="mp-publisher-pill">{{.Spec.Publisher}}</span>{{end}}
             {{if .Spec.EnterpriseAdminOnly}}<span class="mp-publisher-pill">Enterprise Admin</span>{{end}}
-            {{if eq .Slug "codestamp"}}<span class="mp-recommended-pill">Start here</span>{{end}}
+            {{if eq .Slug "codestamp"}}<span class="mp-recommended-pill">{{if .RequiresPaidUpgrade}}Paid plans{{else}}Start here{{end}}</span>{{end}}
             {{if .Subscribed}}<span class="mp-live-pill">Enabled</span>{{end}}
           </div>
         </div>
@@ -5502,14 +5578,16 @@ __APP_HEAD__</head><body>
             {{end}}
           {{end}}
         {{else if .Spec.Available}}
-          {{if $.CanBilling}}
+          {{if .RequiresPaidUpgrade}}
+            <a class="btn btn-xs" href="/app/billing?plan=pro" title="CodeStamp requires a Pro, Team, or Enterprise plan" data-plugin-tip="CodeStamp requires a Pro, Team, or Enterprise plan">Upgrade to Pro →</a>
+          {{else if $.CanBilling}}
             {{if .Spec.Free}}
             <form method="POST" action="/app/marketplace/plugins/{{.Slug}}/subscribe" data-plugin-toggle-form="{{.Slug}}" data-plugin-toggle-action="on">
               <button class="btn btn-xs" type="submit" title="Enable {{.Spec.Name}} (Free · 0 credits)" data-plugin-tip="Enable {{.Spec.Name}} (Free · 0 credits)">Enable free</button>
             </form>
             {{else if .IsIncluded}}
             <form method="POST" action="/app/marketplace/plugins/{{.Slug}}/subscribe" data-plugin-toggle-form="{{.Slug}}" data-plugin-toggle-action="on">
-              <button class="btn btn-xs" type="submit" title="Enable {{.Spec.Name}} — {{.CreditCostLabel}} from your shared monthly pool" data-plugin-tip="Enable {{.Spec.Name}} — {{.CreditCostLabel}} from your shared monthly pool">Enable</button>
+              <button class="btn btn-xs" type="submit" title="Enable {{.Spec.Name}}{{if .Spec.PaidPlanOnly}} (Included on paid plans · 0 credits){{else}} — {{.CreditCostLabel}} from your shared monthly pool{{end}}" data-plugin-tip="Enable {{.Spec.Name}}{{if .Spec.PaidPlanOnly}} (Included on paid plans · 0 credits){{else}} — {{.CreditCostLabel}} from your shared monthly pool{{end}}">Enable</button>
             </form>
             {{else}}
             <form method="POST" action="/app/marketplace/plugins/{{.Slug}}/subscribe">
@@ -5541,7 +5619,7 @@ __APP_HEAD__</head><body>
     data-plugin-included="{{if .IsIncluded}}1{{else}}0{{end}}"
     data-plugin-credit-label="{{.CreditCostLabel}}"
     data-plugin-has-stripe="{{if .HasStripeSub}}1{{else}}0{{end}}"
-    data-plugin-can-toggle="{{if and $.CanBilling .Spec.Available (or .Spec.Free .IsIncluded) (not .HasStripeSub)}}1{{else}}0{{end}}"
+    data-plugin-can-toggle="{{if and $.CanBilling .Spec.Available (not .RequiresPaidUpgrade) (or .Spec.Free .IsIncluded) (not .HasStripeSub)}}1{{else}}0{{end}}"
     role="dialog" aria-modal="true" aria-labelledby="modal-title-{{.Slug}}" tabindex="-1">
     <div class="mp-detail-topbar">
       <div class="mp-detail-crumb">
@@ -5583,6 +5661,19 @@ __APP_HEAD__</head><body>
         </div>
         <ul class="mp-detail-facts">
           <li>Free on every plan — uses 0 AI credits</li>
+          <li>Toggleable per org, team, squad, or individual in Settings</li>
+        </ul>
+        {{else if .Spec.PaidPlanOnly}}
+        <div class="mp-aside-head">
+          <span class="mp-aside-kicker">{{if .RequiresPaidUpgrade}}Paid Plan Plugin{{else}}Included in {{$.PlanName}} Plan{{end}}</span>
+          <div class="mp-aside-price">
+            <span class="mp-price-main" data-modal-aside-price>{{if .RequiresPaidUpgrade}}Pro+{{else}}Included{{end}}</span>
+            <span class="mp-price-sub">0 AI credits · Pro, Team &amp; Enterprise</span>
+          </div>
+        </div>
+        <ul class="mp-detail-facts">
+          <li>Included on paid Cloud plans (Pro, Team, Enterprise) at 0 AI credits</li>
+          <li>Requires a 23step account to create CodeStamps and to view clicked replay links</li>
           <li>Toggleable per org, team, squad, or individual in Settings</li>
         </ul>
         {{else if .IsIncluded}}
@@ -5652,7 +5743,9 @@ __APP_HEAD__</head><body>
             {{if $.CanBilling}}<form method="POST" action="/app/marketplace/plugins/{{.BillingPluginID}}/unsubscribe"><input type="hidden" name="return_to" value="marketplace"><button class="ghost btn btn-xs mp-danger-ghost" type="submit">Unsubscribe</button></form>{{end}}
           {{end}}
         {{else if .Spec.Available}}
-          {{if $.CanBilling}}
+          {{if .RequiresPaidUpgrade}}
+            <a class="btn btn-sm" href="/app/billing?plan=pro">Upgrade to Pro →</a>
+          {{else if $.CanBilling}}
             {{if .Spec.Free}}
             <form method="POST" action="/app/marketplace/plugins/{{.Slug}}/subscribe" data-plugin-toggle-form="{{.Slug}}" data-plugin-toggle-action="on">
               <button class="btn btn-sm" type="submit">Enable {{.Spec.Name}} (Free)</button>

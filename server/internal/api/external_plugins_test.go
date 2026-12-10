@@ -266,7 +266,17 @@ func TestExternalViewerRunLastLookWithOwnCreditsAndIsolation(t *testing.T) {
 		t.Fatalf("author org must not be able to read reviewer's private external LastLook doc")
 	}
 
-	// Single-SVG CodeStamp (/s/{share1}/codestamp.svg) works in both Cloud & OSS and stays isolated from Org B's external review & Org A's private sibling!
+	// Single-SVG CodeStamp (/s/{share1}/codestamp.svg) requires a paid Cloud plan (Pro/Team/Enterprise) on Cloud,
+	// while remaining enabled directly on self-hosted OSS.
+	if srv.codeStampRequiresPaidPlan() {
+		csFreeResp, _ := doReq("", http.MethodGet, "/s/"+share1.ShareID+"/codestamp.svg", "")
+		if csFreeResp.StatusCode != http.StatusPaymentRequired {
+			t.Fatalf("expected 402 Payment Required for Free Cloud org on /s/%s/codestamp.svg, got %d", share1.ShareID, csFreeResp.StatusCode)
+		}
+		if err := srv.accounts.SetPlan(ctx, tenant.SeedOrgID, "pro", "active", "cus_author_pro", "sub_author_pro"); err != nil {
+			t.Fatalf("upgrade author org to pro: %v", err)
+		}
+	}
 	csResp, csRaw := doReq("", http.MethodGet, "/s/"+share1.ShareID+"/codestamp.svg", "")
 	if csResp.StatusCode != http.StatusOK || !strings.Contains(csResp.Header.Get("Content-Type"), "image/svg+xml") {
 		t.Fatalf("expected 200 image/svg+xml for /s/%s/codestamp.svg, got %d ct=%q", share1.ShareID, csResp.StatusCode, csResp.Header.Get("Content-Type"))
@@ -277,6 +287,16 @@ func TestExternalViewerRunLastLookWithOwnCreditsAndIsolation(t *testing.T) {
 	}
 	if strings.Contains(csSVG, "SECRET_INTERNAL_ORG_A") || strings.Contains(csSVG, reviewerEmail) {
 		t.Fatalf("CodeStamp SVG leaked private sibling or external reviewer data:\n%s", csSVG)
+	}
+	// Once stamped as a CodeStamp share, viewing /s/{share1} requires a signed-in 23step account (even while visibility=public),
+	// whereas signed-in external reviewer (Org B) still has full read access!
+	anonStampedResp, _ := doReq("", http.MethodGet, "/s/"+share1.ShareID+".json", "")
+	if anonStampedResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for anonymous GET /s/%s.json after CodeStamp stamping, got %d", share1.ShareID, anonStampedResp.StatusCode)
+	}
+	signedStampedResp, _ := doReq(reviewerEmail, http.MethodGet, "/s/"+share1.ShareID+".json", "")
+	if signedStampedResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for signed-in external reviewer on CodeStamp /s/%s.json, got %d", share1.ShareID, signedStampedResp.StatusCode)
 	}
 
 	// Verify /app/sessions/ext:<share1> redirects cleanly to /s/<share1>.

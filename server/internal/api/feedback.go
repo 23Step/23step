@@ -125,6 +125,9 @@ func (s *Server) prSyncStateForRun(ctx context.Context, orgID, runID string) (bo
 	if s == nil || s.accounts == nil || orgID == "" || runID == "" {
 		return false, "off"
 	}
+	if !s.codeStampAllowedForOrg(ctx, orgID) {
+		return false, "off"
+	}
 	readPrincipal := tenant.Principal{OrgID: orgID, Scopes: map[string]bool{tenant.ScopeRead: true}}
 	meta, err := s.accounts.GetRun(ctx, readPrincipal, runID)
 	if err != nil || meta.IsBackground {
@@ -160,16 +163,29 @@ func (s *Server) buildPRSyncFeedbackItem(ctx context.Context, r *http.Request, o
 	if s == nil || s.accounts == nil || orgID == "" || run.ID == "" || run.IsBackground {
 		return contract.FeedbackItem{}, nil, false
 	}
+	if !s.codeStampAllowedForOrg(ctx, orgID) {
+		return contract.FeedbackItem{}, nil, false
+	}
 	now := time.Now().UTC()
 	enabled, cfg, _ := s.accounts.EffectivePRSyncForUser(ctx, orgID, run.OwnerEmail, now)
 	if !enabled || (!cfg.IncludeCommits && !cfg.IncludePRs) {
 		return contract.FeedbackItem{}, nil, false
 	}
 
+	var share contract.Share
+	haveShare := false
 	stepURL := strings.TrimSpace(curStepURL)
 	shareID := strings.TrimSpace(curShareID)
-	if stepURL == "" || !contract.ValidShareID(shareID) {
-		if share, serr := s.ensureShare(ctx, run.ID, run.OwnerEmail, run.Visibility); serr == nil && contract.ValidShareID(share.ShareID) {
+	if contract.ValidShareID(shareID) {
+		if existing, serr := s.shareByID(ctx, shareID); serr == nil && contract.ValidShareID(existing.ShareID) {
+			share = existing
+			haveShare = true
+		}
+	}
+	if !haveShare || stepURL == "" || !contract.ValidShareID(shareID) {
+		if ensured, serr := s.ensureShare(ctx, run.ID, run.OwnerEmail, run.Visibility); serr == nil && contract.ValidShareID(ensured.ShareID) {
+			share = ensured
+			haveShare = true
 			shareID = share.ShareID
 			pBind := tenant.Principal{OrgID: orgID, Email: run.OwnerEmail, Scopes: map[string]bool{tenant.ScopeWrite: true}}
 			_ = s.accounts.BindShare(ctx, pBind, run.ID, share.ShareID, share.Visibility)
@@ -178,6 +194,10 @@ func (s *Server) buildPRSyncFeedbackItem(ctx context.Context, r *http.Request, o
 	}
 	if stepURL == "" || !contract.ValidShareID(shareID) {
 		return contract.FeedbackItem{}, nil, false
+	}
+	if haveShare && !share.CodeStamp {
+		share.CodeStamp = true
+		_ = s.saveShare(ctx, share)
 	}
 
 	baseSessionID := effectiveLastLookSessionID(run.SessionID, run.ID)
@@ -224,7 +244,7 @@ func (s *Server) buildPRSyncFeedbackItem(ctx context.Context, r *http.Request, o
 		lines = append(lines, "- Pull / Merge Requests (`gh pr create`, `glab mr create`, or PR tools): include this single CodeStamp footer in the PR description:\n  ---\n"+prFooter)
 	}
 
-	lines = append(lines, "On later turns in this session, pair the current turn's `[23step Active Step]` link (`/s/<id>`) with `/s/<id>/codestamp.svg`. Reviewers can open the step view to inspect any plugin or run additional plugins with their own credits. Only include these when actually "+onlyPhrase+" (skip for normal chat replies).")
+	lines = append(lines, "On later turns in this session, pair the current turn's `[23step Active Step]` link (`/s/<id>`) with `/s/<id>/codestamp.svg`. Reviewers sign in with a 23step account to open the step replay, inspect any plugin, or run additional plugins with their own credits. Only include these when actually "+onlyPhrase+" (skip for normal chat replies).")
 
 	state := prSyncStateToken(cfg, activePlugins)
 	info := &contract.PRSyncInfo{

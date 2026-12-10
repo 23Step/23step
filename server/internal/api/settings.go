@@ -124,6 +124,17 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusForbidden, "forbidden")
 			return
 		}
+		if !s.codeStampAllowedForOrg(r.Context(), p.OrgID) {
+			if jsonClient {
+				writeJSON(w, http.StatusPaymentRequired, map[string]any{
+					"error":       "CodeStamp requires a paid 23step Cloud plan (Pro, Team, or Enterprise)",
+					"upgrade_url": "/app/billing?plan=pro",
+				})
+				return
+			}
+			http.Redirect(w, r, "/app/billing?plan=pro", http.StatusSeeOther)
+			return
+		}
 		en := false
 		if req.enabled != nil {
 			en = *req.enabled
@@ -516,11 +527,14 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, p tenant
 		hasLastLookSub = true
 		_, lastlookSquads, _, isTeamAdmin, _ = s.buildLastLookScopeViews(ctx, p, cs)
 	}
+	codeStampAllowed := s.codeStampAllowedForOrg(ctx, p.OrgID)
 	hasPRSyncSub := false
 	prSyncOrgEnabled := false
-	if ps, perr := s.accounts.GetPluginSubscription(ctx, p.OrgID, tenant.PluginPRSync); perr == nil && ps.Active(now.UTC()) {
-		hasPRSyncSub = true
-		prSyncOrgEnabled = ps.Enabled
+	if codeStampAllowed {
+		if ps, perr := s.accounts.GetPluginSubscription(ctx, p.OrgID, tenant.PluginPRSync); perr == nil && ps.Active(now.UTC()) {
+			hasPRSyncSub = true
+			prSyncOrgEnabled = ps.Enabled
+		}
 	}
 	prSyncPersonalEnabled, _ := s.accounts.MemberPRSyncEnabled(ctx, p.OrgID, p.Email)
 	escAPI := template.HTMLEscapeString(apiURL)
@@ -545,6 +559,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, p tenant
 		"MaxRetentionDays": maxRetDays, "AllowForever": allowForever,
 		"CanManage": can, "CanManageOrg": canManageOrg, "IsTeamAdmin": isTeamAdmin, "APIURL": apiURL,
 		"HasLastLookSub": hasLastLookSub, "LastLookSub": lastlookSub, "LastLookSquads": lastlookSquads,
+		"CodeStampAllowed": codeStampAllowed,
 		"HasPRSyncSub": hasPRSyncSub, "PRSyncOrgEnabled": prSyncOrgEnabled, "PRSyncPersonalEnabled": prSyncPersonalEnabled,
 		"DefaultVisibility": defVis, "DefaultVisibilityLabel": defaultVisLabel(defVis),
 		"RedactPII": org.EffectiveRedactPII(),
@@ -1280,10 +1295,12 @@ __APP_HEAD__</head><body>
 <section class="card">
 <div class="subgroup-head">
   <h2>CodeStamp</h2>
-  {{if .HasPRSyncSub}}<a class="ghost btn btn-sm" href="/app/marketplace/codestamp">Plugin settings →</a>{{else}}<a class="ghost btn btn-sm" href="/app/marketplace/catalog#plugin-codestamp">Enable free in Marketplace →</a>{{end}}
+  {{if not .CodeStampAllowed}}<a class="btn btn-sm" href="/app/billing?plan=pro">Upgrade to Pro →</a>{{else if .HasPRSyncSub}}<a class="ghost btn btn-sm" href="/app/marketplace/codestamp">Plugin settings →</a>{{else}}<a class="ghost btn btn-sm" href="/app/marketplace/catalog#plugin-codestamp">Enable in Marketplace →</a>{{end}}
 </div>
-<p class="muted">Automatically attaches a single live CodeStamp card to your pull requests and a 23step replay link to your commits.</p>
-{{if .HasPRSyncSub}}
+<p class="muted">Automatically attaches a single live CodeStamp card to your pull requests and a 23step replay link to your commits. Requires a 23step account to create and view.</p>
+{{if not .CodeStampAllowed}}
+<p class="muted">CodeStamp is included on <strong>Pro</strong>, <strong>Team</strong>, and <strong>Enterprise</strong> plans (0 AI credits). <a href="/app/billing?plan=pro">Upgrade in Billing</a> to enable CodeStamp for your workspace.</p>
+{{else if .HasPRSyncSub}}
 <form method="POST" action="/app/settings" class="stack-sm">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="prsync_personal">
@@ -1300,7 +1317,7 @@ __APP_HEAD__</head><body>
 <p class="row"><button type="submit">Save CodeStamp preference</button></p>
 </form>
 {{else}}
-<p class="muted">CodeStamp is a free Session Marketplace plugin. Enable it in <a href="/app/marketplace/catalog#plugin-codestamp">Session Marketplace</a> to automatically attach a single live CodeStamp card to PRs and replay links to commits.</p>
+<p class="muted">CodeStamp is included in your plan (0 AI credits). Enable it in <a href="/app/marketplace/catalog#plugin-codestamp">Session Marketplace</a> to automatically attach a single live CodeStamp card to PRs and replay links to commits.</p>
 {{end}}
 </section>
 

@@ -61,7 +61,16 @@ func TestPRSyncFreeActivationAgentNotifierAndSettingsToggles(t *testing.T) {
 		t.Fatalf("expected seq=0 pr=off and 0 items before PR Sync enabled, got seq=%q pr=%q items=%+v pr_sync=%+v", seq0, prHdr0, fb0.Items, fb0.PRSync)
 	}
 
-	// 2. Enable CodeStamp (Free) via Marketplace subscribe endpoint — must succeed even in prod!
+	// 2. Cloud Free plan cannot enable CodeStamp (402 Payment Required); upgrading to Pro unlocks 1-click enable without per-plugin Stripe checkout!
+	freeSubResp := prSyncSessionJSONReq(t, http.MethodPost, ts.URL+"/app/marketplace/plugins/codestamp/subscribe", "", email)
+	freeSubBody, _ := io.ReadAll(freeSubResp.Body)
+	freeSubResp.Body.Close()
+	if freeSubResp.StatusCode != http.StatusPaymentRequired || !strings.Contains(string(freeSubBody), "/app/billing?plan=pro") {
+		t.Fatalf("expected 402 with upgrade_url on Free Cloud plan, got status=%d body=%s", freeSubResp.StatusCode, string(freeSubBody))
+	}
+	if err := s.accounts.SetPlan(ctx, pOwner.OrgID, "pro", "active", "cus_prsync_pro", "sub_prsync_pro"); err != nil {
+		t.Fatalf("upgrade to pro: %v", err)
+	}
 	subResp := prSyncSessionJSONReq(t, http.MethodPost, ts.URL+"/app/marketplace/plugins/codestamp/subscribe", "", email)
 	defer subResp.Body.Close()
 	if subResp.StatusCode != http.StatusOK {
@@ -70,8 +79,8 @@ func TestPRSyncFreeActivationAgentNotifierAndSettingsToggles(t *testing.T) {
 	}
 	var subBody map[string]any
 	_ = json.NewDecoder(subResp.Body).Decode(&subBody)
-	if subBody["mode"] != "free" {
-		t.Fatalf("expected mode=free, got %+v", subBody)
+	if subBody["mode"] != "included" {
+		t.Fatalf("expected mode=included, got %+v", subBody)
 	}
 
 	// 3. With CodeStamp enabled (LastLook not yet active): seq=1, X-Step23-PR-Sync=cs:1110,
@@ -501,7 +510,10 @@ func TestHookPRSyncSessionCacheIntentRefreshWebToggleAndAutoAttach(t *testing.T)
 		t.Fatalf("CreateKey: %v", err)
 	}
 
-	// Enable both CodeStamp and LastLook in 23step web.
+	// Upgrade org to Pro so CodeStamp is unlocked on Cloud, then enable both CodeStamp and LastLook.
+	if err := s.accounts.SetPlan(ctx, pOwner.OrgID, "pro", "active", "cus_hook_pro", "sub_hook_pro"); err != nil {
+		t.Fatalf("SetPlan pro: %v", err)
+	}
 	subResp := prSyncSessionJSONReq(t, http.MethodPost, ts.URL+"/app/marketplace/plugins/codestamp/subscribe", "", email)
 	subResp.Body.Close()
 	if subResp.StatusCode != http.StatusOK {
@@ -856,7 +868,7 @@ func TestPRSyncAllPluginsLiveSVGBadgesLazyQueueAndSettings(t *testing.T) {
 		"DebtRadar · 72/100 · 3 shortcuts",
 		"Aegis · 96/100 · Pass",
 		"secret/billing.go",
-		"Open step replay &amp; select any plugin",
+		"Sign in to open step replay &amp; select any plugin",
 	} {
 		if !strings.Contains(csReadySVG, want) {
 			t.Fatalf("ready codestamp.svg missing %q:\n%s", want, csReadySVG)
@@ -1120,7 +1132,7 @@ func TestPRSyncAllPluginsLiveSVGBadgesLazyQueueAndSettings(t *testing.T) {
 	}
 	csCompactBody, _ := io.ReadAll(csCompactResp.Body)
 	csCompactResp.Body.Close()
-	if !strings.Contains(string(csCompactBody), "Replay &amp; select plugin") || !strings.Contains(string(csCompactBody), "LastLook · 91/100") || strings.Contains(string(csCompactBody), "secret/billing.go") {
+	if !strings.Contains(string(csCompactBody), "Sign in · Replay &amp; select plugin") || !strings.Contains(string(csCompactBody), "LastLook · 91/100") || strings.Contains(string(csCompactBody), "secret/billing.go") {
 		t.Fatalf("expected compact banner codestamp.svg when include_pr_previews=false:\n%s", string(csCompactBody))
 	}
 }
@@ -1133,6 +1145,13 @@ func TestCodeStampPreviewShowsTurnedOnPluginsInBrowser(t *testing.T) {
 	defer ts.Close()
 
 	email := testOwner
+	pOwner, err := s.accounts.PrincipalForEmail(ctx, email)
+	if err != nil {
+		t.Fatalf("PrincipalForEmail: %v", err)
+	}
+	if err := s.accounts.SetPlan(ctx, pOwner.OrgID, "pro", "active", "cus_prev_pro", "sub_prev_pro"); err != nil {
+		t.Fatalf("SetPlan pro: %v", err)
+	}
 	// Enable ONLY CodeStamp (no other plugins subscribed in Marketplace yet!).
 	subResp := prSyncSessionJSONReq(t, http.MethodPost, ts.URL+"/app/marketplace/plugins/codestamp/subscribe", "", email)
 	subResp.Body.Close()

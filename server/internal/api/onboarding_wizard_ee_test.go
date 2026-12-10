@@ -43,7 +43,37 @@ func TestCRBadgesFirstOnMarketplaceAndPlugins(t *testing.T) {
 	t.Cleanup(ts.Close)
 	t.Cleanup(func() { _ = srv.Close() })
 
-	// 1. Marketplace places CodeStamp first (before LastLook, DebtRadar, etc.) with Start here badge.
+	// 1. Free Cloud org sees CodeStamp first with "Paid plans" badge & Upgrade CTA (cannot enable on Free).
+	mpFreeRes := sessionReq(t, http.MethodGet, ts.URL+"/app/marketplace", "", testOwner)
+	mpFreeHTML := readBody(t, mpFreeRes)
+	if mpFreeRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET /app/marketplace (free) status=%d", mpFreeRes.StatusCode)
+	}
+	freeGridIdx := strings.Index(mpFreeHTML, `class="mp-dir-grid"`)
+	if freeGridIdx < 0 {
+		t.Fatalf("missing .mp-dir-grid on /app/marketplace (free)")
+	}
+	freeGridHTML := mpFreeHTML[freeGridIdx:]
+	freePosCR := strings.Index(freeGridHTML, `data-plugin-tile="codestamp"`)
+	freePosLastLook := strings.Index(freeGridHTML, `data-plugin-tile="lastlook"`)
+	if freePosCR < 0 || freePosLastLook < 0 || !(freePosCR < freePosLastLook) {
+		t.Fatalf("expected CodeStamp first on /app/marketplace (free), got cs=%d lastlook=%d", freePosCR, freePosLastLook)
+	}
+	if !strings.Contains(freeGridHTML[:freePosLastLook], "Paid plans") || !strings.Contains(freeGridHTML[:freePosLastLook], "Upgrade to Pro") {
+		t.Fatalf("expected CodeStamp tile on Free Cloud plan to show Paid plans & Upgrade to Pro CTA")
+	}
+
+	// Upgrade org to Pro so CodeStamp shows Start here & 1-click Enable.
+	ctx := context.Background()
+	pOwner, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.accounts.SetPlan(ctx, pOwner.OrgID, "pro", "active", "cus_cr_first", "sub_cr_first"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1b. Paid Cloud org sees CodeStamp first (before LastLook, DebtRadar, etc.) with Start here badge.
 	mpRes := sessionReq(t, http.MethodGet, ts.URL+"/app/marketplace", "", testOwner)
 	mpHTML := readBody(t, mpRes)
 	if mpRes.StatusCode != http.StatusOK {
@@ -84,12 +114,7 @@ func TestCRBadgesFirstOnMarketplaceAndPlugins(t *testing.T) {
 		t.Fatalf("expected CodeStamp starter card on /app/plugins to have is-recommended and Start here highlight")
 	}
 
-	// 3. When LastLook is enabled without CodeStamp, the Plugins subbar surfaces the free CodeStamp nudge.
-	ctx := context.Background()
-	pOwner, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// 3. When LastLook is enabled without CodeStamp, the Plugins subbar surfaces the CodeStamp nudge.
 	if _, err := srv.accounts.UpsertPluginSubscription(ctx, tenant.PluginSubscription{
 		OrgID:               pOwner.OrgID,
 		PluginID:            tenant.PluginLastLook,
@@ -409,7 +434,7 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 			return "spot_mismatch:" + JSON.stringify({tr:tr,sr:sr});
 		}
 		if (title.indexOf("CodeStamp") < 0) return "bad_title:" + title;
-		if (howTo.indexOf("How to use CodeStamp") < 0 || howTo.indexOf("Enable free") < 0) return "bad_howto:" + howTo;
+		if (howTo.indexOf("How to use CodeStamp") < 0 || howTo.indexOf("Pro, Team, Enterprise") < 0 || howTo.indexOf("23step account") < 0) return "bad_howto:" + howTo;
 		var img = document.querySelector('[data-wizard-media-img]');
 		if (!img || !img.getAttribute("src") || img.getAttribute("src").indexOf("/app/pr-lastlook-preview.webp") < 0) return "missing_pr_shot";
 		var trLink = document.querySelector('[data-wizard-plugin-link="techradar"]');
@@ -525,9 +550,21 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 	evalJS(t, ws, `document.querySelector("[data-start-tour]").click(); "ok"`)
 	waitJS(t, ws, `window.__step23Wizard.state().active === true && window.__step23Wizard.state().stepId === "dashboard"`)
 
-	// Verify enabling CodeStamp in-place through the spotlight on Plugins works seamlessly!
+	// Verify Free Cloud user sees Upgrade to Pro CTA on CodeStamp, and after upgrading to Pro,
+	// enabling CodeStamp in-place through the spotlight on Plugins works seamlessly!
 	evalJS(t, ws, `window.__step23Wizard.goToId("plugins-codestamp"); "ok"`)
-	waitJS(t, ws, `window.__step23Wizard.state().stepId === "plugins-codestamp" && !!document.querySelector('[data-plugin-tile="codestamp"] form[action*="/subscribe"] button')`)
+	waitJS(t, ws, `window.__step23Wizard.state().stepId === "plugins-codestamp" && !!document.querySelector('[data-plugin-tile="codestamp"] a[href="/app/billing?plan=pro"]')`)
+	newDevP, err := srv.accounts.PrincipalForEmail(context.Background(), "newdev@wizard.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.accounts.SetPlan(context.Background(), newDevP.OrgID, "pro", "active", "cus_wiz_pro", "sub_wiz_pro"); err != nil {
+		t.Fatal(err)
+	}
+	cdpCall(t, ws, "Page.reload", map[string]any{})
+	time.Sleep(700 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!window.__step23Wizard && window.__step23Wizard.state().stepId === "plugins-codestamp" && !!document.querySelector('[data-plugin-tile="codestamp"] form[action*="/subscribe"] button')`)
 	evalJS(t, ws, `document.querySelector('[data-plugin-tile="codestamp"] form[action*="/subscribe"] button').click(); "ok"`)
 	waitJS(t, ws, `!!document.querySelector('[data-plugin-tile="codestamp"].is-subscribed a[href="/app/marketplace/codestamp"]')`)
 

@@ -242,7 +242,7 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", s.stepCSP())
-		if !strings.EqualFold(strings.TrimSpace(doc.Visibility), contract.VisPublic) {
+		if !strings.EqualFold(strings.TrimSpace(doc.Visibility), contract.VisPublic) || share.CodeStamp {
 			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		}
 		compressHTML(w)
@@ -353,7 +353,7 @@ func (s *Server) permitWithAccess(w http.ResponseWriter, r *http.Request, id str
 	share = s.effectiveShare(r.Context(), share)
 	email, view, canWrite, canManage := s.accessEffectiveForStep(r.Context(), r, share, !html)
 	if (write && !canWrite) || (!write && !view) {
-		s.denyStep(w, r, email, html && !write)
+		s.denyStepForShare(w, r, share, email, html && !write)
 		return share, email, false, false, false
 	}
 	return share, email, canWrite, canManage, true

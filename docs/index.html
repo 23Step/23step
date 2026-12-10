@@ -1660,7 +1660,7 @@ await generateText({
           <article class="card card-selfhost">
             <span class="card-tag tag-selfhost">Enterprise · Cloud Badge Relay</span>
             <h3>Live GitHub &amp; GitLab PR Badges Behind Firewalls</h3>
-            <p>Direct CodeStamp PR badges work natively in AGPL-3.0 OSS. For air-gapped or firewalled VPCs, Enterprise includes zero-PII Cloud Badge Relay: mint an <code>sr_</code> key at <a href="https://app.23step.com/app/account#badge-relay" target="_blank" rel="noopener"><code>app.23step.com/app/account</code></a> pinned to your internal URL and only verdict metadata (<code>Safe to merge · 94</code>) leaves your VPC while 23step Cloud serves the SVG and <code>302</code> redirects clicks to your server.</p>
+            <p>Direct CodeStamp PR badges work natively in AGPL-3.0 OSS (with account sign-in required to stamp and view replays). For air-gapped or firewalled VPCs, Enterprise includes zero-PII Cloud Badge Relay: mint an <code>sr_</code> key at <a href="https://app.23step.com/app/account#badge-relay" target="_blank" rel="noopener"><code>app.23step.com/app/account</code></a> pinned to your internal URL and only verdict metadata (<code>Safe to merge · 94</code>) leaves your VPC while 23step Cloud serves the SVG and <code>302</code> redirects clicks to your server.</p>
           </article>
         </div>
 
@@ -1762,7 +1762,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
                 <li>OAuth 2.1 MCP server, RFC 8628 Device Flow &amp; scoped API keys with per-org isolation</li>
                 <li><strong>Watchtower</strong> org console (<code>/app/watchtower</code>): read-for-all / admin-write policies &amp; separate network configs, live Overlay gates &amp; upvote/downvote tallies linked to <code>security_gate</code> steps</li>
                 <li>In-process <strong>LastLook (BYOK)</strong> reviews with Gemini, OpenAI, Anthropic, or Ollama</li>
-                <li>Direct CodeStamp PR badges included; <strong>Cloud Badge Relay</strong> for firewalled PRs in Enterprise</li>
+                <li>Direct CodeStamp PR badges included (account required to stamp &amp; view); <strong>Cloud Badge Relay</strong> for firewalled PRs in Enterprise</li>
               </ul>
             </div>
             <a class="btn" href="https://github.com/23Step/23step/tree/main/server" target="_blank" rel="noopener">Inspect server on GitHub ↗</a>
@@ -1776,7 +1776,7 @@ STEP23_BADGE_RELAY_KEY=sr_...</pre>
                 <li>Managed multi-tenant org/team/squad workspaces, SSO, RBAC &amp; encrypted media</li>
                 <li>Shared Team Brain — hybrid semantic + keyword engineering RAG over MCP</li>
                 <li>All 12 Marketplace AI plugins (LastLook, DebtRadar, SchemaWatch, Stride, TestForge, Aegis, Polygraph, ShipLog, GuideCraft, ADR, TechRadar, Skilled)</li>
-                <li>Free CodeStamp PR badges on every plan; Cloud Badge Relay key minting on Enterprise</li>
+                <li>CodeStamp PR badges on paid plans (Pro, Team &amp; Enterprise; account required to stamp &amp; view); Cloud Badge Relay key minting on Enterprise</li>
                 <li>Hosted OAuth 2.1 MCP (<code>mcp.23step.com</code>) with org read audit logs</li>
                 <li>Org-synced <strong>Watchtower</strong> policies, modular network proxy configs, passive fleet MCP/skill inventory &amp; live Overlay approval gates (0 credits)</li>
                 <li>Team AI spend &amp; prompt-cache FinOps analytics + Enterprise Attest custody packages</li>

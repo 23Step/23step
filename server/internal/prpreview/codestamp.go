@@ -155,11 +155,11 @@ func BuildCodeStampCard(in CodeStampInput, opts Options) PreviewCard {
 			if len(shown) > 3 {
 				shown = shown[:3]
 			}
-			note = "Running " + strings.Join(shown, ", ") + " — live results update automatically; open step to select or run plugins."
+			note = "Running " + strings.Join(shown, ", ") + " — live results update automatically; sign in to open step replay or run plugins."
 		case !in.Finalized:
-			note = "Session in progress — open step replay to follow live or run plugins once complete."
+			note = "Session in progress — sign in to follow live or run plugins once complete."
 		default:
-			note = "Interactive step replay ready — open step to inspect timeline or run LastLook, DebtRadar, Aegis & more with your credits."
+			note = "Interactive step replay ready — sign in to inspect timeline or run LastLook, DebtRadar, Aegis & more with your credits."
 		}
 		return PreviewCard{
 			PluginID:    "codestamp",
@@ -171,7 +171,7 @@ func BuildCodeStampCard(in CodeStampInput, opts Options) PreviewCard {
 			HeaderMeta:  headerMeta,
 			Compact:     true,
 			CompactNote: note,
-			FooterCTA:   "Replay & select plugin →",
+			FooterCTA:   "Sign in · Replay & select plugin →",
 		}
 	}
 
@@ -180,7 +180,7 @@ func BuildCodeStampCard(in CodeStampInput, opts Options) PreviewCard {
 	if !opts.HidePaths && strings.TrimSpace(in.StepTitle) != "" {
 		headline = strings.TrimSpace(in.StepTitle)
 	}
-	summary := "Open the step view to replay the session, switch between plugin reports, or run any additional plugin with your own credits."
+	summary := "Sign in with a 23step account to replay the session, switch between plugin reports, or run any additional plugin with your own credits."
 	var sections []CardSection
 
 	if in.PrimaryPreview != nil && strings.EqualFold(strings.TrimSpace(in.PrimaryPreview.Status), "ready") {
@@ -219,7 +219,7 @@ func BuildCodeStampCard(in CodeStampInput, opts Options) PreviewCard {
 		Summary:     summary,
 		Chips:       chips,
 		Sections:    sections,
-		FooterCTA:   "Open step replay & select any plugin →",
+		FooterCTA:   "Sign in to open step replay & select any plugin →",
 	}
 }
 

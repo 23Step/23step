@@ -42,7 +42,7 @@ __LOCAL_HEAD__
         <p class="local-plugins-sub">Hosted multi-tenant workspaces at <code>app.23step.com</code> &mdash; zero infrastructure to manage.</p>
         <ul class="local-plugins-list">
           <li><strong>All 12 live 1st-party AI plugins</strong> &mdash; shared monthly AI credits (Free 20 &middot; Pro 150 &middot; Team 600 &middot; Enterprise unlimited) with zero per-plugin paywalls; first 5 pushed or PR sessions auto-run <strong>LastLook</strong> free.</li>
-          <li><strong>Free CodeStamp PR badges &amp; external audits</strong> &mdash; single live-updating SVG verdict badge across GitHub, GitLab, Bitbucket, Azure DevOps, Gerrit &amp; self-hosted Git (0 credits), plus signed-in external reviewers can run their own plugin audits on shared links.</li>
+          <li><strong>CodeStamp PR badges (Pro, Team &amp; Enterprise) &amp; external audits</strong> &mdash; single live-updating SVG verdict badge across GitHub, GitLab, Bitbucket, Azure DevOps, Gerrit &amp; self-hosted Git (0 AI credits on paid Cloud plans; requires a 23step account to stamp and view replays), plus signed-in external reviewers can run their own plugin audits on shared links.</li>
           <li><strong>Org-synced Watchtower security (0 credits)</strong> &mdash; fleet-wide passive MCP/tool/skill inventory, read-for-all / admin-write YAML policies, separate modular network &amp; MCP proxy configs, and live Overlay approval/vote gates.</li>
           <li><strong>Shared Team Brain &amp; hosted MCP</strong> &mdash; hybrid semantic + keyword engineering RAG across teammates over hosted OAuth 2.1 MCP (<code>mcp.23step.com/mcp</code> &amp; <code>/mcp/plugins</code>) with org read audit logs.</li>
           <li><strong>Team workspaces, SSO &amp; FinOps</strong> &mdash; org/team/squad sharing, Google &amp; Microsoft Entra SSO, RBAC, encrypted media, AI spend &amp; prompt-cache analytics, and Enterprise <strong>Attest</strong> custody packages.</li>
@@ -60,7 +60,7 @@ __LOCAL_HEAD__
           <a class="btn" data-plugins-cta="cloud" href="https://app.23step.com/auth/start" target="_blank" rel="noopener">Start free on 23step Cloud &rarr;</a>
           <a class="btn ghost" href="https://23step.com/pricing" target="_blank" rel="noopener">View Cloud plans &nearr;</a>
         </div>
-        <p class="local-plugins-note">Free tier includes 20 shared AI credits/mo &amp; free CodeStamp &mdash; upgrade only when your team scales.</p>
+        <p class="local-plugins-note">Free tier includes 20 shared AI credits/mo &mdash; upgrade to Pro, Team, or Enterprise to unlock CodeStamp PR cards and higher scale.</p>
       </div>
     </article>
 
@@ -74,7 +74,7 @@ __LOCAL_HEAD__
         <ul class="local-plugins-list">
           <li><strong>1-container SQLite, Postgres 16 RLS, or Kubernetes</strong> &mdash; boots immediately with zero required env vars (<code>ghcr.io/23step/23step</code>), scales to Postgres 16 with forced Row-Level Security, and supports Kubernetes Kustomize deploys.</li>
           <li><strong>AGPL-3.0 Watchtower org console</strong> &mdash; read-for-all / admin-write org ASK/DENY policies, separate modular network &amp; MCP proxy configs (<code>domains</code>, <code>mcp</code>, <code>dlp</code>, <code>taint</code>), fleet MCP/skill inventory, and live Overlay approval/vote gates linked to <code>security_gate</code> steps.</li>
-          <li><strong>In-process LastLook (BYOK) &amp; direct CodeStamp badges</strong> &mdash; run automated pre-merge reviews with your own Gemini, OpenAI, Anthropic, or local Ollama/vLLM key (no Temporal cluster or Cloud credit limits), plus free direct SVG PR badges on every Git host.</li>
+          <li><strong>In-process LastLook (BYOK) &amp; direct CodeStamp badges</strong> &mdash; run automated pre-merge reviews with your own Gemini, OpenAI, Anthropic, or local Ollama/vLLM key (no Temporal cluster or Cloud credit limits), plus direct SVG PR badges on every Git host (requires a self-hosted account to stamp and view replays).</li>
           <li><strong>Unlimited local users in OSS; Enterprise Edition (<code>server/ee/</code>)</strong> &mdash; local email/password auth (<code>/auth/local/setup</code>) and OAuth 2.1 MCP are free forever under AGPL-3.0; <code>ghcr.io/23step/23step-ee</code> (offline Ed25519 <code>STEP23_LICENSE_KEY</code>) unlocks OIDC, Microsoft Entra ID &amp; Trusted Auth Proxy SSO, zero-PII <strong>Cloud Badge Relay</strong> for firewalled VPCs, Shared Team Brain, Attest, and all commercial AI plugins.</li>
         </ul>
         <div class="local-plugins-snippet">
@@ -128,7 +128,7 @@ __LOCAL_HEAD__
       <div class="local-plugins-suite">
         <h3>Delivery, Docs &amp; Workflows</h3>
         <ul class="local-plugins-items">
-          <li><div><strong>CodeStamp</strong> <span class="local-plugins-pill is-free">Free &middot; 0 cr</span></div><p>Single live-updating PR verdict SVG across every Git host (Relay on Enterprise).</p></li>
+          <li><div><strong>CodeStamp</strong> <span class="local-plugins-pill">Paid plans &middot; 0 cr</span></div><p>Single live-updating PR verdict SVG across every Git host; requires an account to stamp &amp; view (direct in AGPL-3.0 Self-Host; Relay on Enterprise).</p></li>
           <li><div><strong>ADR</strong> <span class="local-plugins-pill">1 cr &middot; On-demand</span></div><p>Concise Architecture Decision Records with SVG/Mermaid diagrams &amp; rejected options.</p></li>
           <li><div><strong>ShipLog</strong> <span class="local-plugins-pill">1 cr</span> &amp; <strong>GuideCraft</strong> <span class="local-plugins-pill">1 cr</span></div><p>Release changelogs and annotated click-by-click walkthrough guides.</p></li>
           <li><div><strong>TechRadar</strong> <span class="local-plugins-pill">1 cr</span></div><p>Live 5-ring technology sonar mapping stack adoption and migrations.</p></li>

@@ -457,6 +457,11 @@ test("desktop overlay JS files parse cleanly and default background notification
     assert.match(src, /function makeDotStatusIconSVG\(/, `${name} must define makeDotStatusIconSVG`);
     assert.match(src, /function syncDotIcon\(/, `${name} must define syncDotIcon`);
     assert.match(src, /function resolveAgentDotColor\(/, `${name} must define resolveAgentDotColor`);
+    assert.match(src, /function resolveDotTone\(/, `${name} must define resolveDotTone`);
+    assert.match(src, /function syncShotPopDot\(/, `${name} must define syncShotPopDot`);
+    assert.match(src, /function syncOpenFlashPopDot\(/, `${name} must define syncOpenFlashPopDot`);
+    assert.match(src, /function triggerPopToneTransition\(/, `${name} must define triggerPopToneTransition`);
+    assert.match(src, /function triggerDotToneTransition\(/, `${name} must define triggerDotToneTransition`);
     assert.match(src, /function resolvePluginDotProgress\(/, `${name} must define resolvePluginDotProgress`);
     assert.match(src, /function isAgentError\(/, `${name} must define isAgentError`);
     assert.match(src, /--dot-progress/, `${name} must update --dot-progress for conic progress ring`);
@@ -481,6 +486,12 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.doesNotMatch(rendererSrc, /data-notif-badge|is-filtered/);
   assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="start"\]\s*\{[^}]*rgb\(250 204 21/);
   assert.match(stylesCss, /\.agent-shot-pop\[data-flash-kind="done"\]\s*\{[^}]*rgb\(56 189 248/);
+  assert.match(stylesCss, /\.agent-shot-pop\[data-pop-tone="active"\]\s*\{[^}]*rgb\(52 211 153/);
+  assert.match(stylesCss, /\.agent-shot-pop\[data-pop-transition="starting-to-active"\]/);
+  assert.match(stylesCss, /\.agent-dot\[data-dot-transition="starting-to-active"\]/);
+  assert.match(stylesCss, /@keyframes agent-dot-ignite-active\b/);
+  assert.match(stylesCss, /@keyframes agent-pop-tone-sweep\b/);
+  assert.match(stylesCss, /@keyframes agent-pop-tone-beam\b/);
   assert.match(stylesCss, /\.agent-rail-section\b/);
   assert.match(stylesCss, /\.agent-rail-section-label\b/);
   assert.match(stylesCss, /\.agent-rail-section-dots\b/);
@@ -665,5 +676,205 @@ test("reopened running runs clamp progress <= 96, clear blue done flash, and sta
     assert.match(src, /anim\.maxProgress = prog;\s*anim\.flashBlueUntil = 0;/, `${name} must reset maxProgress and flashBlueUntil on reopen`);
     assert.match(src, /curFlashKind === "done" && agent\.running && !agent\.finalized/, `${name} must dismiss done flash popup when reopened`);
     assert.match(src, /pAnim\.flashBlueUntil = 0;\s*pAnim\.doneFlashAcked = false;\s*pAnim\.railDoneUntil = 0;/, `${name} must clear plugin flashBlueUntil when running again`);
+  }
+});
+
+test("popup dot tone stays synced with collapsed rail dot and triggers transitions in renderer.js and nav.js", () => {
+  const extractFn = (src, name) => {
+    const start = src.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `missing function ${name}`);
+    const braceStart = src.indexOf("{", start);
+    let depth = 0;
+    for (let i = braceStart; i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}") {
+        depth--;
+        if (depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error(`unterminated function ${name}`);
+  };
+
+  const makeEl = () => {
+    const attrs = new Map();
+    const styles = new Map();
+    const el = {
+      className: "",
+      hidden: false,
+      firstChild: null,
+      offsetWidth: 10,
+      style: {
+        setProperty: (k, v) => styles.set(k, String(v)),
+        getPropertyValue: (k) => styles.get(k) || "",
+      },
+      classList: {
+        contains: (c) => el.className.split(/\s+/).filter(Boolean).includes(c),
+        add: (...cs) => {
+          const cur = new Set(el.className.split(/\s+/).filter(Boolean));
+          for (const c of cs) cur.add(c);
+          el.className = Array.from(cur).join(" ");
+        },
+        remove: (...cs) => {
+          const cur = new Set(el.className.split(/\s+/).filter(Boolean));
+          for (const c of cs) cur.delete(c);
+          el.className = Array.from(cur).join(" ");
+        },
+        toggle: (c, force) => {
+          const has = el.classList.contains(c);
+          const on = typeof force === "boolean" ? force : !has;
+          if (on) el.classList.add(c);
+          else el.classList.remove(c);
+          return on;
+        },
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      hasAttribute: (k) => attrs.has(k),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild: (c) => { el.firstChild = c; return c; },
+      removeChild: () => { el.firstChild = null; },
+    };
+    return el;
+  };
+
+  const targets = [
+    ["renderer.js", fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8")],
+    ["nav.js", fs.readFileSync(path.resolve(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "nav.js"), "utf8")],
+  ];
+
+  for (const [name, src] of targets) {
+    const shotPop = makeEl();
+    const shotDot = makeEl();
+    const railDot = makeEl();
+    const animByID = {};
+    const timers = [];
+
+    const fns = [
+      "isAgentStarting",
+      "isAgentWaitingForUser",
+      "isAgentError",
+      "progressDotColor",
+      "computeLiveProgressPct",
+      "resolveAgentDotColor",
+      "resolveDotTone",
+      "resolveDotIconKind",
+      "setDotStyle",
+      "clearDotToneTransition",
+      "triggerDotToneTransition",
+      "clearPopToneTransition",
+      "triggerPopToneTransition",
+      "applyDotClasses",
+      "syncShotPopDot",
+    ]
+      .map((fn) => extractFn(src, fn))
+      .join("\n");
+
+    const ctx = vm.createContext({
+      shotPop,
+      shotDot,
+      popTransitionTimer: null,
+      prefs: {
+        startFlashEnabled: true,
+        doneFlashEnabled: true,
+        questionFlashEnabled: true,
+        questionSurfaceFlashEnabled: false,
+        shotBlinkEnabled: true,
+      },
+      ensureAnim: (id) => {
+        if (!animByID[id]) {
+          animByID[id] = {
+            flashYellowUntil: 0,
+            flashBlueUntil: 0,
+            shotBlinkUntil: 0,
+            waitingFlashAcked: false,
+            doneFlashAcked: false,
+            maxProgress: 0,
+            anchorProgress: 0,
+            anchorCeiling: 0,
+            anchorAtMs: 0,
+          };
+        }
+        return animByID[id];
+      },
+      hasActiveWatchtowerAlertForAgent: () => false,
+      isWaitingFlashActive: (ag, an) => !!(ag && ag.running && !ag.finalized && (ag.status === "waiting_for_user" || ag.stage === "waiting_for_user") && !(an && an.waitingFlashAcked)),
+      isWaitingSurfaceFlashActive: () => false,
+      isDoneFlashActive: (ag, an, now) => !!(ag && ag.finalized && !ag.running && ag.stage !== "error" && !(an && an.doneFlashAcked) && an && an.flashBlueUntil > now),
+      syncDotIcon: (el) => {
+        const k = ctx.api.resolveDotIconKind(el);
+        if (k) el.setAttribute("data-dot-icon", k);
+        else el.removeAttribute("data-dot-icon");
+      },
+      setTimeout: (fn) => {
+        const id = timers.length + 1;
+        timers.push({ id, fn, cleared: false });
+        return id;
+      },
+      clearTimeout: (id) => {
+        const t = timers.find((x) => x.id === id);
+        if (t) t.cleared = true;
+      },
+      Number,
+      Math,
+      Date,
+      String,
+      isFinite,
+    });
+    vm.runInContext(
+      `${fns}\nthis.api = { resolveDotTone, resolveDotIconKind, applyDotClasses, syncShotPopDot };`,
+      ctx
+    );
+
+    const now = 1_700_000_000_000;
+    const anim = ctx.ensureAnim("r1");
+    anim.flashYellowUntil = now + 1840;
+    const agent = { run_id: "r1", running: true, finalized: false, stage: "thinking", progress: 18 };
+
+    // 1. Start opens synced yellow on both collapsed rail dot and popup dot (no stale transition).
+    shotPop.setAttribute("data-flash-kind", "start");
+    ctx.api.applyDotClasses(railDot, agent, anim, now);
+    ctx.api.syncShotPopDot(agent, now, { opening: true });
+    assert.equal(shotDot.className, railDot.className, `${name}: initial start dot classes must match rail`);
+    assert.equal(shotDot.getAttribute("data-dot-tone"), "starting");
+    assert.equal(shotPop.getAttribute("data-pop-tone"), "starting");
+    assert.equal(shotPop.getAttribute("data-pop-transition"), null);
+    assert.equal(shotDot.getAttribute("data-dot-transition"), null);
+
+    // 2. Yellow blink expires -> BOTH dots and popup transition yellow -> green with starting-to-active animation!
+    const tActive = now + 2200;
+    anim.flashYellowUntil = 0;
+    ctx.api.applyDotClasses(railDot, agent, anim, tActive);
+    ctx.api.syncShotPopDot(agent, tActive, { opening: false });
+    assert.equal(shotDot.className, railDot.className, `${name}: active dot classes must match rail`);
+    assert.equal(shotDot.style.getPropertyValue("--dot-color"), "#34d399");
+    assert.equal(railDot.style.getPropertyValue("--dot-color"), "#34d399");
+    assert.equal(shotDot.getAttribute("data-dot-tone"), "active");
+    assert.equal(shotDot.getAttribute("data-dot-transition"), "starting-to-active");
+    assert.equal(railDot.getAttribute("data-dot-transition"), "starting-to-active");
+    assert.equal(shotPop.getAttribute("data-pop-tone"), "active");
+    assert.equal(shotPop.getAttribute("data-pop-transition"), "starting-to-active");
+
+    // 3. Agent finishes while start popup is still open -> BOTH dots sync to blinking blue checkmark + to-done sweep!
+    const tDone = tActive + 1500;
+    agent.running = false;
+    agent.finalized = true;
+    agent.stage = "completed";
+    anim.flashBlueUntil = tDone + 30000;
+    ctx.api.applyDotClasses(railDot, agent, anim, tDone);
+    ctx.api.syncShotPopDot(agent, tDone, { opening: false });
+    assert.equal(shotDot.className, railDot.className, `${name}: done dot classes must match rail`);
+    assert.equal(shotDot.getAttribute("data-dot-icon"), "done");
+    assert.equal(shotPop.getAttribute("data-pop-tone"), "done");
+    assert.equal(shotPop.getAttribute("data-pop-transition"), "to-done");
+
+    // 4. Acking blue flash keeps tone="done" (no spurious transition) and drops is-flash-blue on both dots!
+    anim.doneFlashAcked = true;
+    anim.flashBlueUntil = 0;
+    shotPop.removeAttribute("data-pop-transition");
+    ctx.api.applyDotClasses(railDot, agent, anim, tDone + 100);
+    ctx.api.syncShotPopDot(agent, tDone + 100, { opening: false });
+    assert.equal(shotDot.className, railDot.className, `${name}: acked done dot classes must match rail`);
+    assert.ok(shotDot.classList.contains("is-done") && !shotDot.classList.contains("is-flash-blue"));
+    assert.equal(shotPop.getAttribute("data-pop-transition"), null);
   }
 });

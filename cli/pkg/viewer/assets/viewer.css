@@ -6862,6 +6862,30 @@ button.agent-dot-btn:focus-visible {
   animation: agent-shot-flash 0.9s cubic-bezier(0.16, 1, 0.3, 1) 1 !important;
 }
 
+/* Synchronized yellow -> green ignition morph on persistent dots (collapsed rail + open popup) */
+.agent-dot[data-dot-transition="starting-to-active"] {
+  animation: agent-dot-ignite-active 0.68s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+.agent-dot[data-dot-transition="starting-to-active"]::before {
+  animation:
+    agent-dot-ignite-halo 0.68s cubic-bezier(0.22, 1, 0.36, 1) 1,
+    agent-stage-blur var(--stage-pulse-duration, 2.3s) ease-in-out 0.68s infinite;
+}
+.agent-dot[data-dot-transition="to-active"] {
+  animation: agent-dot-ignite-active 0.56s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+.agent-dot[data-dot-transition="to-active"]::before {
+  animation:
+    agent-dot-ignite-halo 0.56s cubic-bezier(0.22, 1, 0.36, 1) 1,
+    agent-stage-blur var(--stage-pulse-duration, 2.3s) ease-in-out 0.56s infinite;
+}
+.agent-dock[data-stage-pulse="false"] .agent-dot[data-dot-transition="starting-to-active"]::before {
+  animation: agent-dot-ignite-halo 0.68s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+.agent-dock[data-stage-pulse="false"] .agent-dot[data-dot-transition="to-active"]::before {
+  animation: agent-dot-ignite-halo 0.56s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
 @keyframes agent-stage-blur {
   0%, 100% {
     opacity: 0.26;
@@ -6996,9 +7020,79 @@ button.agent-dot-btn:focus-visible {
   0%, 100% { opacity: 0.18; transform: scale(0.78); }
   50% { opacity: 1; transform: scale(1.95); }
 }
+@keyframes agent-dot-ignite-active {
+  0% {
+    transform: scale(0.84);
+    box-shadow: 0 0 8px #fde047, 0 0 18px rgb(250 204 21 / 0.65);
+  }
+  38% {
+    transform: scale(1.44);
+    box-shadow: 0 0 14px #6ee7b7, 0 0 28px rgb(52 211 153 / 0.92);
+  }
+  70% {
+    transform: scale(0.94);
+    box-shadow: 0 0 10px #34d399, 0 0 18px rgb(52 211 153 / 0.55);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 8px var(--dot-color);
+  }
+}
+@keyframes agent-dot-ignite-halo {
+  0% {
+    opacity: 0.78;
+    transform: scale(0.72);
+    background: rgb(250 204 21 / 0.72);
+  }
+  42% {
+    opacity: 1;
+    transform: scale(2.25);
+    background: rgb(52 211 153 / 0.82);
+  }
+  100% {
+    opacity: 0.32;
+    transform: scale(1);
+    background: color-mix(in srgb, var(--dot-color) 55%, transparent);
+  }
+}
+@keyframes agent-pop-tone-sweep {
+  0% {
+    opacity: 0;
+    transform: translateX(-115%);
+  }
+  18% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(115%);
+  }
+}
+@keyframes agent-pop-tone-beam {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  16% {
+    opacity: 1;
+  }
+  65% {
+    opacity: 0.92;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+}
 
 /* Expanding Screenshot / Event Flash Box Above the Dock */
 .agent-shot-pop {
+  position: relative;
+  overflow: hidden;
   flex: none;
   width: min(var(--dock-panel-width, 400px), calc(100vw - 24px));
   margin-right: 8px;
@@ -7010,9 +7104,52 @@ button.agent-dot-btn:focus-visible {
   box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 24px -8px rgb(96 165 250 / 0.35);
   transform-origin: bottom right;
   animation: agent-pop-expand 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: border-color 0.58s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.58s cubic-bezier(0.22, 1, 0.36, 1);
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+.agent-shot-pop > * {
+  position: relative;
+  z-index: 1;
+}
+.agent-shot-pop::before,
+.agent-shot-pop::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+}
+.agent-shot-pop::before {
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    112deg,
+    transparent 6%,
+    var(--pop-sweep-from, rgb(250 204 21 / 0.2)) 30%,
+    var(--pop-sweep-mid, rgb(52 211 153 / 0.4)) 52%,
+    var(--pop-sweep-to, rgb(167 243 208 / 0.2)) 70%,
+    transparent 94%
+  );
+  transform: translateX(-115%);
+}
+.agent-shot-pop::after {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 2;
+  border-radius: 12px 12px 0 0;
+  background: linear-gradient(
+    90deg,
+    var(--pop-beam-start, #fde047) 0%,
+    var(--pop-beam-mid, #34d399) 48%,
+    var(--pop-beam-end, #6ee7b7) 100%
+  );
+  box-shadow: 0 0 14px var(--pop-beam-glow, rgb(52 211 153 / 0.92));
+  transform-origin: left center;
+  transform: scaleX(0);
 }
 .agent-shot-pop[data-flash-kind="start"] {
   border-color: rgb(250 204 21 / 0.55);
@@ -7031,7 +7168,33 @@ button.agent-dot-btn:focus-visible {
   color: #fef3c7;
   background: rgb(245 158 11 / 0.28);
 }
-.agent-shot-pop[data-flash-kind="question"].is-flash-red {
+.agent-shot-pop[data-flash-kind="done"] {
+  border-color: rgb(56 189 248 / 0.55);
+  box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 24px -8px rgb(56 189 248 / 0.35);
+}
+/* Live synced tone overrides matching the collapsed rail dot */
+.agent-shot-pop[data-pop-tone="starting"] {
+  border-color: rgb(250 204 21 / 0.55);
+  box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 24px -8px rgb(250 204 21 / 0.35);
+}
+.agent-shot-pop[data-pop-tone="active"] {
+  border-color: rgb(52 211 153 / 0.56);
+  box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 26px -8px rgb(52 211 153 / 0.36);
+}
+.agent-shot-pop[data-pop-tone="done"] {
+  border-color: rgb(56 189 248 / 0.55);
+  box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 24px -8px rgb(56 189 248 / 0.35);
+}
+.agent-shot-pop[data-pop-tone="waiting"] {
+  border-color: rgb(245 158 11 / 0.65);
+  box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 26px -6px rgb(245 158 11 / 0.42);
+}
+.agent-shot-pop[data-pop-tone="error"] {
+  border-color: rgb(248 113 113 / 0.62);
+  box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 24px -8px rgb(248 113 113 / 0.38);
+}
+.agent-shot-pop[data-flash-kind="question"].is-flash-red,
+.agent-shot-pop[data-pop-tone="waiting"].is-flash-red {
   border-color: rgb(239 68 68 / 0.72);
   box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 26px -6px rgb(239 68 68 / 0.48);
   animation: agent-pop-expand 0.26s cubic-bezier(0.22, 1, 0.36, 1), agent-pop-red-flash var(--flash-step-duration, 0.56s) ease-in-out 0.26s infinite;
@@ -7045,9 +7208,74 @@ button.agent-dot-btn:focus-visible {
   color: #fee2e2;
   background: rgb(239 68 68 / 0.32);
 }
-.agent-shot-pop[data-flash-kind="done"] {
-  border-color: rgb(56 189 248 / 0.55);
-  box-shadow: 0 18px 42px -10px rgb(0 0 0 / 0.72), 0 0 24px -8px rgb(56 189 248 / 0.35);
+/* Luminous card sweep + top rim beam on live tone transition */
+.agent-shot-pop[data-pop-transition="starting-to-active"] {
+  --pop-sweep-from: rgb(250 204 21 / 0.24);
+  --pop-sweep-mid: rgb(52 211 153 / 0.42);
+  --pop-sweep-to: rgb(167 243 208 / 0.22);
+  --pop-beam-start: #facc15;
+  --pop-beam-mid: #34d399;
+  --pop-beam-end: #a7f3d0;
+  --pop-beam-glow: rgb(52 211 153 / 0.95);
+}
+.agent-shot-pop[data-pop-transition="to-active"] {
+  --pop-sweep-from: rgb(52 211 153 / 0.12);
+  --pop-sweep-mid: rgb(52 211 153 / 0.32);
+  --pop-sweep-to: rgb(167 243 208 / 0.16);
+  --pop-beam-start: #34d399;
+  --pop-beam-mid: #34d399;
+  --pop-beam-end: #a7f3d0;
+  --pop-beam-glow: rgb(52 211 153 / 0.85);
+}
+.agent-shot-pop[data-pop-transition="to-done"] {
+  --pop-sweep-from: rgb(52 211 153 / 0.14);
+  --pop-sweep-mid: rgb(56 189 248 / 0.34);
+  --pop-sweep-to: rgb(186 230 253 / 0.16);
+  --pop-beam-start: #34d399;
+  --pop-beam-mid: #38bdf8;
+  --pop-beam-end: #bae6fd;
+  --pop-beam-glow: rgb(56 189 248 / 0.85);
+}
+.agent-shot-pop[data-pop-transition="to-waiting"] {
+  --pop-sweep-from: rgb(245 158 11 / 0.16);
+  --pop-sweep-mid: rgb(239 68 68 / 0.3);
+  --pop-sweep-to: rgb(252 165 165 / 0.14);
+  --pop-beam-start: #f59e0b;
+  --pop-beam-mid: #ef4444;
+  --pop-beam-end: #fca5a5;
+  --pop-beam-glow: rgb(239 68 68 / 0.85);
+}
+.agent-shot-pop[data-pop-transition="to-error"] {
+  --pop-sweep-from: rgb(248 113 113 / 0.14);
+  --pop-sweep-mid: rgb(248 113 113 / 0.32);
+  --pop-sweep-to: rgb(254 202 202 / 0.14);
+  --pop-beam-start: #f87171;
+  --pop-beam-mid: #ef4444;
+  --pop-beam-end: #fecaca;
+  --pop-beam-glow: rgb(248 113 113 / 0.85);
+}
+.agent-shot-pop[data-pop-transition="to-starting"] {
+  --pop-sweep-from: rgb(250 204 21 / 0.14);
+  --pop-sweep-mid: rgb(250 204 21 / 0.32);
+  --pop-sweep-to: rgb(254 240 138 / 0.16);
+  --pop-beam-start: #facc15;
+  --pop-beam-mid: #fde047;
+  --pop-beam-end: #fef08a;
+  --pop-beam-glow: rgb(250 204 21 / 0.85);
+}
+.agent-shot-pop[data-pop-transition]::before {
+  animation: agent-pop-tone-sweep 0.82s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.agent-shot-pop[data-pop-transition]::after {
+  animation: agent-pop-tone-beam 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-shot-pop::before,
+  .agent-shot-pop::after,
+  .agent-dot[data-dot-transition],
+  .agent-dot[data-dot-transition]::before {
+    animation: none !important;
+  }
 }
 .agent-shot-head {
   display: flex;

@@ -1702,13 +1702,27 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 	}
 	saveShot(t, ws, "desktop-yellow-start-rail-sections-vertical.png")
 
-	// Advance past the 3x yellow start flash (~1.84s) -> started running dots transition to emerald green (#34d399).
+	// Advance past the 3x yellow start flash (~1.84s) -> started running dots AND the still-open start popup transition to emerald green (#34d399) in sync.
 	evalJS(t, ws, `window.__clockOffsetMs += 2600; "ok"`)
 	waitJS(t, ws, `(function(){
+		var parseRGB = function(s) {
+			var m = String(s || "").match(/\d+/g) || [];
+			return { r: Number(m[0] || 0), g: Number(m[1] || 0), b: Number(m[2] || 0) };
+		};
 		var d = document.querySelector('[data-rail-dots] [data-run-id="priv-1"] .agent-dot');
+		var pop = document.querySelector("[data-shot-pop]");
+		var sDot = document.querySelector("[data-shot-dot]");
 		if (!d || d.classList.contains("is-flash-yellow")) return false;
-		var m = getComputedStyle(d).backgroundColor.match(/\d+/g) || [];
-		return Number(m[1] || 0) > Number(m[0] || 0) && Number(m[1] || 0) > Number(m[2] || 0);
+		if (!pop || pop.hidden || !sDot || sDot.classList.contains("is-flash-yellow")) return false;
+		var rBg = parseRGB(getComputedStyle(d).backgroundColor);
+		var sBg = parseRGB(getComputedStyle(sDot).backgroundColor);
+		var pBorder = parseRGB(getComputedStyle(pop).borderTopColor);
+		return pop.getAttribute("data-pop-tone") === "active" &&
+			sDot.getAttribute("data-dot-tone") === "active" &&
+			d.getAttribute("data-dot-tone") === "active" &&
+			rBg.g > rBg.r && rBg.g > rBg.b &&
+			sBg.g > sBg.r && sBg.g > sBg.b &&
+			pBorder.g > pBorder.r && pBorder.g > pBorder.b;
 	})()`)
 	saveShot(t, ws, "desktop-green-running-rail-sections.png")
 
@@ -1976,13 +1990,27 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 	}
 	saveShot(t, ws, "web-yellow-start-rail-sections.png")
 
-	// Advance past yellow start flash -> web active dot becomes green (#34d399).
+	// Advance past yellow start flash -> web active dot AND still-open start popup become emerald green (#34d399) in sync.
 	evalJS(t, ws, `window.__webClockOffsetMs += 2600; "ok"`)
 	waitJS(t, ws, `(function(){
+		var parseRGB = function(s) {
+			var m = String(s || "").match(/\d+/g) || [];
+			return { r: Number(m[0] || 0), g: Number(m[1] || 0), b: Number(m[2] || 0) };
+		};
 		var d = document.querySelector('[data-rail-dots] [data-run-id="w-priv"] .agent-dot');
+		var pop = document.querySelector("[data-shot-pop]");
+		var sDot = document.querySelector("[data-shot-dot]");
 		if (!d || d.classList.contains("is-flash-yellow")) return false;
-		var m = getComputedStyle(d).backgroundColor.match(/\d+/g) || [];
-		return Number(m[1] || 0) > Number(m[0] || 0) && Number(m[1] || 0) > Number(m[2] || 0);
+		if (!pop || pop.hidden || !sDot || sDot.classList.contains("is-flash-yellow")) return false;
+		var rBg = parseRGB(getComputedStyle(d).backgroundColor);
+		var sBg = parseRGB(getComputedStyle(sDot).backgroundColor);
+		var pBorder = parseRGB(getComputedStyle(pop).borderTopColor);
+		return pop.getAttribute("data-pop-tone") === "active" &&
+			sDot.getAttribute("data-dot-tone") === "active" &&
+			d.getAttribute("data-dot-tone") === "active" &&
+			rBg.g > rBg.r && rBg.g > rBg.b &&
+			sBg.g > sBg.r && sBg.g > sBg.b &&
+			pBorder.g > pBorder.r && pBorder.g > pBorder.b;
 	})()`)
 
 	// Finish w-priv on Web Live Widget -> keeps blinking blue through +28.5s until clicked, then turns steady blue .is-done, gone after +30.5s.
@@ -2053,5 +2081,391 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 		return pd.getAttribute("data-dot-icon") === "done" && !!pd.querySelector("svg.dot-status-icon path") &&
 			after.backgroundImage === "none" && aMask === "none" &&
 			Number(am[2] || 0) > Number(am[0] || 0) && Number(am[2] || 0) > Number(am[1] || 0);
+	})()`)
+}
+
+func TestLiveWidgetOpenPopupDotSyncAndTransitionBrowser(t *testing.T) {
+	requireChrome(t)
+	desktopDir, err := filepath.Abs("../../../desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(desktopDir, "index.html")); err != nil {
+		t.Skipf("client/desktop not initialized: %v", err)
+	}
+
+	mockBridgeJS := `
+		(function(){
+			var realNow = Date.now.bind(Date);
+			window.__clockOffsetMs = 0;
+			Date.now = function() { return realNow() + window.__clockOffsetMs; };
+		})();
+		window.__mockPrefs = {
+			hideOverlay: false, showLogo: true, showProgressBar: false, panelWidthPx: 400,
+			dockEdge: "right", dockOffsetPct: 50, dockLocked: false, dockDisplayId: "",
+			notifyPrivate: true, notifyBackground: false, notifyPlugins: true, notifySquads: true, notifyTeams: true,
+			stagePulseEnabled: true, stagePulseDurationSec: 2.3, blurRadiusPx: 6,
+			startFlashEnabled: true, questionFlashEnabled: true, questionSurfaceFlashEnabled: false, doneFlashEnabled: true, flashCount: 3, flashSpeedMs: 560,
+			shotBlinkEnabled: true, shotPopupEnabled: true,
+			startPopupsEnabled: true, questionPopupsEnabled: true, donePopupsEnabled: true,
+			screenshotPopupsEnabled: true, backgroundShotPopupEnabled: true, shotPopupSec: 12.0, donePopupSec: 12.0,
+			autoUpdate: true, skippedUpdateVersion: ""
+		};
+		window.__payloadListeners = [];
+		window.__settingsListeners = [];
+		window.__buildSnap = function() {
+			return {
+				state: "live", apiUrl: "https://api.23step.com", appUrl: "https://app.23step.com",
+				hasToken: true, tokenPreview: "st_ab…1234", preferences: Object.assign({}, window.__mockPrefs)
+			};
+		};
+		window.step23Desktop = {
+			getSettings: function() { return Promise.resolve(window.__buildSnap()); },
+			updateSettings: function(p) {
+				window.__mockPrefs = Object.assign({}, window.__mockPrefs, p);
+				var snap = window.__buildSnap();
+				window.__settingsListeners.forEach(function(fn){ fn(snap.preferences); });
+				return Promise.resolve(snap);
+			},
+			resetBlinkSettings: function() { return Promise.resolve(window.__buildSnap()); },
+			saveConnection: function() { return Promise.resolve(window.__buildSnap()); },
+			openSettingsWindow: function() {},
+			previewEffect: function() {},
+			openExternal: function() {},
+			setInteractive: function() {},
+			setLayoutState: function() {},
+			onPayload: function(fn) { window.__payloadListeners.push(fn); },
+			onSettingsUpdated: function(fn) { window.__settingsListeners.push(fn); },
+			onSelectTab: function() {},
+			onPreviewEffect: function() {},
+			onConnectionState: function() {},
+			onToggleExpand: function() {}
+		};
+	`
+
+	staticFS := http.FileServer(http.Dir(desktopDir))
+	fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mock-bridge.js" {
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = w.Write([]byte(mockBridgeJS))
+			return
+		}
+		if r.URL.Path == "/index.html" {
+			raw, err := os.ReadFile(filepath.Join(desktopDir, "index.html"))
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			html := strings.Replace(string(raw), "</head>", `<script src="./mock-bridge.js"></script></head>`, 1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(html))
+			return
+		}
+		staticFS.ServeHTTP(w, r)
+	}))
+	t.Cleanup(fileServer.Close)
+
+	chromeArgs := []string{"--force-device-scale-factor=1", "--remote-debugging-address=127.0.0.1"}
+	if ln, err := net.Listen("tcp", "127.0.0.1:9222"); err == nil {
+		_ = ln.Close()
+		chromeArgs = append(chromeArgs, "--remote-debugging-port=9222")
+	}
+	port, ws, logBuf := launchChrome(t, chromeArgs...)
+
+	// 1. Desktop Overlay: verify every live dot transition keeps open popup dot & card tone synced with collapsed rail dot.
+	setChromeWindow(t, port, ws, 520, 720)
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": fileServer.URL + "/index.html"})
+	time.Sleep(450 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!window.__desktopOverlay`)
+	emit := func(payloadJS string) {
+		t.Helper()
+		evalJS(t, ws, `window.__payloadListeners.forEach(function(fn){ fn(`+payloadJS+`); }); "ok"`)
+	}
+	updatePrefs := func(patchJS string) {
+		t.Helper()
+		evalJS(t, ws, `window.step23Desktop.updateSettings(`+patchJS+`); "ok"`)
+	}
+
+	emit(`{ reason: "snapshot", agents: [] }`)
+	waitJS(t, ws, `document.querySelector("[data-rail-dots]").children.length === 0`)
+
+	// Observe data-pop-transition and data-dot-transition mutations so fast CSS animations are deterministically verified.
+	evalJS(t, ws, `(function(){
+		window.__transitions = [];
+		var pop = document.querySelector("[data-shot-pop]");
+		var dot = document.querySelector("[data-shot-dot]");
+		var obs = new MutationObserver(function(muts){
+			muts.forEach(function(m){
+				if (m.attributeName === "data-pop-transition" || m.attributeName === "data-dot-transition") {
+					var v = m.target.getAttribute(m.attributeName);
+					if (v) window.__transitions.push(m.attributeName + ":" + v);
+				}
+			});
+		});
+		obs.observe(pop, { attributes: true, attributeFilter: ["data-pop-transition"] });
+		obs.observe(dot, { attributes: true, attributeFilter: ["data-dot-transition"] });
+		return "ok";
+	})()`)
+
+	// A. Start run in stage="starting" -> steady yellow after blink -> stage="thinking" triggers yellow->green transition on BOTH rail dot and popup!
+	emit(`{ reason: "run_started", run_id: "sync-1", agents: [
+		{ run_id: "sync-1", label: "Sync Popup Dot", prompt: "Sync popup dot with collapsed rail", visibility: "private", is_mine: true, running: true, finalized: false, progress: 12, stage: "starting", stage_label: "Starting", activity: "Booting worker", token_summary: "400 tokens", duration_label: "1s" }
+	] }`)
+	// Keep popup pinned open via mouseenter so auto-hide doesn't interfere with long sequence.
+	evalJS(t, ws, `document.querySelector("[data-shot-pop]").dispatchEvent(new MouseEvent("mouseenter")); "ok"`)
+	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-pop-tone") === "starting" && document.querySelector("[data-shot-dot]").classList.contains("is-flash-yellow") && document.querySelector('[data-rail-dots] [data-run-id="sync-1"] .agent-dot').classList.contains("is-flash-yellow")`)
+	saveShot(t, ws, "popup-sync-desktop-1-yellow-start.png")
+
+	// Expire 3x yellow blink while stage is STILL "starting" -> both dots drop is-flash-yellow and stay steady yellow.
+	evalJS(t, ws, `window.__clockOffsetMs += 2600; "ok"`)
+	waitJS(t, ws, `(function(){
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		if (!rDot || !sDot || !pop || pop.hidden) return false;
+		return !rDot.classList.contains("is-flash-yellow") && !sDot.classList.contains("is-flash-yellow") &&
+			rDot.getAttribute("data-dot-tone") === "starting" && sDot.getAttribute("data-dot-tone") === "starting" &&
+			pop.getAttribute("data-pop-tone") === "starting";
+	})()`)
+
+	// Now stage moves from "starting" -> "thinking" -> both dots and popup ignite yellow -> green with starting-to-active animation!
+	emit(`{ reason: "run_updated", run_id: "sync-1", agents: [
+		{ run_id: "sync-1", label: "Sync Popup Dot", prompt: "Sync popup dot with collapsed rail", visibility: "private", is_mine: true, running: true, finalized: false, progress: 38, stage: "thinking", stage_label: "Thinking", activity: "Analyzing diff", token_summary: "1.6k tokens", duration_label: "4s" }
+	] }`)
+	waitJS(t, ws, `(function(){
+		var parseRGB = function(s) {
+			var m = String(s || "").match(/\d+/g) || [];
+			return { r: Number(m[0] || 0), g: Number(m[1] || 0), b: Number(m[2] || 0) };
+		};
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		if (!rDot || !sDot || !pop || pop.hidden) return false;
+		var rBg = parseRGB(getComputedStyle(rDot).backgroundColor);
+		var sBg = parseRGB(getComputedStyle(sDot).backgroundColor);
+		var pBorder = parseRGB(getComputedStyle(pop).borderTopColor);
+		return rDot.className === sDot.className &&
+			pop.getAttribute("data-pop-tone") === "active" &&
+			sDot.getAttribute("data-dot-tone") === "active" &&
+			rBg.g > rBg.r && rBg.g > rBg.b &&
+			sBg.g > sBg.r && sBg.g > sBg.b &&
+			pBorder.g > pBorder.r && pBorder.g > pBorder.b &&
+			window.__transitions.indexOf("data-pop-transition:starting-to-active") >= 0 &&
+			window.__transitions.indexOf("data-dot-transition:starting-to-active") >= 0;
+	})()`)
+	saveShot(t, ws, "popup-sync-desktop-2-green-active.png")
+
+	// B. Active run asks a question -> popup + dot sync to blinking red ? -> resolving question returns to GREEN (never falsely yellow!).
+	emit(`{ reason: "run_updated", run_id: "sync-1", agents: [
+		{ run_id: "sync-1", label: "Sync Popup Dot", prompt: "Sync popup dot with collapsed rail", visibility: "private", is_mine: true, running: true, finalized: false, progress: 52, status: "waiting_for_user", stage: "waiting_for_user", stage_label: "Waiting for user", activity: "Deploy to prod?", token_summary: "2.1k tokens", duration_label: "6s" }
+	] }`)
+	waitJS(t, ws, `(function(){
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		return !!rDot && !!sDot && !!pop && !pop.hidden &&
+			rDot.className === sDot.className &&
+			sDot.classList.contains("is-waiting") && sDot.classList.contains("is-flash-red") &&
+			sDot.getAttribute("data-dot-icon") === "waiting" &&
+			pop.getAttribute("data-pop-tone") === "waiting";
+	})()`)
+
+	emit(`{ reason: "run_updated", run_id: "sync-1", agents: [
+		{ run_id: "sync-1", label: "Sync Popup Dot", prompt: "Sync popup dot with collapsed rail", visibility: "private", is_mine: true, running: true, finalized: false, progress: 64, status: "running", stage: "tool", stage_label: "Running tool", activity: "Deploying", token_summary: "2.9k tokens", duration_label: "9s" }
+	] }`)
+	waitJS(t, ws, `(function(){
+		var parseRGB = function(s) {
+			var m = String(s || "").match(/\d+/g) || [];
+			return { r: Number(m[0] || 0), g: Number(m[1] || 0), b: Number(m[2] || 0) };
+		};
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		if (!rDot || !sDot || !pop || pop.hidden) return false;
+		var sBg = parseRGB(getComputedStyle(sDot).backgroundColor);
+		var pBorder = parseRGB(getComputedStyle(pop).borderTopColor);
+		return rDot.className === sDot.className &&
+			!sDot.classList.contains("is-waiting") && !sDot.classList.contains("is-flash-yellow") &&
+			pop.getAttribute("data-pop-tone") === "active" &&
+			sBg.g > sBg.r && sBg.g > sBg.b &&
+			pBorder.g > pBorder.r && pBorder.g > pBorder.b &&
+			window.__transitions.indexOf("data-pop-transition:to-active") >= 0;
+	})()`)
+
+	// C. Even with donePopupsEnabled=false, finishing the run while the start popup is open syncs shotDot & popup border to blinking blue checkmark, and clicking rail acks both!
+	updatePrefs(`{ donePopupsEnabled: false }`)
+	emit(`{ reason: "run_completed", run_id: "sync-1", agents: [
+		{ run_id: "sync-1", label: "Sync Popup Dot", prompt: "Sync popup dot with collapsed rail", visibility: "private", is_mine: true, running: false, finalized: true, progress: 100, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", token_summary: "3.4k tokens", duration_label: "12s" }
+	] }`)
+	waitJS(t, ws, `(function(){
+		var parseRGB = function(s) {
+			var m = String(s || "").match(/\d+/g) || [];
+			return { r: Number(m[0] || 0), g: Number(m[1] || 0), b: Number(m[2] || 0) };
+		};
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		if (!rDot || !sDot || !pop || pop.hidden) return false;
+		var pBorder = parseRGB(getComputedStyle(pop).borderTopColor);
+		return rDot.className === sDot.className &&
+			sDot.classList.contains("is-flash-blue") &&
+			sDot.getAttribute("data-dot-icon") === "done" &&
+			pop.getAttribute("data-pop-tone") === "done" &&
+			pBorder.b > pBorder.r && pBorder.b > pBorder.g &&
+			window.__transitions.indexOf("data-pop-transition:to-done") >= 0;
+	})()`)
+	evalJS(t, ws, `document.querySelector('[data-rail-dots] [data-run-id="sync-1"]').click(); "ok"`)
+	waitJS(t, ws, `(function(){
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		return !!rDot && !!sDot && rDot.className === sDot.className &&
+			sDot.classList.contains("is-done") && !sDot.classList.contains("is-flash-blue") &&
+			sDot.getAttribute("data-dot-icon") === "done";
+	})()`)
+	saveShot(t, ws, "popup-sync-desktop-3-blue-done.png")
+
+	// D. Plugin popup: queued (yellow) -> processing (green transition) -> ready (blue checkmark), synced with collapsed rail!
+	updatePrefs(`{ donePopupsEnabled: true }`)
+	evalJS(t, ws, `window.__transitions = []; "ok"`)
+	emit(`{ reason: "poll", agents: [], plugins: [
+		{ id: "lastlook:sess-p1", plugin_id: "lastlook", plugin_name: "LastLook", session_id: "sess-p1", title: "Review PR", status: "queued", stage_label: "Queued", visibility: "private", is_mine: true }
+	] }`)
+	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-pop-tone") === "starting" && document.querySelector("[data-shot-dot]").classList.contains("is-flash-yellow")`)
+	evalJS(t, ws, `window.__clockOffsetMs += 2600; "ok"`)
+	emit(`{ reason: "poll", agents: [], plugins: [
+		{ id: "lastlook:sess-p1", plugin_id: "lastlook", plugin_name: "LastLook", session_id: "sess-p1", title: "Review PR", status: "processing", stage_label: "Synthesizing", visibility: "private", is_mine: true }
+	] }`)
+	waitJS(t, ws, `(function(){
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="plugin:lastlook:sess-p1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		return !!rDot && !!sDot && !!pop && !pop.hidden &&
+			rDot.className === sDot.className &&
+			pop.getAttribute("data-pop-tone") === "active" &&
+			sDot.getAttribute("data-dot-tone") === "active" &&
+			window.__transitions.indexOf("data-pop-transition:starting-to-active") >= 0;
+	})()`)
+
+	// 2. Web Live Dock parity check (/app/steps): yellow start -> green active transition, question -> green active, and done sync.
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   t.TempDir(),
+		OwnerEmail: testOwner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	setChromeWindow(t, port, ws, 1180, 760)
+	cdpCall(t, ws, "Network.setCookie", map[string]any{
+		"name": sessionCookie, "value": stepCookie(testOwner).Value, "url": ts.URL,
+	})
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/steps"})
+	time.Sleep(500 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!(window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized())`)
+
+	evalJS(t, ws, `(function(){
+		var realNow = Date.now.bind(Date);
+		window.__webClockOffsetMs = 0;
+		Date.now = function() { return realNow() + window.__webClockOffsetMs; };
+		window.__webTransitions = [];
+		var pop = document.querySelector("[data-shot-pop]");
+		var dot = document.querySelector("[data-shot-dot]");
+		var obs = new MutationObserver(function(muts){
+			muts.forEach(function(m){
+				if (m.attributeName === "data-pop-transition" || m.attributeName === "data-dot-transition") {
+					var v = m.target.getAttribute(m.attributeName);
+					if (v) window.__webTransitions.push(m.attributeName + ":" + v);
+				}
+			});
+		});
+		obs.observe(pop, { attributes: true, attributeFilter: ["data-pop-transition"] });
+		obs.observe(dot, { attributes: true, attributeFilter: ["data-dot-transition"] });
+		window.__agentDock.apply({
+			reason: "run_started",
+			run_id: "w-sync-1",
+			agents: [
+				{ run_id: "w-sync-1", label: "Web Sync Run", prompt: "Verify web popup dot sync", visibility: "private", is_mine: true, running: true, finalized: false, progress: 18, stage: "thinking", stage_label: "Thinking", activity: "Editing nav.js", token_summary: "700 tokens", duration_label: "1s", step_url: "/app/runs/w-sync-1" }
+			]
+		});
+		pop.dispatchEvent(new MouseEvent("mouseenter"));
+		return "ok";
+	})()`)
+	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-pop-tone") === "starting" && document.querySelector("[data-shot-dot]").classList.contains("is-flash-yellow")`)
+
+	evalJS(t, ws, `window.__webClockOffsetMs += 2600; "ok"`)
+	waitJS(t, ws, `(function(){
+		var parseRGB = function(s) {
+			var m = String(s || "").match(/\d+/g) || [];
+			return { r: Number(m[0] || 0), g: Number(m[1] || 0), b: Number(m[2] || 0) };
+		};
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="w-sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		if (!rDot || !sDot || !pop || pop.hidden) return false;
+		var rBg = parseRGB(getComputedStyle(rDot).backgroundColor);
+		var sBg = parseRGB(getComputedStyle(sDot).backgroundColor);
+		var pBorder = parseRGB(getComputedStyle(pop).borderTopColor);
+		return rDot.className === sDot.className &&
+			pop.getAttribute("data-pop-tone") === "active" &&
+			sDot.getAttribute("data-dot-tone") === "active" &&
+			rBg.g > rBg.r && rBg.g > rBg.b &&
+			sBg.g > sBg.r && sBg.g > sBg.b &&
+			pBorder.g > pBorder.r && pBorder.g > pBorder.b &&
+			window.__webTransitions.indexOf("data-pop-transition:starting-to-active") >= 0 &&
+			window.__webTransitions.indexOf("data-dot-transition:starting-to-active") >= 0;
+	})()`)
+	saveShot(t, ws, "popup-sync-web-green-active.png")
+
+	// Web question -> resume active green -> done blue sync.
+	evalJS(t, ws, `window.__agentDock.apply({
+		reason: "run_updated",
+		run_id: "w-sync-1",
+		agents: [
+			{ run_id: "w-sync-1", label: "Web Sync Run", prompt: "Verify web popup dot sync", visibility: "private", is_mine: true, running: true, finalized: false, progress: 55, status: "waiting_for_user", stage: "waiting_for_user", stage_label: "Waiting for user", activity: "Ship it?", token_summary: "1.4k tokens", duration_label: "5s", step_url: "/app/runs/w-sync-1" }
+		]
+	}); "ok"`)
+	waitJS(t, ws, `document.querySelector("[data-shot-dot]").classList.contains("is-waiting") && document.querySelector("[data-shot-pop]").getAttribute("data-pop-tone") === "waiting"`)
+
+	evalJS(t, ws, `window.__agentDock.apply({
+		reason: "run_updated",
+		run_id: "w-sync-1",
+		agents: [
+			{ run_id: "w-sync-1", label: "Web Sync Run", prompt: "Verify web popup dot sync", visibility: "private", is_mine: true, running: true, finalized: false, progress: 72, status: "running", stage: "tool", stage_label: "Running tool", activity: "Testing", token_summary: "1.9k tokens", duration_label: "7s", step_url: "/app/runs/w-sync-1" }
+		]
+	}); "ok"`)
+	waitJS(t, ws, `(function(){
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="w-sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		return !!rDot && !!sDot && !!pop && !pop.hidden &&
+			rDot.className === sDot.className &&
+			pop.getAttribute("data-pop-tone") === "active" &&
+			window.__webTransitions.indexOf("data-pop-transition:to-active") >= 0;
+	})()`)
+
+	evalJS(t, ws, `window.__agentDock.apply({
+		reason: "run_completed",
+		run_id: "w-sync-1",
+		agents: [
+			{ run_id: "w-sync-1", label: "Web Sync Run", prompt: "Verify web popup dot sync", visibility: "private", is_mine: true, running: false, finalized: true, progress: 100, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", token_summary: "2.3k tokens", duration_label: "9s", step_url: "/app/runs/w-sync-1" }
+		]
+	}); "ok"`)
+	waitJS(t, ws, `(function(){
+		var rDot = document.querySelector('[data-rail-dots] [data-run-id="w-sync-1"] .agent-dot');
+		var sDot = document.querySelector("[data-shot-dot]");
+		var pop = document.querySelector("[data-shot-pop]");
+		return !!rDot && !!sDot && !!pop && !pop.hidden &&
+			rDot.className === sDot.className &&
+			sDot.classList.contains("is-flash-blue") &&
+			sDot.getAttribute("data-dot-icon") === "done" &&
+			pop.getAttribute("data-pop-tone") === "done";
 	})()`)
 }

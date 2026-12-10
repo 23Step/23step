@@ -360,6 +360,9 @@ test("renderer.js prioritizes security dot icon (!), red dot color (#ef4444), an
     extractFn(rendererSrc, "setDotStyle"),
     extractFn(rendererSrc, "computeLiveProgressPct"),
     extractFn(rendererSrc, "resolveAgentDotColor"),
+    extractFn(rendererSrc, "resolveDotTone"),
+    extractFn(rendererSrc, "clearDotToneTransition"),
+    extractFn(rendererSrc, "triggerDotToneTransition"),
     extractFn(rendererSrc, "railSectionForAgent"),
     extractFn(rendererSrc, "buildRailItemIDs"),
     extractFn(rendererSrc, "applyDotClasses"),
@@ -398,6 +401,8 @@ test("renderer.js prioritizes security dot icon (!), red dot color (#ef4444), an
     Array,
     Object,
     isFinite,
+    setTimeout,
+    clearTimeout,
   });
   vm.runInContext(fns, ctx);
   const {
@@ -513,6 +518,7 @@ test("renderer.js prioritizes security dot icon (!), red dot color (#ef4444), an
   assert.ok(dotEl.classList.contains("is-flash-red"));
   assert.ok(!dotEl.classList.contains("is-shot-blink"));
   assert.equal(dotEl.getAttribute("data-dot-icon"), "security");
+  assert.equal(dotEl.getAttribute("data-dot-tone"), "security");
   assert.equal(dotEl.style.getPropertyValue("--dot-color"), "#ef4444");
 
   // Rail item synthesis: run_1 is visible so NO wt:al_run1; run_bg is quiet so YES wt:al_bg; standalone -> YES wt:al_standalone; resolved/acked -> NO wt:*.

@@ -358,9 +358,99 @@
     if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMq);
   }
 
+  function initHeroSandbox(stageEl) {
+    const presetButtons = Array.from(document.querySelectorAll('[data-hero-preset]'));
+    const viewButtons = Array.from(stageEl.querySelectorAll('[data-hero-view]'));
+    const sandboxPanel = stageEl.querySelector('[data-hero-sandbox]');
+    const videoPanel = stageEl.querySelector('[data-hero-video-panel]');
+    const videoEl = stageEl.querySelector('[data-hero-video]');
+    const presetReadout = stageEl.querySelector('[data-hero-preset-readout]');
+    if (!presetButtons.length || !sandboxPanel || !videoPanel) return;
+
+    const matrix = {
+      off: {
+        shell: { action: 'PASSIVE', tone: 'passive', note: 'Passive inventory only (zero blocking)' },
+        'mcp-dlp': { action: 'PASSIVE', tone: 'passive', note: 'Recorded in timeline; secrets redacted on save' },
+        'mcp-pin': { action: 'PASSIVE', tone: 'passive', note: 'SHA-256 hash inventoried silently' },
+        domain: { action: 'PASSIVE', tone: 'passive', note: 'No proxy block while preset is off' },
+      },
+      relaxed: {
+        shell: { action: 'ASK', tone: 'ask', note: 'Overlay red ! — Approve / Deny / Downvote' },
+        'mcp-dlp': { action: 'ASK', tone: 'ask', note: 'Built-in secret DLP asks before send' },
+        'mcp-pin': { action: 'ASK', tone: 'ask', note: 'Rug-pull SHA-256 mismatch alert' },
+        domain: { action: 'ASK', tone: 'ask', note: 'Remote script pipe asks user' },
+      },
+      balanced: {
+        shell: { action: 'ASK', tone: 'ask', note: 'Overlay red ! — Approve / Deny / Downvote (4)' },
+        'mcp-dlp': { action: 'DENY', tone: 'deny', note: 'Blocked by network/dlp.yaml · Upvote → ASK (7)' },
+        'mcp-pin': { action: 'ASK', tone: 'ask', note: 'mcp-wrap rug-pull pin mismatch gate' },
+        domain: { action: 'DENY', tone: 'deny', note: 'Blocked remote pipe + risky domain' },
+      },
+      strict: {
+        shell: { action: 'DENY', tone: 'deny', note: 'Hard-denied on protected branches · Upvote → ASK' },
+        'mcp-dlp': { action: 'DENY', tone: 'deny', note: 'Hard-denied + response entropy redaction' },
+        'mcp-pin': { action: 'DENY', tone: 'deny', note: 'Strict SHA-256 pin enforcement + npx block' },
+        domain: { action: 'DENY', tone: 'deny', note: 'Default-ask domains + hard taint deny' },
+      },
+    };
+
+    function setView(mode) {
+      const showVideo = mode === 'video';
+      sandboxPanel.hidden = showVideo;
+      videoPanel.hidden = !showVideo;
+      viewButtons.forEach((btn) => {
+        const active = btn.getAttribute('data-hero-view') === mode;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      if (!showVideo && videoEl && !videoEl.paused) {
+        videoEl.pause();
+      }
+    }
+
+    function setPreset(preset) {
+      const rules = matrix[preset];
+      if (!rules) return;
+      if (presetReadout) presetReadout.textContent = preset;
+      presetButtons.forEach((btn) => {
+        const active = btn.getAttribute('data-hero-preset') === preset;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      sandboxPanel.querySelectorAll('[data-sandbox-row]').forEach((row) => {
+        const key = row.getAttribute('data-sandbox-row') || '';
+        const rule = rules[key];
+        if (!rule) return;
+        const badge = row.querySelector('[data-sandbox-badge]');
+        const note = row.querySelector('[data-sandbox-note]');
+        if (badge) {
+          badge.textContent = rule.action;
+          badge.className = 'hero-sandbox-badge is-' + rule.tone;
+        }
+        if (note) note.textContent = rule.note;
+      });
+      setView('sandbox');
+    }
+
+    presetButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.getAttribute('data-hero-preset');
+        if (preset) setPreset(preset);
+      });
+    });
+
+    viewButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-hero-view') === 'video' ? 'video' : 'sandbox';
+        setView(mode);
+      });
+    });
+  }
+
   initMobileNav();
   document.querySelectorAll('[data-tab-group]').forEach(initTabGroup);
   document.querySelectorAll('[data-hero-prompt]').forEach(initHeroPrompt);
   document.querySelectorAll('[data-search-demo]').forEach(initSearchDemo);
   document.querySelectorAll('[data-hero-video-shell]').forEach(initHeroVideo);
+  document.querySelectorAll('[data-hero-media-stage]').forEach(initHeroSandbox);
 })();

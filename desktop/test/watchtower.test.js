@@ -848,3 +848,167 @@ test("overlay markup, styles, click-through containers, and __desktopOverlay hoo
     assert.match(stylesCss, sel, `styles.css must define ${sel}`);
   }
 });
+
+test("desktop Watchtower IPC validation + live HTTP resolve round-trip, error recovery, and unsafe URL guard", async () => {
+  const http = require("node:http");
+  const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+
+  const receivedRequests = [];
+  let failNextWith403 = false;
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      let body = {};
+      try {
+        body = JSON.parse(raw || "{}");
+      } catch {}
+      receivedRequests.push({ method: req.method, url: req.url, body });
+      if (failNextWith403) {
+        failNextWith403 = false;
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "only the session owner or an org admin can resolve this alert" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, id: req.url.split("/")[4], decision: body.decision }));
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const mainCtx = vm.createContext({
+      URL,
+      currentConfig: { appUrl: baseUrl },
+      DEFAULT_APP_URL: "https://app.23step.com",
+    });
+    vm.runInContext(
+      [
+        'const VALID_WATCHTOWER_DECISIONS = new Set(["approve", "deny", "downvote", "upvote", "dismiss"]);',
+        extractFn(mainSrc, "validateWatchtowerResolvePayload"),
+        extractFn(mainSrc, "resolveExternalStepUrl"),
+        extractFn(mainSrc, "resolveExternalWatchtowerAlertUrl"),
+        "this.api = { validateWatchtowerResolvePayload, resolveExternalWatchtowerAlertUrl };",
+      ].join("\n"),
+      mainCtx
+    );
+    const { validateWatchtowerResolvePayload, resolveExternalWatchtowerAlertUrl } = mainCtx.api;
+
+    // Unsafe URLs must never resolve to executable or protocol-relative external targets.
+    for (const badURL of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "//evil.example/phish"]) {
+      const resolved = resolveExternalWatchtowerAlertUrl({ step_url: badURL, share_id: "" });
+      assert.equal(resolved, "", `unsafe step_url ${badURL} must be rejected, got ${resolved}`);
+    }
+
+    // Wire renderer card directly to main validator + live HTTP server (simulating real IPC -> postApiJson).
+    const fakeDoc = createFakeDocument();
+    const externalOpened = [];
+    const snippet = [
+      'const NETWORK_CONFIG_FILES = { "domains.yaml": true, "mcp.yaml": true, "dlp.yaml": true, "taint.yaml": true };',
+      "let watchtowerAlerts = [];",
+      "let watchtowerAlertsByID = {};",
+      "const pendingWatchtowerActions = {};",
+      "const watchtowerActionErrors = {};",
+      "const optimisticResolvedWatchtower = {};",
+      'let tipSlot = ""; let tipRunID = ""; let flashAlertID = ""; let activeHoverRunID = "";',
+      extractFn(rendererSrc, "normalizeWatchtowerAlert"),
+      extractFn(rendererSrc, "isWatchtowerAlertActive"),
+      extractFn(rendererSrc, "formatWatchtowerSourcePill"),
+      extractFn(rendererSrc, "watchtowerLoadingLabel"),
+      extractFn(rendererSrc, "handleWatchtowerDecision"),
+      extractFn(rendererSrc, "renderWatchtowerAlertCard"),
+      `this.setAlerts = (arr) => {
+        watchtowerAlerts = arr.map(normalizeWatchtowerAlert).filter(Boolean);
+        watchtowerAlertsByID = {};
+        for (const a of watchtowerAlerts) watchtowerAlertsByID[a.id] = a;
+      };`,
+      `this.getAlert = (id) => watchtowerAlertsByID[id];`,
+      `this.getError = (id) => watchtowerActionErrors[id] ? watchtowerActionErrors[id].msg : "";`,
+      `this.api = { renderWatchtowerAlertCard, handleWatchtowerDecision, isWatchtowerAlertActive };`,
+    ].join("\n");
+
+    const rCtx = vm.createContext({
+      document: fakeDoc,
+      bridge: {
+        resolveWatchtowerAlert: async (payload) => {
+          const v = validateWatchtowerResolvePayload(payload);
+          if (!v.ok) return { ok: false, error: v.error || "invalid payload" };
+          const resp = await fetch(`${baseUrl}/api/watchtower/alerts/${encodeURIComponent(v.id)}/resolve`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ decision: v.decision }),
+          });
+          const data = await resp.json();
+          if (!resp.ok) return { ok: false, error: data.error || `HTTP ${resp.status}` };
+          return { ok: true, data };
+        },
+        openExternal: (u) => externalOpened.push(u),
+      },
+      bindPromptTooltipTarget: () => {},
+      hidePromptTooltip: () => {},
+      hideShotPop: () => {},
+      hideDotPopover: () => {},
+      renderAll: () => {},
+      syncOpenWatchtowerShotPop: () => {},
+      reportLayoutState: () => {},
+      Date,
+      Math,
+      Number,
+      String,
+      Object,
+    });
+    vm.runInContext(snippet, rCtx);
+
+    const waitFor = async (pred, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pred()) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+
+    // 1. Live HTTP 403 error recovery: card shows error via textContent and stays active for retry.
+    rCtx.setAlerts([
+      {
+        id: "wta_live_1",
+        source: "network",
+        config_file: "domains.yaml",
+        rule_id: "wt-net-default-domain",
+        rule_name: "Unlisted external host <svg onload=alert(1)>",
+        action: "ask",
+        status: "pending",
+        target: "unlisted.example",
+        acknowledged: false,
+      },
+    ]);
+    failNextWith403 = true;
+    const card1 = rCtx.api.renderWatchtowerAlertCard(rCtx.getAlert("wta_live_1"), { context: "panel" });
+    card1.findOne((n) => n.getAttribute("data-wt-decision") === "approve").click();
+    await waitFor(() => Boolean(rCtx.getError("wta_live_1")));
+    assert.match(rCtx.getError("wta_live_1"), /session owner or an org admin/);
+    assert.equal(rCtx.api.isWatchtowerAlertActive(rCtx.getAlert("wta_live_1")), true);
+
+    // 2. Retry Approve succeeds over live HTTP and resolves alert cleanly!
+    const cardRetry = rCtx.api.renderWatchtowerAlertCard(rCtx.getAlert("wta_live_1"), { context: "panel" });
+    cardRetry.findOne((n) => n.getAttribute("data-wt-decision") === "approve").click();
+    await waitFor(() => !rCtx.api.isWatchtowerAlertActive(rCtx.getAlert("wta_live_1")));
+    assert.equal(rCtx.api.isWatchtowerAlertActive(rCtx.getAlert("wta_live_1")), false);
+    assert.equal(receivedRequests.length, 2);
+    assert.equal(receivedRequests[1].url, "/api/watchtower/alerts/wta_live_1/resolve");
+    assert.equal(receivedRequests[1].body.decision, "approve");
+
+    // 3. Path traversal ID is rejected by validator BEFORE any HTTP call hits the server.
+    const countBefore = receivedRequests.length;
+    const badRes = await rCtx.bridge.resolveWatchtowerAlert({ id: "../policy/preset", decision: "approve" });
+    assert.equal(badRes.ok, false);
+    assert.equal(receivedRequests.length, countBefore);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

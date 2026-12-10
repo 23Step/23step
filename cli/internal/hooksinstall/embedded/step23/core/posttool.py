@@ -39,9 +39,12 @@ def _step_idx_from_payload(payload: dict):
 
 
 def extract_tool_info(payload: dict) -> tuple:
-    tc = payload.get("toolCall")
-    if not isinstance(tc, dict):
-        tc = payload.get("tool_call") if isinstance(payload.get("tool_call"), dict) else {}
+    tc = {}
+    for tc_key in ("toolCall", "tool_call", "preToolUse", "postToolUse"):
+        cand = payload.get(tc_key)
+        if isinstance(cand, dict):
+            tc = cand
+            break
     tool_name = (
         first_str(tc, ("name", "tool_name", "toolName"))
         or first_str(payload, ("tool_name", "toolName", "mcp_tool", "mcpTool", "function_name"))
@@ -52,7 +55,11 @@ def extract_tool_info(payload: dict) -> tuple:
         or first_str(payload, ("tool_use_id", "toolUseId", "tool_id", "toolId"))
         or (str(step_idx) if step_idx is not None else "")
     )
-    args_val = tc.get("args") if "args" in tc else tc.get("arguments")
+    args_val = None
+    for ak in ("args", "arguments", "parameters", "input", "tool_input", "toolInput"):
+        if ak in tc and tc[ak] is not None:
+            args_val = tc[ak]
+            break
     if args_val is None:
         for k in ("tool_input", "toolInput", "toolArgs", "tool_args", "arguments", "args"):
             if k in payload and payload[k] is not None:

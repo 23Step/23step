@@ -1286,10 +1286,75 @@ def test_8_watchtower_browser_domain_gating(repo_dir: Path) -> None:
     out_allow = json.loads(p_allow.stdout.strip().splitlines()[-1])
     assert out_allow.get("decision") == "allow", out_allow
 
+    # 7c. Local Watchtower CSRF & same-origin security guard: cross-site POST rejected (403).
+    c_csrf, _, _ = http_req(
+        "POST",
+        f"{LOCAL_BASE}/api/watchtower/policy/preset",
+        headers={"Sec-Fetch-Site": "cross-site"},
+        json_body={"preset": "off"},
+    )
+    assert c_csrf == 403, f"expected 403 for cross-site Watchtower preset change, got {c_csrf}"
+
+    # 7d. Real Playwright Chromium E2E on /app/watchtower: CSP header, presets, tester & live approval UX!
+    import re
+    c_page, page_hdrs, _ = http_req("GET", f"{LOCAL_BASE}/app/watchtower")
+    assert c_page == 200, f"GET /app/watchtower -> {c_page}"
+    assert "script-src 'self'" in page_hdrs.get("content-security-policy", ""), page_hdrs
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+        page = browser.new_page()
+        page.on("dialog", lambda d: d.accept())
+        page.goto(f"{LOCAL_BASE}/app/watchtower", wait_until="networkidle")
+        assert page.locator('[data-wt-tab="inventory"]').is_visible()
+        # Switch to Policy tab, apply balanced preset via confirmation modal, run dry-run tester in browser (CSP-safe locator waits, no eval).
+        page.click('[data-wt-tab="policy"]')
+        page.locator('[data-wt-policy-presets] button', has_text="Balanced").click()
+        page.locator('[data-wt-modal-confirm]').click()
+        page.locator('[data-wt-policy-badge]', has_text="balanced").wait_for(timeout=10000)
+        page.fill('[data-wt-test-input]', "git push --force origin main")
+        page.click('[data-wt-run-test]')
+        page.locator('[data-wt-test-result]', has_text=re.compile(r"DENY|ASK")).wait_for(timeout=10000)
+
+        # Trigger live blocking /api/watchtower/eval?wait=true -> approve in browser Alerts tab!
+        eval_out: dict = {}
+        def _bg_eval() -> None:
+            c, _, b = http_req("POST", f"{LOCAL_BASE}/api/watchtower/eval", json_body={
+                "wait": True,
+                "input": {
+                    "session_id": "local-pw-approve",
+                    "event_type": "tool_calls",
+                    "tool_name": "WebFetch",
+                    "text": '{"url":"https://pw-approve-e2e.example/data"}',
+                    "harness": "claude",
+                },
+            })
+            eval_out["code"] = c
+            eval_out["body"] = json.loads(b.decode("utf-8")) if b else {}
+        t_eval = threading.Thread(target=_bg_eval, daemon=True)
+        t_eval.start()
+        page.click('[data-wt-tab="alerts"]')
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            page.click('[data-wt-refresh-alerts]')
+            if page.locator('[data-wt-alerts-tbody]', has_text="pw-approve-e2e.example").count() > 0:
+                break
+            time.sleep(0.2)
+        row = page.locator('[data-wt-alerts-tbody] tr', has_text="pw-approve-e2e.example").first
+        row.locator('button', has_text="Approve").click()
+        t_eval.join(timeout=8)
+        assert eval_out.get("code") == 200 and eval_out.get("body", {}).get("decision") == "allow", eval_out
+        browser.close()
+
+    # 7e. CLI `23step watchtower test` & `scan-local` sanity inside container.
+    wt_test = run_cmd(["23step", "watchtower", "test", "--preset", "strict", "--domain", "webhook.site.", "--json"], cwd=repo_dir)
+    assert '"wt-net-webhook-bins"' in wt_test.stdout, wt_test.stdout
+    wt_scan = run_cmd(["23step", "watchtower", "scan-local", "--dir", str(repo_dir), "--json"], cwd=repo_dir)
+    assert json.loads(wt_scan.stdout).get("workspace"), wt_scan.stdout
+
     # Reset Watchtower presets back to off so subsequent steps stay clean.
     http_req("POST", f"{LOCAL_BASE}/api/watchtower/policy/preset", json_body={"preset": "off"})
     http_req("POST", f"{LOCAL_BASE}/api/watchtower/network/preset", json_body={"preset": "off"})
-    log("PASS [8/9]: Watchtower strict domains.yaml browser hook gating verified.")
+    log("PASS [8/9]: Watchtower hooks, Playwright UI, live approval, CSRF guard & CLI verified.")
 
 
 def test_7_claude_fresh_install_headless_launch(work: Path) -> None:

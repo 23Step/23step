@@ -1169,6 +1169,10 @@ func (s *Server) watchtowerResolveAlert(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if !p.Session && !p.Has(tenant.ScopeWrite) {
+		writeErr(w, http.StatusForbidden, "runs:write scope required")
+		return
+	}
 	if p.Session {
 		tok := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
 		if tok != "" {
@@ -1330,6 +1334,10 @@ func (s *Server) watchtowerGetFlag(w http.ResponseWriter, r *http.Request) {
 func (s *Server) watchtowerCreateFlag(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.requireWatchtowerRead(w, r)
 	if !ok {
+		return
+	}
+	if !p.Session && !p.Has(tenant.ScopeWrite) {
+		writeErr(w, http.StatusForbidden, "runs:write scope required")
 		return
 	}
 	if p.Session {

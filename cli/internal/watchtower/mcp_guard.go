@@ -173,7 +173,13 @@ func (g *MCPGuard) GuardJSONRPCRequest(ctx context.Context, serverName string, r
 		return res
 	}
 	trimmed := bytes.TrimSpace(rawLine)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
+	if len(trimmed) == 0 {
+		return res
+	}
+	if trimmed[0] == '[' {
+		return g.guardJSONRPCRequestBatch(ctx, serverName, trimmed, rawLine, sessionID, runID)
+	}
+	if trimmed[0] != '{' {
 		return res
 	}
 	var env jsonRPCEnvelope
@@ -266,7 +272,13 @@ func (g *MCPGuard) GuardJSONRPCResponse(ctx context.Context, serverName, pending
 		return res
 	}
 	trimmed := bytes.TrimSpace(rawLine)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
+	if len(trimmed) == 0 {
+		return res
+	}
+	if trimmed[0] == '[' {
+		return g.guardJSONRPCResponseBatch(ctx, serverName, pendingMethod, pendingTool, trimmed, rawLine, sessionID, runID)
+	}
+	if trimmed[0] != '{' {
 		return res
 	}
 	var env jsonRPCEnvelope
@@ -301,6 +313,71 @@ func (g *MCPGuard) GuardJSONRPCResponse(ctx context.Context, serverName, pending
 	default:
 		return res
 	}
+}
+
+func (g *MCPGuard) guardJSONRPCRequestBatch(ctx context.Context, serverName string, trimmed, rawLine []byte, sessionID, runID string) MCPRequestResult {
+	res := MCPRequestResult{
+		Allowed:     true,
+		ForwardLine: rawLine,
+		Outcome:     EvalOutcome{Decision: wt.ActionAllow},
+	}
+	var batch []json.RawMessage
+	if err := json.Unmarshal(trimmed, &batch); err != nil || len(batch) == 0 {
+		return res
+	}
+	for _, item := range batch {
+		sub := g.GuardJSONRPCRequest(ctx, serverName, item, sessionID, runID)
+		if res.Method == "" && (sub.Method == "tools/call" || sub.Method == "tools/list") {
+			res.Method = sub.Method
+			res.ToolName = sub.ToolName
+			res.RequestID = sub.RequestID
+		}
+		if !sub.Allowed {
+			res.Allowed = false
+			res.ForwardLine = nil
+			res.Outcome = sub.Outcome
+			res.Method = sub.Method
+			res.ToolName = sub.ToolName
+			res.RequestID = sub.RequestID
+			res.ErrorResponse = sub.ErrorResponse
+			return res
+		}
+	}
+	return res
+}
+
+func (g *MCPGuard) guardJSONRPCResponseBatch(ctx context.Context, serverName, pendingMethod, pendingTool string, trimmed, rawLine []byte, sessionID, runID string) MCPResponseResult {
+	res := MCPResponseResult{
+		Allowed:    true,
+		OutputLine: rawLine,
+		Outcome:    EvalOutcome{Decision: wt.ActionAllow},
+	}
+	var batch []json.RawMessage
+	if err := json.Unmarshal(trimmed, &batch); err != nil || len(batch) == 0 {
+		return res
+	}
+	outItems := make([]json.RawMessage, 0, len(batch))
+	changed := false
+	for _, item := range batch {
+		sub := g.GuardJSONRPCResponse(ctx, serverName, pendingMethod, pendingTool, item, sessionID, runID)
+		res.SchemaAlerts += sub.SchemaAlerts
+		if sub.Redacted {
+			res.Redacted = true
+			changed = true
+		}
+		if !sub.Allowed {
+			res.Allowed = false
+			res.Outcome = sub.Outcome
+			changed = true
+		}
+		outItems = append(outItems, json.RawMessage(bytes.TrimSpace(sub.OutputLine)))
+	}
+	if changed {
+		if encoded, err := json.Marshal(outItems); err == nil {
+			res.OutputLine = encoded
+		}
+	}
+	return res
 }
 
 func (g *MCPGuard) guardToolsListResponse(ctx context.Context, srv string, env jsonRPCEnvelope, rawLine []byte, sessionID, runID, harness, repo, hostname string) MCPResponseResult {
@@ -620,6 +697,23 @@ func CheckStdioCommand(cfg wt.MCPProxyConfig, serverName, command string, args [
 				MatchPreview: wt.SafeMatchPreview(fullCmd, 180),
 			}
 		}
+		if pkg, ok := findUnpinnedUVXPackage(base, args); ok {
+			return wt.EvalMatch{
+				Matched:      true,
+				Action:       wt.ActionDeny,
+				Source:       wt.SourceNetwork,
+				ConfigFile:   wt.NetworkFileMCP,
+				RuleID:       "wt-mcp-unpinned-uvx",
+				RuleName:     "Unpinned uvx MCP package blocked",
+				EventType:    wt.TypeMCPCalls,
+				ToolName:     serverName,
+				Target:       serverName,
+				Severity:     wt.SeverityHigh,
+				Category:     "mcp",
+				Message:      fmt.Sprintf("MCP Python package %q is not pinned to an exact version (block_unpinned_npx=true).", pkg),
+				MatchPreview: wt.SafeMatchPreview(fullCmd, 180),
+			}
+		}
 	}
 
 	return wt.EvalMatch{Action: wt.ActionAllow}
@@ -735,6 +829,66 @@ func findUnpinnedNPXPackage(baseCmd string, args []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func findUnpinnedUVXPackage(baseCmd string, args []string) (string, bool) {
+	if baseCmd != "uvx" && baseCmd != "uvx.exe" {
+		return "", false
+	}
+	var packages []string
+	flagsWithValue := map[string]bool{
+		"--python": true, "--index-url": true, "--extra-index-url": true,
+		"--with": true, "--with-requirements": true,
+	}
+	for i := 0; i < len(args); i++ {
+		a := strings.TrimSpace(args[i])
+		if a == "" {
+			continue
+		}
+		if a == "--" {
+			if i+1 < len(args) {
+				packages = append(packages, strings.TrimSpace(args[i+1]))
+			}
+			break
+		}
+		if a == "--from" {
+			if i+1 < len(args) {
+				packages = append(packages, strings.TrimSpace(args[i+1]))
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "--from=") {
+			packages = append(packages, strings.TrimSpace(strings.TrimPrefix(a, "--from=")))
+			continue
+		}
+		if flagsWithValue[a] {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		packages = append(packages, a)
+		break
+	}
+	for _, pkg := range packages {
+		if pkg == "" || strings.HasPrefix(pkg, ".") || strings.HasPrefix(pkg, "/") {
+			continue
+		}
+		if !isUVXPackagePinned(pkg) {
+			return pkg, true
+		}
+	}
+	return "", false
+}
+
+func isUVXPackagePinned(pkg string) bool {
+	if idx := strings.Index(pkg, "=="); idx > 0 {
+		ver := strings.ToLower(strings.TrimSpace(pkg[idx+2:]))
+		return ver != "" && ver != "*" && !strings.HasPrefix(ver, "=") && !strings.HasPrefix(ver, ">") && !strings.HasPrefix(ver, "<")
+	}
+	return isNPXPackagePinned(pkg)
 }
 
 func isNPXPackagePinned(pkg string) bool {
@@ -1001,7 +1155,22 @@ func RunStdioWrapper(ctx context.Context, opt StdioWrapOptions) error {
 // tools/list, tools/call, or notifications/tools/list_changed request.
 func isInspectableMCPRequest(body []byte) bool {
 	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
+	if len(trimmed) == 0 {
+		return false
+	}
+	if trimmed[0] == '[' {
+		var batch []json.RawMessage
+		if json.Unmarshal(trimmed, &batch) != nil || len(batch) == 0 {
+			return false
+		}
+		for _, item := range batch {
+			if isInspectableMCPRequest(item) {
+				return true
+			}
+		}
+		return false
+	}
+	if trimmed[0] != '{' {
 		return false
 	}
 	if !bytes.Contains(trimmed, []byte(`"method"`)) || !bytes.Contains(trimmed, []byte(`tools/`)) {
@@ -1023,4 +1192,14 @@ func isInspectableMCPRequest(body []byte) bool {
 	default:
 		return false
 	}
+}
+
+func looksLikeOversizedMCPRequest(prefix []byte) bool {
+	trimmed := bytes.TrimSpace(prefix)
+	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return false
+	}
+	return bytes.Contains(trimmed, []byte(`"jsonrpc"`)) &&
+		bytes.Contains(trimmed, []byte(`"method"`)) &&
+		(bytes.Contains(trimmed, []byte(`"tools/call"`)) || bytes.Contains(trimmed, []byte(`"tools/list"`)))
 }

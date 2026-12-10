@@ -48,10 +48,13 @@ _THOUGHT_EVENTS = frozenset(("afteragentthought", "thought"))
 _PRE_TOOL_EVENTS = frozenset(("pretooluse", "beforetool"))
 _POST_TOOL_EVENTS = frozenset(("posttooluse", "aftertool", "posttoolusefailure"))
 
-_SHELL_TOOL_RE = re.compile(r"^(?:bash|run_command|execute_command|terminal|shell|run_terminal_cmd)$", re.IGNORECASE)
-_FILE_READ_TOOL_RE = re.compile(r"^(?:read|read_file|view_file|cat)$", re.IGNORECASE)
+_SHELL_TOOL_RE = re.compile(
+    r"^(?:bash|run_command|run_shell_command|shell_command|execute_command|exec_command|terminal|shell|local_shell|run_terminal_cmd|run_in_terminal)$",
+    re.IGNORECASE,
+)
+_FILE_READ_TOOL_RE = re.compile(r"^(?:read|read_file|read_many_files|view_file|cat)$", re.IGNORECASE)
 _FILE_EDIT_TOOL_RE = re.compile(
-    r"^(?:write|edit|multiedit|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file)$",
+    r"^(?:write|edit|multiedit|replace|apply_patch|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file)$",
     re.IGNORECASE,
 )
 _MCP_PREFIX_RE = re.compile(r"^mcp__([a-zA-Z0-9._-]+)__([a-zA-Z0-9._:-]+)$")
@@ -171,6 +174,17 @@ def _write_remote_eval_neg_cache(api_base: str, ttl_s: float, reason: str = "") 
         os.replace(tmp, path)
     except Exception:
         pass
+
+
+def is_watchtower_fail_closed(state_dir: str = "") -> bool:
+    """Return True if Watchtower is configured fail-closed via env or local cache."""
+    if is_watchtower_disabled():
+        return False
+    if _env_flag_true("STEP23_WATCHTOWER_FAIL_CLOSED"):
+        return True
+    if state_dir:
+        return _cached_config_fail_closed(_read_cached_watchtower_config(state_dir))
+    return False
 
 
 def has_active_watchtower_gate(state_dir: str, api_base: str = "") -> bool:

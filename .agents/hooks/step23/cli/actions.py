@@ -59,6 +59,7 @@ from step23.core.watchtower import (
     discover_and_report_inventory,
     eval_watchtower_event,
     format_watchtower_deny_reason,
+    is_watchtower_fail_closed,
     resolve_workspace_dir,
 )
 from step23.harnesses import can_inject_feedback, can_inject_step_link
@@ -130,7 +131,8 @@ def _evaluate_watchtower_gate(ctx: dict) -> str:
         if should_wait and str(res.get("decision") or "").strip().lower() == "deny":
             return format_watchtower_deny_reason(res)
     except Exception:
-        pass
+        if is_watchtower_fail_closed(str(ctx.get("state_dir") or "")):
+            return "[23step Watchtower] Blocked (fail-closed): unexpected error while evaluating Watchtower policy."
     return ""
 
 

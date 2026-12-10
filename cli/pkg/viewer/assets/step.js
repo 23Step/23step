@@ -6153,7 +6153,7 @@
       out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Taint tags</span><code>" + escapeText(meta.taint_tags.join(", ")) + "</code></div>";
     }
     if (meta.schema_hash) {
-      out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Schema hash</span><code>" + escapeText(meta.schema_hash.slice(0, 16)) + (meta.prev_schema_hash ? (" (prev " + meta.prev_schema_hash.slice(0, 16) + ")") : "") + "</code></div>";
+      out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Schema hash</span><code>" + escapeText(meta.schema_hash.slice(0, 16)) + (meta.prev_schema_hash ? (" (prev " + escapeText(String(meta.prev_schema_hash).slice(0, 16)) + ")") : "") + "</code></div>";
     }
     if (resolvedBy) out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Resolved by</span><span>" + escapeText(resolvedBy) + "</span></div>";
     if (canFlagWatchtower && sg.alertId) {

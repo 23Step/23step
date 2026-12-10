@@ -422,9 +422,9 @@ const WatchtowerBodyHTML = `<main class="wrap wt-page" data-wt-root>
         <div class="wt-cli-card">
           <div class="wt-cli-card-top">
             <span class="wt-cli-label">Wrap local stdio MCP server</span>
-            <button type="button" class="wt-copy-mini" data-wt-copy-cmd="23step watchtower mcp-wrap --server github -- npx -y @modelcontextprotocol/server-github@0.6.2">Copy</button>
+            <button type="button" class="wt-copy-mini" data-wt-copy-cmd="23step watchtower mcp-wrap --server-name github -- npx -y @modelcontextprotocol/server-github@0.6.2">Copy</button>
           </div>
-          <code class="wt-cli-code">23step watchtower mcp-wrap --server github -- npx -y @modelcontextprotocol/server-github@0.6.2</code>
+          <code class="wt-cli-code">23step watchtower mcp-wrap --server-name github -- npx -y @modelcontextprotocol/server-github@0.6.2</code>
         </div>
       </div>
     </div>

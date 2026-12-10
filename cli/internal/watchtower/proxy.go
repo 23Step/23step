@@ -3,6 +3,7 @@ package watchtower
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -53,6 +54,7 @@ type ProxyOptions struct {
 	MCPGuard          *MCPGuard
 	CurrentRunFn      func() (runID, sessionID string)
 	UpstreamTransport *http.Transport
+	LookupIPFunc      func(ctx context.Context, host string) ([]net.IP, error)
 	DialTimeout       time.Duration
 	MaxInspectBytes   int64
 	Logger            func(format string, args ...any)
@@ -70,6 +72,7 @@ type ForwardProxy struct {
 	mcpGuard         *MCPGuard
 	currentRunFn     func() (runID, sessionID string)
 	transport        *http.Transport
+	lookupIP         func(ctx context.Context, host string) ([]net.IP, error)
 	dialTimeout      time.Duration
 	maxInspectBytes  int64
 	logger           func(format string, args ...any)
@@ -125,22 +128,6 @@ func NewForwardProxy(opt ProxyOptions) (*ForwardProxy, error) {
 	if logger == nil {
 		logger = log.Printf
 	}
-	tr := opt.UpstreamTransport
-	if tr == nil {
-		tr = &http.Transport{
-			// Never inherit HTTP_PROXY/HTTPS_PROXY so the proxy cannot loop into itself.
-			Proxy: nil,
-			DialContext: (&net.Dialer{
-				Timeout:   dialTimeout,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			ForceAttemptHTTP2:     false,
-			MaxIdleConns:          64,
-			IdleConnTimeout:       60 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		}
-	}
 	guard := opt.MCPGuard
 	if guard == nil {
 		guard = NewMCPGuard(opt.Manager)
@@ -149,7 +136,7 @@ func NewForwardProxy(opt ProxyOptions) (*ForwardProxy, error) {
 	if stateDir == "" {
 		stateDir = opt.Manager.StateDir()
 	}
-	return &ForwardProxy{
+	p := &ForwardProxy{
 		listen:           listen,
 		allowNonLoopback: opt.AllowNonLoopback,
 		forceMITM:        opt.ForceMITM,
@@ -158,12 +145,112 @@ func NewForwardProxy(opt ProxyOptions) (*ForwardProxy, error) {
 		manager:          opt.Manager,
 		mcpGuard:         guard,
 		currentRunFn:     opt.CurrentRunFn,
-		transport:        tr,
+		lookupIP:         opt.LookupIPFunc,
 		dialTimeout:      dialTimeout,
 		maxInspectBytes:  maxInspect,
 		logger:           logger,
 		addr:             listen,
-	}, nil
+	}
+	tr := opt.UpstreamTransport
+	if tr == nil {
+		tr = &http.Transport{
+			// Never inherit HTTP_PROXY/HTTPS_PROXY so the proxy cannot loop into itself.
+			Proxy:                 nil,
+			DialContext:           p.safeDialContext,
+			ForceAttemptHTTP2:     false,
+			MaxIdleConns:          64,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		}
+	}
+	p.transport = tr
+	return p, nil
+}
+
+type proxyResolvedIPDeniedError struct {
+	Match wt.EvalMatch
+	IP    string
+}
+
+func (e *proxyResolvedIPDeniedError) Error() string {
+	return fmt.Sprintf("resolved IP %s denied by %s", e.IP, e.Match.RuleID)
+}
+
+func (p *ForwardProxy) resolveIPs(ctx context.Context, host string) ([]net.IP, error) {
+	clean := strings.Trim(strings.TrimSpace(host), "[]")
+	if ip := net.ParseIP(clean); ip != nil {
+		return []net.IP{ip}, nil
+	}
+	if p.lookupIP != nil {
+		return p.lookupIP(ctx, clean)
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, clean)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		if a.IP != nil {
+			out = append(out, a.IP)
+		}
+	}
+	return out, nil
+}
+
+// safeDialContext resolves host once, validates every resolved IP against explicit
+// Watchtower domain DENY rules (blocking DNS rebinding to cloud metadata or denied
+// internal IPs), and dials the verified IP directly to eliminate TOCTOU races.
+func (p *ForwardProxy) safeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := p.resolveIPs(ctx, host)
+	if err != nil || len(ips) == 0 {
+		if err == nil {
+			err = fmt.Errorf("no IP addresses resolved for %q", host)
+		}
+		return nil, err
+	}
+	eng := p.manager.Engine()
+	for _, ip := range ips {
+		ipStr := ip.String()
+		m := eng.EvaluateDomain("", http.MethodConnect, ipStr, "")
+		if m.Matched && m.Action == wt.ActionDeny && m.RuleID != "wt-net-default-domain" {
+			return nil, &proxyResolvedIPDeniedError{Match: m, IP: ipStr}
+		}
+	}
+	dialer := &net.Dialer{Timeout: p.dialTimeout, KeepAlive: 30 * time.Second}
+	var lastErr error
+	for _, ip := range ips {
+		conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if derr == nil {
+			return conn, nil
+		}
+		lastErr = derr
+	}
+	return nil, lastErr
+}
+
+func maybeDecompressGzip(raw []byte, encoding string, maxBytes int64) ([]byte, bool) {
+	enc := strings.ToLower(strings.TrimSpace(encoding))
+	if enc == "" || enc == "identity" {
+		return raw, true
+	}
+	if enc != "gzip" {
+		return nil, false
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, false
+	}
+	defer gr.Close()
+	out, err := io.ReadAll(io.LimitReader(gr, maxBytes+1))
+	if err != nil || int64(len(out)) > maxBytes {
+		return nil, false
+	}
+	return out, true
 }
 
 // Start binds the TCP listener synchronously and serves requests until ctx is
@@ -385,10 +472,31 @@ func (p *ForwardProxy) processHTTPRequest(
 		pendingMethod string
 		pendingTool   string
 	)
-	if fullReq && inReq.Method == http.MethodPost && isInspectableMCPRequest(inspectReq) {
+	reqEncoding := strings.ToLower(strings.TrimSpace(inReq.Header.Get("Content-Encoding")))
+	decodedReq, reqInspectable := maybeDecompressGzip(inspectReq, reqEncoding, p.maxInspectBytes)
+	if !fullReq && inReq.Method == http.MethodPost && reqInspectable && looksLikeOversizedMCPRequest(decodedReq) && p.manager.Engine().MCPSnapshot().Enabled {
+		match := wt.EvalMatch{
+			Matched:      true,
+			Action:       wt.ActionDeny,
+			Source:       wt.SourceNetwork,
+			ConfigFile:   wt.NetworkFileMCP,
+			RuleID:       "wt-mcp-oversize",
+			RuleName:     "Oversized MCP request blocked",
+			EventType:    wt.TypeMCPCalls,
+			Target:       target,
+			Severity:     wt.SeverityHigh,
+			Category:     "mcp",
+			Message:      fmt.Sprintf("MCP request body exceeded %d-byte inspection limit and was blocked.", p.maxInspectBytes),
+			MatchPreview: wt.SafeMatchPreview(string(decodedReq), 160),
+		}
+		outcome := p.manager.EnforceMatch(ctx, match, sessionID, runID, "proxy", "", "", true)
+		b, h := buildProxyDenyPayload(outcome)
+		return nil, b, h, http.StatusForbidden, nil
+	}
+	if fullReq && inReq.Method == http.MethodPost && reqInspectable && isInspectableMCPRequest(decodedReq) {
 		isMCP = true
 		mcpServerName = firstNonEmpty(mcpServerHdr, stripPort(host))
-		mcpRes := p.mcpGuard.GuardJSONRPCRequest(ctx, mcpServerName, inspectReq, sessionID, runID)
+		mcpRes := p.mcpGuard.GuardJSONRPCRequest(ctx, mcpServerName, decodedReq, sessionID, runID)
 		pendingMethod = mcpRes.Method
 		pendingTool = mcpRes.ToolName
 		if !mcpRes.Allowed {
@@ -408,16 +516,13 @@ func (p *ForwardProxy) processHTTPRequest(
 
 	// 4. Request DLP scan (skip duplicate scan when MCPGuard already scanned with dlp.ScanMCP=true).
 	dlpCfg := p.manager.Engine().DLPSnapshot()
-	if len(inspectReq) > 0 && (!isMCP || !dlpCfg.ScanMCP) {
-		reqEncoding := strings.ToLower(strings.TrimSpace(inReq.Header.Get("Content-Encoding")))
-		if reqEncoding == "" || reqEncoding == "identity" {
-			dlpMatch := p.manager.Engine().EvaluateDLP("request", target, string(inspectReq), false)
-			if dlpMatch.Matched && dlpMatch.Action != wt.ActionAllow {
-				outcome := p.manager.EnforceMatch(ctx, dlpMatch, sessionID, runID, "proxy", "", "", true)
-				if outcome.Decision == wt.ActionDeny {
-					b, h := buildProxyDenyPayload(outcome)
-					return nil, b, h, http.StatusForbidden, nil
-				}
+	if len(decodedReq) > 0 && reqInspectable && (!isMCP || !dlpCfg.ScanMCP) {
+		dlpMatch := p.manager.Engine().EvaluateDLP("request", target, string(decodedReq), false)
+		if dlpMatch.Matched && dlpMatch.Action != wt.ActionAllow {
+			outcome := p.manager.EnforceMatch(ctx, dlpMatch, sessionID, runID, "proxy", "", "", true)
+			if outcome.Decision == wt.ActionDeny {
+				b, h := buildProxyDenyPayload(outcome)
+				return nil, b, h, http.StatusForbidden, nil
 			}
 		}
 	}
@@ -442,13 +547,20 @@ func (p *ForwardProxy) processHTTPRequest(
 
 	upResp, err := p.transport.RoundTrip(outReq)
 	if err != nil {
+		var ipErr *proxyResolvedIPDeniedError
+		if errors.As(err, &ipErr) {
+			outcome := p.manager.EnforceMatch(ctx, ipErr.Match, sessionID, runID, "proxy", "", "", false)
+			outcome.Decision = wt.ActionDeny
+			b, h := buildProxyDenyPayload(outcome)
+			return nil, b, h, http.StatusForbidden, nil
+		}
 		return nil, nil, nil, 0, err
 	}
 
-	// 6. Inspect uncompressed response body (MCP schema pinning / DLP / redaction).
+	// 6. Inspect response body (identity or gzip; MCP schema pinning / DLP / redaction).
 	respEncoding := strings.ToLower(strings.TrimSpace(upResp.Header.Get("Content-Encoding")))
-	needRespInspect := (respEncoding == "" || respEncoding == "identity") &&
-		(isMCP || (dlpCfg.Enabled && dlpCfg.ScanResponses))
+	canInspectRespEnc := respEncoding == "" || respEncoding == "identity" || respEncoding == "gzip"
+	needRespInspect := canInspectRespEnc && (isMCP || (dlpCfg.Enabled && dlpCfg.ScanResponses))
 
 	if needRespInspect && upResp.Body != nil && upResp.Body != http.NoBody {
 		limited, rerr := io.ReadAll(io.LimitReader(upResp.Body, p.maxInspectBytes+1))
@@ -459,49 +571,61 @@ func (p *ForwardProxy) processHTTPRequest(
 		fullResp := int64(len(limited)) <= p.maxInspectBytes
 		if fullResp {
 			_ = upResp.Body.Close()
+			decodedResp, respDecOK := maybeDecompressGzip(limited, respEncoding, p.maxInspectBytes)
 			finalBody := limited
-			if isMCP && (pendingMethod == "tools/list" || pendingMethod == "tools/call") {
-				ct := strings.ToLower(upResp.Header.Get("Content-Type"))
-				if strings.Contains(ct, "text/event-stream") {
-					newBody, redacted, denied := p.guardMCPSSEBody(ctx, mcpServerName, pendingMethod, pendingTool, limited, sessionID, runID)
-					finalBody = newBody
-					if redacted {
-						upResp.Header.Set("X-23Step-Watchtower", "redacted")
-					}
-					if denied {
-						upResp.Header.Set("X-23Step-Watchtower", "denied")
+			rewroteBody := false
+			if respDecOK {
+				if isMCP && (pendingMethod == "tools/list" || pendingMethod == "tools/call") {
+					ct := strings.ToLower(upResp.Header.Get("Content-Type"))
+					if strings.Contains(ct, "text/event-stream") {
+						newBody, redacted, denied := p.guardMCPSSEBody(ctx, mcpServerName, pendingMethod, pendingTool, decodedResp, sessionID, runID)
+						if redacted || denied {
+							finalBody = newBody
+							rewroteBody = true
+						}
+						if redacted {
+							upResp.Header.Set("X-23Step-Watchtower", "redacted")
+						}
+						if denied {
+							upResp.Header.Set("X-23Step-Watchtower", "denied")
+						}
+					} else {
+						gres := p.mcpGuard.GuardJSONRPCResponse(ctx, mcpServerName, pendingMethod, pendingTool, decodedResp, sessionID, runID)
+						if gres.Redacted {
+							finalBody = gres.OutputLine
+							rewroteBody = true
+							upResp.Header.Set("X-23Step-Watchtower", "redacted")
+						}
+						if !gres.Allowed {
+							h := make(http.Header)
+							h.Set("Content-Type", "application/json")
+							h.Set("X-23Step-Watchtower", "denied")
+							return nil, gres.OutputLine, h, http.StatusForbidden, nil
+						}
 					}
 				} else {
-					gres := p.mcpGuard.GuardJSONRPCResponse(ctx, mcpServerName, pendingMethod, pendingTool, limited, sessionID, runID)
-					finalBody = gres.OutputLine
-					if gres.Redacted {
-						upResp.Header.Set("X-23Step-Watchtower", "redacted")
-					}
-					if !gres.Allowed {
-						h := make(http.Header)
-						h.Set("Content-Type", "application/json")
-						h.Set("X-23Step-Watchtower", "denied")
-						return nil, gres.OutputLine, h, http.StatusForbidden, nil
-					}
-				}
-			} else {
-				dlpMatch := p.manager.Engine().EvaluateDLP("response", target, string(limited), false)
-				if dlpMatch.Matched && dlpMatch.Action != wt.ActionAllow {
-					if dlpCfg.RedactResponses && dlpMatch.RedactedBody != "" {
-						finalBody = []byte(dlpMatch.RedactedBody)
-						upResp.Header.Set("X-23Step-Watchtower", "redacted")
-						alertCopy := dlpMatch
-						alertCopy.Action = wt.ActionAlert
-						alertCopy.Message = firstNonEmpty(alertCopy.Message, "Secret redacted from HTTP response")
-						p.manager.EnforceMatch(ctx, alertCopy, sessionID, runID, "proxy", "", "", false)
-					} else {
-						outcome := p.manager.EnforceMatch(ctx, dlpMatch, sessionID, runID, "proxy", "", "", true)
-						if outcome.Decision == wt.ActionDeny {
-							b, h := buildProxyDenyPayload(outcome)
-							return nil, b, h, http.StatusForbidden, nil
+					dlpMatch := p.manager.Engine().EvaluateDLP("response", target, string(decodedResp), false)
+					if dlpMatch.Matched && dlpMatch.Action != wt.ActionAllow {
+						if dlpCfg.RedactResponses && dlpMatch.RedactedBody != "" {
+							finalBody = []byte(dlpMatch.RedactedBody)
+							rewroteBody = true
+							upResp.Header.Set("X-23Step-Watchtower", "redacted")
+							alertCopy := dlpMatch
+							alertCopy.Action = wt.ActionAlert
+							alertCopy.Message = firstNonEmpty(alertCopy.Message, "Secret redacted from HTTP response")
+							p.manager.EnforceMatch(ctx, alertCopy, sessionID, runID, "proxy", "", "", false)
+						} else {
+							outcome := p.manager.EnforceMatch(ctx, dlpMatch, sessionID, runID, "proxy", "", "", true)
+							if outcome.Decision == wt.ActionDeny {
+								b, h := buildProxyDenyPayload(outcome)
+								return nil, b, h, http.StatusForbidden, nil
+							}
 						}
 					}
 				}
+			}
+			if rewroteBody && respEncoding == "gzip" {
+				upResp.Header.Del("Content-Encoding")
 			}
 			upResp.Body = io.NopCloser(bytes.NewReader(finalBody))
 			upResp.ContentLength = int64(len(finalBody))
@@ -509,14 +633,16 @@ func (p *ForwardProxy) processHTTPRequest(
 			upResp.Header.Del("Transfer-Encoding")
 		} else {
 			// Oversized response: inspect prefix only (cannot safely rewrite partial stream).
-			prefix := limited[:p.maxInspectBytes]
-			dlpMatch := p.manager.Engine().EvaluateDLP("response", target, string(prefix), isMCP)
-			if dlpMatch.Matched && dlpMatch.Action != wt.ActionAllow {
-				outcome := p.manager.EnforceMatch(ctx, dlpMatch, sessionID, runID, "proxy", "", "", true)
-				if outcome.Decision == wt.ActionDeny {
-					_ = upResp.Body.Close()
-					b, h := buildProxyDenyPayload(outcome)
-					return nil, b, h, http.StatusForbidden, nil
+			if respEncoding == "" || respEncoding == "identity" {
+				prefix := limited[:p.maxInspectBytes]
+				dlpMatch := p.manager.Engine().EvaluateDLP("response", target, string(prefix), isMCP)
+				if dlpMatch.Matched && dlpMatch.Action != wt.ActionAllow {
+					outcome := p.manager.EnforceMatch(ctx, dlpMatch, sessionID, runID, "proxy", "", "", true)
+					if outcome.Decision == wt.ActionDeny {
+						_ = upResp.Body.Close()
+						b, h := buildProxyDenyPayload(outcome)
+						return nil, b, h, http.StatusForbidden, nil
+					}
 				}
 			}
 			origBody := upResp.Body
@@ -619,9 +745,22 @@ func (p *ForwardProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dialer := &net.Dialer{Timeout: p.dialTimeout, KeepAlive: 30 * time.Second}
-	upstream, err := dialer.DialContext(r.Context(), "tcp", targetHostPort)
+	upstream, err := p.safeDialContext(r.Context(), "tcp", targetHostPort)
 	if err != nil {
+		var ipErr *proxyResolvedIPDeniedError
+		if errors.As(err, &ipErr) {
+			outcome := p.manager.EnforceMatch(r.Context(), ipErr.Match, sessionID, runID, "proxy", "", "", false)
+			outcome.Decision = wt.ActionDeny
+			b, h := buildProxyDenyPayload(outcome)
+			for k, vals := range h {
+				for _, v := range vals {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write(b)
+			return
+		}
 		http.Error(w, "upstream dial failed: "+err.Error(), http.StatusBadGateway)
 		return
 	}

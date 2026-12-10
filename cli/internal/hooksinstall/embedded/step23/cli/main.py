@@ -48,6 +48,7 @@ from step23.core.subagents import (
 from step23.core.transcript import read_transcript_head, read_transcript_tail
 from step23.core.utils import _parse_invocation_num, first_str, sanitize_id
 from step23.core.watcher import sweep_idle_conversations
+from step23.core.watchtower import build_watchtower_eval_input, is_watchtower_fail_closed
 from step23.harnesses import deny_stdout_for_event, detect_harness, stdout_for_event
 from step23.harnesses.claude import is_cursor_caller_in_claude_hook
 from step23.harnesses.claude.agents import handle_claude_agent_event
@@ -111,7 +112,7 @@ def main() -> int:
     except Exception:
         payload = {}
 
-    event_name = first_str(payload, ("hookEventName", "hook_event_name", "event"))
+    event_name = first_str(payload, ("hookEventName", "hook_event_name", "hookName", "event"))
     if not event_name:
         event_name = _extract_event_flag(argv) or _last_positional_arg(argv)
     harness = detect_harness(payload, argv)
@@ -125,10 +126,6 @@ def main() -> int:
         return _emit_stdout(out_json)
 
     if is_capture_suppressed(payload):
-        return _emit_stdout(out_json)
-
-    key = resolve_otel_key(argv)
-    if not key:
         return _emit_stdout(out_json)
 
     raw_session = (
@@ -152,6 +149,32 @@ def main() -> int:
     safe_session = sanitize_id(raw_session, 100) or "unknown"
     env_session = sanitize_id(os.environ.get("STEP23_SESSION", ""), 128)
     session_id = env_session or f"{harness}-agent-{safe_session}"
+    base_state_dir = daemon_state_dir(session_id)
+
+    key = resolve_otel_key(argv)
+    if not key:
+        if is_watchtower_fail_closed(base_state_dir):
+            try:
+                eval_input, should_wait = build_watchtower_eval_input(
+                    event_name=event_name,
+                    payload=payload,
+                    harness=harness,
+                    session_id=session_id,
+                )
+            except Exception:
+                eval_input, should_wait = {"event_type": "tool_calls"}, True
+            if eval_input and should_wait:
+                return _emit_stdout(
+                    deny_stdout_for_event(
+                        event_name,
+                        reason="[23step Watchtower] Blocked (fail-closed): Watchtower server or API key is unavailable.",
+                        payload=payload,
+                        argv=argv,
+                        harness=harness,
+                    )
+                )
+        return _emit_stdout(out_json)
+
     explicit_run_id = os.environ.get("STEP23_RUN_ID", "").strip() or first_str(payload, ("runId", "run_id"))
 
     timeout = 4.0
@@ -163,7 +186,6 @@ def main() -> int:
     endpoint = resolve_otel_endpoint(argv)
     api_base = api_base_url(endpoint)
     set_active_api_base(api_base)
-    base_state_dir = daemon_state_dir(session_id)
     ev_lower = (event_name or "").strip().lower()
 
     ctx = {

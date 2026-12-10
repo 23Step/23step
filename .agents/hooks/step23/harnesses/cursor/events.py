@@ -10,6 +10,7 @@ from step23.core.watchtower import (
     discover_and_report_inventory,
     eval_watchtower_event,
     format_watchtower_deny_reason,
+    is_watchtower_fail_closed,
     resolve_workspace_dir,
 )
 from step23.harnesses.cursor.auth import (
@@ -81,7 +82,11 @@ def _evaluate_cursor_watchtower(
             sys.stdout.flush()
             return True
     except Exception:
-        pass
+        if emit_stdout and is_watchtower_fail_closed(state_dir):
+            reason = "[23step Watchtower] Blocked (fail-closed): unexpected error while evaluating Watchtower policy."
+            sys.stdout.write(deny_stdout_for_event(event_name, reason=reason, payload=payload) + "\n")
+            sys.stdout.flush()
+            return True
     return False
 
 

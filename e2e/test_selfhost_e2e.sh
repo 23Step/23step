@@ -184,12 +184,12 @@ docker run --rm \
 
 # Audit forced Row-Level Security directly in Postgres pg_class catalog!
 RLS_AUDIT=$(docker exec "sh-postgres-$$" psql -U postgres -d step23 -tAc \
-  "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('runs','members','local_users','relay_instances','relay_badges') AND c.relrowsecurity AND c.relforcerowsecurity;")
-if [[ "${RLS_AUDIT}" != "5" ]]; then
-  echo "ERROR: Expected all 5 tenant tables to have FORCE ROW LEVEL SECURITY enabled, got ${RLS_AUDIT}" >&2
+  "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('runs','members','local_users','relay_instances','relay_badges','user_host_harnesses','user_host_daemons','session_launch_requests') AND c.relrowsecurity AND c.relforcerowsecurity;")
+if [[ "${RLS_AUDIT}" != "8" ]]; then
+  echo "ERROR: Expected all 8 tenant tables (including Launch tables) to have FORCE ROW LEVEL SECURITY enabled, got ${RLS_AUDIT}" >&2
   exit 1
 fi
-echo "  Verified Postgres 16 FORCE ROW LEVEL SECURITY enabled on core + V58 tables (5/5)."
+echo "  Verified Postgres 16 FORCE ROW LEVEL SECURITY enabled on core, V58, and Launch tables (8/8)."
 
 docker run -d --name "sh-pg-$$" \
   --network "${NET_NAME}" \

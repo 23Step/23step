@@ -20,6 +20,12 @@ external API keys or cloud connectivity. Covers:
      Chromium CDP click screenshot capture (`23step start --headless --cdp`) +
      MCP `get_step_image` base64 image retrieval
   7. Web UI search filters, `/app/live/preferences` persistence, and run deletion
+  8. Fresh-install Claude Code headless MCP launch (`POST /app/launch`),
+     Playwright Chromium `/app/launch` UI workflow (context drawer search/attach,
+     command disclosure, live submit & expanded log tail), and compiled
+     `23step reconcile` daemon opt-in (`--enable-launches` / `--no-launches`),
+     `--allowed-workspaces` enforcement, live `--watch` execution, and UI cancel
+  9. Watchtower strict `domains.yaml` browser/URL hook gating
 """
 
 from __future__ import annotations
@@ -1287,7 +1293,7 @@ def test_8_watchtower_browser_domain_gating(repo_dir: Path) -> None:
 
 
 def test_7_claude_fresh_install_headless_launch(work: Path) -> None:
-    log("=== [7/8] Testing fresh-install Claude Code headless MCP launch (`POST /app/launch`) ===")
+    log("=== [7/9] Testing Local Launch E2E (fresh-install Claude MCP, Playwright UI & `23step reconcile` daemon) ===")
     import re
     import socketserver
 
@@ -1553,7 +1559,246 @@ def test_7_claude_fresh_install_headless_launch(work: Path) -> None:
         tail = final_job.get("output_tail", "")
         assert "is_error=None" in tail or "is_error=False" in tail, f"Claude MCP call errored: {tail}"
         assert seeded_fact in tail, f"Expected real Claude launch output to include {seeded_fact!r}, got:\n{tail}"
-        log(f"PASS [7/8]: Fresh-install headless `claude -p` launch read prior session via MCP (launch={launch_id}).")
+        log(f"  7a PASS: Fresh-install headless `claude -p` API launch read prior session via MCP (launch={launch_id}).")
+
+        # 7b. Playwright Chromium `/app/launch` UI E2E against `23step serve`:
+        # Dismiss the first-run product tour so it never blocks UI clicks.
+        code, _, tour_body = http_req(
+            "POST",
+            f"{launch_base}/app/tour",
+            headers={"Origin": launch_base},
+            json_body={"action": "complete"},
+        )
+        assert code == 200, f"POST /app/tour complete -> {code}: {tour_body!r}"
+
+        ui_prompt = "Playwright UI cross-harness MCP launch check"
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                page.goto(f"{launch_base}/app/launch", wait_until="domcontentloaded")
+                page.wait_for_function(
+                    "(want) => document.getElementById('launch-host-label') && document.getElementById('launch-host-label').textContent.trim() === want",
+                    arg=host_name,
+                    timeout=15000,
+                )
+                assert "online" in (page.locator("#launch-host-dot").get_attribute("class") or ""), "Local host should auto-show online"
+                assert page.locator("#launch-daemon-tip").is_hidden(), "Local host should hide offline daemon tip"
+                assert page.locator("#launch-facet-shared").is_hidden(), "Local mode should hide Shared context facet"
+
+                # Open Context drawer, search for the seeded Gemini session, attach it, and close.
+                page.click("#launch-ctx-trigger")
+                page.wait_for_selector("#launch-drawer-bg:not([hidden])", timeout=10000)
+                page.fill("#launch-search", "Nvidia")
+                ctx_item = page.locator("#launch-picker-list .launch-ctx-item", has_text="Nvidia 10-Q").first
+                ctx_item.wait_for(state="visible", timeout=10000)
+                ctx_item.click()
+                page.click("#launch-drawer-done")
+                page.wait_for_selector("#launch-drawer-bg[hidden]", state="attached", timeout=10000)
+
+                mode_text = page.locator("#launch-mode-badge").inner_text()
+                assert "MCP context" in mode_text, f"Expected MCP context mode badge, got {mode_text!r}"
+                tray_text = page.locator("#launch-selected-tray").inner_text()
+                assert "Nvidia" in tray_text or prior_sid in tray_text, f"Expected attached context chip, got {tray_text!r}"
+
+                # Expand command preview disclosure and verify `claude -p`.
+                page.click("#launch-cmd-toggle")
+                page.wait_for_selector("#launch-cmd-body:not([hidden])", timeout=5000)
+                cmd_preview = page.locator("#launch-cmd-preview").inner_text()
+                assert "claude" in cmd_preview and "-p" in cmd_preview, f"Unexpected command preview: {cmd_preview!r}"
+
+                # Submit from the browser and wait for live auto-poll completion.
+                page.fill("#launch-prompt", ui_prompt)
+                page.click("#launch-submit")
+                ui_row = page.locator("#launch-history .launch-job", has_text=ui_prompt).first
+                ui_row.wait_for(state="visible", timeout=15000)
+                ui_row.locator(".launch-badge.st-completed").wait_for(state="visible", timeout=45000)
+
+                # Expand the completed launch row and assert the fetched MCP fact is rendered.
+                ui_row.locator(".launch-job-toggle").click()
+                exp_cmd = ui_row.locator(".launch-job-exp .launch-cmd")
+                exp_cmd.wait_for(state="visible", timeout=5000)
+                exp_text = exp_cmd.inner_text()
+                assert seeded_fact in exp_text, f"Expected expanded UI log tail to contain {seeded_fact!r}, got:\n{exp_text}"
+            finally:
+                browser.close()
+        log("  7b PASS: Playwright Chromium `/app/launch` UI (context drawer, command preview, live submit & expanded log tail) verified.")
+
+        # 7c. Compiled `23step reconcile` daemon opt-in, `--no-launches`, `--allowed-workspaces`, live `--watch` & UI cancel:
+        remote_host = "e2e-remote-box"
+        other_ws = (work / "other-allowed-ws").resolve()
+        other_ws.mkdir(parents=True, exist_ok=True)
+        reconcile_state = (work / "reconcile-launch-state").resolve()
+        reconcile_state.mkdir(parents=True, exist_ok=True)
+        reconcile_tok = reconcile_state / "token"
+        reconcile_tok.write_text("local-e2e-reconcile-token-01\n", encoding="utf-8")
+        os.chmod(reconcile_tok, 0o600)
+
+        # Register remote host + Claude harness + fresh_repo workspace via OTLP.
+        remote_otlp = {
+            "resourceSpans": [
+                {
+                    "resource": {
+                        "attributes": [
+                            {"key": "service.name", "value": {"stringValue": "claude"}},
+                            {"key": "step23.session_id", "value": {"stringValue": "claude-agent-remote-seed-1"}},
+                            {"key": "step23.hostname", "value": {"stringValue": remote_host}},
+                            {"key": "step23.workspace", "value": {"stringValue": str(fresh_repo)}},
+                        ]
+                    },
+                    "scopeSpans": [
+                        {
+                            "spans": [
+                                {
+                                    "traceId": os.urandom(16).hex(),
+                                    "spanId": os.urandom(8).hex(),
+                                    "name": "user_prompt",
+                                    "startTimeUnixNano": str(int(time.time() * 1e9)),
+                                    "endTimeUnixNano": str(int(time.time() * 1e9)),
+                                    "attributes": [
+                                        {"key": "gen_ai.operation.name", "value": {"stringValue": "user_prompt"}},
+                                        {"key": "gen_ai.input.messages", "value": {"stringValue": "Seed remote host for daemon launch E2E"}},
+                                    ],
+                                }
+                            ]
+                        }
+                    ],
+                }
+            ]
+        }
+        code, _, body = http_req("POST", f"{launch_base}/v1/traces", json_body=remote_otlp)
+        assert code == 200, f"seed remote host OTLP -> {code}: {body!r}"
+
+        def fetch_launch(lid: str) -> dict:
+            c, _, raw = http_req("GET", f"{launch_base}/app/launch/data")
+            assert c == 200, f"GET /app/launch/data -> {c}"
+            data = json.loads(raw.decode("utf-8"))
+            match = next((j for j in (data.get("launches") or []) if j.get("id") == lid), None)
+            assert match is not None, f"launch {lid} missing from /app/launch/data"
+            return match
+
+        def queue_remote_launch(prompt_text: str, ctx_sids: list[str] | None = None) -> str:
+            payload: dict = {
+                "hostname": remote_host,
+                "harness": "claude",
+                "workspace": str(fresh_repo),
+                "permission_mode": "default",
+                "prompt": prompt_text,
+            }
+            if ctx_sids:
+                payload["context_sessions"] = ctx_sids
+            c, _, raw = http_req(
+                "POST",
+                f"{launch_base}/app/launch",
+                headers={"Origin": launch_base, "X-Step23-CSRF": csrf},
+                json_body=payload,
+            )
+            assert c == 201, f"POST /app/launch ({remote_host}) -> {c}: {raw!r}"
+            job = json.loads(raw.decode("utf-8"))["launch"]
+            assert job["status"] == "pending", f"Remote host launch should stay pending, got {job}"
+            return job["id"]
+
+        reconcile_env = dict(fresh_env)
+        reconcile_env["STEP23_DISABLE_AUTO_UPDATE"] = "1"
+        base_reconcile_cmd = [
+            "23step",
+            "reconcile",
+            "--api",
+            launch_base,
+            "--token-file",
+            str(reconcile_tok),
+            "--hostname",
+            remote_host,
+            "--state-dir",
+            str(reconcile_state),
+        ]
+
+        # Queue job 1 on remote host: must NOT be claimed without `--enable-launches` or with `--no-launches`.
+        job1_id = queue_remote_launch("Remote daemon opt-in and workspace allowlist check")
+        p_off = run_cmd(base_reconcile_cmd + ["--json"], env=reconcile_env)
+        stats_off = json.loads(p_off.stdout.strip().splitlines()[-1])
+        assert stats_off.get("launches_claimed", 0) == 0, f"Default reconcile claimed without --enable-launches: {stats_off}"
+        assert fetch_launch(job1_id)["status"] == "pending"
+
+        p_no = run_cmd(base_reconcile_cmd + ["--enable-launches", "--no-launches", "--json"], env=reconcile_env)
+        stats_no = json.loads(p_no.stdout.strip().splitlines()[-1])
+        assert stats_no.get("launches_claimed", 0) == 0, f"--no-launches did not override --enable-launches: {stats_no}"
+        assert fetch_launch(job1_id)["status"] == "pending"
+
+        # With `--allowed-workspaces <other_ws>`, daemon claims job 1 and fails it immediately.
+        p_deny = run_cmd(
+            base_reconcile_cmd + ["--enable-launches", "--allowed-workspaces", str(other_ws), "--json"],
+            env=reconcile_env,
+        )
+        stats_deny = json.loads(p_deny.stdout.strip().splitlines()[-1])
+        assert stats_deny.get("launches_claimed", 0) == 1 and stats_deny.get("launches_started", 0) == 0, stats_deny
+        j1 = fetch_launch(job1_id)
+        assert j1["status"] == "failed" and "allowed workspaces" in (j1.get("error") or "").lower(), j1
+
+        # Queue job 2 on remote host with MCP context and run real `23step reconcile --watch --enable-launches`.
+        job2_id = queue_remote_launch("Remote watch daemon Claude MCP launch", [prior_sid])
+        watch_proc = subprocess.Popen(
+            base_reconcile_cmd
+            + [
+                "--watch",
+                "--interval",
+                "400ms",
+                "--idle-exit",
+                "30s",
+                "--enable-launches",
+                "--allowed-workspaces",
+                str(fresh_repo),
+            ],
+            env=reconcile_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            j2 = None
+            deadline = time.time() + 45.0
+            while time.time() < deadline:
+                cand = fetch_launch(job2_id)
+                if cand.get("status") in ("completed", "failed"):
+                    j2 = cand
+                    break
+                time.sleep(0.25)
+            assert j2 is not None, f"Remote daemon watch launch {job2_id} timed out"
+            assert j2["status"] == "completed", f"Remote daemon launch failed: {j2}"
+            assert seeded_fact in (j2.get("output_tail") or ""), f"Missing MCP fact in daemon output_tail: {j2}"
+            assert j2.get("log_path") and "/" not in j2["log_path"], f"Expected basename-only log_path, got {j2.get('log_path')!r}"
+        finally:
+            watch_proc.terminate()
+            try:
+                watch_proc.wait(timeout=5)
+            except Exception:
+                watch_proc.kill()
+
+        # Verify daemon heartbeat updated remote host metadata (`daemon_online`, `daemon_cli_version`, `daemon_machine_id`).
+        code, _, data_raw = http_req("GET", f"{launch_base}/app/launch/data")
+        assert code == 200
+        hosts_list = json.loads(data_raw.decode("utf-8")).get("hosts") or []
+        remote_entry = next((h for h in hosts_list if h.get("hostname") == remote_host), None)
+        assert remote_entry is not None and remote_entry.get("daemon_online") is True, remote_entry
+        assert remote_entry.get("daemon_cli_version"), remote_entry
+        assert (remote_entry.get("daemon_machine_id") or "").startswith("m_"), remote_entry
+
+        # Queue job 3 while daemon is stopped and cancel it from Playwright Chromium UI.
+        cancel_prompt = "Remote job to cancel via browser UI"
+        job3_id = queue_remote_launch(cancel_prompt)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 860})
+                page.goto(f"{launch_base}/app/launch", wait_until="domcontentloaded")
+                c_row = page.locator("#launch-history .launch-job", has_text=cancel_prompt).first
+                c_row.wait_for(state="visible", timeout=15000)
+                c_row.get_by_role("button", name="Cancel", exact=True).click()
+                c_row.locator(".launch-badge.st-canceled").wait_for(state="visible", timeout=10000)
+            finally:
+                browser.close()
+        assert fetch_launch(job3_id)["status"] == "canceled", fetch_launch(job3_id)
+        log("PASS [7/9]: Local Launch E2E (fresh-install Claude MCP, Playwright UI & compiled `23step reconcile` daemon) verified.")
     finally:
         launch_srv.terminate()
         try:

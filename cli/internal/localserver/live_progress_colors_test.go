@@ -614,3 +614,273 @@ func TestLiveWidgetDotBlinkStopsOnMouseOverInChrome(t *testing.T) {
 		)
 	})
 }
+
+func TestLiveWidgetSessionStatusConsistency(t *testing.T) {
+	chrome := findTourTestChrome()
+	if chrome == "" {
+		t.Skip("Chrome / chrome-headless-shell not installed")
+	}
+
+	runConsistencySuite := func(t *testing.T, ws *websocket.Conn, emitFn string, setExpandedFn string) {
+		t.Helper()
+
+		// 1. Session "sess-merge" has an active foreground turn ("cut release"), a prior done foreground turn,
+		//    and completed background wakeups (including one whose ancestor fell out of the snapshot window),
+		//    plus an unrelated completed background session ("sess-bg-only").
+		evalTourJS(t, ws, setExpandedFn+`(true); `+emitFn+`({ reason: "snapshot", agents: [] }); `+emitFn+`({
+			reason: "snapshot",
+			agents: [
+				{ run_id: "r-cut", session_id: "sess-merge", session_title: "Merging Open PRs Safely", previous_run_id: "r-prev", label: "cut release", prompt: "cut release", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "responding", stage_label: "Responding", progress: 72, token_summary: "1.1M tok", duration_label: "2m 06s", step_url: "/s/r-cut", created_unix_ms: 1796919619409 },
+				{ run_id: "r-prev", session_id: "sess-merge", session_title: "Merging Open PRs Safely", label: "Get all open PRs in", prompt: "Get all open PRs in", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "1.8M tok", duration_label: "1h 13m", step_url: "/s/r-prev", created_unix_ms: 1796915609293 },
+				{ run_id: "r-w1", session_id: "sess-merge-wakeup-next-120-1796919595", session_title: "Merging Open PRs Safely", previous_run_id: "r-prev", label: "Wakeup 120", prompt: "Wakeup 120", visibility: "private", is_mine: true, is_background: true, background_kind: "wakeup", running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "400k tok", duration_label: "15s", step_url: "/s/r-w1", created_unix_ms: 1796919601302 },
+				{ run_id: "r-w2", session_id: "sess-merge-wakeup-next-99-1796917000", session_title: "Merging Open PRs Safely", previous_run_id: "r-evicted-ancestor", label: "Wakeup 99", prompt: "Wakeup 99", visibility: "private", is_mine: true, is_background: true, background_kind: "wakeup", running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "300k tok", duration_label: "33s", step_url: "/s/r-w2", created_unix_ms: 1796917600000 },
+				{ run_id: "r-bg-only", session_id: "sess-bg-only", session_title: "X Connector", label: "Sync feed", prompt: "Sync feed", visibility: "private", is_mine: true, is_background: true, background_kind: "background", running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "12k tok", duration_label: "33s", step_url: "/s/r-bg-only", created_unix_ms: 1796919000000 }
+			]
+		}); "ok"`)
+
+		// Live tab: sess-merge is RUNNING (with "1 done" toggle), COMPLETED section is hidden,
+		// and header counts must NOT report "1 done" for prior turns folded into a running session.
+		waitTourJS(t, ws, `(function(){
+			var runCard = document.querySelector('[data-running-list] [data-session-card="sess-merge"].is-running');
+			var doneSec = document.querySelector('[data-done-section]');
+			var counts = (document.querySelector('[data-panel-counts]') || {}).textContent || "";
+			var badge = runCard && runCard.querySelector('[data-session-done-count]');
+			return !!runCard && badge && badge.textContent === "1 done" &&
+				doneSec && doneSec.hidden === true &&
+				counts === "1 running";
+		})()`)
+
+		// Background tab: sess-merge must NOT appear as COMPLETED while running in Live;
+		// unrelated completed background session sess-bg-only still appears.
+		evalTourJS(t, ws, `document.querySelector('[data-dock-tab="background"]').click(); "ok"`)
+		waitTourJS(t, ws, `(function(){
+			var mergeDone = document.querySelector('[data-done-list] [data-session-card="sess-merge"]');
+			var bgOnlyDone = document.querySelector('[data-done-list] [data-session-card="sess-bg-only"].is-done');
+			return !mergeDone && !!bgOnlyDone;
+		})()`)
+
+		// Clicking Clear on Background clears sess-bg-only without deleting sess-merge's hidden completed wakeups.
+		evalTourJS(t, ws, `document.querySelector('[data-clear-done]').click(); "ok"`)
+		waitTourJS(t, ws, `!document.querySelector('[data-done-list] [data-session-card="sess-bg-only"]') && document.querySelector('[data-done-section]').hidden === true`)
+
+		// 2. Reverse cross-tab direction: foreground r-cut finishes while a background subagent in sess-merge is still running.
+		evalTourJS(t, ws, `document.querySelector('[data-dock-tab="live"]').click(); `+emitFn+`({
+			reason: "run_updated",
+			run_id: "r-sub",
+			agents: [
+				{ run_id: "r-cut", session_id: "sess-merge", session_title: "Merging Open PRs Safely", previous_run_id: "r-prev", label: "cut release", prompt: "cut release", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "1.5M tok", duration_label: "4m 10s", step_url: "/s/r-cut", created_unix_ms: 1796919619409 },
+				{ run_id: "r-prev", session_id: "sess-merge", session_title: "Merging Open PRs Safely", label: "Get all open PRs in", prompt: "Get all open PRs in", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "1.8M tok", duration_label: "1h 13m", step_url: "/s/r-prev", created_unix_ms: 1796915609293 },
+				{ run_id: "r-sub", session_id: "sess-merge-bg-task-5", session_title: "Merging Open PRs Safely", previous_run_id: "r-cut", label: "Release watcher", prompt: "Release watcher", visibility: "private", is_mine: true, is_background: true, background_kind: "subagent", running: true, finalized: false, status: "running", stage: "command", stage_label: "Running command", progress: 40, token_summary: "120k tok", duration_label: "12s", step_url: "/s/r-sub", created_unix_ms: 1796919860000 },
+				{ run_id: "r-w1", session_id: "sess-merge-wakeup-next-120-1796919595", session_title: "Merging Open PRs Safely", previous_run_id: "r-prev", label: "Wakeup 120", prompt: "Wakeup 120", visibility: "private", is_mine: true, is_background: true, background_kind: "wakeup", running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "400k tok", duration_label: "15s", step_url: "/s/r-w1", created_unix_ms: 1796919601302 },
+				{ run_id: "r-w2", session_id: "sess-merge-wakeup-next-99-1796917000", session_title: "Merging Open PRs Safely", previous_run_id: "r-evicted-ancestor", label: "Wakeup 99", prompt: "Wakeup 99", visibility: "private", is_mine: true, is_background: true, background_kind: "wakeup", running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "300k tok", duration_label: "33s", step_url: "/s/r-w2", created_unix_ms: 1796917600000 }
+			]
+		}); "ok"`)
+
+		// Live tab must NOT show sess-merge as COMPLETED while r-sub is running in Background;
+		// header counts should say "1 bg" (not "1 bg · 2 done"), and collapsed rail done badge stays hidden.
+		waitTourJS(t, ws, `(function(){
+			var mergeLiveDone = document.querySelector('[data-done-list] [data-session-card="sess-merge"]');
+			var counts = (document.querySelector('[data-panel-counts]') || {}).textContent || "";
+			var railDone = document.querySelector('[data-rail-done-count]');
+			return !mergeLiveDone && counts === "1 bg" && (!railDone || railDone.hidden === true);
+		})()`)
+
+		// 3. Once r-sub also completes, sess-merge cleanly appears as COMPLETED on Live (counting "1 done" session,
+		//    not "2 done" runs) and its preserved wakeups + subagent appear as COMPLETED on Background.
+		evalTourJS(t, ws, emitFn+`({
+			reason: "run_completed",
+			run_id: "r-sub",
+			agents: [
+				{ run_id: "r-cut", session_id: "sess-merge", session_title: "Merging Open PRs Safely", previous_run_id: "r-prev", label: "cut release", prompt: "cut release", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "1.5M tok", duration_label: "4m 10s", step_url: "/s/r-cut", created_unix_ms: 1796919619409 },
+				{ run_id: "r-prev", session_id: "sess-merge", session_title: "Merging Open PRs Safely", label: "Get all open PRs in", prompt: "Get all open PRs in", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "1.8M tok", duration_label: "1h 13m", step_url: "/s/r-prev", created_unix_ms: 1796915609293 },
+				{ run_id: "r-sub", session_id: "sess-merge-bg-task-5", session_title: "Merging Open PRs Safely", previous_run_id: "r-cut", label: "Release watcher", prompt: "Release watcher", visibility: "private", is_mine: true, is_background: true, background_kind: "subagent", running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "150k tok", duration_label: "25s", step_url: "/s/r-sub", created_unix_ms: 1796919860000 },
+				{ run_id: "r-w1", session_id: "sess-merge-wakeup-next-120-1796919595", session_title: "Merging Open PRs Safely", previous_run_id: "r-prev", label: "Wakeup 120", prompt: "Wakeup 120", visibility: "private", is_mine: true, is_background: true, background_kind: "wakeup", running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "400k tok", duration_label: "15s", step_url: "/s/r-w1", created_unix_ms: 1796919601302 },
+				{ run_id: "r-w2", session_id: "sess-merge-wakeup-next-99-1796917000", session_title: "Merging Open PRs Safely", previous_run_id: "r-evicted-ancestor", label: "Wakeup 99", prompt: "Wakeup 99", visibility: "private", is_mine: true, is_background: true, background_kind: "wakeup", running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Done", progress: 100, token_summary: "300k tok", duration_label: "33s", step_url: "/s/r-w2", created_unix_ms: 1796917600000 }
+			]
+		}); "ok"`)
+
+		waitTourJS(t, ws, `(function(){
+			var mergeLiveDone = document.querySelector('[data-done-list] [data-session-card="sess-merge"].is-done');
+			var counts = (document.querySelector('[data-panel-counts]') || {}).textContent || "";
+			var badge = mergeLiveDone && mergeLiveDone.querySelector('[data-session-done-count]');
+			return !!mergeLiveDone && badge && badge.textContent === "2 runs" && counts === "1 done";
+		})()`)
+
+		evalTourJS(t, ws, `document.querySelector('[data-dock-tab="background"]').click(); "ok"`)
+		waitTourJS(t, ws, `(function(){
+			var mergeBgDone = document.querySelector('[data-done-list] [data-session-card="sess-merge"].is-done');
+			var badge = mergeBgDone && mergeBgDone.querySelector('[data-session-done-count]');
+			return !!mergeBgDone && badge && badge.textContent === "3 runs";
+		})()`)
+
+		// 4. Collapsed rail: starting a follow-up turn in the same session immediately suppresses the prior
+		//    turn's lingering blue dot and keeps only 1 blue dot when the follow-up turn completes.
+		evalTourJS(t, ws, setExpandedFn+`(false); `+emitFn+`({
+			reason: "run_started",
+			run_id: "t1",
+			agents: [
+				{ run_id: "t1", session_id: "sess-rail-turn", session_title: "Follow-up rail check", label: "Turn 1", prompt: "Turn 1", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "thinking", stage_label: "Thinking", progress: 40, token_summary: "200 tok", duration_label: "2s", step_url: "/s/t1" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="t1"]')`)
+
+		evalTourJS(t, ws, emitFn+`({
+			reason: "run_completed",
+			run_id: "t1",
+			agents: [
+				{ run_id: "t1", session_id: "sess-rail-turn", session_title: "Follow-up rail check", label: "Turn 1", prompt: "Turn 1", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", progress: 100, token_summary: "400 tok", duration_label: "5s", step_url: "/s/t1" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="t1"] .agent-dot.is-flash-blue')`)
+
+		// Immediately start Turn 2 in the same session while Turn 1 is still lingering -> Turn 1 blue dot vanishes!
+		evalTourJS(t, ws, emitFn+`({
+			reason: "run_started",
+			run_id: "t2",
+			agents: [
+				{ run_id: "t2", session_id: "sess-rail-turn", session_title: "Follow-up rail check", previous_run_id: "t1", label: "Turn 2", prompt: "Turn 2", visibility: "private", is_mine: true, running: true, finalized: false, status: "running", stage: "thinking", stage_label: "Thinking", progress: 25, token_summary: "100 tok", duration_label: "1s", step_url: "/s/t2" },
+				{ run_id: "t1", session_id: "sess-rail-turn", session_title: "Follow-up rail check", label: "Turn 1", prompt: "Turn 1", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", progress: 100, token_summary: "400 tok", duration_label: "5s", step_url: "/s/t1" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="t2"]') && !document.querySelector('[data-rail-dots] [data-run-id="t1"]')`)
+
+		// Complete Turn 2 -> only Turn 2 lingers as blue (Turn 1 does NOT resurrect).
+		evalTourJS(t, ws, emitFn+`({
+			reason: "run_completed",
+			run_id: "t2",
+			agents: [
+				{ run_id: "t2", session_id: "sess-rail-turn", session_title: "Follow-up rail check", previous_run_id: "t1", label: "Turn 2", prompt: "Turn 2", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", progress: 100, token_summary: "500 tok", duration_label: "4s", step_url: "/s/t2" },
+				{ run_id: "t1", session_id: "sess-rail-turn", session_title: "Follow-up rail check", label: "Turn 1", prompt: "Turn 1", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", progress: 100, token_summary: "400 tok", duration_label: "5s", step_url: "/s/t1" }
+			]
+		}); "ok"`)
+		waitTourJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="t2"] .agent-dot.is-flash-blue') && !document.querySelector('[data-rail-dots] [data-run-id="t1"]')`)
+	}
+
+	t.Run("web_live_widget", func(t *testing.T) {
+		srv, err := New(Config{DataDir: t.TempDir(), Version: "test-session-status"})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(func() { _ = srv.Close() })
+		if err := srv.setLocalTourDone(context.Background(), true); err != nil {
+			t.Fatalf("setLocalTourDone: %v", err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		t.Cleanup(ts.Close)
+
+		ws := startAndConnectTourChrome(t, chrome, ts.URL+"/")
+		defer ws.Close(websocket.StatusNormalClosure, "")
+		waitTourJS(t, ws, `!!(window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized())`)
+		evalTourJS(t, ws, `window.__agentDock.updatePrefs({ flashCount: 6, flashSpeedMs: 900, startFlashEnabled: true, questionFlashEnabled: true, doneFlashEnabled: true, shotBlinkEnabled: true, shotPopupEnabled: false, notifyBackground: false }); "ok"`)
+
+		runConsistencySuite(
+			t,
+			ws,
+			`window.__agentDock.apply`,
+			`(function(on){ if (on) window.__agentDock.expand(); else window.__agentDock.collapse(); })`,
+		)
+	})
+
+	t.Run("desktop_overlay", func(t *testing.T) {
+		desktopDir, err := filepath.Abs(filepath.Join("..", "..", "..", "desktop"))
+		if err != nil {
+			t.Fatalf("abs desktop dir: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(desktopDir, "index.html")); err != nil {
+			t.Skipf("desktop/index.html not present: %v", err)
+		}
+		mockBridgeJS := `
+			window.__payloadListeners = [];
+			window.__settingsListeners = [];
+			window.__prefs = {
+				startFlashEnabled: true,
+				questionFlashEnabled: true,
+				questionSurfaceFlashEnabled: false,
+				doneFlashEnabled: true,
+				shotBlinkEnabled: true,
+				shotPopupEnabled: false,
+				notifyBackground: false,
+				notifyPrivate: true,
+				notifyTeams: true,
+				notifySquads: true,
+				notifyOrg: true,
+				flashCount: 6,
+				flashSpeedMs: 900,
+				dockEdge: "right",
+				dockOffsetPct: 50,
+				dockLocked: false
+			};
+			window.__buildSnap = function() {
+				return {
+					connected: true,
+					connectionMode: "local",
+					apiUrl: "http://127.0.0.1:8787",
+					preferences: Object.assign({}, window.__prefs)
+				};
+			};
+			window.__emitPayload = function(p) {
+				window.__payloadListeners.forEach(function(fn) { fn(p); });
+			};
+			window.step23Desktop = {
+				getSettings: function() { return Promise.resolve(window.__buildSnap()); },
+				updateSettings: function(patch) {
+					Object.assign(window.__prefs, patch || {});
+					var next = Object.assign({}, window.__prefs);
+					window.__settingsListeners.forEach(function(fn) { fn(next); });
+					return Promise.resolve(window.__buildSnap());
+				},
+				updatePreferences: function(patch) {
+					Object.assign(window.__prefs, patch || {});
+					var next = Object.assign({}, window.__prefs);
+					window.__settingsListeners.forEach(function(fn) { fn(next); });
+					return Promise.resolve(window.__buildSnap());
+				},
+				resetBlinkSettings: function() { return Promise.resolve(window.__buildSnap()); },
+				saveConnection: function() { return Promise.resolve(window.__buildSnap()); },
+				openSettingsWindow: function() {},
+				previewEffect: function() {},
+				openExternal: function() {},
+				setInteractive: function() {},
+				setLayoutState: function() {},
+				onPayload: function(fn) { window.__payloadListeners.push(fn); },
+				onSettingsUpdated: function(fn) { window.__settingsListeners.push(fn); },
+				onSelectTab: function() {},
+				onPreviewEffect: function() {},
+				onConnectionState: function() {},
+				onToggleExpand: function() {}
+			};
+		`
+		staticFS := http.FileServer(http.Dir(desktopDir))
+		fsrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/mock-bridge.js" {
+				w.Header().Set("Content-Type", "application/javascript")
+				_, _ = w.Write([]byte(mockBridgeJS))
+				return
+			}
+			if r.URL.Path == "/index.html" || r.URL.Path == "/" {
+				raw, err := os.ReadFile(filepath.Join(desktopDir, "index.html"))
+				if err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				html := strings.Replace(string(raw), "</head>", `<script src="./mock-bridge.js"></script></head>`, 1)
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = w.Write([]byte(html))
+				return
+			}
+			staticFS.ServeHTTP(w, r)
+		}))
+		t.Cleanup(fsrv.Close)
+
+		ws := startAndConnectTourChrome(t, chrome, fsrv.URL+"/index.html")
+		defer ws.Close(websocket.StatusNormalClosure, "")
+		waitTourJS(t, ws, `!!window.__desktopOverlay && window.__payloadListeners.length > 0`)
+
+		runConsistencySuite(
+			t,
+			ws,
+			`window.__emitPayload`,
+			`(function(on){ if (on) window.__desktopOverlay.expand(); else window.__desktopOverlay.collapse(); })`,
+		)
+	})
+}

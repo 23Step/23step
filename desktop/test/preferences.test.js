@@ -883,3 +883,287 @@ test("popup dot tone stays synced with collapsed rail dot and triggers transitio
     assert.equal(shotPop.getAttribute("data-pop-transition"), null);
   }
 });
+
+test("session status stays unified across Live/Background tabs, header counts, and collapsed rail in renderer.js and nav.js", () => {
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+  const navSrc = fs.readFileSync(
+    path.join(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "nav.js"),
+    "utf8"
+  );
+
+  function extractFn(src, name) {
+    const start = src.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `expected function ${name}`);
+    const bodyStart = src.indexOf("{", start);
+    let depth = 0;
+    for (let i = bodyStart; i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}") {
+        depth--;
+        if (depth === 0) return src.slice(start, i + 1);
+      }
+    }
+    throw new Error(`unterminated function ${name}`);
+  }
+
+  for (const [name, src] of [
+    ["renderer.js", rendererSrc],
+    ["nav.js", navSrc],
+  ]) {
+    const fns = [
+      "stripSyntheticChildSessionSuffix",
+      "buildAllKnownAgentsMap",
+      "effectiveSessionKey",
+      "buildRunningSessionKeys",
+      "clearLingeringDoneForActiveSessions",
+      "groupTabRunsIntoSessions",
+      "buildRailItemIDs",
+    ]
+      .map((fn) => extractFn(src, fn))
+      .join("\n");
+
+    let shotPopHidden = false;
+    let shotPopKind = "done";
+    let hideShotPopCalls = 0;
+    const state = {
+      previewAgent: null,
+      agentsByID: {},
+      doneByID: {},
+      runningOrder: [],
+      doneOrder: [],
+      pluginsRunningOrder: [],
+      pluginsRunningByID: {},
+      pluginsDoneOrder: [],
+      pluginsDoneByID: {},
+      animByID: {},
+      flashRunID: "",
+      shotPop: {
+        get hidden() {
+          return shotPopHidden;
+        },
+        getAttribute(attr) {
+          return attr === "data-flash-kind" ? shotPopKind : null;
+        },
+      },
+      hideShotPop() {
+        hideShotPopCalls++;
+        shotPopHidden = true;
+      },
+      resolveSessionMeta: (key) => ({
+        title: key,
+        tooltip: key,
+        href: "/app/sessions/" + key,
+        openUrl: "/app/sessions/" + key,
+        harnessAction: null,
+        isPreview: false,
+      }),
+      isAgentQuiet: (a) => !!(a && a.is_background),
+      isPluginQuiet: () => true,
+      getActiveWatchtowerAlerts: () => [],
+      lookupAgent: (id) => state.agentsByID[id] || state.doneByID[id] || null,
+      watchtowerAlertMatchesAgent: () => false,
+      Number,
+      String,
+      Array,
+      Object,
+      Date,
+    };
+
+    const ctx = vm.createContext(state);
+    vm.runInContext(
+      `${fns}\nthis.api = { stripSyntheticChildSessionSuffix, buildAllKnownAgentsMap, effectiveSessionKey, buildRunningSessionKeys, clearLingeringDoneForActiveSessions, groupTabRunsIntoSessions, buildRailItemIDs };`,
+      ctx
+    );
+
+    const now = 1_796_919_650_000;
+
+    // 1. stripSyntheticChildSessionSuffix handles wakeups/bg-tasks and preserves user session names with -bg-.
+    assert.equal(
+      ctx.api.stripSyntheticChildSessionSuffix(
+        "gemini-agent-14f9e769-wakeup-next-120-1796919595",
+        "wakeup"
+      ),
+      "gemini-agent-14f9e769",
+      `${name}: wakeup suffix stripped`
+    );
+    assert.equal(
+      ctx.api.stripSyntheticChildSessionSuffix("sess-parent-bg-task-42", "command"),
+      "sess-parent",
+      `${name}: bg-task suffix stripped`
+    );
+    assert.equal(
+      ctx.api.stripSyntheticChildSessionSuffix("my-bg-feature", ""),
+      "my-bg-feature",
+      `${name}: non-synthetic -bg- preserved when kind is empty`
+    );
+
+    // 2. Cross-tab Direction 1: foreground running in Live + prior foreground done + 2 done wakeups (one out-of-window).
+    const fgRunning = {
+      run_id: "r-cut",
+      session_id: "sess-merge",
+      previous_run_id: "r-prev",
+      running: true,
+      finalized: false,
+      is_background: false,
+      created_unix_ms: now - 5000,
+    };
+    const fgDone = {
+      run_id: "r-prev",
+      session_id: "sess-merge",
+      running: false,
+      finalized: true,
+      is_background: false,
+      created_unix_ms: now - 60000,
+    };
+    const bgWakeup1 = {
+      run_id: "r-w1",
+      session_id: "sess-merge-wakeup-next-120-1796919595",
+      previous_run_id: "r-prev",
+      running: false,
+      finalized: true,
+      is_background: true,
+      background_kind: "wakeup",
+      created_unix_ms: now - 20000,
+    };
+    const bgWakeupOrphan = {
+      run_id: "r-w2",
+      session_id: "sess-merge-wakeup-next-99-1796917000",
+      previous_run_id: "r-evicted-ancestor",
+      running: false,
+      finalized: true,
+      is_background: true,
+      background_kind: "wakeup",
+      created_unix_ms: now - 40000,
+    };
+    const bgOnlyDone = {
+      run_id: "r-xconn",
+      session_id: "sess-xconn",
+      running: false,
+      finalized: true,
+      is_background: true,
+      background_kind: "background",
+      created_unix_ms: now - 30000,
+    };
+
+    ctx.agentsByID = { "r-cut": fgRunning };
+    ctx.runningOrder = ["r-cut"];
+    ctx.doneByID = {
+      "r-prev": fgDone,
+      "r-w1": bgWakeup1,
+      "r-w2": bgWakeupOrphan,
+      "r-xconn": bgOnlyDone,
+    };
+    ctx.doneOrder = ["r-w1", "r-xconn", "r-w2", "r-prev"];
+
+    const allByID = ctx.api.buildAllKnownAgentsMap();
+    const activeKeys = ctx.api.buildRunningSessionKeys(allByID);
+    assert.equal(activeKeys["sess-merge"], true, `${name}: sess-merge must be active`);
+    assert.equal(
+      ctx.api.effectiveSessionKey(bgWakeupOrphan, allByID),
+      "sess-merge",
+      `${name}: out-of-window wakeup resolves to parent session`
+    );
+
+    const liveGrouped = ctx.api.groupTabRunsIntoSessions([fgRunning], [fgDone], allByID, activeKeys);
+    assert.equal(liveGrouped.runningGroups.length, 1, `${name}: Live has 1 running session`);
+    assert.equal(liveGrouped.runningGroups[0].doneRuns.length, 1, `${name}: prior turn folded into running session`);
+    assert.equal(liveGrouped.doneGroups.length, 0, `${name}: Live has 0 completed top-level sessions`);
+
+    const bgGrouped = ctx.api.groupTabRunsIntoSessions(
+      [],
+      [bgWakeup1, bgWakeupOrphan, bgOnlyDone],
+      allByID,
+      activeKeys
+    );
+    assert.equal(bgGrouped.runningGroups.length, 0);
+    assert.deepEqual(
+      Array.from(bgGrouped.doneGroups.map((g) => g.key)),
+      ["sess-xconn"],
+      `${name}: Background COMPLETED must omit sess-merge while running in Live`
+    );
+
+    // 3. Cross-tab Direction 2: foreground done in Live while background subagent is still running.
+    const bgSubRunning = {
+      run_id: "r-sub",
+      session_id: "sess-merge-bg-task-5",
+      previous_run_id: "r-prev",
+      running: true,
+      finalized: false,
+      is_background: true,
+      background_kind: "subagent",
+      created_unix_ms: now - 3000,
+    };
+    ctx.agentsByID = { "r-sub": bgSubRunning };
+    ctx.runningOrder = ["r-sub"];
+    ctx.doneByID = { "r-prev": fgDone, "r-w1": bgWakeup1 };
+    ctx.doneOrder = ["r-prev", "r-w1"];
+
+    const allByID2 = ctx.api.buildAllKnownAgentsMap();
+    const activeKeys2 = ctx.api.buildRunningSessionKeys(allByID2);
+    const liveGrouped2 = ctx.api.groupTabRunsIntoSessions([], [fgDone], allByID2, activeKeys2);
+    assert.equal(
+      liveGrouped2.doneGroups.length,
+      0,
+      `${name}: Live COMPLETED must omit sess-merge while subagent runs in Background`
+    );
+    const bgGrouped2 = ctx.api.groupTabRunsIntoSessions([bgSubRunning], [bgWakeup1], allByID2, activeKeys2);
+    assert.equal(bgGrouped2.runningGroups.length, 1);
+    assert.equal(bgGrouped2.runningGroups[0].doneRuns.length, 1);
+
+    // 4. Collapsed rail: active follow-up turn suppresses lingering done dot & clears its done popup/flash,
+    //    while preserving another completed session's lingering dot; completed sessions emit at most 1 rail dot.
+    const otherDone = {
+      run_id: "r-other",
+      session_id: "sess-other",
+      running: false,
+      finalized: true,
+      is_background: false,
+    };
+    ctx.agentsByID = { "r-cut": fgRunning };
+    ctx.runningOrder = ["r-cut"];
+    ctx.doneByID = { "r-prev": fgDone, "r-other": otherDone };
+    ctx.doneOrder = ["r-prev", "r-other"];
+    ctx.animByID = {
+      "r-prev": { flashBlueUntil: now + 20000, railDoneUntil: now + 20000, doneFlashAcked: false },
+      "r-other": { flashBlueUntil: now + 20000, railDoneUntil: now + 20000, doneFlashAcked: false },
+    };
+    ctx.flashRunID = "r-prev";
+    shotPopHidden = false;
+    shotPopKind = "done";
+    hideShotPopCalls = 0;
+
+    assert.deepEqual(
+      Array.from(ctx.api.buildRailItemIDs(now)),
+      ["r-cut", "r-other"],
+      `${name}: buildRailItemIDs suppresses lingering done dot for active session`
+    );
+    ctx.api.clearLingeringDoneForActiveSessions();
+    assert.equal(ctx.animByID["r-prev"].railDoneUntil, 0, `${name}: cleared prior turn railDoneUntil`);
+    assert.equal(ctx.animByID["r-prev"].flashBlueUntil, 0, `${name}: cleared prior turn flashBlueUntil`);
+    assert.equal(hideShotPopCalls, 1, `${name}: closed stale done popup for active session`);
+    assert.ok(ctx.animByID["r-other"].railDoneUntil > now, `${name}: unrelated completed session preserved`);
+
+    // Two completed turns finishing within 30s in the same completed session emit only 1 rail dot.
+    const fgDone2 = {
+      run_id: "r-cut",
+      session_id: "sess-merge",
+      previous_run_id: "r-prev",
+      running: false,
+      finalized: true,
+      is_background: false,
+    };
+    ctx.agentsByID = {};
+    ctx.runningOrder = [];
+    ctx.doneByID = { "r-cut": fgDone2, "r-prev": fgDone };
+    ctx.doneOrder = ["r-cut", "r-prev"];
+    ctx.animByID = {
+      "r-cut": { flashBlueUntil: now + 25000, railDoneUntil: now + 25000, doneFlashAcked: false },
+      "r-prev": { flashBlueUntil: now + 10000, railDoneUntil: now + 10000, doneFlashAcked: false },
+    };
+    assert.deepEqual(
+      Array.from(ctx.api.buildRailItemIDs(now)),
+      ["r-cut"],
+      `${name}: completed session emits at most one lingering rail dot`
+    );
+  }
+});

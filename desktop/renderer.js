@@ -1434,13 +1434,7 @@
       }
     }
     const allByID = buildAllKnownAgentsMap();
-    const runningSessionKeys = {};
-    for (let r = 0; r < runningOrder.length; r++) {
-      const rAgent = agentsByID[runningOrder[r]];
-      if (rAgent && agentTabFor(rAgent) === activeTab) {
-        runningSessionKeys[effectiveSessionKey(rAgent, allByID)] = true;
-      }
-    }
+    const runningSessionKeys = buildRunningSessionKeys(allByID);
     const nextOrder = [];
     for (let i = 0; i < doneOrder.length; i++) {
       const id = doneOrder[i];
@@ -5570,6 +5564,7 @@
 
     agentsByID = nextByID;
     runningOrder = nextRunning;
+    clearLingeringDoneForActiveSessions();
     initialized = true;
     notifyNewWatchtowerAlerts(wasInitialized, now);
     renderAll();
@@ -5751,24 +5746,51 @@
   function buildRailItemIDs(now) {
     const out = [];
     const seen = {};
+    const allByID =
+      typeof buildAllKnownAgentsMap === "function"
+        ? buildAllKnownAgentsMap()
+        : null;
+    const resolveRailSessionKey = (ag) => {
+      if (!ag) return "";
+      if (typeof effectiveSessionKey === "function") {
+        return effectiveSessionKey(ag, allByID);
+      }
+      const sid = String(ag.session_id || "").trim();
+      return sid || (ag.run_id ? "run:" + ag.run_id : "");
+    };
+    const activeSessionKeys = {};
     if (previewAgent) {
       seen[previewAgent.run_id] = true;
       out.push(previewAgent.run_id);
+      if (previewAgent.running) {
+        const pk = resolveRailSessionKey(previewAgent);
+        if (pk) activeSessionKeys[pk] = true;
+      }
     }
     for (let i = 0; i < runningOrder.length; i++) {
       const id = runningOrder[i];
-      if (isAgentQuiet(agentsByID[id])) continue;
+      const rAgent = agentsByID[id];
+      const rSessKey = resolveRailSessionKey(rAgent);
+      if (rSessKey) activeSessionKeys[rSessKey] = true;
+      if (isAgentQuiet(rAgent)) continue;
       if (!seen[id]) {
         seen[id] = true;
         out.push(id);
       }
     }
+    const seenDoneSessionKeys = {};
     for (let j = 0; j < doneOrder.length; j++) {
       const dID = doneOrder[j];
-      if (isAgentQuiet(doneByID[dID])) continue;
+      const dAgent = doneByID[dID];
+      if (isAgentQuiet(dAgent)) continue;
+      const dSessKey = resolveRailSessionKey(dAgent);
+      if (dSessKey && (activeSessionKeys[dSessKey] || seenDoneSessionKeys[dSessKey])) {
+        continue;
+      }
       const anim = animByID[dID];
       if (!seen[dID] && anim && (anim.flashBlueUntil > now || anim.railDoneUntil > now)) {
         seen[dID] = true;
+        if (dSessKey) seenDoneSessionKeys[dSessKey] = true;
         out.push(dID);
       }
     }
@@ -5998,9 +6020,19 @@
 
     syncDockRailWaitingFlash(now);
 
+    const railAllByID = buildAllKnownAgentsMap();
+    const railActiveSessions = buildRunningSessionKeys(railAllByID);
+    const railDoneSessions = {};
     let unmutedDoneCount = 0;
     for (let dc = 0; dc < doneOrder.length; dc++) {
-      if (!isAgentQuiet(doneByID[doneOrder[dc]])) unmutedDoneCount++;
+      const doneAg = doneByID[doneOrder[dc]];
+      if (!doneAg || isAgentQuiet(doneAg)) continue;
+      const doneSessKey = effectiveSessionKey(doneAg, railAllByID);
+      if (doneSessKey && (railActiveSessions[doneSessKey] || railDoneSessions[doneSessKey])) {
+        continue;
+      }
+      if (doneSessKey) railDoneSessions[doneSessKey] = true;
+      unmutedDoneCount++;
     }
     if (ids.length === 0 && unmutedDoneCount > 0) {
       railDoneCount.textContent = String(unmutedDoneCount);
@@ -6094,6 +6126,23 @@
     return map;
   }
 
+  function stripSyntheticChildSessionSuffix(sid, bgKind) {
+    const s = String(sid || "").trim();
+    if (!s) return "";
+    let cut = -1;
+    for (const marker of ["-wakeup-", "-bg-task-"]) {
+      const idx = s.indexOf(marker);
+      if (idx > 0 && (cut < 0 || idx < cut)) cut = idx;
+    }
+    if (cut > 0) return s.slice(0, cut);
+    const k = String(bgKind || "").trim().toLowerCase();
+    if (k === "command" || k === "schedule" || k === "wakeup" || k === "workflow") {
+      const bgIdx = s.indexOf("-bg-");
+      if (bgIdx > 0) return s.slice(0, bgIdx);
+    }
+    return s;
+  }
+
   function effectiveSessionKey(agent, allByID) {
     if (!agent) return "";
     if (agent.is_preview) return "__preview_session__";
@@ -6113,11 +6162,71 @@
         if (!cur.is_background && cSid) return cSid;
       }
       const endSid = String(cur.session_id || "").trim();
-      if (endSid) return endSid;
+      if (endSid) {
+        if (cur.is_background || agent.is_background) {
+          const strippedEnd = stripSyntheticChildSessionSuffix(
+            endSid,
+            cur.background_kind || agent.background_kind
+          );
+          if (strippedEnd) return strippedEnd;
+        }
+        return endSid;
+      }
       if (cur && cur.run_id) return "run:" + cur.run_id;
     }
-    if (directSid) return directSid;
+    if (directSid) {
+      if (agent.is_background) {
+        const strippedDirect = stripSyntheticChildSessionSuffix(
+          directSid,
+          agent.background_kind
+        );
+        if (strippedDirect) return strippedDirect;
+      }
+      return directSid;
+    }
     return "run:" + agent.run_id;
+  }
+
+  function buildRunningSessionKeys(allByID) {
+    const keys = {};
+    const map = allByID || buildAllKnownAgentsMap();
+    if (previewAgent && previewAgent.running) {
+      const pk = effectiveSessionKey(previewAgent, map);
+      if (pk) keys[pk] = true;
+    }
+    for (let i = 0; i < runningOrder.length; i++) {
+      const ra = agentsByID[runningOrder[i]];
+      if (!ra) continue;
+      const k = effectiveSessionKey(ra, map);
+      if (k) keys[k] = true;
+    }
+    return keys;
+  }
+
+  function clearLingeringDoneForActiveSessions() {
+    if (runningOrder.length === 0 && !(previewAgent && previewAgent.running)) return;
+    const allByID = buildAllKnownAgentsMap();
+    const activeKeys = buildRunningSessionKeys(allByID);
+    for (let i = 0; i < doneOrder.length; i++) {
+      const dID = doneOrder[i];
+      const dAg = doneByID[dID];
+      if (!dAg) continue;
+      const sk = effectiveSessionKey(dAg, allByID);
+      if (!sk || !activeKeys[sk]) continue;
+      const dAnim = animByID[dID];
+      if (dAnim) {
+        dAnim.flashBlueUntil = 0;
+        dAnim.railDoneUntil = 0;
+        dAnim.doneFlashAcked = true;
+      }
+      if (
+        !shotPop.hidden &&
+        flashRunID === dID &&
+        shotPop.getAttribute("data-flash-kind") === "done"
+      ) {
+        hideShotPop();
+      }
+    }
   }
 
   function resolveSessionMeta(sessionKey, allByID) {
@@ -6220,7 +6329,7 @@
     };
   }
 
-  function groupTabRunsIntoSessions(runningItems, doneItems, allByID) {
+  function groupTabRunsIntoSessions(runningItems, doneItems, allByID, activeSessionKeys) {
     const byKey = {};
     const runningGroups = [];
     const doneGroups = [];
@@ -6254,6 +6363,15 @@
 
     for (const da of doneItems) {
       if (!da) continue;
+      const dKey = effectiveSessionKey(da, allByID);
+      const existing = byKey[dKey];
+      if (existing && existing.runningRuns.length > 0) {
+        existing.doneRuns.push(da);
+        continue;
+      }
+      if (activeSessionKeys && activeSessionKeys[dKey]) {
+        continue;
+      }
       const dg = ensureGroup(da);
       if (dg.runningRuns.length === 0 && dg.doneRuns.length === 0) {
         doneGroups.push(dg);
@@ -7613,17 +7731,24 @@
     }
 
     const allByID = buildAllKnownAgentsMap();
+    const allRunningSessionKeys = buildRunningSessionKeys(allByID);
     let runningGroups = [];
     let doneGroups = [];
     let runningPluginGroups = [];
     let donePluginGroups = [];
+    let liveGrouped = null;
 
     if (activeTab === "plugins") {
       const pGrouped = groupPluginsIntoSessions(pluginsRunning, pluginsDone, allByID);
       runningPluginGroups = pGrouped.runningGroups;
       donePluginGroups = pGrouped.doneGroups;
     } else if (activeTab === "muted") {
-      const aGrouped = groupTabRunsIntoSessions(mutedRunning, mutedDone, allByID);
+      const aGrouped = groupTabRunsIntoSessions(
+        mutedRunning,
+        mutedDone,
+        allByID,
+        allRunningSessionKeys
+      );
       runningGroups = aGrouped.runningGroups;
       doneGroups = aGrouped.doneGroups;
       const mpGrouped = groupPluginsIntoSessions(mutedPluginsRunning, mutedPluginsDone, allByID);
@@ -7632,10 +7757,26 @@
     } else {
       const runningItems = activeTab === "background" ? bgRunning : liveRunning;
       const doneItems = activeTab === "background" ? bgDone : liveDone;
-      const aGrouped = groupTabRunsIntoSessions(runningItems, doneItems, allByID);
+      const aGrouped = groupTabRunsIntoSessions(
+        runningItems,
+        doneItems,
+        allByID,
+        allRunningSessionKeys
+      );
       runningGroups = aGrouped.runningGroups;
       doneGroups = aGrouped.doneGroups;
+      if (activeTab === "live") liveGrouped = aGrouped;
     }
+
+    if (!liveGrouped) {
+      liveGrouped = groupTabRunsIntoSessions(
+        liveRunning,
+        liveDone,
+        allByID,
+        allRunningSessionKeys
+      );
+    }
+    const liveDoneSessionCount = liveGrouped.doneGroups.length;
 
     let waitingLiveCount = 0;
     for (const lr of liveRunning) {
@@ -7661,8 +7802,8 @@
           (pluginsRunning.length === 1 ? " plugin" : " plugins")
       );
     }
-    if (liveDone.length > 0) {
-      countParts.push(liveDone.length + " done");
+    if (liveDoneSessionCount > 0) {
+      countParts.push(liveDoneSessionCount + " done");
     }
     if (mutedTotal > 0) countParts.push(mutedTotal + " muted");
     panelCounts.textContent = countParts.join(" · ");

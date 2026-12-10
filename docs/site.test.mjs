@@ -363,4 +363,16 @@ test("open-site documents Watchtower security, presets, local proxy, and MIT 23s
     assert.match(html, new RegExp(`aria-controls="${id}"`), `missing Watchtower tab control: ${id}`);
     assert.match(html, new RegExp(`id="${id}"`), `missing Watchtower tabpanel: ${id}`);
   }
+
+  // Hero includes Copy 1 headline + UI E interactive Watchtower preset sandbox + Live demo toggle.
+  assert.match(html, /See what your AI agent did\./);
+  assert.match(html, /Guard every command, MCP call, and run locally\./);
+  assert.match(html, /data-hero-sandbox/);
+  for (const preset of ["off", "relaxed", "balanced", "strict"]) {
+    assert.match(html, new RegExp(`data-hero-preset="${preset}"`), `missing hero preset button: ${preset}`);
+  }
+  assert.match(html, /aria-controls="hero-panel-sandbox"/);
+  assert.match(html, /aria-controls="hero-panel-video"/);
+  const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(appJs, /initHeroSandbox/);
 });

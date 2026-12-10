@@ -122,6 +122,61 @@ func TestLocalWatchtowerPageConfigAlertsVotesAndInventory(t *testing.T) {
 		t.Fatalf("expected approved_downvoted + 1 downvote, got %+v", resolved)
 	}
 
+	// Create a DENY alert, verify ?event=<id> step link, upvote it, and verify /s/<run>.json reflects upvoted state.
+	denyResp := reqJSON("POST", "/api/watchtower/alerts", map[string]any{
+		"session_id":  "sess-local-deny",
+		"source":      "policy",
+		"config_file": "policy.yaml",
+		"rule_id":     "wt-exfil-cloud-metadata",
+		"rule_name":   "Cloud metadata SSRF endpoint",
+		"action":      "deny",
+		"event_type":  "tool_results",
+		"tool_name":   "read_file",
+		"message":     "Blocked cloud metadata endpoint access",
+	})
+	if denyResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create deny alert: %d", denyResp.StatusCode)
+	}
+	var denyAlert watchtower.AlertRecord
+	_ = json.NewDecoder(denyResp.Body).Decode(&denyAlert)
+	denyResp.Body.Close()
+	if denyAlert.TraceEventID == "" || !strings.Contains(denyAlert.StepURL, "?event="+denyAlert.TraceEventID) {
+		t.Fatalf("expected deny alert StepURL with ?event=<id>, got %+v", denyAlert)
+	}
+	upResp := reqJSON("POST", "/api/watchtower/alerts/"+denyAlert.ID+"/resolve", map[string]string{"decision": "upvote"})
+	if upResp.StatusCode != http.StatusOK {
+		t.Fatalf("upvote deny alert: %d", upResp.StatusCode)
+	}
+	var upAlert watchtower.AlertRecord
+	_ = json.NewDecoder(upResp.Body).Decode(&upAlert)
+	upResp.Body.Close()
+	if upAlert.Status != watchtower.StatusUpvoted || upAlert.Upvotes != 1 {
+		t.Fatalf("expected upvoted + 1 upvote, got %+v", upAlert)
+	}
+	stepDocResp := reqJSON("GET", "/s/"+denyAlert.RunID+".json", nil)
+	if stepDocResp.StatusCode != http.StatusOK {
+		t.Fatalf("get local step doc json: %d", stepDocResp.StatusCode)
+	}
+	var stepDoc struct {
+		Events []struct {
+			ID     string `json:"id"`
+			Kind   string `json:"kind"`
+			Status string `json:"status"`
+			Result string `json:"result"`
+		} `json:"events"`
+	}
+	_ = json.NewDecoder(stepDocResp.Body).Decode(&stepDoc)
+	stepDocResp.Body.Close()
+	foundUpvotedGate := false
+	for _, ev := range stepDoc.Events {
+		if ev.ID == denyAlert.TraceEventID && ev.Kind == "security_gate" && ev.Status == watchtower.StatusUpvoted && strings.Contains(ev.Result, `"upvotes":1`) {
+			foundUpvotedGate = true
+		}
+	}
+	if !foundUpvotedGate {
+		t.Fatalf("expected upvoted security_gate event %s in /s/%s.json, got %+v", denyAlert.TraceEventID, denyAlert.RunID, stepDoc.Events)
+	}
+
 	// Verify repo-scoped rule files do NOT collide/drift across different repos,
 	// blast-radius merges across hosts/harnesses, and 1-click governance + ack_drift work.
 	resp = reqJSON("POST", "/api/watchtower/inventory", map[string]any{

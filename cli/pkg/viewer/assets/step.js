@@ -3762,6 +3762,107 @@
       }
     } catch (e) {}
   }
+  function findFrameIndexByEventID(evID) {
+    var want = trimStr(evID || "");
+    if (!want || !frames.length) return -1;
+    for (var i = 0; i < frames.length; i++) {
+      if (frames[i] && trimStr(frames[i].id || "") === want) return i;
+    }
+    for (var j = 0; j < frames.length; j++) {
+      var fj = frames[j];
+      if (fj && fj.kind === "telemetry" && fj.event_kind === "security_gate") {
+        var sg = parseSecurityGateMeta(fj);
+        if (sg && sg.alertId && sg.alertId === want) return j;
+      }
+    }
+    return -1;
+  }
+  function isKnownEventFilterToken(raw) {
+    var tok = trimStr(raw || "");
+    if (!tok) return false;
+    if (tok.charAt(0) === "-" || tok.charAt(0) === "!") return true;
+    var low = tok.toLowerCase();
+    if (low === "all" || low === "default" || low === "frame") return true;
+    if (canonicalEventFilterOrder.indexOf(tok) >= 0 || canonicalEventFilterOrder.indexOf(low) >= 0) return true;
+    for (var i = 0; i < frames.length; i++) {
+      var ek = frameEventFilterKey(frames[i]);
+      if (ek && ek === tok) return true;
+    }
+    return false;
+  }
+  function extractQueryEventParams(sp) {
+    var eventID = "";
+    var filterValues = [];
+    if (!sp) return {eventID: "", filterValues: []};
+    eventID = trimStr(sp.get("event_id") || "");
+    var rawEvents = sp.getAll("event");
+    for (var i = 0; i < rawEvents.length; i++) {
+      var tok = trimStr(rawEvents[i] || "");
+      if (!tok) continue;
+      if (tok.indexOf(",") >= 0) {
+        var parts = tok.split(",");
+        var keptFilters = [];
+        for (var pi = 0; pi < parts.length; pi++) {
+          var part = trimStr(parts[pi] || "");
+          if (!part) continue;
+          if (part.charAt(0) === "-" || part.charAt(0) === "!") {
+            keptFilters.push(part);
+          } else if (!eventID && findFrameIndexByEventID(part) >= 0) {
+            eventID = part;
+          } else if (isKnownEventFilterToken(part)) {
+            keptFilters.push(part);
+          } else if (!eventID) {
+            eventID = part;
+          }
+        }
+        if (keptFilters.length) filterValues.push(keptFilters.join(","));
+        continue;
+      }
+      if (tok.charAt(0) === "-" || tok.charAt(0) === "!") {
+        filterValues.push(tok);
+        continue;
+      }
+      if (!eventID && findFrameIndexByEventID(tok) >= 0) {
+        eventID = tok;
+        continue;
+      }
+      if (isKnownEventFilterToken(tok)) {
+        filterValues.push(tok);
+        continue;
+      }
+      if (!eventID) {
+        eventID = tok;
+      }
+    }
+    return {eventID: eventID, filterValues: filterValues};
+  }
+  function stripEventIDFromQueryParams(sp) {
+    if (!sp) return;
+    sp.delete("event_id");
+    var parsed = extractQueryEventParams(sp);
+    if (!parsed.eventID) return;
+    sp.delete("event");
+    if (parsed.filterValues.length) {
+      sp.set("event", parsed.filterValues.join(","));
+    }
+  }
+  function ensureFrameVisibleInEventFilter(targetIdx) {
+    if (targetIdx < 0 || targetIdx >= frames.length) return false;
+    var f = frames[targetIdx];
+    if (!f || frameMatchesEventFilter(f)) return false;
+    var tk = frameEventFilterKey(f);
+    if (!tk) return false;
+    if (eventFilterMode === "exclude") {
+      var nextEx = excludedEventFilters.filter(function (k) { return k !== tk; });
+      setEventFilterState(nextEx.length ? "exclude" : "all", nextEx);
+      return true;
+    }
+    if (eventFilterMode === "include") {
+      setEventFilterState("include", eventFilters.concat([tk]));
+      return true;
+    }
+    return false;
+  }
   function syncEventFilterParam(sp) {
     sp.delete("event");
     if (isDefaultEventFilterState()) return;
@@ -3778,6 +3879,8 @@
   var textQuery = "";
   var stepPinnedInURL = false;
   var hadExplicitStepQueryParam = false;
+  var pendingTargetEventID = "";
+  var hasExplicitEventTarget = false;
   try {
     var initParams = new URLSearchParams(location.search);
     if (initParams.has("step")) {
@@ -3796,19 +3899,34 @@
       errorsOnly = true;
       screenshotsOnly = false;
     }
-    var rawEvents = initParams.getAll("event");
-    if (rawEvents && rawEvents.length) {
-      var parsedInit = parseEventFilterSpec(rawEvents);
+    var parsedInitEv = extractQueryEventParams(initParams);
+    if (parsedInitEv.eventID) {
+      hasExplicitEventTarget = true;
+      pendingTargetEventID = parsedInitEv.eventID;
+    }
+    if (parsedInitEv.filterValues.length) {
+      var parsedInit = parseEventFilterSpec(parsedInitEv.filterValues);
       setEventFilterState(parsedInit.mode, parsedInit.keys);
     } else if (!isPublicDemoRun) {
       var storedState = loadStoredEventFilterState();
       if (storedState) {
         if (!screenshotsOnly || storedState.mode !== "include" || (storedState.keys.length === 1 && storedState.keys[0] === "artifact")) {
           setEventFilterState(storedState.mode, storedState.keys);
-          syncEventFilterParam(initParams);
-          var initQS = initParams.toString();
-          history.replaceState(null, "", location.pathname + (initQS ? ("?" + initQS) : ""));
+          if (!parsedInitEv.eventID) {
+            syncEventFilterParam(initParams);
+            var initQS = initParams.toString();
+            history.replaceState(null, "", location.pathname + (initQS ? ("?" + initQS) : ""));
+          }
         }
+      }
+    }
+    if (parsedInitEv.eventID) {
+      var initEvIdx = findFrameIndexByEventID(parsedInitEv.eventID);
+      if (initEvIdx >= 0) {
+        if (!parsedInitEv.filterValues.length) {
+          ensureFrameVisibleInEventFilter(initEvIdx);
+        }
+        pendingTargetEventID = "";
       }
     }
     textQuery = initParams.get("q") || "";
@@ -3931,6 +4049,9 @@
   var wtFlagPop = null;
   var wtFlagAnchor = null;
   var wtFlagStepIdx = 0;
+  var wtGateVoteInFlight = Object.create(null);
+  var wtGateVoteNotice = Object.create(null);
+  var wtGateUpvotedAlerts = Object.create(null);
 
   function resolveViewerSessionID() {
     if (doc.session_id) return String(doc.session_id);
@@ -3958,6 +4079,7 @@
     var sp = new URLSearchParams(o.preserveQuery ? location.search : "");
     sp.delete("index");
     sp.delete("frame");
+    stripEventIDFromQueryParams(sp);
     sp.set("step", String(stepNum));
     var qs = sp.toString();
     return location.origin + "/s/" + doc.share_id + (qs ? ("?" + qs) : "");
@@ -4060,6 +4182,7 @@
       var sp = new URLSearchParams(location.search);
       sp.delete("index");
       sp.delete("frame");
+      stripEventIDFromQueryParams(sp);
       sp.set("step", String(Math.min(frames.length, Math.max(1, index + 1))));
       replaceViewerSearch(sp);
     } catch (e) {
@@ -4084,6 +4207,7 @@
     "command": {label: "Shell command", color: "#34d399", meaning: "Green — Terminal command execution."},
     "ev-user_prompt": {label: "User prompt", color: "#34d399", meaning: "Green — User prompt submitted to the agent."},
     "ev-thought": {label: "Thought", color: "#a78bfa", meaning: "Purple — Agent reasoning or thought."},
+    "ev-security_gate": {label: "Security gate", color: "#ef4444", meaning: "Red — Watchtower security gate (ASK / DENY)."},
     "ev-tool_call": {label: "Tool call", color: "#fbbf24", meaning: "Amber — Agent tool invocation."},
     "ev-tool_result": {label: "Tool result", color: "#38bdf8", meaning: "Sky blue — Output returned from a tool call."},
     "ev-assistant_response": {label: "Response", color: "#6ee7b7", meaning: "Mint — Assistant response to the user."},
@@ -5793,7 +5917,13 @@
   function frameIsError(f) {
     if (!f) return false;
     if (f.kind === "command") return f.exit_code != null && f.exit_code !== 0;
-    if (f.kind === "telemetry") return isTraceErrorStatus(f.status);
+    if (f.kind === "telemetry") {
+      if (f.event_kind === "security_gate") {
+        var sgSt = trimStr(f.status).toLowerCase();
+        return sgSt === "denied" || sgSt === "upvoted" || sgSt === "timed_out" || isTraceErrorStatus(f.status);
+      }
+      return isTraceErrorStatus(f.status);
+    }
     return false;
   }
   function telemetryBadge(ek, status) {
@@ -5817,21 +5947,188 @@
     }
     return {label: String(ek || "EVENT").replace(/_/g, " ").toUpperCase(), err: isErr};
   }
-  function renderSecurityGateHTML(f) {
+  function parseSecurityGateMeta(f) {
+    if (!f || f.kind !== "telemetry" || f.event_kind !== "security_gate") return null;
     var meta = {};
     var res = {};
     try { if (f.args) meta = JSON.parse(f.args) || {}; } catch (_) {}
     try { if (f.result) res = JSON.parse(f.result) || {}; } catch (_) {}
-    var action = String(meta.action || "ask").toLowerCase();
-    var status = String(res.status || f.status || meta.status || "pending").toLowerCase();
-    var source = String(meta.source || "policy").toLowerCase();
-    var cfgFile = String(meta.config_file || (source === "network" ? "domains.yaml" : "policy.yaml"));
-    var ruleID = String(meta.rule_id || f.tool_name || "");
-    var ruleName = String(meta.rule_name || ruleID || "Watchtower gate");
-    var severity = String(meta.severity || "medium").toLowerCase();
-    var resolvedBy = String(res.resolved_by || meta.resolved_by || "");
-    var down = Number(res.downvotes != null ? res.downvotes : (meta.downvotes || 0));
-    var up = Number(res.upvotes != null ? res.upvotes : (meta.upvotes || 0));
+    var action = trimStr(meta.action || "ask").toLowerCase() || "ask";
+    var status = trimStr(res.status || f.status || meta.status || (action === "deny" ? "denied" : "pending")).toLowerCase();
+    var source = trimStr(meta.source || "policy").toLowerCase() || "policy";
+    var configFile = trimStr(meta.config_file || (source === "network" ? "domains.yaml" : "policy.yaml"));
+    var ruleId = trimStr(meta.rule_id || f.tool_name || "");
+    var ruleName = trimStr(meta.rule_name || ruleId || "Watchtower gate");
+    var severity = trimStr(meta.severity || "medium").toLowerCase();
+    var resolvedBy = trimStr(res.resolved_by || meta.resolved_by || "");
+    var resolvedAt = trimStr(res.resolved_at || meta.resolved_at || "");
+    var downvotes = Math.max(0, Number(res.downvotes != null ? res.downvotes : (meta.downvotes || 0)) || 0);
+    var upvotes = Math.max(0, Number(res.upvotes != null ? res.upvotes : (meta.upvotes || 0)) || 0);
+    var alertId = trimStr(meta.alert_id || "");
+    return {
+      alertId: alertId,
+      action: action,
+      status: status,
+      source: source,
+      configFile: configFile,
+      ruleId: ruleId,
+      ruleName: ruleName,
+      severity: severity,
+      resolvedBy: resolvedBy,
+      resolvedAt: resolvedAt,
+      downvotes: downvotes,
+      upvotes: upvotes,
+      meta: meta,
+      res: res
+    };
+  }
+  function isSecurityGateUpvoted(sg) {
+    if (!sg) return false;
+    return sg.status === "upvoted" || (sg.alertId ? !!wtGateUpvotedAlerts[sg.alertId] : false);
+  }
+  function securityGateUpvoteBtnText(sg, compact) {
+    if (!sg) return "👍 Upvote";
+    if (sg.alertId && wtGateVoteInFlight[sg.alertId] === "upvote") return "Upvoting…";
+    var upvoted = isSecurityGateUpvoted(sg);
+    var countSuffix = sg.upvotes > 0 ? (" (" + sg.upvotes + ")") : "";
+    if (upvoted) return "👍 Upvoted" + countSuffix;
+    return (compact ? "👍 Upvote" : "👍 Upvote for admin") + countSuffix;
+  }
+  function applySecurityGateResolutionToFrames(alertId, updated, fallbackDecision) {
+    if (!updated) return;
+    var nextStatus = trimStr(updated.status || (fallbackDecision === "upvote" ? "upvoted" : ""));
+    var nextUp = Math.max(0, Number(updated.upvotes) || 0);
+    var nextDown = Math.max(0, Number(updated.downvotes) || 0);
+    var nextBy = trimStr(updated.resolved_by || "");
+    var nextAt = trimStr(updated.resolved_at || "");
+    var src = trimStr(updated.source || "").toLowerCase();
+    var cfg = trimStr(updated.config_file || "");
+    var rid = trimStr(updated.rule_id || "");
+    function patchItem(item) {
+      if (!item || item.event_kind !== "security_gate" && item.kind !== "security_gate") return;
+      var meta = {};
+      var res = {};
+      try { if (item.args) meta = JSON.parse(item.args) || {}; } catch (_) {}
+      try { if (item.result) res = JSON.parse(item.result) || {}; } catch (_) {}
+      var itemAlertId = trimStr(meta.alert_id || "");
+      var sameAlert = !!(alertId && itemAlertId === alertId);
+      var sameRule = !!(rid && trimStr(meta.rule_id || item.tool_name || "") === rid &&
+        (!src || trimStr(meta.source || "policy").toLowerCase() === src) &&
+        (!cfg || trimStr(meta.config_file || "") === cfg));
+      if (!sameAlert && !sameRule) return;
+      if (sameAlert) {
+        if (nextStatus) {
+          item.status = nextStatus;
+          res.status = nextStatus;
+        }
+        if (fallbackDecision) res.decision = fallbackDecision;
+        if (nextBy) res.resolved_by = nextBy;
+        if (nextAt) res.resolved_at = nextAt;
+      }
+      res.upvotes = nextUp;
+      res.downvotes = nextDown;
+      item.result = JSON.stringify(res);
+    }
+    frames.forEach(function (fr) {
+      if (fr && fr.kind === "telemetry" && fr.event_kind === "security_gate") patchItem(fr);
+    });
+    if (Array.isArray(doc.events)) {
+      doc.events.forEach(function (ev) {
+        if (ev && ev.kind === "security_gate") patchItem(ev);
+      });
+    }
+  }
+  function refreshSecurityGateUI() {
+    ctxDirty = true;
+    textDirty = true;
+    previewDirty = true;
+    if (traceBox && frames[index] && frames[index].kind === "telemetry") {
+      var prevTop = traceBox.scrollTop;
+      var prevLeft = traceBox.scrollLeft;
+      traceBox.innerHTML = renderTelemetry(frames[index]);
+      traceBox.scrollTop = prevTop;
+      traceBox.scrollLeft = prevLeft;
+    }
+    if (frames[index]) {
+      meta(frames[index]);
+      renderChips(frames[index]);
+    }
+    renderEventFilters();
+    updateModeSummary();
+    refreshActiveModeViews();
+  }
+  function submitSecurityGateDecision(stepIdx, alertId, decision) {
+    if (!canFlagWatchtower || !alertId || !decision) return;
+    if (wtGateVoteInFlight[alertId]) return;
+    wtGateVoteInFlight[alertId] = decision;
+    delete wtGateVoteNotice[alertId];
+    refreshSecurityGateUI();
+    fetch("/api/watchtower/alerts/" + encodeURIComponent(alertId) + "/resolve", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {"Content-Type": "application/json", "Accept": "application/json"},
+      body: JSON.stringify({decision: decision})
+    })
+      .then(function (res) {
+        return res.text().then(function (txt) {
+          var body = null;
+          try { body = txt ? JSON.parse(txt) : null; } catch (_) {}
+          if (!res.ok) throw new Error((body && (body.error || body.message)) || ("HTTP " + res.status));
+          return body;
+        });
+      })
+      .then(function (updated) {
+        delete wtGateVoteInFlight[alertId];
+        if (decision === "upvote") {
+          wtGateUpvotedAlerts[alertId] = true;
+          wtGateVoteNotice[alertId] = {
+            kind: "ok",
+            text: "Upvoted for admin approval in Watchtower (relax DENY → ASK).",
+            href: "/app/watchtower#alerts",
+            linkText: "Review in Watchtower →"
+          };
+        } else if (decision === "downvote") {
+          wtGateVoteNotice[alertId] = {
+            kind: "ok",
+            text: "Approved once & downvoted rule in Watchtower.",
+            href: "/app/watchtower#alerts",
+            linkText: "Open Watchtower →"
+          };
+        } else {
+          wtGateVoteNotice[alertId] = {
+            kind: "ok",
+            text: "Decision recorded (" + decision + ").",
+            href: "/app/watchtower#alerts",
+            linkText: "Open Watchtower →"
+          };
+        }
+        applySecurityGateResolutionToFrames(alertId, updated, decision);
+        refreshSecurityGateUI();
+      })
+      .catch(function (err) {
+        delete wtGateVoteInFlight[alertId];
+        wtGateVoteNotice[alertId] = {
+          kind: "err",
+          text: "Could not submit vote: " + (err && err.message ? err.message : String(err))
+        };
+        refreshSecurityGateUI();
+      });
+  }
+  function renderSecurityGateHTML(f, stepIdx) {
+    var sg = parseSecurityGateMeta(f);
+    if (!sg) return "";
+    var meta = sg.meta;
+    var action = sg.action;
+    var status = sg.status;
+    var source = sg.source;
+    var cfgFile = sg.configFile;
+    var ruleID = sg.ruleId;
+    var ruleName = sg.ruleName;
+    var severity = sg.severity;
+    var resolvedBy = sg.resolvedBy;
+    var down = sg.downvotes;
+    var up = sg.upvotes;
+    var resolvedStepIdx = (typeof stepIdx === "number" && stepIdx >= 0) ? stepIdx : index;
     var tone = (status === "approved" || status === "approved_downvoted") ? "is-approved" : (action === "ask" ? "is-ask" : "is-deny");
     var srcLabel = source === "network" ? ("NETWORK · " + cfgFile) : ("POLICY · " + cfgFile);
     var wtHash = source === "network" ? "#network" : "#policy";
@@ -5845,8 +6142,8 @@
     if (meta.tool_name) pills.push("<code class=\"trace-pill\">" + escapeText(meta.tool_name) + "</code>");
     if (down > 0) pills.push("<span class=\"wt-sg-pill is-vote\">👎 " + escapeText(String(down)) + " remove</span>");
     if (up > 0) pills.push("<span class=\"wt-sg-pill is-vote\">👍 " + escapeText(String(up)) + " → ASK</span>");
-    var out = "<div class=\"wt-sg-card " + escapeAttr(tone) + "\" data-security-gate=\"" + escapeAttr(meta.alert_id || f.id || "") + "\">";
-    out += "<div class=\"trace-head\">" + pills.join("") + "<a class=\"wt-sg-link\" href=\"/app/watchtower" + wtHash + "\">Watchtower →</a></div>";
+    var out = "<div class=\"wt-sg-card " + escapeAttr(tone) + "\" data-security-gate=\"" + escapeAttr(sg.alertId || f.id || "") + "\">";
+    out += "<div class=\"trace-head\">" + pills.join("") + "<a class=\"wt-sg-link\" data-ui-chrome=\"1\" href=\"/app/watchtower" + wtHash + "\">Watchtower →</a></div>";
     out += "<div class=\"wt-sg-title\"><strong>" + highlightHTML(ruleName, activeTerms) + "</strong>" + (ruleID ? (" <code class=\"wt-sg-id\">" + escapeText(ruleID) + "</code>") : "") + "</div>";
     if (meta.message || f.text) out += "<p class=\"wt-sg-msg\">" + highlightHTML(meta.message || f.text, activeTerms) + "</p>";
     if (meta.target) out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Target</span><code>" + escapeText(meta.target) + "</code></div>";
@@ -5859,6 +6156,30 @@
       out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Schema hash</span><code>" + escapeText(meta.schema_hash.slice(0, 16)) + (meta.prev_schema_hash ? (" (prev " + meta.prev_schema_hash.slice(0, 16) + ")") : "") + "</code></div>";
     }
     if (resolvedBy) out += "<div class=\"wt-sg-row\"><span class=\"wt-sg-k\">Resolved by</span><span>" + escapeText(resolvedBy) + "</span></div>";
+    if (canFlagWatchtower && sg.alertId) {
+      var busyDec = wtGateVoteInFlight[sg.alertId] || "";
+      var actHtml = "";
+      if (action === "deny") {
+        var upvoted = isSecurityGateUpvoted(sg);
+        actHtml += "<button type=\"button\" class=\"wt-sg-btn is-upvote" + (upvoted ? " is-voted" : "") + "\" data-wt-sg-decision=\"upvote\" data-wt-sg-alert=\"" + escapeAttr(sg.alertId) + "\" data-wt-sg-step-idx=\"" + escapeAttr(String(resolvedStepIdx)) + "\"" + (busyDec ? " disabled" : "") + " title=\"Upvote this blocked step so an admin can approve relaxing the DENY rule to ASK in Watchtower\">" + escapeText(securityGateUpvoteBtnText(sg, false)) + "</button>";
+        if (upvoted) {
+          actHtml += "<span class=\"wt-sg-hint\">Upvoted — ready for admin approval in <a href=\"/app/watchtower#alerts\">Watchtower Alerts →</a></span>";
+        } else {
+          actHtml += "<span class=\"wt-sg-hint\">Upvote to request admin approval in Watchtower (relax DENY → ASK)</span>";
+        }
+      } else if (action === "ask" && status === "pending") {
+        actHtml += "<button type=\"button\" class=\"wt-sg-btn is-approve\" data-wt-sg-decision=\"approve\" data-wt-sg-alert=\"" + escapeAttr(sg.alertId) + "\" data-wt-sg-step-idx=\"" + escapeAttr(String(resolvedStepIdx)) + "\"" + (busyDec ? " disabled" : "") + ">" + escapeText(busyDec === "approve" ? "Approving…" : "Approve") + "</button>";
+        actHtml += "<button type=\"button\" class=\"wt-sg-btn is-deny\" data-wt-sg-decision=\"deny\" data-wt-sg-alert=\"" + escapeAttr(sg.alertId) + "\" data-wt-sg-step-idx=\"" + escapeAttr(String(resolvedStepIdx)) + "\"" + (busyDec ? " disabled" : "") + ">" + escapeText(busyDec === "deny" ? "Denying…" : "Deny") + "</button>";
+        actHtml += "<button type=\"button\" class=\"wt-sg-btn is-upvote\" data-wt-sg-decision=\"downvote\" data-wt-sg-alert=\"" + escapeAttr(sg.alertId) + "\" data-wt-sg-step-idx=\"" + escapeAttr(String(resolvedStepIdx)) + "\"" + (busyDec ? " disabled" : "") + " title=\"Approve once &amp; vote to remove noisy ASK rule\">" + escapeText(busyDec === "downvote" ? "Voting…" : "👎 Downvote") + "</button>";
+      }
+      if (actHtml) {
+        out += "<div class=\"wt-sg-actions\" data-ui-chrome=\"1\">" + actHtml + "</div>";
+      }
+      var notice = wtGateVoteNotice[sg.alertId];
+      if (notice && notice.text) {
+        out += "<div class=\"wt-sg-vote-status " + (notice.kind === "err" ? "is-err" : "is-ok") + "\" data-ui-chrome=\"1\" data-wt-sg-status=\"" + escapeAttr(sg.alertId) + "\">" + escapeText(notice.text) + (notice.href ? (" <a href=\"" + escapeAttr(notice.href) + "\">" + escapeText(notice.linkText || "Open Watchtower →") + "</a>") : "") + "</div>";
+      }
+    }
     out += "</div>";
     return out;
   }
@@ -6035,6 +6356,16 @@
     }
     if (doc.workspace) {
       rows.push(["workspace", "<code>" + escapeText(doc.workspace) + "</code>"]);
+    }
+    if (f && f.kind === "telemetry" && f.event_kind === "security_gate") {
+      var sgMeta = parseSecurityGateMeta(f);
+      if (sgMeta) {
+        var wtBits = [];
+        if (sgMeta.upvotes > 0) wtBits.push("👍 " + sgMeta.upvotes + " → ASK");
+        if (sgMeta.downvotes > 0) wtBits.push("👎 " + sgMeta.downvotes + " remove");
+        wtBits.push("<a href=\"/app/watchtower#alerts\">Watchtower Alerts →</a>");
+        rows.push(["watchtower", wtBits.join(" · ")]);
+      }
     }
     document.getElementById("meta").innerHTML = rows.filter(function (r) { return r[1]; }).map(function (r) {
       return "<dt>" + r[0] + "</dt><dd>" + r[1] + "</dd>";
@@ -7383,8 +7714,12 @@
       var tName = f.tool_name || ((f.event_kind === "tool_call" || f.event_kind === "tool_result") ? f.text : "");
       var bodyTxt = f.text || "";
       if ((f.event_kind === "tool_call" || f.event_kind === "tool_result") && bodyTxt === tName) bodyTxt = "";
-      if (tName && (f.event_kind === "tool_call" || f.event_kind === "tool_result")) h += 20;
-      if (bodyTxt) h += estimateTextBlockHeight(bodyTxt, item.fKey + "::text");
+      if (f.event_kind === "security_gate") {
+        h += 180;
+      } else {
+        if (tName && (f.event_kind === "tool_call" || f.event_kind === "tool_result")) h += 20;
+        if (bodyTxt) h += estimateTextBlockHeight(bodyTxt, item.fKey + "::text");
+      }
       if (f.args) h += estimateTextBlockHeight(f.args, item.fKey + "::args");
       if (f.result) h += estimateTextBlockHeight(f.result, item.fKey + "::result");
       if (!tName && !bodyTxt && !f.args && !f.result) h += 20;
@@ -7541,6 +7876,29 @@
       if ((f.event_kind === "tool_call" || f.event_kind === "tool_result") && bodyTxt === tName) bodyTxt = "";
       var wroteAny = false;
       var hasMultiTelSec = !!(f.args || f.result || hasNotes);
+      if (f.event_kind === "security_gate") {
+        var ctxSgWrap = document.createElement("div");
+        ctxSgWrap.className = "ctx-sg-wrap";
+        ctxSgWrap.innerHTML = renderSecurityGateHTML(f, i);
+        ctxSgWrap.addEventListener("click", function (ev) {
+          var sgBtn = ev.target && ev.target.closest ? ev.target.closest("[data-wt-sg-decision]") : null;
+          if (sgBtn) {
+            ev.stopPropagation();
+            var sgDec = sgBtn.getAttribute("data-wt-sg-decision") || "";
+            var sgAlert = sgBtn.getAttribute("data-wt-sg-alert") || "";
+            var sgIdx = parseInt(sgBtn.getAttribute("data-wt-sg-step-idx") || "", 10);
+            if (isNaN(sgIdx) || sgIdx < 0) sgIdx = i;
+            submitSecurityGateDecision(sgIdx, sgAlert, sgDec);
+            return;
+          }
+          if (ev.target && ev.target.closest && ev.target.closest("a")) {
+            ev.stopPropagation();
+          }
+        });
+        linesBox.appendChild(ctxSgWrap);
+        bodyTxt = "";
+        wroteAny = true;
+      }
       if (tName && (f.event_kind === "tool_call" || f.event_kind === "tool_result")) {
         addCtxLines("tool: " + tName, "ctx-ln-sec");
         wroteAny = true;
@@ -7777,6 +8135,26 @@
     });
     ctxShareWrap.appendChild(ctxCopyBtn);
     ctxShareWrap.appendChild(ctxShareBtn);
+    if (canFlagWatchtower && f.kind === "telemetry" && f.event_kind === "security_gate") {
+      var ctxSg = parseSecurityGateMeta(f);
+      if (ctxSg && ctxSg.alertId && ctxSg.action === "deny") {
+        var ctxUpBtn = document.createElement("button");
+        ctxUpBtn.type = "button";
+        ctxUpBtn.className = "ctx-step-act-btn wt-upvote-step-btn" + (isSecurityGateUpvoted(ctxSg) ? " is-upvoted" : "");
+        ctxUpBtn.setAttribute("data-ui-chrome", "1");
+        ctxUpBtn.setAttribute("data-wt-sg-decision", "upvote");
+        ctxUpBtn.setAttribute("data-wt-sg-alert", ctxSg.alertId);
+        ctxUpBtn.setAttribute("data-wt-sg-step-idx", String(i));
+        ctxUpBtn.disabled = !!wtGateVoteInFlight[ctxSg.alertId];
+        ctxUpBtn.title = "Upvote blocked step for admin approval in Watchtower (relax DENY → ASK)";
+        ctxUpBtn.textContent = securityGateUpvoteBtnText(ctxSg, true);
+        ctxUpBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          submitSecurityGateDecision(i, ctxSg.alertId, "upvote");
+        });
+        ctxShareWrap.appendChild(ctxUpBtn);
+      }
+    }
     if (canFlagWatchtower) {
       var ctxFlagBtn = document.createElement("button");
       ctxFlagBtn.type = "button";
@@ -9936,6 +10314,26 @@
         }
       });
       right.appendChild(txtShareBtn);
+      if (canFlagWatchtower && f.kind === "telemetry" && f.event_kind === "security_gate") {
+        var txtSg = parseSecurityGateMeta(f);
+        if (txtSg && txtSg.alertId && txtSg.action === "deny") {
+          var txtUpBtn = document.createElement("button");
+          txtUpBtn.type = "button";
+          txtUpBtn.className = "ghost btn-xs wt-upvote-step-btn" + (isSecurityGateUpvoted(txtSg) ? " is-upvoted" : "");
+          txtUpBtn.setAttribute("data-ui-chrome", "1");
+          txtUpBtn.setAttribute("data-wt-sg-decision", "upvote");
+          txtUpBtn.setAttribute("data-wt-sg-alert", txtSg.alertId);
+          txtUpBtn.setAttribute("data-wt-sg-step-idx", String(i));
+          txtUpBtn.disabled = !!wtGateVoteInFlight[txtSg.alertId];
+          txtUpBtn.title = "Upvote blocked step for admin approval in Watchtower (relax DENY → ASK)";
+          txtUpBtn.textContent = securityGateUpvoteBtnText(txtSg, true);
+          txtUpBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            submitSecurityGateDecision(i, txtSg.alertId, "upvote");
+          });
+          right.appendChild(txtUpBtn);
+        }
+      }
       if (canFlagWatchtower) {
         var txtFlagBtn = document.createElement("button");
         txtFlagBtn.type = "button";
@@ -10218,6 +10616,16 @@
   if (modeContextBtn) modeContextBtn.addEventListener("click", function () { setView("context"); });
   if (modePreviewBtn) modePreviewBtn.addEventListener("click", function () { setView("preview"); });
   listenGlobal(document, "click", function (ev) {
+    var sgBtn = ev.target && ev.target.closest ? ev.target.closest("[data-wt-sg-decision]") : null;
+    if (sgBtn) {
+      ev.stopPropagation();
+      var sgDec = sgBtn.getAttribute("data-wt-sg-decision") || "";
+      var sgAlert = sgBtn.getAttribute("data-wt-sg-alert") || "";
+      var sgIdx = parseInt(sgBtn.getAttribute("data-wt-sg-step-idx") || "", 10);
+      if (isNaN(sgIdx) || sgIdx < 0) sgIdx = index;
+      submitSecurityGateDecision(sgIdx, sgAlert, sgDec);
+      return;
+    }
     var hydrateBtn = ev.target && ev.target.closest ? ev.target.closest("[data-hydrate-event]") : null;
     if (hydrateBtn) {
       ev.stopPropagation();
@@ -13747,6 +14155,8 @@
     if (stageExpanded) setExpanded(false);
     if (term) term.scrollTop = 0;
     if (traceBox) traceBox.scrollTop = 0;
+    hasExplicitEventTarget = false;
+    pendingTargetEventID = "";
     var lastAllowed = hasActiveStageFilter() ? nextAllowedIndex(frames.length, -1) : (frames.length - 1);
     var lastIdx = lastAllowed >= 0 ? lastAllowed : (frames.length - 1);
     show(lastIdx, {instant: true, keepTextScroll: true, keepContextScroll: true});
@@ -14668,6 +15078,7 @@
     var asked = 0;
     var askedIdx = -1;
     var askedStep = -1;
+    var askedEventID = "";
     try {
       var sp = new URLSearchParams(typeof rawSearch === "string" ? rawSearch : location.search);
       if (sp.has("step")) {
@@ -14681,7 +15092,8 @@
         var rawIdx = Number(sp.get("index"));
         if (!isNaN(rawIdx) && rawIdx >= 0) askedIdx = Math.floor(rawIdx);
       }
-    } catch (e) { asked = 0; askedIdx = -1; askedStep = -1; }
+      askedEventID = extractQueryEventParams(sp).eventID;
+    } catch (e) { asked = 0; askedIdx = -1; askedStep = -1; askedEventID = ""; }
     if (askedStep >= 0) {
       return {index: Math.min(frames.length - 1, askedStep), tail: false};
     }
@@ -14691,6 +15103,10 @@
     if (asked) {
       for (var n = 0; n < frames.length; n++) if (frames[n].kind === "frame" && frames[n].seq === asked) return {index: n, tail: false};
       for (var m = 0; m < frames.length; m++) if (frames[m].seq === asked) return {index: m, tail: false};
+    }
+    if (askedEventID) {
+      var evIdx = findFrameIndexByEventID(askedEventID);
+      if (evIdx >= 0) return {index: evIdx, tail: false};
     }
     if (activeTerms.length) {
       for (var s = 0; s < frames.length; s++) {
@@ -14739,12 +15155,31 @@
         var rawSearch = location.search;
         var sp = new URLSearchParams(rawSearch);
         var hasStep = sp.has("step");
+        var parsedEv = extractQueryEventParams(sp);
         stepPinnedInURL = false;
+        hasExplicitEventTarget = !!parsedEv.eventID;
+        pendingTargetEventID = parsedEv.eventID || "";
         var rv = normalizeViewMode(sp.get("view")) || defaultViewMode;
         if (rv !== viewMode) setView(rv);
+        if (parsedEv.filterValues.length) {
+          var parsedSpec = parseEventFilterSpec(parsedEv.filterValues);
+          setEventFilterState(parsedSpec.mode, parsedSpec.keys);
+          renderEventFilters();
+          refreshActiveModeViews();
+        }
         stepPinnedInURL = hasStep;
         if (hasStep) hadExplicitStepQueryParam = true;
         if (frames.length) {
+          if (parsedEv.eventID) {
+            var evIdx = findFrameIndexByEventID(parsedEv.eventID);
+            if (evIdx >= 0) {
+              if (!parsedEv.filterValues.length && ensureFrameVisibleInEventFilter(evIdx)) {
+                renderEventFilters();
+                refreshActiveModeViews();
+              }
+              pendingTargetEventID = "";
+            }
+          }
           var opening = resolveOpeningTarget(rawSearch);
           index = opening.index;
           showOpeningTarget(opening, !hasStep);
@@ -15206,9 +15641,17 @@
         }
         var targetIdx = index;
         var nextLastAllowed = hasActiveStageFilter() ? nextAllowedIndex(frames.length, -1) : (frames.length - 1);
-        if (wasEmpty) {
+        var pendingEvIdx = pendingTargetEventID ? findFrameIndexByEventID(pendingTargetEventID) : -1;
+        if (pendingEvIdx >= 0) {
+          if (ensureFrameVisibleInEventFilter(pendingEvIdx)) {
+            renderEventFilters();
+            refreshActiveModeViews();
+          }
+          pendingTargetEventID = "";
+          targetIdx = pendingEvIdx;
+        } else if (wasEmpty) {
           targetIdx = nextLastAllowed >= 0 ? nextLastAllowed : (frames.length - 1);
-        } else if (wasAtTail && !playing && !userReadingStageCard) {
+        } else if (wasAtTail && !playing && !userReadingStageCard && !hasExplicitEventTarget) {
           targetIdx = nextLastAllowed >= 0 ? nextLastAllowed : (frames.length - 1);
         } else if (prevKey) {
           for (var k = 0; k < frames.length; k++) {

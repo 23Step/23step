@@ -405,12 +405,20 @@
     });
 
     var pending = 0;
-    (state.alerts || []).forEach(function (a) { if (a.status === "pending") pending++; });
+    var pendingUpvoted = 0;
+    (state.alerts || []).forEach(function (a) {
+      if (a.status === "pending") pending++;
+      else if (a.action === "deny" && a.status === "upvoted") {
+        var curR = findCurrentRuleState(a.source, a.config_file, a.rule_id);
+        if (!curR || (curR.exists && curR.action === "deny" && curR.enabled !== false)) pendingUpvoted++;
+      }
+    });
     set("pending_ask", pending);
     var pill = qs("[data-wt-tab-alert-count]");
     if (pill) {
-      pill.textContent = String(pending);
-      pill.hidden = pending === 0;
+      var alertBadgeCount = pending + pendingUpvoted;
+      pill.textContent = String(alertBadgeCount);
+      pill.hidden = alertBadgeCount === 0;
     }
 
     var fc = state.flagCounts || { open: 0, blocked: 0, dismissed: 0, total: 0 };
@@ -872,6 +880,21 @@
     });
   }
 
+  function findCurrentRuleState(source, configFile, ruleID) {
+    if (!ruleID) return null;
+    if (!source || source === "policy" || configFile === "policy.yaml") {
+      var rules = (state.parsedPolicy && state.parsedPolicy.rules) || [];
+      if (!state.parsedPolicy) return null;
+      for (var i = 0; i < rules.length; i++) {
+        if (rules[i] && rules[i].id === ruleID) {
+          return { exists: true, action: (rules[i].action || "").toLowerCase(), enabled: rules[i].enabled !== false };
+        }
+      }
+      return { exists: false, action: "", enabled: false };
+    }
+    return null;
+  }
+
   function runRuleAction(source, configFile, ruleID, action, confirmOpts) {
     if (!state.canManage) return;
     var exec = function () {
@@ -882,6 +905,7 @@
         .then(function (data) {
           applyConfigResponse(data);
           showToast("Updated rule " + ruleID + " (" + action.replace(/_/g, " ") + ").", "ok");
+          return Promise.all([loadAlerts(), loadVotes()]).catch(function () {});
         })
         .catch(function (err) { showToast(err.message, "err"); });
     };
@@ -1244,7 +1268,30 @@
         primaryActs.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-deny", text: "Deny", onClick: function () { resolveAlert(a.id, "deny"); } }));
         primaryActs.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-vote", title: "Approve once & vote to remove rule", text: "👎 Downvote", onClick: function () { resolveAlert(a.id, "downvote"); } }));
       } else if (a.action === "deny") {
-        primaryActs.push(h("button", { type: "button", class: "btn ghost wt-btn-sm wt-btn-vote", title: "Vote to relax DENY rule to ASK", text: "👍 Upvote", onClick: function () { resolveAlert(a.id, "upvote"); } }));
+        var curRule = findCurrentRuleState(a.source, a.config_file, a.rule_id);
+        var ruleAlreadyRelaxed = !!(curRule && curRule.exists && curRule.action === "ask");
+        var ruleDisabledOrRemoved = !!(curRule && (!curRule.exists || curRule.enabled === false));
+        if (state.canManage && a.rule_id && !ruleAlreadyRelaxed && !ruleDisabledOrRemoved && (a.status === "upvoted" || a.upvotes > 0)) {
+          primaryActs.push(h("button", {
+            type: "button",
+            class: "btn ghost wt-btn-sm wt-btn-approve",
+            "data-wt-approve-upvote": a.id,
+            title: "Approve developer upvote: relax this DENY rule to ASK in Watchtower",
+            text: "Approve → ASK",
+            onClick: function () { runRuleAction(a.source, a.config_file, a.rule_id, "change_to_ask"); }
+          }));
+        } else if (ruleAlreadyRelaxed) {
+          primaryActs.push(h("span", { class: "wt-badge wt-badge-covered", text: "Relaxed → ASK" }));
+        } else if (ruleDisabledOrRemoved) {
+          primaryActs.push(h("span", { class: "wt-badge wt-badge-dismissed", text: curRule.exists ? "Rule disabled" : "Rule removed" }));
+        }
+        primaryActs.push(h("button", {
+          type: "button",
+          class: "btn ghost wt-btn-sm wt-btn-vote",
+          title: "Vote to relax DENY rule to ASK",
+          text: a.status === "upvoted" ? "👍 Upvoted" : "👍 Upvote",
+          onClick: function () { resolveAlert(a.id, "upvote"); }
+        }));
       }
       if (a.step_url) {
         if (isPending) secondaryActs.push(h("a", { class: "btn ghost wt-btn-sm", href: a.step_url, text: "Step →" }));
@@ -1308,6 +1355,8 @@
     renderHeaderBadges();
     renderPolicyTab();
     renderNetworkTab();
+    renderAlerts();
+    renderKPIs();
   }
 
   function loadConfig() {

@@ -20,38 +20,42 @@ var ErrWatchtowerNotFound = errors.New("watchtower record not found")
 
 // WatchtowerInventoryItem is a stored passive inventory entry for an org.
 type WatchtowerInventoryItem struct {
-	ID              string `json:"id"`
-	OrgID           string `json:"org_id,omitempty"`
-	Kind            string `json:"kind"`
-	Name            string `json:"name"`
-	ServerName      string `json:"server_name,omitempty"`
-	SourcePath      string `json:"source_path,omitempty"`
-	Endpoint        string `json:"endpoint,omitempty"`
-	SchemaHash      string `json:"schema_hash,omitempty"`
-	PrevSchemaHash  string `json:"prev_schema_hash,omitempty"`
-	HashChangeCount int    `json:"hash_change_count,omitempty"`
-	Harness         string `json:"harness,omitempty"`
-	Repo            string `json:"repo,omitempty"`
-	Hostname        string `json:"hostname,omitempty"`
-	CallCount       int64  `json:"call_count"`
-	FirstSeenAt     string `json:"first_seen_at"`
-	FirstSeenUnix   int64  `json:"first_seen_unix"`
-	LastSeenAt      string `json:"last_seen_at"`
-	LastSeenUnix    int64  `json:"last_seen_unix"`
-	LastRunID       string `json:"last_run_id,omitempty"`
-	LastShareID     string `json:"last_share_id,omitempty"`
-	LastStepURL     string `json:"last_step_url,omitempty"`
-	LastUserEmail   string `json:"last_user_email,omitempty"`
-	MetadataJSON    string `json:"metadata_json,omitempty"`
+	ID              string                        `json:"id"`
+	OrgID           string                        `json:"org_id,omitempty"`
+	Kind            string                        `json:"kind"`
+	Name            string                        `json:"name"`
+	ServerName      string                        `json:"server_name,omitempty"`
+	SourcePath      string                        `json:"source_path,omitempty"`
+	Endpoint        string                        `json:"endpoint,omitempty"`
+	SchemaHash      string                        `json:"schema_hash,omitempty"`
+	PrevSchemaHash  string                        `json:"prev_schema_hash,omitempty"`
+	HashChangeCount int                           `json:"hash_change_count,omitempty"`
+	Harness         string                        `json:"harness,omitempty"`
+	Repo            string                        `json:"repo,omitempty"`
+	Hostname        string                        `json:"hostname,omitempty"`
+	CallCount       int64                         `json:"call_count"`
+	FirstSeenAt     string                        `json:"first_seen_at"`
+	FirstSeenUnix   int64                         `json:"first_seen_unix"`
+	LastSeenAt      string                        `json:"last_seen_at"`
+	LastSeenUnix    int64                         `json:"last_seen_unix"`
+	LastRunID       string                        `json:"last_run_id,omitempty"`
+	LastShareID     string                        `json:"last_share_id,omitempty"`
+	LastStepURL     string                        `json:"last_step_url,omitempty"`
+	LastUserEmail   string                        `json:"last_user_email,omitempty"`
+	MetadataJSON    string                        `json:"metadata_json,omitempty"`
+	Metadata        *watchtower.InventoryMetadata `json:"metadata,omitempty"`
+	Posture         *watchtower.InventoryPosture  `json:"posture,omitempty"`
+	Signals         []string                      `json:"signals,omitempty"`
 }
 
 // WatchtowerInventoryFilter narrows inventory queries.
 type WatchtowerInventoryFilter struct {
-	Kind    string
-	Harness string
-	Repo    string
-	Query   string
-	Limit   int
+	Kind        string
+	Harness     string
+	Repo        string
+	Query       string
+	DriftedOnly bool
+	Limit       int
 }
 
 // WatchtowerAlertFilter narrows alert listing queries.
@@ -385,24 +389,19 @@ func (d *DB) UpsertWatchtowerInventory(ctx context.Context, orgID, userEmail str
 	drifted := 0
 
 	err := d.queryOrg(ctx, orgID, func(tx sqlExec) error {
-		for _, it := range items {
-			kind := strings.ToLower(strings.TrimSpace(it.Kind))
+		for _, rawItem := range items {
+			it := watchtower.NormalizeInventoryScope(rawItem)
+			kind := it.Kind
 			switch kind {
 			case watchtower.InvMCPServer, watchtower.InvMCPTool, watchtower.InvTool, watchtower.InvSkill, watchtower.InvRuleFile, watchtower.InvHook:
 			default:
 				continue
 			}
-			name := strings.TrimSpace(it.Name)
+			name := it.Name
 			if name == "" {
 				continue
 			}
-			if len(name) > 200 {
-				name = name[:200]
-			}
-			srv := strings.TrimSpace(it.ServerName)
-			if len(srv) > 120 {
-				srv = srv[:120]
-			}
+			srv := it.ServerName
 			tsUnix := it.ObservedAtUnix
 			if tsUnix <= 0 {
 				tsUnix = now.Unix()
@@ -415,24 +414,17 @@ func (d *DB) UpsertWatchtowerInventory(ctx context.Context, orgID, userEmail str
 			if inc < 0 {
 				inc = 0
 			}
-			meta := strings.TrimSpace(it.MetadataJSON)
-			if meta == "" {
-				meta = "{}"
-			}
-			if len(meta) > 4096 {
-				meta = "{}"
-			}
 
-			var existingHash string
-			if it.SchemaHash != "" {
-				_ = tx.QueryRowContext(ctx, d.rebind(`
-					SELECT schema_hash FROM watchtower_inventory
-					WHERE org_id = ? AND kind = ? AND server_name = ? AND name = ?`),
-					orgID, kind, srv, name).Scan(&existingHash)
-				if existingHash != "" && existingHash != it.SchemaHash {
-					drifted++
-				}
+			var existingHash, existingMeta string
+			_ = tx.QueryRowContext(ctx, d.rebind(`
+				SELECT schema_hash, metadata_json FROM watchtower_inventory
+				WHERE org_id = ? AND kind = ? AND server_name = ? AND name = ?`),
+				orgID, kind, srv, name).Scan(&existingHash, &existingMeta)
+			itemDrifted := it.SchemaHash != "" && existingHash != "" && existingHash != it.SchemaHash
+			if itemDrifted {
+				drifted++
 			}
+			meta := watchtower.MergeInventoryMetadata(existingMeta, it.MetadataJSON, it.Repo, it.Harness, it.Hostname, userEmail, itemDrifted)
 
 			_, err := tx.ExecContext(ctx, d.rebind(`
 				INSERT INTO watchtower_inventory (
@@ -463,7 +455,7 @@ func (d *DB) UpsertWatchtowerInventory(ctx context.Context, orgID, userEmail str
 					last_run_id = CASE WHEN excluded.last_run_id <> '' THEN excluded.last_run_id ELSE watchtower_inventory.last_run_id END,
 					last_share_id = CASE WHEN excluded.last_share_id <> '' THEN excluded.last_share_id ELSE watchtower_inventory.last_share_id END,
 					last_user_email = CASE WHEN excluded.last_user_email <> '' THEN excluded.last_user_email ELSE watchtower_inventory.last_user_email END,
-					metadata_json = CASE WHEN excluded.metadata_json <> '{}' THEN excluded.metadata_json ELSE watchtower_inventory.metadata_json END`),
+					metadata_json = excluded.metadata_json`),
 				wtNewID("wti"), orgID, kind, name, srv,
 				truncStr(it.SourcePath, 300), truncStr(it.Endpoint, 300),
 				truncStr(it.SchemaHash, 128),
@@ -480,6 +472,57 @@ func (d *DB) UpsertWatchtowerInventory(ctx context.Context, orgID, userEmail str
 	return upserted, drifted, err
 }
 
+// AcknowledgeWatchtowerInventoryDrift resets hash_change_count to 0 for an inventory item
+// and records who reviewed the schema drift inside metadata_json.
+func (d *DB) AcknowledgeWatchtowerInventoryDrift(ctx context.Context, p Principal, id string) (WatchtowerInventoryItem, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || p.OrgID == "" {
+		return WatchtowerInventoryItem{}, ErrWatchtowerNotFound
+	}
+	var updated WatchtowerInventoryItem
+	err := d.queryOrg(ctx, p.OrgID, func(tx sqlExec) error {
+		var existingMeta string
+		row := tx.QueryRowContext(ctx, d.rebind(`
+			SELECT id, kind, name, server_name, source_path, endpoint,
+			       schema_hash, prev_schema_hash, hash_change_count,
+			       harness, repo, hostname, call_count,
+			       first_seen_at, first_seen_unix, last_seen_at, last_seen_unix,
+			       last_run_id, last_share_id, last_user_email, metadata_json
+			FROM watchtower_inventory
+			WHERE org_id = ? AND id = ?`), p.OrgID, id)
+		if err := row.Scan(
+			&updated.ID, &updated.Kind, &updated.Name, &updated.ServerName, &updated.SourcePath, &updated.Endpoint,
+			&updated.SchemaHash, &updated.PrevSchemaHash, &updated.HashChangeCount,
+			&updated.Harness, &updated.Repo, &updated.Hostname, &updated.CallCount,
+			&updated.FirstSeenAt, &updated.FirstSeenUnix, &updated.LastSeenAt, &updated.LastSeenUnix,
+			&updated.LastRunID, &updated.LastShareID, &updated.LastUserEmail, &existingMeta,
+		); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrWatchtowerNotFound
+			}
+			return err
+		}
+		nextMeta := watchtower.AcknowledgeDriftMetadata(existingMeta, p.Email, time.Now().UTC())
+		if _, err := tx.ExecContext(ctx, d.rebind(`
+			UPDATE watchtower_inventory
+			SET hash_change_count = 0, metadata_json = ?
+			WHERE org_id = ? AND id = ?`), nextMeta, p.OrgID, id); err != nil {
+			return err
+		}
+		updated.HashChangeCount = 0
+		updated.MetadataJSON = nextMeta
+		metaParsed := watchtower.ParseInventoryMetadata(nextMeta)
+		updated.Metadata = &metaParsed
+		updated.LastStepURL = wtStepURL(updated.LastShareID, "")
+		return nil
+	})
+	if err != nil {
+		return WatchtowerInventoryItem{}, err
+	}
+	d.Audit(ctx, p, "watchtower_ack_inventory_drift", id, "ok", 0)
+	return updated, nil
+}
+
 // ListWatchtowerInventory lists passively discovered items and per-kind counts.
 func (d *DB) ListWatchtowerInventory(ctx context.Context, orgID string, f WatchtowerInventoryFilter) ([]WatchtowerInventoryItem, map[string]int64, error) {
 	limit := f.Limit
@@ -494,26 +537,36 @@ func (d *DB) ListWatchtowerInventory(ctx context.Context, orgID string, f Watcht
 		watchtower.InvRuleFile:  0,
 		watchtower.InvHook:      0,
 		"drifted":               0,
+		"risk":                  0,
+		"unlisted":              0,
 	}
 	items := make([]WatchtowerInventoryItem, 0, 32)
+	pinnedServers := make(map[string]bool)
 	err := d.queryOrg(ctx, orgID, func(tx sqlExec) error {
 		cRows, err := tx.QueryContext(ctx, d.rebind(`
-			SELECT kind, COUNT(*), COALESCE(SUM(CASE WHEN hash_change_count > 0 THEN 1 ELSE 0 END), 0)
+			SELECT kind, server_name, schema_hash, hash_change_count, metadata_json
 			FROM watchtower_inventory
-			WHERE org_id = ?
-			GROUP BY kind`), orgID)
+			WHERE org_id = ?`), orgID)
 		if err != nil {
 			return err
 		}
 		for cRows.Next() {
-			var k string
-			var n, dr int64
-			if err := cRows.Scan(&k, &n, &dr); err != nil {
+			var k, srv, sh, metaRaw string
+			var hc int
+			if err := cRows.Scan(&k, &srv, &sh, &hc, &metaRaw); err != nil {
 				cRows.Close()
 				return err
 			}
-			counts[k] = n
-			counts["drifted"] += dr
+			counts[k]++
+			if hc > 0 {
+				counts["drifted"]++
+			}
+			if k == watchtower.InvMCPTool && sh != "" && srv != "" {
+				pinnedServers[srv] = true
+			}
+			if len(watchtower.ParseInventoryMetadata(metaRaw).RiskFlags) > 0 {
+				counts["risk"]++
+			}
 		}
 		cRows.Close()
 
@@ -523,18 +576,23 @@ func (d *DB) ListWatchtowerInventory(ctx context.Context, orgID string, f Watcht
 			conds = append(conds, "kind = ?")
 			args = append(args, strings.ToLower(strings.TrimSpace(f.Kind)))
 		}
+		if f.DriftedOnly {
+			conds = append(conds, "hash_change_count > 0")
+		}
 		if f.Harness != "" {
-			conds = append(conds, "LOWER(harness) = ?")
-			args = append(args, strings.ToLower(strings.TrimSpace(f.Harness)))
+			conds = append(conds, "(LOWER(harness) = ? OR LOWER(metadata_json) LIKE ?)")
+			lh := strings.ToLower(strings.TrimSpace(f.Harness))
+			args = append(args, lh, "%"+lh+"%")
 		}
 		if f.Repo != "" {
-			conds = append(conds, "LOWER(repo) LIKE ?")
-			args = append(args, "%"+strings.ToLower(strings.TrimSpace(f.Repo))+"%")
+			conds = append(conds, "(LOWER(repo) LIKE ? OR LOWER(metadata_json) LIKE ?)")
+			lr := "%" + strings.ToLower(strings.TrimSpace(f.Repo)) + "%"
+			args = append(args, lr, lr)
 		}
 		if q := strings.ToLower(strings.TrimSpace(f.Query)); q != "" {
-			conds = append(conds, "(LOWER(name) LIKE ? OR LOWER(server_name) LIKE ? OR LOWER(source_path) LIKE ? OR LOWER(repo) LIKE ?)")
+			conds = append(conds, "(LOWER(name) LIKE ? OR LOWER(server_name) LIKE ? OR LOWER(source_path) LIKE ? OR LOWER(repo) LIKE ? OR LOWER(endpoint) LIKE ?)")
 			like := "%" + q + "%"
-			args = append(args, like, like, like, like)
+			args = append(args, like, like, like, like, like)
 		}
 		args = append(args, limit)
 		rows, err := tx.QueryContext(ctx, d.rebind(`
@@ -563,11 +621,58 @@ func (d *DB) ListWatchtowerInventory(ctx context.Context, orgID string, f Watcht
 				return err
 			}
 			it.LastStepURL = wtStepURL(it.LastShareID, "")
+			meta := watchtower.ParseInventoryMetadata(it.MetadataJSON)
+			it.Metadata = &meta
+			srvPinned := it.Kind == watchtower.InvMCPServer && pinnedServers[it.Name]
+			it.Signals = watchtower.ComputeInventorySignals(it.Kind, it.SchemaHash, it.CallCount, meta, srvPinned)
 			items = append(items, it)
 		}
 		return rows.Err()
 	})
 	return items, counts, err
+}
+
+// EnrichWatchtowerInventoryPosture compiles bundle and annotates each item with its live
+// Watchtower policy posture, updating counts["unlisted"] accurately across the org.
+func (d *DB) EnrichWatchtowerInventoryPosture(ctx context.Context, orgID string, bundle watchtower.ConfigBundle, items []WatchtowerInventoryItem, counts map[string]int64) {
+	eng := watchtower.NewEngine()
+	if err := eng.CompileBundle(bundle); err != nil {
+		return
+	}
+	pinnedServers := make(map[string]bool)
+	unlisted := int64(0)
+	_ = d.queryOrg(ctx, orgID, func(tx sqlExec) error {
+		rows, err := tx.QueryContext(ctx, d.rebind(`
+			SELECT kind, server_name, name, schema_hash
+			FROM watchtower_inventory
+			WHERE org_id = ? AND kind IN ('mcp_server', 'mcp_tool')`), orgID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k, srv, nm, sh string
+			if rows.Scan(&k, &srv, &nm, &sh) == nil {
+				if k == watchtower.InvMCPTool && sh != "" && srv != "" {
+					pinnedServers[srv] = true
+				}
+				if eng.EvaluateInventoryPosture(k, srv, nm, sh).Status == "unlisted" {
+					unlisted++
+				}
+			}
+		}
+		return rows.Err()
+	})
+	for i := range items {
+		p := eng.EvaluateInventoryPosture(items[i].Kind, items[i].ServerName, items[i].Name, items[i].SchemaHash)
+		if items[i].Kind == watchtower.InvMCPServer && pinnedServers[items[i].Name] {
+			p.Pinned = true
+		}
+		items[i].Posture = &p
+	}
+	if counts != nil {
+		counts["unlisted"] = unlisted
+	}
 }
 
 // CreateWatchtowerAlert persists a new ASK/DENY/alert record for an org.

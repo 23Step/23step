@@ -34,6 +34,7 @@ func (s *Server) registerWatchtowerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/watchtower/test", s.watchtowerTestEval)
 	mux.HandleFunc("GET /api/watchtower/inventory", s.watchtowerListInventory)
 	mux.HandleFunc("POST /api/watchtower/inventory", s.watchtowerUpsertInventory)
+	mux.HandleFunc("POST /api/watchtower/inventory/action", s.watchtowerInventoryAction)
 	mux.HandleFunc("GET /api/watchtower/alerts", s.watchtowerListAlerts)
 	mux.HandleFunc("POST /api/watchtower/alerts", s.watchtowerCreateAlert)
 	mux.HandleFunc("GET /api/watchtower/alerts/{id}", s.watchtowerGetAlert)
@@ -489,21 +490,113 @@ func (s *Server) watchtowerListInventory(w http.ResponseWriter, r *http.Request)
 	}
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
+	driftedOnly := q.Get("drifted") == "1" || strings.EqualFold(q.Get("drifted"), "true")
+	riskOnly := q.Get("risk") == "1" || strings.EqualFold(q.Get("risk"), "true")
+	postureFilter := strings.ToLower(strings.TrimSpace(q.Get("posture")))
+	signalFilter := strings.ToLower(strings.TrimSpace(q.Get("signal")))
+
 	items, counts, err := s.accounts.ListWatchtowerInventory(r.Context(), p.OrgID, tenant.WatchtowerInventoryFilter{
-		Kind:    q.Get("kind"),
-		Harness: q.Get("harness"),
-		Repo:    q.Get("repo"),
-		Query:   q.Get("q"),
-		Limit:   limit,
+		Kind:        q.Get("kind"),
+		Harness:     q.Get("harness"),
+		Repo:        q.Get("repo"),
+		Query:       q.Get("q"),
+		DriftedOnly: driftedOnly,
+		Limit:       limit,
 	})
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	if bundle, berr := s.accounts.WatchtowerConfigBundle(r.Context(), p.OrgID); berr == nil {
+		s.accounts.EnrichWatchtowerInventoryPosture(r.Context(), p.OrgID, bundle, items, counts)
+	}
+	if riskOnly || postureFilter != "" || signalFilter != "" {
+		filtered := make([]tenant.WatchtowerInventoryItem, 0, len(items))
+		for _, it := range items {
+			if riskOnly && (it.Metadata == nil || len(it.Metadata.RiskFlags) == 0) {
+				continue
+			}
+			if postureFilter != "" && (it.Posture == nil || !strings.EqualFold(it.Posture.Status, postureFilter)) {
+				continue
+			}
+			if signalFilter != "" {
+				matchedSig := false
+				for _, sig := range it.Signals {
+					if strings.EqualFold(sig, signalFilter) {
+						matchedSig = true
+						break
+					}
+				}
+				if !matchedSig {
+					continue
+				}
+			}
+			filtered = append(filtered, it)
+		}
+		items = filtered
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"items":  items,
 		"counts": counts,
 	})
+}
+
+func (s *Server) watchtowerInventoryAction(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		ID         string `json:"id"`
+		Kind       string `json:"kind"`
+		ServerName string `json:"server_name"`
+		Name       string `json:"name"`
+		Action     string `json:"action"` // allow | ask | deny | reset | ack_drift
+	}
+	if err := readLimitedJSON(r, 8192, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	act := strings.ToLower(strings.TrimSpace(req.Action))
+	if act == "ack_drift" {
+		item, err := s.accounts.AcknowledgeWatchtowerInventoryDrift(r.Context(), p, req.ID)
+		if err != nil {
+			if errors.Is(err, tenant.ErrWatchtowerNotFound) {
+				writeErr(w, http.StatusNotFound, "inventory item not found")
+				return
+			}
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": item})
+		return
+	}
+
+	bundle, err := s.accounts.WatchtowerConfigBundle(r.Context(), p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	mcpYAML := ""
+	for _, f := range bundle.NetworkFiles {
+		if f.Name == watchtower.NetworkFileMCP {
+			mcpYAML = f.Content
+			break
+		}
+	}
+	updatedYAML, err := watchtower.MutateMCPInventoryPolicy(mcpYAML, req.Kind, req.ServerName, req.Name, act)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	next, err := s.accounts.SaveWatchtowerNetworkFile(r.Context(), p, watchtower.NetworkFileMCP, "mcp", updatedYAML)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	next.CanManage = true
+	w.Header().Set("ETag", next.ETag)
+	writeJSON(w, http.StatusOK, withParsedPolicy(next))
 }
 
 func (s *Server) watchtowerUpsertInventory(w http.ResponseWriter, r *http.Request) {

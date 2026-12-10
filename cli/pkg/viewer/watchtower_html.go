@@ -26,8 +26,9 @@ const WatchtowerBodyHTML = `<main class="wrap stack wt-page" data-wt-root>
       <div class="wt-kpi"><span class="wt-kpi-label">MCP tools</span><strong data-kpi="mcp_tool">0</strong></div>
       <div class="wt-kpi"><span class="wt-kpi-label">Built-in tools</span><strong data-kpi="tool">0</strong></div>
       <div class="wt-kpi"><span class="wt-kpi-label">Skills &amp; rules</span><strong data-kpi="skills_rules">0</strong></div>
-      <div class="wt-kpi"><span class="wt-kpi-label">Schema drifts</span><strong data-kpi="drifted">0</strong></div>
-      <div class="wt-kpi"><span class="wt-kpi-label">Pending ASK</span><strong data-kpi="pending_ask">0</strong></div>
+      <button type="button" class="wt-kpi wt-kpi-btn" data-wt-kpi-filter="drifted"><span class="wt-kpi-label">Schema drifts</span><strong data-kpi="drifted">0</strong></button>
+      <button type="button" class="wt-kpi wt-kpi-btn" data-wt-kpi-filter="risk"><span class="wt-kpi-label">Risk flags</span><strong data-kpi="risk">0</strong></button>
+      <button type="button" class="wt-kpi wt-kpi-btn" data-wt-kpi-tab="alerts"><span class="wt-kpi-label">Pending ASK</span><strong data-kpi="pending_ask">0</strong></button>
     </div>
     <div class="wt-tabs" role="tablist" aria-label="Watchtower sections">
       <button type="button" class="wt-tab is-active" role="tab" aria-selected="true" data-wt-tab="inventory">Inventory</button>
@@ -43,10 +44,12 @@ const WatchtowerBodyHTML = `<main class="wrap stack wt-page" data-wt-root>
       <div class="wt-section-head">
         <div>
           <h2>Passive MCP, Tool &amp; Skill Inventory</h2>
-          <p class="muted">Automatically populated from trace ingestion, local coding-agent hook discovery, and Watchtower MCP proxy <code>tools/list</code> schema hashing.</p>
+          <p class="muted">Populated passively from trace ingestion, local hook discovery, and Watchtower MCP proxy <code>tools/list</code> schema hashing—with live policy posture and 1-click governance.</p>
         </div>
         <div class="wt-actions">
           <button type="button" class="btn ghost" data-wt-refresh-inv>Refresh</button>
+          <button type="button" class="btn ghost" data-wt-export-json>Export JSON</button>
+          <button type="button" class="btn ghost" data-wt-export-csv>Export CSV</button>
           <a class="btn ghost" href="https://github.com/23Step/23step-scanner" target="_blank" rel="noopener noreferrer">23step-scanner skill ↗</a>
         </div>
       </div>
@@ -60,24 +63,32 @@ const WatchtowerBodyHTML = `<main class="wrap stack wt-page" data-wt-root>
           <option value="rule_file">Rule files (AGENTS.md / CLAUDE.md)</option>
           <option value="hook">Hooks</option>
         </select>
-        <input type="search" placeholder="Search name, MCP server, path, repo…" data-wt-inv-search />
+        <input type="search" placeholder="Search name, MCP server, path, repo, endpoint…" data-wt-inv-search />
+      </div>
+      <div class="wt-chip-bar" role="group" aria-label="Quick inventory filters">
+        <button type="button" class="wt-chip is-active" data-wt-inv-chip="all">All</button>
+        <button type="button" class="wt-chip" data-wt-inv-chip="drifted">Drifted <span class="wt-chip-count" data-wt-chip-count="drifted" hidden>0</span></button>
+        <button type="button" class="wt-chip" data-wt-inv-chip="risk">Risk flags <span class="wt-chip-count" data-wt-chip-count="risk" hidden>0</span></button>
+        <button type="button" class="wt-chip" data-wt-inv-chip="unlisted">Unlisted <span class="wt-chip-count" data-wt-chip-count="unlisted" hidden>0</span></button>
+        <button type="button" class="wt-chip" data-wt-inv-chip="shadow">Shadow</button>
+        <button type="button" class="wt-chip" data-wt-inv-chip="unused">Unused</button>
+        <button type="button" class="wt-chip" data-wt-inv-chip="unwrapped">Unwrapped</button>
       </div>
       <div class="wt-table-wrap">
         <table class="wt-table">
           <thead>
             <tr>
               <th>Kind</th>
-              <th>Name</th>
-              <th>Server / Path</th>
-              <th>Schema Hash</th>
-              <th>Harness / Repo</th>
-              <th>Calls</th>
-              <th>Last Seen</th>
-              <th>Context</th>
+              <th>Name &amp; Details</th>
+              <th>Scope / Path</th>
+              <th>Posture &amp; Hash</th>
+              <th>Reach</th>
+              <th>Activity</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody data-wt-inv-tbody>
-            <tr><td colspan="8" class="muted">Loading inventory…</td></tr>
+            <tr><td colspan="7" class="muted">Loading inventory…</td></tr>
           </tbody>
         </table>
       </div>

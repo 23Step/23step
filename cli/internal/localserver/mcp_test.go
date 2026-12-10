@@ -104,7 +104,7 @@ func TestLocalServerMCPContextSharingEndToEnd(t *testing.T) {
 	for _, item := range toolsRaw {
 		toolNames[item.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"get_run_summary", "inspect_step", "search_run_logs", "get_step_image", "set_run_prompt", "record_command", "annotate_run"} {
+	for _, want := range []string{"get_run_summary", "inspect_step", "search_run_logs", "get_step_image", "list_watchtower_inventory", "set_run_prompt", "record_command", "annotate_run"} {
 		if !toolNames[want] {
 			t.Fatalf("tools/list missing %q (got %v)", want, toolNames)
 		}

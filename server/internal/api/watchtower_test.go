@@ -100,6 +100,7 @@ func TestWatchtowerAdminRBACPresetsAlertsVotesAndInventory(t *testing.T) {
 		{"POST", "/api/watchtower/network/preset", map[string]string{"preset": "balanced"}},
 		{"PUT", "/api/watchtower/network/domains.yaml", map[string]string{"kind": "domains", "content": "version: 1\nenabled: true\nrules: []\n"}},
 		{"POST", "/api/watchtower/rule-action", map[string]string{"source": "policy", "config_file": "policy.yaml", "rule_id": "x", "action": "remove_rule"}},
+		{"POST", "/api/watchtower/inventory/action", map[string]string{"kind": "mcp_server", "server_name": "github", "name": "github", "action": "deny"}},
 	} {
 		if rec := doReq(tc.m, tc.p, tc.b, memberCookie, memberCSRF); rec.Code != http.StatusForbidden {
 			t.Fatalf("member %s %s expected 403, got %d: %s", tc.m, tc.p, rec.Code, rec.Body.String())
@@ -247,5 +248,46 @@ func TestWatchtowerAdminRBACPresetsAlertsVotesAndInventory(t *testing.T) {
 		"source": "policy", "config_file": "policy.yaml", "rule_id": "wt-git-no-verify", "action": "remove_rule",
 	}, adminCookie, adminCSRF); rec.Code != http.StatusOK {
 		t.Fatalf("admin remove_rule: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 9. Second teammate reports the same github server + drift ack & 1-click inventory governance.
+	if rec := doReq("POST", "/api/watchtower/inventory", map[string]any{
+		"items": []watchtower.InventoryReportItem{
+			{Kind: watchtower.InvMCPServer, Name: "github", ServerName: "github", Harness: "cursor", Repo: "acme/web", Hostname: "laptop-2", MetadataJSON: `{"transport":"stdio","command":"npx","sources":["config"],"risk_flags":["unpinned_npx"]}`},
+		},
+	}, adminCookie, adminCSRF); rec.Code != http.StatusOK {
+		t.Fatalf("admin inventory upsert: %d %s", rec.Code, rec.Body.String())
+	}
+	invListRec := doReq("GET", "/api/watchtower/inventory?kind=mcp_server", nil, memberCookie, "")
+	if invListRec.Code != http.StatusOK || !strings.Contains(invListRec.Body.String(), "admin@wt.example") || !strings.Contains(invListRec.Body.String(), "member@wt.example") || !strings.Contains(invListRec.Body.String(), "unpinned_npx") {
+		t.Fatalf("expected merged teammate users & risk_flags in inventory list, got %d %s", invListRec.Code, invListRec.Body.String())
+	}
+	if rec := doReq("POST", "/api/watchtower/inventory/action", map[string]string{
+		"kind": "mcp_server", "server_name": "github", "name": "github", "action": "deny",
+	}, adminCookie, adminCSRF); rec.Code != http.StatusOK {
+		t.Fatalf("admin inventory deny: %d %s", rec.Code, rec.Body.String())
+	}
+	postDenyRec := doReq("GET", "/api/watchtower/inventory?posture=deny", nil, memberCookie, "")
+	if postDenyRec.Code != http.StatusOK || !strings.Contains(postDenyRec.Body.String(), `"name":"github"`) {
+		t.Fatalf("expected github posture=deny after inventory action, got %d %s", postDenyRec.Code, postDenyRec.Body.String())
+	}
+	driftedRec := doReq("GET", "/api/watchtower/inventory?drifted=1", nil, memberCookie, "")
+	var driftedPayload struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal(driftedRec.Body.Bytes(), &driftedPayload)
+	if len(driftedPayload.Items) != 1 {
+		t.Fatalf("expected 1 drifted item before ack, got %s", driftedRec.Body.String())
+	}
+	if rec := doReq("POST", "/api/watchtower/inventory/action", map[string]string{
+		"id": driftedPayload.Items[0].ID, "action": "ack_drift",
+	}, adminCookie, adminCSRF); rec.Code != http.StatusOK {
+		t.Fatalf("admin ack_drift: %d %s", rec.Code, rec.Body.String())
+	}
+	afterAckRec := doReq("GET", "/api/watchtower/inventory?drifted=1", nil, memberCookie, "")
+	if !strings.Contains(afterAckRec.Body.String(), `"drifted":0`) {
+		t.Fatalf("expected drifted:0 after ack_drift, got %s", afterAckRec.Body.String())
 	}
 }

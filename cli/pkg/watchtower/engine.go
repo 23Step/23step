@@ -1197,3 +1197,152 @@ func nonEmpty(a, b string) string {
 	}
 	return b
 }
+
+// EvaluateInventoryPosture computes how the currently compiled Watchtower bundle
+// treats a discovered inventory item (MCP server, MCP tool, or built-in tool)
+// without mutating any session taint state.
+func (e *Engine) EvaluateInventoryPosture(kind, serverName, name, schemaHash string) InventoryPosture {
+	e.mu.RLock()
+	pol := e.policy
+	pRules := e.policyRules
+	mcpCfg := e.mcp
+	mcpFile := e.mcpFile
+	allowRe := e.mcpAllowRe
+	denyRe := e.mcpDenyRe
+	mcpRules := e.mcpRules
+	e.mu.RUnlock()
+
+	k := strings.ToLower(strings.TrimSpace(kind))
+	srv := strings.TrimSpace(serverName)
+	nm := strings.TrimSpace(name)
+	pinned := strings.TrimSpace(schemaHash) != ""
+
+	switch k {
+	case InvMCPServer, InvMCPTool:
+		if k == InvMCPServer && srv == "" {
+			srv = nm
+		}
+		posture := InventoryPosture{
+			Status:     PresetOff,
+			ConfigFile: nonEmpty(mcpFile, NetworkFileMCP),
+			Pinned:     k == InvMCPTool && pinned,
+			Enforced:   mcpCfg.Enabled,
+		}
+		if !mcpCfg.Enabled {
+			return posture
+		}
+		for _, re := range denyRe {
+			if re.MatchString(srv) {
+				posture.Status = ActionDeny
+				posture.RuleID = "wt-mcp-denied-server"
+				posture.RuleName = "Denied MCP server"
+				return posture
+			}
+		}
+
+		// Evaluate unconditional rules (without args/response patterns) matching this server/tool.
+		var bestAction, bestID, bestName string
+		for _, cr := range mcpRules {
+			if cr.argsRe != nil || cr.responseRe != nil {
+				continue
+			}
+			if cr.serverRe != nil && !cr.serverRe.MatchString(srv) {
+				continue
+			}
+			if k == InvMCPServer {
+				// Server-level rules only apply to server rows when tool_pattern is unset.
+				if cr.toolRe != nil {
+					continue
+				}
+			} else {
+				if cr.toolRe != nil && !cr.toolRe.MatchString(nm) {
+					continue
+				}
+			}
+			if cr.rule.Action == ActionAllow {
+				if bestAction == "" {
+					posture.Status = "allowed"
+					posture.RuleID = cr.rule.ID
+					posture.RuleName = nonEmpty(cr.rule.Name, cr.rule.ID)
+					return posture
+				}
+				continue
+			}
+			if actionRank(cr.rule.Action) > actionRank(bestAction) {
+				bestAction = cr.rule.Action
+				bestID = cr.rule.ID
+				bestName = nonEmpty(cr.rule.Name, cr.rule.ID)
+			}
+		}
+		if bestAction != "" {
+			posture.Status = bestAction
+			posture.RuleID = bestID
+			posture.RuleName = bestName
+			return posture
+		}
+
+		if len(allowRe) > 0 {
+			for _, re := range allowRe {
+				if re.MatchString(srv) {
+					posture.Status = "allowed"
+					posture.RuleID = "wt-mcp-allowed-server"
+					posture.RuleName = "Allowed MCP server"
+					return posture
+				}
+			}
+			posture.Status = "unlisted"
+			posture.RuleID = "wt-mcp-unlisted-server"
+			defAct := mcpCfg.DefaultAction
+			if defAct == "" || defAct == ActionAllow {
+				defAct = ActionAsk
+			}
+			posture.RuleName = "Unlisted server (" + strings.ToUpper(defAct) + ")"
+			return posture
+		}
+
+		switch mcpCfg.DefaultAction {
+		case ActionDeny:
+			posture.Status = ActionDeny
+			posture.RuleID = "wt-mcp-default"
+			posture.RuleName = "Default DENY"
+		case ActionAsk:
+			posture.Status = ActionAsk
+			posture.RuleID = "wt-mcp-default"
+			posture.RuleName = "Default ASK"
+		default:
+			posture.Status = "allowed"
+			posture.RuleID = "wt-mcp-default"
+			posture.RuleName = "Default allow"
+		}
+		return posture
+
+	case InvTool:
+		if pol.Mode == PresetOff {
+			return InventoryPosture{Status: PresetOff, ConfigFile: "policy.yaml", Enforced: false}
+		}
+		var bestAction, bestID, bestName string
+		for _, cr := range pRules {
+			if cr.toolRe == nil || !cr.toolRe.MatchString(nm) {
+				continue
+			}
+			if actionRank(cr.rule.Action) > actionRank(bestAction) {
+				bestAction = cr.rule.Action
+				bestID = cr.rule.ID
+				bestName = nonEmpty(cr.rule.Name, cr.rule.ID)
+			}
+		}
+		if bestAction != "" {
+			return InventoryPosture{
+				Status:     bestAction,
+				RuleID:     bestID,
+				RuleName:   bestName,
+				ConfigFile: "policy.yaml",
+				Enforced:   true,
+			}
+		}
+		return InventoryPosture{Status: "allowed", ConfigFile: "policy.yaml", Enforced: true}
+
+	default:
+		return InventoryPosture{Status: PresetOff}
+	}
+}

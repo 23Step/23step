@@ -17,7 +17,7 @@ rules:
     enabled: true
     action: allow
     server_pattern: '^23step(?:-local|-plugins)?$'
-    tool_pattern: '^(?:get_run_summary|inspect_step|search_run_logs|get_step_image|recall_memory)$'
+    tool_pattern: '^(?:get_run_summary|inspect_step|search_run_logs|get_step_image|recall_memory|list_watchtower_inventory)$'
     severity: low
     message: Built-in 23step read tool.
 

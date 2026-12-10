@@ -140,4 +140,76 @@ func TestDiscoverLocalInventoryNoSecretLeaks(t *testing.T) {
 	if _, exists := find(wt.InvHook, ".claude/settings.json"); exists {
 		t.Fatalf("settings.json without hooks should not be reported as a hook")
 	}
+	if gh.SourcePath != ".mcp.json" {
+		t.Fatalf("expected normalized workspace-relative source_path '.mcp.json', got %q", gh.SourcePath)
+	}
+	if gc, ok := find(wt.InvMCPServer, "global-claude"); !ok || gc.SourcePath != "~/.claude.json" {
+		t.Fatalf("expected home-relative source_path '~/.claude.json', got %+v", gc)
+	}
+}
+
+func TestDiscoverLocalInventoryRiskFlagsWithoutLeakingArgs(t *testing.T) {
+	ws := t.TempDir()
+	home := t.TempDir()
+	secretArg := "SECRET_DO_NOT_EXPORT_12345"
+
+	mustWrite := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(ws, ".mcp.json"), `{
+  "mcpServers": {
+    "risky-npx": {
+      "command": "npx",
+      "args": ["-y", "@org/unpinned-server", "--host", "0.0.0.0", "--key=`+secretArg+`"],
+      "autoApprove": ["*"]
+    },
+    "risky-http": {
+      "url": "http://mcp.remote.internal:9000/sse?token=`+secretArg+`"
+    },
+    "safe-local": {
+      "url": "http://127.0.0.1:8787/mcp"
+    },
+    "risky-uvx": {
+      "command": "uvx",
+      "args": ["mcp-server-sqlite", "--db", "`+secretArg+`"]
+    }
+  }
+}`)
+
+	items := discoverLocalInventory(ws, home)
+	rawJSON, _ := json.Marshal(items)
+	if strings.Contains(string(rawJSON), secretArg) {
+		t.Fatalf("secret arg leaked into inventory output: %s", string(rawJSON))
+	}
+
+	flagsFor := func(name string) []string {
+		for _, it := range items {
+			if it.Kind == wt.InvMCPServer && it.Name == name {
+				return wt.ParseInventoryMetadata(it.MetadataJSON).RiskFlags
+			}
+		}
+		return nil
+	}
+	gotNPX := strings.Join(flagsFor("risky-npx"), ",")
+	for _, want := range []string{wt.RiskLANBind, wt.RiskUnpinnedNPX, wt.RiskWildcardAutoApprove} {
+		if !strings.Contains(gotNPX, want) {
+			t.Fatalf("risky-npx missing flag %q (got %q)", want, gotNPX)
+		}
+	}
+	if got := strings.Join(flagsFor("risky-http"), ","); got != wt.RiskPlaintextHTTP {
+		t.Fatalf("risky-http flags = %q, want %q", got, wt.RiskPlaintextHTTP)
+	}
+	if got := flagsFor("safe-local"); len(got) != 0 {
+		t.Fatalf("safe-local loopback http should have no risk flags, got %v", got)
+	}
+	if got := strings.Join(flagsFor("risky-uvx"), ","); got != wt.RiskUnpinnedUVX {
+		t.Fatalf("risky-uvx flags = %q, want %q", got, wt.RiskUnpinnedUVX)
+	}
 }

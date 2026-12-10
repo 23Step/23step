@@ -26,6 +26,7 @@
     activeNetFile: "domains.yaml",
     inventory: [],
     invCounts: {},
+    invChip: "all",
     alerts: [],
     votes: [],
     voteMap: {},
@@ -135,6 +136,7 @@
 
   function setTab(next) {
     if (["inventory", "policy", "network", "alerts"].indexOf(next) === -1) next = "inventory";
+    var changed = state.tab !== next;
     state.tab = next;
     qsa("[data-wt-tab]").forEach(function (btn) {
       var active = btn.getAttribute("data-wt-tab") === next;
@@ -144,6 +146,9 @@
     qsa("[data-wt-panel]").forEach(function (panel) {
       panel.hidden = panel.getAttribute("data-wt-panel") !== next;
     });
+    if (changed && next === "inventory") {
+      loadInventory().catch(function () {});
+    }
     try {
       if (window.location.hash !== "#" + next) {
         history.replaceState(null, "", "#" + next);
@@ -189,6 +194,15 @@
     set("tool", c.tool || 0);
     set("skills_rules", (c.skill || 0) + (c.rule_file || 0) + (c.hook || 0));
     set("drifted", c.drifted || 0);
+    set("risk", c.risk || 0);
+    ["drifted", "risk", "unlisted"].forEach(function (k) {
+      var badge = qs('[data-wt-chip-count="' + k + '"]');
+      if (badge) {
+        var n = c[k] || 0;
+        badge.textContent = String(n);
+        badge.hidden = n === 0;
+      }
+    });
     var pending = 0;
     (state.alerts || []).forEach(function (a) { if (a.status === "pending") pending++; });
     set("pending_ask", pending);
@@ -199,42 +213,319 @@
     }
   }
 
+  var RISK_LABELS = {
+    unpinned_npx: "unpinned npx",
+    unpinned_uvx: "unpinned uvx",
+    plaintext_http: "plaintext http",
+    lan_bind: "0.0.0.0 bind",
+    wildcard_auto_approve: "wildcard autoApprove"
+  };
+
+  function parseInvMeta(it) {
+    if (it && it.metadata && typeof it.metadata === "object") return it.metadata;
+    if (it && it.metadata_json) {
+      try { return JSON.parse(it.metadata_json) || {}; } catch (_) {}
+    }
+    return {};
+  }
+
+  function runInventoryAction(payload, okMsg) {
+    if (!state.canManage) return;
+    apiFetch("/api/watchtower/inventory/action", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    })
+      .then(function (data) {
+        if (data && data.network_files) {
+          applyConfigResponse(data);
+        }
+        return loadInventory().then(function () {
+          showToast(okMsg, "ok");
+        });
+      })
+      .catch(function (err) { showToast(err.message, "err"); });
+  }
+
+  function copyTextToClipboard(text, okMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(function () { showToast(okMsg, "ok"); })
+        .catch(function () { showToast(text, "ok"); });
+      return;
+    }
+    showToast(text, "ok");
+  }
+
+  function buildMCPWrapSnippet(it, meta) {
+    var srv = it.server_name || it.name || "server";
+    var cmd = (meta && meta.command) || it.endpoint || "npx";
+    return "23step watchtower mcp-wrap --server " + srv + " -- " + cmd;
+  }
+
+  function buildPostureBadge(posture) {
+    var st = (posture && posture.status) || "off";
+    var cls = "wt-badge ";
+    var label = st;
+    if (st === "allowed") { cls += "wt-badge-active"; label = "Allowed"; }
+    else if (st === "ask") { cls += "wt-badge-ask"; label = "ASK"; }
+    else if (st === "deny") { cls += "wt-badge-deny"; label = "DENY"; }
+    else if (st === "unlisted") { cls += "wt-badge-unlisted"; label = "Unlisted"; }
+    else { cls += "wt-badge-off"; label = "Off"; }
+    var tip = [];
+    if (posture && posture.rule_name) tip.push(posture.rule_name);
+    if (posture && posture.config_file) tip.push(posture.config_file);
+    return h("span", { class: cls, title: tip.join(" · "), text: label });
+  }
+
+  function buildReachCell(it, meta) {
+    var users = (meta && meta.users) || [];
+    var repos = (meta && meta.repos) || [];
+    var hosts = (meta && meta.hosts) || [];
+    var harnesses = (meta && meta.harnesses) || [];
+    if (!repos.length && it.repo) repos = [it.repo];
+    if (!harnesses.length && it.harness) harnesses = [it.harness];
+    if (!hosts.length && it.hostname) hosts = [it.hostname];
+
+    var summaryParts = [];
+    if (users.length > 0) summaryParts.push(users.length + (users.length === 1 ? " dev" : " devs"));
+    if (repos.length > 1) summaryParts.push(repos.length + " repos");
+    else if (repos.length === 1) summaryParts.push(repos[0]);
+    if (hosts.length > 1) summaryParts.push(hosts.length + " hosts");
+
+    var tipParts = [];
+    if (users.length) tipParts.push("Users: " + users.join(", "));
+    if (repos.length) tipParts.push("Repos: " + repos.join(", "));
+    if (hosts.length) tipParts.push("Hosts: " + hosts.join(", "));
+    if (harnesses.length) tipParts.push("Harnesses: " + harnesses.join(", "));
+
+    var nodes = [];
+    if (summaryParts.length) {
+      nodes.push(h("div", { class: "wt-nowrap", text: summaryParts.join(" · ") }));
+    }
+    if (harnesses.length) {
+      nodes.push(h("div", { class: "wt-cell-row" }, harnesses.slice(0, 4).map(function (hn) {
+        return h("span", { class: "wt-code-chip wt-mono", text: hn });
+      })));
+    }
+    if (!nodes.length) {
+      return h("td", { class: "muted", text: "—" });
+    }
+    return h("td", { title: tipParts.join("\n") }, h("div", { class: "wt-cell-stack" }, nodes));
+  }
+
   function renderInventory() {
     var tbody = qs("[data-wt-inv-tbody]");
     if (!tbody) return;
     clearNode(tbody);
     if (!state.inventory.length) {
-      tbody.appendChild(h("tr", null, h("td", { colspan: "8", class: "muted", text: "No MCP servers, tools, skills, or rule files observed yet. Run an agent session with 23step hooks or `23step watchtower scan-local`." })));
+      var emptyMsg = state.invChip !== "all"
+        ? "No inventory items match the active filter."
+        : "No MCP servers, tools, skills, or rule files observed yet. Run an agent session with 23step hooks or `23step watchtower scan-local`.";
+      tbody.appendChild(h("tr", null, h("td", { colspan: "7", class: "muted", text: emptyMsg })));
       return;
     }
     state.inventory.forEach(function (it) {
-      var kindBadge = h("span", { class: "wt-badge " + (it.kind.indexOf("mcp") === 0 ? "wt-badge-net" : ""), text: it.kind });
-      var hashCell;
-      if (it.schema_hash) {
-        var nodes = [h("code", { class: "wt-code-chip wt-mono", title: it.schema_hash, text: it.schema_hash.slice(0, 12) })];
-        if (it.hash_change_count > 0) {
-          nodes.push(h("span", { class: "wt-badge wt-badge-drift", text: "drifted ×" + it.hash_change_count, title: "Previous hash: " + (it.prev_schema_hash || "") }));
-        }
-        hashCell = h("td", null, nodes);
-      } else {
-        hashCell = h("td", { class: "muted", text: "—" });
+      var meta = parseInvMeta(it);
+      var posture = it.posture || null;
+      var signals = it.signals || [];
+      var riskFlags = meta.risk_flags || [];
+
+      // 1. Kind + operational signals (shadow, unused, unwrapped)
+      var kindNodes = [h("span", { class: "wt-badge " + (it.kind.indexOf("mcp") === 0 ? "wt-badge-net" : ""), text: it.kind })];
+      if (signals.length) {
+        kindNodes.push(h("div", { class: "wt-cell-row" }, signals.map(function (sig) {
+          var sCls = "wt-badge wt-badge-sig" + (sig === "shadow" ? " wt-badge-sig-shadow" : "");
+          return h("span", { class: sCls, text: sig });
+        })));
       }
-      var srvOrPath = it.server_name || it.endpoint || it.source_path || "—";
-      var harnessRepo = [it.harness, it.repo].filter(Boolean).join(" · ") || "—";
-      var linkCell = it.last_step_url
-        ? h("td", null, h("a", { href: it.last_step_url, text: "Step →" }))
+
+      // 2. Name + metadata details + hygiene risk pills
+      var nameNodes = [h("div", { class: "wt-mono wt-nowrap", text: it.name })];
+      var subBits = [];
+      if (meta.transport) subBits.push(meta.transport);
+      if (meta.command) subBits.push(meta.command);
+      if (meta.events && meta.events.length) {
+        var evPreview = meta.events.slice(0, 3).join(", ");
+        if (meta.events.length > 3) evPreview += " +" + (meta.events.length - 3);
+        subBits.push("events: " + evPreview);
+      }
+      if (subBits.length) {
+        nameNodes.push(h("div", { class: "wt-sub wt-mono", text: subBits.join(" · ") }));
+      }
+      if (riskFlags.length) {
+        nameNodes.push(h("div", { class: "wt-cell-row" }, riskFlags.map(function (rf) {
+          return h("span", { class: "wt-badge wt-badge-risk", title: "Static hygiene risk flag: " + rf, text: RISK_LABELS[rf] || rf });
+        })));
+      }
+
+      // 3. Scope / Path
+      var scopeVal = it.source_path || it.server_name || it.endpoint || "—";
+      var scopeNodes = [h("span", { class: "wt-code-chip wt-mono", title: scopeVal, text: scopeVal })];
+      if (it.kind === "mcp_tool" && it.server_name && it.source_path) {
+        scopeNodes.unshift(h("span", { class: "wt-code-chip wt-mono", text: it.server_name }));
+      } else if (it.kind === "mcp_server" && it.endpoint && it.endpoint !== scopeVal) {
+        scopeNodes.push(h("span", { class: "wt-sub wt-mono", text: it.endpoint }));
+      }
+
+      // 4. Posture & Schema Hash / Drift
+      var postureNodes = [];
+      var topRow = [];
+      if (it.kind === "mcp_server" || it.kind === "mcp_tool" || it.kind === "tool") {
+        topRow.push(buildPostureBadge(posture));
+      }
+      if (posture && posture.pinned) {
+        topRow.push(h("span", { class: "wt-badge wt-badge-pinned", title: "Protected by Watchtower tools/list SHA-256 schema pin", text: "Pinned" }));
+      }
+      if (topRow.length) postureNodes.push(h("div", { class: "wt-cell-row" }, topRow));
+
+      if (it.schema_hash) {
+        var hRow = [h("code", { class: "wt-code-chip wt-mono", title: it.schema_hash, text: it.schema_hash.slice(0, 12) })];
+        if (it.hash_change_count > 0) {
+          hRow.push(h("span", {
+            class: "wt-badge wt-badge-drift",
+            text: "drifted ×" + it.hash_change_count,
+            title: "Previous hash: " + (it.prev_schema_hash || "")
+          }));
+        }
+        postureNodes.push(h("div", { class: "wt-cell-row" }, hRow));
+      }
+      if (it.hash_change_count > 0 && meta.drift_summary) {
+        postureNodes.push(h("div", { class: "wt-drift-note", text: meta.drift_summary }));
+      } else if (meta.drift_ack_at) {
+        postureNodes.push(h("div", { class: "wt-sub", text: "drift ack " + fmtTime(meta.drift_ack_at) }));
+      }
+      if (!postureNodes.length) {
+        postureNodes.push(h("span", { class: "muted", text: "—" }));
+      }
+
+      // 5. Reach (blast radius)
+      var reachCell = buildReachCell(it, meta);
+
+      // 6. Activity (calls + last seen)
+      var actCell = h("td", { title: it.last_seen_at || "" }, h("div", { class: "wt-cell-stack" }, [
+        h("div", { class: "wt-nowrap", text: String(it.call_count || 0) + (it.call_count === 1 ? " call" : " calls") }),
+        h("div", { class: "wt-sub wt-nowrap", text: fmtTime(it.last_seen_at) })
+      ]));
+
+      // 7. Actions (1-click governance + mcp-wrap copy + ack drift + step link)
+      var govBtns = [];
+      var extraBtns = [];
+      if (state.canManage && (it.kind === "mcp_server" || it.kind === "mcp_tool")) {
+        var curSt = (posture && posture.status) || "off";
+        var srvName = it.kind === "mcp_server" ? (it.server_name || it.name) : it.server_name;
+        [
+          { act: "allow", label: "Allow", match: "allowed", cls: "wt-btn-approve" },
+          { act: "ask", label: "ASK", match: "ask", cls: "wt-btn-vote" },
+          { act: "deny", label: "Deny", match: "deny", cls: "wt-btn-deny" }
+        ].forEach(function (spec) {
+          var isCur = curSt === spec.match && posture && posture.enforced;
+          govBtns.push(h("button", {
+            type: "button",
+            class: "btn ghost wt-btn-sm " + spec.cls + (isCur ? " wt-btn-is-active" : ""),
+            title: "Set " + it.name + " to " + spec.label + " in mcp.yaml",
+            text: spec.label,
+            onClick: function () {
+              runInventoryAction(
+                { kind: it.kind, server_name: srvName, name: it.name, action: spec.act },
+                "Updated mcp.yaml: " + it.name + " → " + spec.label + "."
+              );
+            }
+          }));
+        });
+      }
+      if (it.kind === "mcp_server" && meta.transport === "stdio" && signals.indexOf("unwrapped") !== -1) {
+        extraBtns.push(h("button", {
+          type: "button",
+          class: "btn ghost wt-btn-sm",
+          title: "Copy Watchtower mcp-wrap wrapper command",
+          text: "Copy wrap",
+          onClick: function () {
+            copyTextToClipboard(buildMCPWrapSnippet(it, meta), "Copied mcp-wrap command for " + it.name + ".");
+          }
+        }));
+      }
+      if (state.canManage && it.hash_change_count > 0) {
+        extraBtns.push(h("button", {
+          type: "button",
+          class: "btn ghost wt-btn-sm wt-btn-approve",
+          title: "Mark schema drift as reviewed and clear drift count",
+          text: "Ack drift",
+          onClick: function () {
+            runInventoryAction(
+              { id: it.id, action: "ack_drift" },
+              "Acknowledged schema drift for " + it.name + "."
+            );
+          }
+        }));
+      }
+      if (it.last_step_url) {
+        extraBtns.push(h("a", { class: "btn ghost wt-btn-sm", href: it.last_step_url, text: "Step →" }));
+      }
+      var actRows = [];
+      if (govBtns.length) actRows.push(h("div", { class: "wt-inv-actions" }, govBtns));
+      if (extraBtns.length) actRows.push(h("div", { class: "wt-inv-actions" }, extraBtns));
+      var actionsCell = actRows.length
+        ? h("td", null, h("div", { class: "wt-inv-actions-stack" }, actRows))
         : h("td", { class: "muted", text: "—" });
+
       tbody.appendChild(h("tr", null, [
-        h("td", null, kindBadge),
-        h("td", { class: "wt-mono", text: it.name }),
-        h("td", null, h("span", { class: "wt-code-chip wt-mono", title: srvOrPath, text: srvOrPath })),
-        hashCell,
-        h("td", { text: harnessRepo }),
-        h("td", { text: String(it.call_count || 0) }),
-        h("td", { text: fmtTime(it.last_seen_at), title: it.last_seen_at || "" }),
-        linkCell
+        h("td", null, h("div", { class: "wt-cell-stack" }, kindNodes)),
+        h("td", null, h("div", { class: "wt-cell-stack" }, nameNodes)),
+        h("td", null, h("div", { class: "wt-cell-stack" }, scopeNodes)),
+        h("td", null, h("div", { class: "wt-cell-stack" }, postureNodes)),
+        reachCell,
+        actCell,
+        actionsCell
       ]));
     });
+  }
+
+  function triggerDownload(filename, mime, content) {
+    var blob = new Blob([content], { type: mime });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function csvCell(v) {
+    var s = v === null || v === undefined ? "" : String(v);
+    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function exportInventoryJSON() {
+    var payload = {
+      exported_at: new Date().toISOString(),
+      counts: state.invCounts,
+      items: state.inventory
+    };
+    triggerDownload("watchtower-inventory.json", "application/json;charset=utf-8", JSON.stringify(payload, null, 2));
+    showToast("Exported " + state.inventory.length + " inventory items as JSON.", "ok");
+  }
+
+  function exportInventoryCSV() {
+    var headers = ["kind", "name", "server_name", "source_path", "endpoint", "posture", "pinned", "schema_hash", "hash_change_count", "drift_summary", "risk_flags", "signals", "repos", "harnesses", "hosts", "users", "call_count", "last_seen_at"];
+    var lines = [headers.join(",")];
+    state.inventory.forEach(function (it) {
+      var meta = parseInvMeta(it);
+      var posture = it.posture || {};
+      lines.push([
+        it.kind, it.name, it.server_name || "", it.source_path || "", it.endpoint || "",
+        posture.status || "", posture.pinned ? "true" : "false",
+        it.schema_hash || "", it.hash_change_count || 0, meta.drift_summary || "",
+        (meta.risk_flags || []).join(";"), (it.signals || []).join(";"),
+        (meta.repos || []).join(";"), (meta.harnesses || []).join(";"),
+        (meta.hosts || []).join(";"), (meta.users || []).join(";"),
+        it.call_count || 0, it.last_seen_at || ""
+      ].map(csvCell).join(","));
+    });
+    triggerDownload("watchtower-inventory.csv", "text/csv;charset=utf-8", lines.join("\n") + "\n");
+    showToast("Exported " + state.inventory.length + " inventory items as CSV.", "ok");
   }
 
   function renderPresetCards(containerSel, activePreset, isNetwork) {
@@ -530,12 +821,26 @@
     return apiFetch("/api/watchtower/config").then(applyConfigResponse);
   }
 
+  function setInvChip(next) {
+    state.invChip = next || "all";
+    qsa("[data-wt-inv-chip]").forEach(function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-wt-inv-chip") === state.invChip);
+    });
+    loadInventory();
+  }
+
   function loadInventory() {
     var kind = (qs("[data-wt-inv-kind]") || {}).value || "all";
     var q = (qs("[data-wt-inv-search]") || {}).value || "";
     var params = new URLSearchParams();
     if (kind && kind !== "all") params.set("kind", kind);
     if (q) params.set("q", q);
+    if (state.invChip === "drifted") params.set("drifted", "1");
+    else if (state.invChip === "risk") params.set("risk", "1");
+    else if (state.invChip === "unlisted") params.set("posture", "unlisted");
+    else if (state.invChip === "shadow" || state.invChip === "unused" || state.invChip === "unwrapped") {
+      params.set("signal", state.invChip);
+    }
     return apiFetch("/api/watchtower/inventory?" + params.toString()).then(function (data) {
       state.inventory = (data && data.items) || [];
       state.invCounts = (data && data.counts) || {};
@@ -586,6 +891,22 @@
     });
     var refInv = qs("[data-wt-refresh-inv]");
     if (refInv) refInv.addEventListener("click", loadInventory);
+    var expJSON = qs("[data-wt-export-json]");
+    if (expJSON) expJSON.addEventListener("click", exportInventoryJSON);
+    var expCSV = qs("[data-wt-export-csv]");
+    if (expCSV) expCSV.addEventListener("click", exportInventoryCSV);
+    qsa("[data-wt-inv-chip]").forEach(function (btn) {
+      btn.addEventListener("click", function () { setInvChip(btn.getAttribute("data-wt-inv-chip")); });
+    });
+    qsa("[data-wt-kpi-filter]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        setTab("inventory");
+        setInvChip(btn.getAttribute("data-wt-kpi-filter"));
+      });
+    });
+    qsa("[data-wt-kpi-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () { setTab(btn.getAttribute("data-wt-kpi-tab")); });
+    });
     var kindSel = qs("[data-wt-inv-kind]");
     if (kindSel) kindSel.addEventListener("change", loadInventory);
     var searchIn = qs("[data-wt-inv-search]");

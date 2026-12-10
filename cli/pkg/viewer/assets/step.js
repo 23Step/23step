@@ -3919,11 +3919,18 @@
   var promptShareBtn = document.getElementById("prompt-share-btn");
   var transportCopyBtn = document.getElementById("transport-copy-step");
   var transportShareBtn = document.getElementById("transport-share-step");
+  var transportFlagBtn = document.getElementById("transport-flag-step");
   var inspectorCopyBtn = document.getElementById("inspector-copy-step");
   var inspectorShareBtn = document.getElementById("inspector-share-step");
+  var inspectorFlagBtn = document.getElementById("inspector-flag-step");
   var viewerSharePop = null;
   var viewerShareAnchor = null;
   var viewerShareState = {scope: "step", stepIndex: null};
+  var canFlagWatchtower = Boolean(trimStr(doc.viewer || "")) && !isPublicDemoRun;
+  var flaggedStepKeys = Object.create(null);
+  var wtFlagPop = null;
+  var wtFlagAnchor = null;
+  var wtFlagStepIdx = 0;
 
   function resolveViewerSessionID() {
     if (doc.session_id) return String(doc.session_id);
@@ -4028,6 +4035,7 @@
     var stepLabelSuffix = frames.length ? ("step #" + (index + 1)) : "run";
     if (transportCopyBtn) transportCopyBtn.title = frames.length ? ("Copy URL to " + stepLabelSuffix + " (?step=" + (index + 1) + ")") : "Copy run URL";
     if (inspectorCopyBtn) inspectorCopyBtn.title = frames.length ? ("Copy URL to " + stepLabelSuffix + " (?step=" + (index + 1) + ")") : "Copy run URL";
+    if (typeof syncActiveFlagButtons === "function") syncActiveFlagButtons();
     if (typeof refreshViewerSharePopContent === "function") refreshViewerSharePopContent();
   }
   function replaceViewerSearch(sp) {
@@ -7769,6 +7777,23 @@
     });
     ctxShareWrap.appendChild(ctxCopyBtn);
     ctxShareWrap.appendChild(ctxShareBtn);
+    if (canFlagWatchtower) {
+      var ctxFlagBtn = document.createElement("button");
+      ctxFlagBtn.type = "button";
+      ctxFlagBtn.className = "ctx-step-act-btn flag-step-btn" + (isStepIndexFlagged(i) ? " is-flagged" : "");
+      ctxFlagBtn.setAttribute("data-ui-chrome", "1");
+      ctxFlagBtn.setAttribute("data-flag-step-idx", String(i));
+      ctxFlagBtn.setAttribute("aria-haspopup", "dialog");
+      ctxFlagBtn.title = "Flag step #" + (i + 1) + " for Watchtower review";
+      ctxFlagBtn.textContent = isStepIndexFlagged(i) ? "Flagged" : "Flag";
+      ctxFlagBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        pause();
+        if (index !== i) show(i, {keepContextScroll: true});
+        openWatchtowerFlagPopover(ctxFlagBtn, i);
+      });
+      ctxShareWrap.appendChild(ctxFlagBtn);
+    }
     head.appendChild(ctxShareWrap);
 
     card.appendChild(head);
@@ -8596,6 +8621,23 @@
       });
       pvActs.appendChild(pvCopyBtn);
       pvActs.appendChild(pvShareBtn);
+      if (canFlagWatchtower && tIdx >= 0) {
+        var pvFlagBtn = document.createElement("button");
+        pvFlagBtn.type = "button";
+        pvFlagBtn.className = "ghost btn-xs flag-step-btn" + (isStepIndexFlagged(tIdx) ? " is-flagged" : "");
+        pvFlagBtn.setAttribute("data-ui-chrome", "1");
+        pvFlagBtn.setAttribute("data-flag-step-idx", String(tIdx));
+        pvFlagBtn.setAttribute("aria-haspopup", "dialog");
+        pvFlagBtn.title = "Flag step #" + (tIdx + 1) + " for Watchtower review";
+        pvFlagBtn.textContent = isStepIndexFlagged(tIdx) ? "Flagged" : "Flag";
+        pvFlagBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          pause();
+          if (index !== tIdx) show(tIdx);
+          openWatchtowerFlagPopover(pvFlagBtn, tIdx);
+        });
+        pvActs.appendChild(pvFlagBtn);
+      }
       head.appendChild(pvActs);
       card.appendChild(head);
 
@@ -9894,6 +9936,23 @@
         }
       });
       right.appendChild(txtShareBtn);
+      if (canFlagWatchtower) {
+        var txtFlagBtn = document.createElement("button");
+        txtFlagBtn.type = "button";
+        txtFlagBtn.className = "ghost btn-xs flag-step-btn" + (isStepIndexFlagged(i) ? " is-flagged" : "");
+        txtFlagBtn.setAttribute("data-ui-chrome", "1");
+        txtFlagBtn.setAttribute("data-flag-step-idx", String(i));
+        txtFlagBtn.setAttribute("aria-haspopup", "dialog");
+        txtFlagBtn.title = "Flag step #" + (i + 1) + " for Watchtower review";
+        txtFlagBtn.textContent = isStepIndexFlagged(i) ? "Flagged" : "Flag";
+        txtFlagBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          pause();
+          if (index !== i) show(i, {keepTextScroll: true});
+          openWatchtowerFlagPopover(txtFlagBtn, i);
+        });
+        right.appendChild(txtFlagBtn);
+      }
       var jump = document.createElement("button");
       jump.type = "button";
       jump.className = "ghost btn-xs text-jump";
@@ -14213,6 +14272,307 @@
       openViewerSharePopover(inspectorShareBtn, {scope: frames.length ? "step" : "run"});
     });
   }
+
+  function stepFlagKeysForItem(f, idx) {
+    var keys = [];
+    if (typeof idx === "number" && idx >= 0) keys.push("step:" + (idx + 1));
+    if (f) {
+      if (f.id) keys.push("ev:" + f.id);
+      if ((f.kind === "frame" || f.kind === "command") && f.seq > 0) {
+        keys.push(f.kind + ":" + f.seq + ":" + (f.branch || ""));
+      }
+    }
+    return keys;
+  }
+  function markStepFlagged(flagRec) {
+    if (!flagRec) return;
+    if (flagRec.event_id) flaggedStepKeys["ev:" + flagRec.event_id] = flagRec.status || "open";
+    if (flagRec.step_index > 0) flaggedStepKeys["step:" + flagRec.step_index] = flagRec.status || "open";
+    if ((flagRec.step_kind === "frame" || flagRec.step_kind === "command") && flagRec.frame_seq > 0) {
+      flaggedStepKeys[flagRec.step_kind + ":" + flagRec.frame_seq + ":" + (flagRec.branch || "")] = flagRec.status || "open";
+    }
+  }
+  function isStepIndexFlagged(idx) {
+    var f = (typeof idx === "number" && idx >= 0 && idx < frames.length) ? frames[idx] : null;
+    var keys = stepFlagKeysForItem(f, idx);
+    for (var k = 0; k < keys.length; k++) {
+      if (flaggedStepKeys[keys[k]]) return true;
+    }
+    return false;
+  }
+  function syncActiveFlagButtons() {
+    var activeFlagged = frames.length ? isStepIndexFlagged(index) : false;
+    var stepLbl = frames.length ? ("step #" + (index + 1)) : "run";
+    if (transportFlagBtn) {
+      transportFlagBtn.hidden = !canFlagWatchtower;
+      transportFlagBtn.classList.toggle("is-flagged", activeFlagged);
+      transportFlagBtn.textContent = activeFlagged ? "Flagged" : "Flag";
+      transportFlagBtn.title = "Flag " + stepLbl + " for Watchtower review";
+    }
+    if (inspectorFlagBtn) {
+      inspectorFlagBtn.hidden = !canFlagWatchtower;
+      inspectorFlagBtn.classList.toggle("is-flagged", activeFlagged);
+      inspectorFlagBtn.textContent = activeFlagged ? "Flagged" : "Flag";
+      inspectorFlagBtn.title = "Flag " + stepLbl + " for Watchtower review";
+    }
+    document.querySelectorAll("[data-flag-step-idx]").forEach(function (btn) {
+      var idx = parseInt(btn.getAttribute("data-flag-step-idx"), 10);
+      if (isNaN(idx)) return;
+      var fl = isStepIndexFlagged(idx);
+      btn.classList.toggle("is-flagged", fl);
+      btn.textContent = fl ? "Flagged" : "Flag";
+    });
+  }
+  function summarizeStepForFlagPop(idx) {
+    var f = (idx >= 0 && idx < frames.length) ? frames[idx] : null;
+    if (!f) return "Run " + (doc.share_id || doc.run_id || "");
+    var prefix = "Step #" + (idx + 1) + " · ";
+    if (f.kind === "command") return prefix + "$ " + trimStr(f.command || "command").slice(0, 140);
+    if (f.kind === "frame") {
+      return prefix + "Screenshot" + (f.app ? (" · " + f.app) : "") + (f.url ? (" (" + f.url + ")") : (f.window_title ? (" — " + f.window_title) : ""));
+    }
+    var ek = String(f.event_kind || "event").replace(/_/g, " ");
+    var detail = trimStr(f.tool_name || "");
+    var body = trimStr(f.text || f.args || f.result || "").split(/\r?\n/)[0];
+    if (body && body !== detail) detail = detail ? (detail + " — " + body) : body;
+    return (prefix + ek + (detail ? (": " + detail) : "")).slice(0, 180);
+  }
+  function closeWatchtowerFlagPopover() {
+    if (wtFlagPop) wtFlagPop.hidden = true;
+    wtFlagAnchor = null;
+  }
+  function positionWatchtowerFlagPop(anchor) {
+    if (!wtFlagPop || wtFlagPop.hidden) return;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var pw = wtFlagPop.offsetWidth || 380;
+    var ph = wtFlagPop.offsetHeight || 300;
+    var left = Math.max(12, Math.floor((vw - pw) / 2));
+    var top = Math.max(12, Math.floor((vh - ph) / 3));
+    if (anchor && anchor.getBoundingClientRect) {
+      var r = anchor.getBoundingClientRect();
+      var inView = (r.width > 0 || r.height > 0) && r.bottom >= 0 && r.top <= vh;
+      if (inView) {
+        left = Math.min(vw - pw - 12, Math.max(12, r.right - pw));
+        top = r.bottom + 8;
+        if (top + ph > vh - 12) top = r.top - ph - 8;
+        top = Math.min(vh - ph - 12, Math.max(12, top));
+      }
+    }
+    wtFlagPop.style.left = Math.round(left) + "px";
+    wtFlagPop.style.top = Math.round(top) + "px";
+  }
+  function ensureWatchtowerFlagPopover() {
+    if (wtFlagPop && wtFlagPop.isConnected) return wtFlagPop;
+    wtFlagPop = document.createElement("div");
+    wtFlagPop.id = "wt-flag-pop";
+    wtFlagPop.className = "wt-flag-pop";
+    wtFlagPop.setAttribute("role", "dialog");
+    wtFlagPop.setAttribute("aria-label", "Flag step for Watchtower");
+    wtFlagPop.setAttribute("data-ui-chrome", "1");
+    wtFlagPop.hidden = true;
+
+    var head = document.createElement("div");
+    head.className = "wt-flag-pop-head";
+    var titleEl = document.createElement("strong");
+    titleEl.textContent = "Flag step for Watchtower";
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "ghost btn-xs";
+    closeBtn.textContent = "×";
+    closeBtn.setAttribute("aria-label", "Close");
+    closeBtn.addEventListener("click", closeWatchtowerFlagPopover);
+    head.appendChild(titleEl);
+    head.appendChild(closeBtn);
+
+    var stepBox = document.createElement("div");
+    stepBox.className = "wt-flag-pop-step";
+    stepBox.setAttribute("data-wt-flag-pop-step", "1");
+
+    var hint = document.createElement("p");
+    hint.className = "wt-flag-pop-hint";
+    hint.textContent = "Includes the run prompt, full step arguments/output, screenshot, and surrounding steps in Watchtower's Flagged Steps tab so an org admin can decide to block it without opening the replay.";
+
+    var form = document.createElement("form");
+    form.className = "stack";
+    var row = document.createElement("div");
+    row.className = "wt-flag-pop-row";
+
+    var actLbl = document.createElement("label");
+    actLbl.appendChild(document.createTextNode("Suggested action"));
+    var actSel = document.createElement("select");
+    actSel.name = "suggested_action";
+    [["deny", "DENY (Block)"], ["ask", "ASK (Confirm)"]].forEach(function (pair) {
+      var o = document.createElement("option");
+      o.value = pair[0];
+      o.textContent = pair[1];
+      actSel.appendChild(o);
+    });
+    actLbl.appendChild(actSel);
+
+    var sevLbl = document.createElement("label");
+    sevLbl.appendChild(document.createTextNode("Severity"));
+    var sevSel = document.createElement("select");
+    sevSel.name = "severity";
+    ["low", "medium", "high", "critical"].forEach(function (sv) {
+      var o = document.createElement("option");
+      o.value = sv;
+      o.textContent = sv;
+      if (sv === "high") o.selected = true;
+      sevSel.appendChild(o);
+    });
+    sevLbl.appendChild(sevSel);
+    row.appendChild(actLbl);
+    row.appendChild(sevLbl);
+
+    var reasonLbl = document.createElement("label");
+    reasonLbl.appendChild(document.createTextNode("Reason (optional)"));
+    var reasonTa = document.createElement("textarea");
+    reasonTa.name = "reason";
+    reasonTa.rows = 3;
+    reasonTa.maxLength = 2000;
+    reasonTa.placeholder = "Explain why this step should be blocked or gated in Watchtower config…";
+    reasonLbl.appendChild(reasonTa);
+
+    var statusEl = document.createElement("div");
+    statusEl.className = "wt-flag-pop-status";
+    statusEl.setAttribute("data-wt-flag-pop-status", "1");
+    statusEl.hidden = true;
+
+    var actions = document.createElement("div");
+    actions.className = "wt-flag-pop-actions";
+    var cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "ghost btn-xs";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.addEventListener("click", closeWatchtowerFlagPopover);
+    var submitBtn = document.createElement("button");
+    submitBtn.type = "submit";
+    submitBtn.className = "btn-xs";
+    submitBtn.textContent = "Flag in Watchtower";
+    actions.appendChild(cancelBtn);
+    actions.appendChild(submitBtn);
+
+    form.appendChild(row);
+    form.appendChild(reasonLbl);
+    form.appendChild(statusEl);
+    form.appendChild(actions);
+
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var idx = wtFlagStepIdx;
+      var f = (idx >= 0 && idx < frames.length) ? frames[idx] : null;
+      var payload = {
+        share_id: doc.share_id || "",
+        run_id: doc.run_id || "",
+        step_index: frames.length ? (idx + 1) : 0,
+        step_kind: f ? (f.kind || "telemetry") : "",
+        event_id: (f && f.kind === "telemetry" && f.id) ? f.id : "",
+        frame_seq: (f && (f.kind === "frame" || f.kind === "command") && f.seq > 0) ? f.seq : 0,
+        branch: (f && f.branch) ? f.branch : "",
+        suggested_action: actSel.value || "deny",
+        severity: sevSel.value || "high",
+        reason: trimStr(reasonTa.value || "")
+      };
+      submitBtn.disabled = true;
+      statusEl.hidden = false;
+      statusEl.className = "wt-flag-pop-status";
+      statusEl.textContent = "Flagging step…";
+      fetch("/api/watchtower/flags", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {"Content-Type": "application/json", "Accept": "application/json"},
+        body: JSON.stringify(payload)
+      })
+        .then(function (res) {
+          return res.text().then(function (txt) {
+            var body = null;
+            try { body = txt ? JSON.parse(txt) : null; } catch (_) {}
+            if (!res.ok) throw new Error((body && (body.error || body.message)) || ("HTTP " + res.status));
+            return body;
+          });
+        })
+        .then(function (created) {
+          submitBtn.disabled = false;
+          markStepFlagged(created);
+          syncActiveFlagButtons();
+          statusEl.className = "wt-flag-pop-status is-ok";
+          statusEl.textContent = "Flagged for Watchtower review.";
+          var linkEl = document.createElement("a");
+          linkEl.href = "/app/watchtower#flagged";
+          linkEl.textContent = "Open Flagged Steps →";
+          statusEl.appendChild(linkEl);
+        })
+        .catch(function (err) {
+          submitBtn.disabled = false;
+          statusEl.className = "wt-flag-pop-status is-err";
+          statusEl.textContent = "Could not flag step: " + err.message;
+        });
+    });
+
+    wtFlagPop.appendChild(head);
+    wtFlagPop.appendChild(stepBox);
+    wtFlagPop.appendChild(hint);
+    wtFlagPop.appendChild(form);
+    document.body.appendChild(wtFlagPop);
+
+    listenGlobal(document, "pointerdown", function (ev) {
+      if (!wtFlagPop || wtFlagPop.hidden) return;
+      if (wtFlagPop.contains(ev.target)) return;
+      if (wtFlagAnchor && wtFlagAnchor.contains && wtFlagAnchor.contains(ev.target)) return;
+      closeWatchtowerFlagPopover();
+    }, true);
+    listenGlobal(document, "keydown", function (ev) {
+      if (ev.key === "Escape" && wtFlagPop && !wtFlagPop.hidden) {
+        closeWatchtowerFlagPopover();
+      }
+    });
+    return wtFlagPop;
+  }
+  function openWatchtowerFlagPopover(anchorEl, stepIdx) {
+    if (!canFlagWatchtower) return;
+    closeViewerSharePop();
+    var pop = ensureWatchtowerFlagPopover();
+    wtFlagAnchor = anchorEl || null;
+    wtFlagStepIdx = (typeof stepIdx === "number" && stepIdx >= 0) ? stepIdx : index;
+    var stepBox = pop.querySelector("[data-wt-flag-pop-step]");
+    if (stepBox) stepBox.textContent = summarizeStepForFlagPop(wtFlagStepIdx);
+    var statusEl = pop.querySelector("[data-wt-flag-pop-status]");
+    if (statusEl) { statusEl.hidden = true; statusEl.textContent = ""; }
+    var ta = pop.querySelector('textarea[name="reason"]');
+    if (ta) ta.value = "";
+    pop.hidden = false;
+    positionWatchtowerFlagPop(anchorEl);
+    if (ta) {
+      try { ta.focus({preventScroll: true}); } catch (_) { ta.focus(); }
+    }
+  }
+  if (transportFlagBtn) {
+    transportFlagBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      openWatchtowerFlagPopover(transportFlagBtn, index);
+    });
+  }
+  if (inspectorFlagBtn) {
+    inspectorFlagBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      openWatchtowerFlagPopover(inspectorFlagBtn, index);
+    });
+  }
+  syncActiveFlagButtons();
+  if (canFlagWatchtower && doc.run_id) {
+    fetch("/api/watchtower/flags?run_id=" + encodeURIComponent(doc.run_id) + "&status=all&limit=200", {
+      credentials: "same-origin",
+      headers: {"Accept": "application/json"}
+    })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (stepDisposed || !data || !Array.isArray(data.flags) || !data.flags.length) return;
+        data.flags.forEach(markStepFlagged);
+        syncActiveFlagButtons();
+      })
+      .catch(function () {});
+  }
   function focusStepSearch(ev, opts) {
     if (!stepSearchInput || !viewBarEl || viewBarEl.hidden) return false;
     ev.preventDefault();
@@ -15387,6 +15747,12 @@
       viewerSharePop = null;
     }
     viewerShareAnchor = null;
+    closeWatchtowerFlagPopover();
+    if (wtFlagPop && wtFlagPop.parentNode) {
+      wtFlagPop.parentNode.removeChild(wtFlagPop);
+      wtFlagPop = null;
+    }
+    wtFlagAnchor = null;
     if (stopStepLiveSyncFn) {
       try { stopStepLiveSyncFn(); } catch (e) {}
       stopStepLiveSyncFn = null;

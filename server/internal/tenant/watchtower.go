@@ -1253,3 +1253,302 @@ func truncStr(s string, max int) string {
 	}
 	return s
 }
+
+// WatchtowerFlagFilter narrows flagged-step queries for the Watchtower Flagged Steps tab.
+type WatchtowerFlagFilter struct {
+	Status    string
+	EventType string
+	RunID     string
+	Query     string
+	Limit     int
+}
+
+const watchtowerStepFlagColumns = `
+	id, org_id, status, severity, suggested_action, reason, flagged_by, created_at, created_unix,
+	run_id, share_id, session_id, session_title, run_name, run_prompt, run_owner, run_status,
+	harness, model, repo, git_branch, hostname, workspace,
+	step_index, total_steps, step_kind, event_kind, event_id, frame_seq, branch,
+	step_url, step_ts, step_status, duration_ms,
+	watchtower_event_type, tool_name, mcp_server, target, command, cwd, shell,
+	has_exit_code, exit_code, url, app, window_title, image_url, thumb_url,
+	step_text, step_args, step_result, context_before_json, context_after_json,
+	resolved_by, resolved_at, resolution_note,
+	created_rule_source, created_config_file, created_rule_id, created_rule_action`
+
+// RunBelongsToOrg reports whether runID exists inside orgID.
+func (d *DB) RunBelongsToOrg(ctx context.Context, orgID, runID string) bool {
+	if orgID == "" || runID == "" {
+		return false
+	}
+	var found int
+	_ = d.queryOrg(ctx, orgID, func(tx sqlExec) error {
+		return tx.QueryRowContext(ctx, d.rebind(`SELECT 1 FROM runs WHERE org_id = ? AND id = ? LIMIT 1`), orgID, runID).Scan(&found)
+	})
+	return found == 1
+}
+
+// CreateWatchtowerStepFlag persists a flagged replay step with full run intent,
+// payload, and surrounding step context for Watchtower admin review.
+func (d *DB) CreateWatchtowerStepFlag(ctx context.Context, p Principal, rec watchtower.StepFlagRecord) (watchtower.StepFlagRecord, error) {
+	now := time.Now().UTC()
+	if rec.ID == "" {
+		rec.ID = wtNewID("wtf")
+	}
+	rec.OrgID = p.OrgID
+	if rec.Status == "" {
+		rec.Status = watchtower.FlagStatusOpen
+	}
+	rec.Severity = watchtower.NormalizeFlagSeverity(rec.Severity)
+	rec.SuggestedAction = watchtower.NormalizeSuggestedAction(rec.SuggestedAction)
+	rec.Reason = truncStr(rec.Reason, watchtower.MaxFlagReasonBytes)
+	if rec.FlaggedBy == "" {
+		rec.FlaggedBy = truncStr(p.Email, 200)
+	}
+	rec.CreatedAt = now.Format(time.RFC3339)
+	rec.CreatedAtUnix = now.Unix()
+	if rec.StepKind == "" {
+		rec.StepKind = "telemetry"
+	}
+
+	hasExit, exitCode := 0, 0
+	if rec.ExitCode != nil {
+		hasExit = 1
+		exitCode = *rec.ExitCode
+	}
+	beforeJSON := "[]"
+	if len(rec.ContextBefore) > 0 {
+		if b, err := json.Marshal(rec.ContextBefore); err == nil {
+			beforeJSON = string(b)
+		}
+	}
+	afterJSON := "[]"
+	if len(rec.ContextAfter) > 0 {
+		if b, err := json.Marshal(rec.ContextAfter); err == nil {
+			afterJSON = string(b)
+		}
+	}
+
+	err := d.queryOrg(ctx, p.OrgID, func(tx sqlExec) error {
+		_, err := tx.ExecContext(ctx, d.rebind(`
+			INSERT INTO watchtower_step_flags (`+watchtowerStepFlagColumns+`)
+			VALUES (
+				?, ?, ?, ?, ?, ?, ?, ?, ?,
+				?, ?, ?, ?, ?, ?, ?, ?,
+				?, ?, ?, ?, ?, ?,
+				?, ?, ?, ?, ?, ?, ?,
+				?, ?, ?, ?,
+				?, ?, ?, ?, ?, ?, ?,
+				?, ?, ?, ?, ?, ?, ?,
+				?, ?, ?, ?, ?,
+				'', '', '',
+				'', '', '', ''
+			)`),
+			rec.ID, rec.OrgID, rec.Status, rec.Severity, rec.SuggestedAction, rec.Reason, rec.FlaggedBy, rec.CreatedAt, rec.CreatedAtUnix,
+			truncStr(rec.RunID, 128), truncStr(rec.ShareID, 128), truncStr(rec.SessionID, 128),
+			truncStr(rec.SessionTitle, 240), truncStr(rec.RunName, 240), truncStr(rec.RunPrompt, watchtower.MaxFlagPromptBytes),
+			truncStr(rec.RunOwner, 200), truncStr(rec.RunStatus, 64),
+			truncStr(rec.Harness, 64), truncStr(rec.Model, 120), truncStr(rec.Repo, 200),
+			truncStr(rec.GitBranch, 120), truncStr(rec.Hostname, 128), truncStr(rec.Workspace, 300),
+			rec.StepIndex, rec.TotalSteps, truncStr(rec.StepKind, 32), truncStr(rec.EventKind, 64),
+			truncStr(rec.EventID, 160), rec.FrameSeq, truncStr(rec.Branch, 128),
+			truncStr(rec.StepURL, 512), truncStr(rec.StepTs, 64), truncStr(rec.StepStatus, 64), rec.DurationMS,
+			truncStr(rec.WatchtowerEventType, 64), truncStr(rec.ToolName, 180), truncStr(rec.MCPServer, 120),
+			truncStr(rec.Target, 300), truncStr(rec.Command, watchtower.MaxFlagFieldBytes),
+			truncStr(rec.Cwd, 400), truncStr(rec.Shell, 64),
+			hasExit, exitCode, truncStr(rec.URL, 1000), truncStr(rec.App, 160), truncStr(rec.WindowTitle, 300),
+			truncStr(rec.ImageURL, 512), truncStr(rec.ThumbURL, 512),
+			truncStr(rec.StepText, watchtower.MaxFlagFieldBytes), truncStr(rec.StepArgs, watchtower.MaxFlagFieldBytes),
+			truncStr(rec.StepResult, watchtower.MaxFlagFieldBytes), beforeJSON, afterJSON)
+		return err
+	})
+	if err != nil {
+		return watchtower.StepFlagRecord{}, err
+	}
+	rec.SuggestedRule = watchtower.SuggestRuleForFlag(rec)
+	d.Audit(ctx, p, "watchtower_flag_step", rec.RunID, rec.ID, rec.StepIndex)
+	return rec, nil
+}
+
+// GetWatchtowerStepFlag fetches one flagged step record within orgID.
+func (d *DB) GetWatchtowerStepFlag(ctx context.Context, orgID, id string) (watchtower.StepFlagRecord, error) {
+	var rec watchtower.StepFlagRecord
+	err := d.queryOrg(ctx, orgID, func(tx sqlExec) error {
+		row := tx.QueryRowContext(ctx, d.rebind(`
+			SELECT `+watchtowerStepFlagColumns+`
+			FROM watchtower_step_flags
+			WHERE org_id = ? AND id = ?`), orgID, id)
+		var err error
+		rec, err = scanStepFlagRow(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrWatchtowerNotFound
+		}
+		return err
+	})
+	return rec, err
+}
+
+// ListWatchtowerStepFlags returns filtered flagged steps and per-status counts for orgID.
+func (d *DB) ListWatchtowerStepFlags(ctx context.Context, orgID string, f WatchtowerFlagFilter) ([]watchtower.StepFlagRecord, watchtower.StepFlagCounts, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var counts watchtower.StepFlagCounts
+	out := make([]watchtower.StepFlagRecord, 0, 16)
+	err := d.queryOrg(ctx, orgID, func(tx sqlExec) error {
+		cRows, err := tx.QueryContext(ctx, d.rebind(`
+			SELECT status, COUNT(*)
+			FROM watchtower_step_flags
+			WHERE org_id = ?
+			GROUP BY status`), orgID)
+		if err != nil {
+			return err
+		}
+		for cRows.Next() {
+			var st string
+			var n int64
+			if err := cRows.Scan(&st, &n); err != nil {
+				cRows.Close()
+				return err
+			}
+			counts.Total += n
+			switch st {
+			case watchtower.FlagStatusOpen:
+				counts.Open = n
+			case watchtower.FlagStatusBlocked:
+				counts.Blocked = n
+			case watchtower.FlagStatusDismissed:
+				counts.Dismissed = n
+			}
+		}
+		cRows.Close()
+
+		conds := []string{"org_id = ?"}
+		args := []any{orgID}
+		if st := strings.ToLower(strings.TrimSpace(f.Status)); st != "" && st != "all" {
+			conds = append(conds, "status = ?")
+			args = append(args, st)
+		}
+		if et := strings.ToLower(strings.TrimSpace(f.EventType)); et != "" && et != "all" {
+			conds = append(conds, "(LOWER(watchtower_event_type) = ? OR LOWER(event_kind) = ? OR LOWER(step_kind) = ?)")
+			args = append(args, et, et, et)
+		}
+		if rid := strings.TrimSpace(f.RunID); rid != "" {
+			conds = append(conds, "run_id = ?")
+			args = append(args, rid)
+		}
+		if q := strings.ToLower(strings.TrimSpace(f.Query)); q != "" {
+			like := "%" + q + "%"
+			conds = append(conds, `(LOWER(reason) LIKE ? OR LOWER(tool_name) LIKE ? OR LOWER(command) LIKE ? OR LOWER(target) LIKE ? OR LOWER(run_prompt) LIKE ? OR LOWER(step_text) LIKE ? OR LOWER(repo) LIKE ? OR LOWER(flagged_by) LIKE ? OR LOWER(mcp_server) LIKE ?)`)
+			args = append(args, like, like, like, like, like, like, like, like, like)
+		}
+		args = append(args, limit)
+		rows, err := tx.QueryContext(ctx, d.rebind(`
+			SELECT `+watchtowerStepFlagColumns+`
+			FROM watchtower_step_flags
+			WHERE `+strings.Join(conds, " AND ")+`
+			ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, created_unix DESC
+			LIMIT ?`), args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			rec, err := scanStepFlagRow(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, rec)
+		}
+		return rows.Err()
+	})
+	return out, counts, err
+}
+
+// UpdateWatchtowerStepFlagResolution marks a flagged step blocked, dismissed, or reopened.
+func (d *DB) UpdateWatchtowerStepFlagResolution(ctx context.Context, p Principal, id, status, note, ruleSource, configFile, ruleID, ruleAction string) (watchtower.StepFlagRecord, error) {
+	norm := watchtower.NormalizeFlagStatus(status)
+	if norm == "" {
+		return watchtower.StepFlagRecord{}, fmt.Errorf("invalid flag status %q", status)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	resolvedBy := truncStr(p.Email, 200)
+	resolvedAt := now
+	resNote := truncStr(note, watchtower.MaxFlagReasonBytes)
+	if norm == watchtower.FlagStatusOpen {
+		resolvedBy = ""
+		resolvedAt = ""
+		resNote = ""
+		ruleSource = ""
+		configFile = ""
+		ruleID = ""
+		ruleAction = ""
+	}
+	var rec watchtower.StepFlagRecord
+	err := d.queryOrg(ctx, p.OrgID, func(tx sqlExec) error {
+		res, err := tx.ExecContext(ctx, d.rebind(`
+			UPDATE watchtower_step_flags
+			SET status = ?,
+			    resolved_by = ?,
+			    resolved_at = ?,
+			    resolution_note = ?,
+			    created_rule_source = ?,
+			    created_config_file = ?,
+			    created_rule_id = ?,
+			    created_rule_action = ?
+			WHERE org_id = ? AND id = ?`),
+			norm, resolvedBy, resolvedAt, resNote,
+			truncStr(ruleSource, 32), truncStr(configFile, 128), truncStr(ruleID, 128), truncStr(ruleAction, 32),
+			p.OrgID, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrWatchtowerNotFound
+		}
+		row := tx.QueryRowContext(ctx, d.rebind(`
+			SELECT `+watchtowerStepFlagColumns+`
+			FROM watchtower_step_flags
+			WHERE org_id = ? AND id = ?`), p.OrgID, id)
+		rec, err = scanStepFlagRow(row)
+		return err
+	})
+	if err != nil {
+		return watchtower.StepFlagRecord{}, err
+	}
+	d.Audit(ctx, p, "watchtower_flag_"+norm, id, ruleID, 0)
+	return rec, nil
+}
+
+func scanStepFlagRow(row rowScanner) (watchtower.StepFlagRecord, error) {
+	var rec watchtower.StepFlagRecord
+	var hasExit, exitCode int
+	var beforeJSON, afterJSON string
+	err := row.Scan(
+		&rec.ID, &rec.OrgID, &rec.Status, &rec.Severity, &rec.SuggestedAction, &rec.Reason, &rec.FlaggedBy, &rec.CreatedAt, &rec.CreatedAtUnix,
+		&rec.RunID, &rec.ShareID, &rec.SessionID, &rec.SessionTitle, &rec.RunName, &rec.RunPrompt, &rec.RunOwner, &rec.RunStatus,
+		&rec.Harness, &rec.Model, &rec.Repo, &rec.GitBranch, &rec.Hostname, &rec.Workspace,
+		&rec.StepIndex, &rec.TotalSteps, &rec.StepKind, &rec.EventKind, &rec.EventID, &rec.FrameSeq, &rec.Branch,
+		&rec.StepURL, &rec.StepTs, &rec.StepStatus, &rec.DurationMS,
+		&rec.WatchtowerEventType, &rec.ToolName, &rec.MCPServer, &rec.Target, &rec.Command, &rec.Cwd, &rec.Shell,
+		&hasExit, &exitCode, &rec.URL, &rec.App, &rec.WindowTitle, &rec.ImageURL, &rec.ThumbURL,
+		&rec.StepText, &rec.StepArgs, &rec.StepResult, &beforeJSON, &afterJSON,
+		&rec.ResolvedBy, &rec.ResolvedAt, &rec.ResolutionNote,
+		&rec.CreatedRuleSource, &rec.CreatedConfigFile, &rec.CreatedRuleID, &rec.CreatedRuleAction,
+	)
+	if err != nil {
+		return watchtower.StepFlagRecord{}, err
+	}
+	if hasExit != 0 {
+		v := exitCode
+		rec.ExitCode = &v
+	}
+	if beforeJSON != "" && beforeJSON != "[]" {
+		_ = json.Unmarshal([]byte(beforeJSON), &rec.ContextBefore)
+	}
+	if afterJSON != "" && afterJSON != "[]" {
+		_ = json.Unmarshal([]byte(afterJSON), &rec.ContextAfter)
+	}
+	rec.SuggestedRule = watchtower.SuggestRuleForFlag(rec)
+	return rec, nil
+}

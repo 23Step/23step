@@ -143,6 +143,7 @@ __PUBLIC_BANNER__
         <div id="transport-share-actions" class="inline-share-group" data-ui-chrome="1">
           <button id="transport-copy-step" class="ghost btn-xs copy-url-btn" type="button" title="Copy URL to selected step">Copy step URL</button>
           <button id="transport-share-step" class="ghost btn-xs share-url-btn" type="button" aria-haspopup="dialog" title="Share selected step">Share</button>
+          <button id="transport-flag-step" class="ghost btn-xs flag-step-btn" type="button" aria-haspopup="dialog" title="Flag selected step for Watchtower review" hidden>Flag</button>
         </div>
         <label class="speed-ctrl"><span>Speed</span><select id="speed" aria-label="Speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
       </div>
@@ -244,6 +245,7 @@ __PUBLIC_BANNER__
         <div id="inspector-share-actions" class="inline-share-group" data-ui-chrome="1">
           <button id="inspector-copy-step" class="ghost btn-xs copy-url-btn" type="button" title="Copy URL to selected step">Copy URL</button>
           <button id="inspector-share-step" class="ghost btn-xs share-url-btn" type="button" aria-haspopup="dialog" title="Share selected step">Share</button>
+          <button id="inspector-flag-step" class="ghost btn-xs flag-step-btn" type="button" aria-haspopup="dialog" title="Flag selected step for Watchtower review" hidden>Flag</button>
         </div>
         <div id="expires-wrap" class="expires-wrap" hidden>
           <button id="expires" class="badge expires-badge" type="button" hidden></button>

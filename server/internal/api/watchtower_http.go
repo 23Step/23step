@@ -40,6 +40,12 @@ func (s *Server) registerWatchtowerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/watchtower/alerts/{id}", s.watchtowerGetAlert)
 	mux.HandleFunc("POST /api/watchtower/alerts/{id}/resolve", s.watchtowerResolveAlert)
 	mux.HandleFunc("GET /api/watchtower/votes", s.watchtowerListVotes)
+	mux.HandleFunc("GET /api/watchtower/flags", s.watchtowerListFlags)
+	mux.HandleFunc("POST /api/watchtower/flags", s.watchtowerCreateFlag)
+	mux.HandleFunc("GET /api/watchtower/flags/{id}", s.watchtowerGetFlag)
+	mux.HandleFunc("POST /api/watchtower/flags/{id}/test", s.watchtowerTestFlagRule)
+	mux.HandleFunc("POST /api/watchtower/flags/{id}/block", s.watchtowerBlockFlag)
+	mux.HandleFunc("POST /api/watchtower/flags/{id}/resolve", s.watchtowerResolveFlag)
 }
 
 func (s *Server) watchtowerPage(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +102,7 @@ func (s *Server) watchtowerPage(w http.ResponseWriter, r *http.Request) {
 		"WatchtowerCSS": assetURL("watchtower.css"),
 		"WatchtowerJS":  assetURL("watchtower.js"),
 		"Body":          template.HTML(viewer.WatchtowerBodyHTML),
-		"Bootstrap":     template.HTML(strings.ReplaceAll(string(bootstrapJSON), "</", `<\/`)),
+		"Bootstrap":     template.JS(strings.ReplaceAll(string(bootstrapJSON), "</", `<\/`)),
 	}); err != nil {
 		log.Printf("watchtower page: %v", err)
 	}
@@ -972,4 +978,389 @@ func (s *Server) recordPassiveInventoryFromTraceEvents(ctx context.Context, orgI
 		return
 	}
 	_, _, _ = s.accounts.UpsertWatchtowerInventory(ctx, orgID, userEmail, items)
+}
+
+func (s *Server) compiledWatchtowerEngine(ctx context.Context, orgID string) *watchtower.Engine {
+	bundle, err := s.accounts.WatchtowerConfigBundle(ctx, orgID)
+	if err != nil {
+		return nil
+	}
+	eng := watchtower.NewEngine()
+	if err := eng.CompileBundle(bundle); err != nil {
+		return nil
+	}
+	return eng
+}
+
+func (s *Server) watchtowerListFlags(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	flags, counts, err := s.accounts.ListWatchtowerStepFlags(r.Context(), p.OrgID, tenant.WatchtowerFlagFilter{
+		Status:    q.Get("status"),
+		EventType: q.Get("event_type"),
+		RunID:     q.Get("run_id"),
+		Query:     q.Get("q"),
+		Limit:     limit,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if eng := s.compiledWatchtowerEngine(r.Context(), p.OrgID); eng != nil {
+		for i := range flags {
+			flags[i].CurrentMatch = watchtower.EvaluateFlagCoverage(eng, flags[i])
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"flags":  flags,
+		"counts": counts,
+	})
+}
+
+func (s *Server) watchtowerGetFlag(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	rec, err := s.accounts.GetWatchtowerStepFlag(r.Context(), p.OrgID, id)
+	if err != nil {
+		if errors.Is(err, tenant.ErrWatchtowerNotFound) {
+			writeErr(w, http.StatusNotFound, "flagged step not found")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	if eng := s.compiledWatchtowerEngine(r.Context(), p.OrgID); eng != nil {
+		rec.CurrentMatch = watchtower.EvaluateFlagCoverage(eng, rec)
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) watchtowerCreateFlag(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	if p.Session {
+		tok := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+		if tok != "" {
+			if !s.csrfOK(p.Email, tok) {
+				writeErr(w, http.StatusForbidden, "invalid csrf")
+				return
+			}
+		} else if !sameSiteLogout(r) {
+			writeErr(w, http.StatusForbidden, "cross-site request rejected")
+			return
+		}
+	}
+	var req struct {
+		StepURL         string `json:"step_url"`
+		ShareID         string `json:"share_id"`
+		RunID           string `json:"run_id"`
+		StepIndex       int    `json:"step_index"`
+		StepKind        string `json:"step_kind"`
+		EventID         string `json:"event_id"`
+		FrameSeq        int    `json:"frame_seq"`
+		Branch          string `json:"branch"`
+		Reason          string `json:"reason"`
+		Severity        string `json:"severity"`
+		SuggestedAction string `json:"suggested_action"`
+	}
+	if err := readLimitedJSON(r, 32*1024, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	shareID := strings.TrimSpace(req.ShareID)
+	runID := strings.TrimSpace(req.RunID)
+	stepIdx := req.StepIndex
+	eventID := strings.TrimSpace(req.EventID)
+	if rawURL := strings.TrimSpace(req.StepURL); rawURL != "" {
+		parsedID, parsedIdx, parsedEv, ok := watchtower.ParseStepURLRef(rawURL)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid step_url (expected /s/<share_id>?step=N or share/run ID)")
+			return
+		}
+		if shareID == "" && runID == "" {
+			if contract.ValidShareID(parsedID) {
+				shareID = parsedID
+			} else if contract.ValidRunID(parsedID) {
+				runID = parsedID
+			} else {
+				shareID = parsedID
+			}
+		}
+		if stepIdx <= 0 && parsedIdx > 0 {
+			stepIdx = parsedIdx
+		}
+		if eventID == "" && parsedEv != "" {
+			eventID = parsedEv
+		}
+	}
+
+	ctx := r.Context()
+	var share contract.Share
+	var err error
+	if shareID != "" && contract.ValidShareID(shareID) {
+		share, err = s.shareByID(ctx, shareID)
+		if err != nil {
+			if errors.Is(err, errNotFound) {
+				writeErr(w, http.StatusNotFound, "step not found")
+				return
+			}
+			s.fail(w, err)
+			return
+		}
+	} else if runID != "" && contract.ValidRunID(runID) {
+		if !s.accounts.RunBelongsToOrg(ctx, p.OrgID, runID) {
+			writeErr(w, http.StatusNotFound, "step not found in your organization")
+			return
+		}
+		if sid := s.accounts.ShareIDForRun(ctx, p.OrgID, runID); sid != "" {
+			share, err = s.shareByID(ctx, sid)
+		} else {
+			share, err = s.ensureShare(ctx, runID, p.Email, contract.VisOrg)
+		}
+		if err != nil {
+			if errors.Is(err, errNotFound) {
+				writeErr(w, http.StatusNotFound, "step not found")
+				return
+			}
+			s.fail(w, err)
+			return
+		}
+	} else {
+		writeErr(w, http.StatusBadRequest, "share_id, run_id, or step_url is required")
+		return
+	}
+
+	if !s.accounts.RunBelongsToOrg(ctx, p.OrgID, share.RunID) {
+		writeErr(w, http.StatusNotFound, "step not found in your organization")
+		return
+	}
+	share = s.effectiveShare(ctx, share)
+	_, canView, _, _ := s.accessEffectiveForStep(ctx, r, share, true)
+	isAdmin := p.Email != "" && s.accounts.CanManageOrg(ctx, p.OrgID, p.Email)
+	if !canView && !isAdmin {
+		writeErr(w, http.StatusForbidden, "you do not have permission to view or flag this step")
+		return
+	}
+
+	doc, err := s.stepDocumentResolvedWithOptions(r, share, p.Email, false, isAdmin, false)
+	if err != nil {
+		if errors.Is(err, errNotFound) {
+			writeErr(w, http.StatusNotFound, "step not found")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+
+	rec, err := watchtower.ExtractStepFlagFromDocument(doc, watchtower.StepFlagSelector{
+		StepIndex: stepIdx,
+		StepKind:  strings.ToLower(strings.TrimSpace(req.StepKind)),
+		EventID:   eventID,
+		FrameSeq:  req.FrameSeq,
+		Branch:    strings.TrimSpace(req.Branch),
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rec.Reason = strings.TrimSpace(req.Reason)
+	rec.Severity = watchtower.NormalizeFlagSeverity(req.Severity)
+	rec.SuggestedAction = watchtower.NormalizeSuggestedAction(req.SuggestedAction)
+	rec.FlaggedBy = p.Email
+	if rec.FlaggedBy == "" {
+		rec.FlaggedBy = "api-key"
+	}
+
+	created, err := s.accounts.CreateWatchtowerStepFlag(ctx, p, rec)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if eng := s.compiledWatchtowerEngine(ctx, p.OrgID); eng != nil {
+		created.CurrentMatch = watchtower.EvaluateFlagCoverage(eng, created)
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) watchtowerTestFlagRule(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerRead(w, r)
+	if !ok {
+		return
+	}
+	if p.Session {
+		tok := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+		if !s.csrfOK(p.Email, tok) {
+			writeErr(w, http.StatusForbidden, "invalid csrf")
+			return
+		}
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	flag, err := s.accounts.GetWatchtowerStepFlag(r.Context(), p.OrgID, id)
+	if err != nil {
+		if errors.Is(err, tenant.ErrWatchtowerNotFound) {
+			writeErr(w, http.StatusNotFound, "flagged step not found")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	var req watchtower.BlockFlagRuleRequest
+	if err := readLimitedJSON(r, 32*1024, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	bundle, err := s.accounts.WatchtowerConfigBundle(r.Context(), p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Validate against the org's actual bundle (checks duplicate rule IDs & RE2 syntax).
+	if _, _, _, _, _, _, err := watchtower.AppendRuleToBundle(bundle, req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Test specifically whether THIS draft rule matches the flagged step.
+	isolated := watchtower.DefaultOffBundle(p.OrgID)
+	src, cfgFile, _, _, _, updatedYAML, err := watchtower.AppendRuleToBundle(isolated, req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if src == watchtower.SourcePolicy {
+		isolated.PolicyPreset = watchtower.PresetCustom
+		isolated.PolicyYAML = updatedYAML
+	} else {
+		isolated.NetworkPreset = watchtower.PresetCustom
+		replaced := false
+		for i := range isolated.NetworkFiles {
+			if isolated.NetworkFiles[i].Name == cfgFile {
+				isolated.NetworkFiles[i].Content = updatedYAML
+				replaced = true
+			}
+		}
+		if !replaced {
+			isolated.NetworkFiles = append(isolated.NetworkFiles, watchtower.NetworkFileDoc{
+				Name:    cfgFile,
+				Kind:    watchtower.InferNetworkFileKind(cfgFile),
+				Content: updatedYAML,
+			})
+		}
+	}
+	eng := watchtower.NewEngine()
+	if err := eng.CompileBundle(isolated); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	match := watchtower.EvaluateFlagCoverage(eng, flag)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"valid":   true,
+		"matched": match != nil && match.Matched,
+		"match":   match,
+	})
+}
+
+func (s *Server) watchtowerBlockFlag(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	ctx := r.Context()
+	if _, err := s.accounts.GetWatchtowerStepFlag(ctx, p.OrgID, id); err != nil {
+		if errors.Is(err, tenant.ErrWatchtowerNotFound) {
+			writeErr(w, http.StatusNotFound, "flagged step not found")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	var req watchtower.BlockFlagRuleRequest
+	if err := readLimitedJSON(r, 32*1024, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	bundle, err := s.accounts.WatchtowerConfigBundle(ctx, p.OrgID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	src, cfgFile, kind, ruleID, action, updatedYAML, err := watchtower.AppendRuleToBundle(bundle, req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var nextBundle watchtower.ConfigBundle
+	if src == watchtower.SourcePolicy {
+		nextBundle, err = s.accounts.SaveWatchtowerPolicy(ctx, p, watchtower.PresetCustom, updatedYAML)
+	} else {
+		nextBundle, err = s.accounts.SaveWatchtowerNetworkFile(ctx, p, cfgFile, kind, updatedYAML)
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	nextBundle.CanManage = true
+
+	note := strings.TrimSpace(req.ResolutionNote)
+	if note == "" {
+		note = fmt.Sprintf("Added %s rule %s to %s", strings.ToUpper(action), ruleID, cfgFile)
+	}
+	updatedFlag, err := s.accounts.UpdateWatchtowerStepFlagResolution(ctx, p, id, watchtower.FlagStatusBlocked, note, src, cfgFile, ruleID, action)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	eng := watchtower.NewEngine()
+	if eng.CompileBundle(nextBundle) == nil {
+		updatedFlag.CurrentMatch = watchtower.EvaluateFlagCoverage(eng, updatedFlag)
+	}
+	w.Header().Set("ETag", nextBundle.ETag)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"flag":   updatedFlag,
+		"config": withParsedPolicy(nextBundle),
+	})
+}
+
+func (s *Server) watchtowerResolveFlag(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireWatchtowerAdmin(w, r)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	var req struct {
+		Status         string `json:"status"`
+		ResolutionNote string `json:"resolution_note"`
+	}
+	if err := readLimitedJSON(r, 8192, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	st := strings.ToLower(strings.TrimSpace(req.Status))
+	if st != watchtower.FlagStatusDismissed && st != watchtower.FlagStatusOpen {
+		writeErr(w, http.StatusBadRequest, "status must be 'dismissed' or 'open'")
+		return
+	}
+	updated, err := s.accounts.UpdateWatchtowerStepFlagResolution(r.Context(), p, id, st, req.ResolutionNote, "", "", "", "")
+	if err != nil {
+		if errors.Is(err, tenant.ErrWatchtowerNotFound) {
+			writeErr(w, http.StatusNotFound, "flagged step not found")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	if eng := s.compiledWatchtowerEngine(r.Context(), p.OrgID); eng != nil {
+		updated.CurrentMatch = watchtower.EvaluateFlagCoverage(eng, updated)
+	}
+	writeJSON(w, http.StatusOK, updated)
 }

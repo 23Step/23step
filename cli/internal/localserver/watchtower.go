@@ -106,6 +106,69 @@ CREATE TABLE IF NOT EXISTS watchtower_rule_votes (
 	created_unix INTEGER NOT NULL DEFAULT 0,
 	UNIQUE (alert_id, vote)
 );
+CREATE TABLE IF NOT EXISTS watchtower_step_flags (
+	id TEXT PRIMARY KEY,
+	status TEXT NOT NULL DEFAULT 'open',
+	severity TEXT NOT NULL DEFAULT 'medium',
+	suggested_action TEXT NOT NULL DEFAULT 'deny',
+	reason TEXT NOT NULL DEFAULT '',
+	flagged_by TEXT NOT NULL DEFAULT 'local',
+	created_at TEXT NOT NULL,
+	created_unix INTEGER NOT NULL DEFAULT 0,
+	run_id TEXT NOT NULL DEFAULT '',
+	share_id TEXT NOT NULL DEFAULT '',
+	session_id TEXT NOT NULL DEFAULT '',
+	session_title TEXT NOT NULL DEFAULT '',
+	run_name TEXT NOT NULL DEFAULT '',
+	run_prompt TEXT NOT NULL DEFAULT '',
+	run_owner TEXT NOT NULL DEFAULT '',
+	run_status TEXT NOT NULL DEFAULT '',
+	harness TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	repo TEXT NOT NULL DEFAULT '',
+	git_branch TEXT NOT NULL DEFAULT '',
+	hostname TEXT NOT NULL DEFAULT '',
+	workspace TEXT NOT NULL DEFAULT '',
+	step_index INTEGER NOT NULL DEFAULT 0,
+	total_steps INTEGER NOT NULL DEFAULT 0,
+	step_kind TEXT NOT NULL DEFAULT 'telemetry',
+	event_kind TEXT NOT NULL DEFAULT '',
+	event_id TEXT NOT NULL DEFAULT '',
+	frame_seq INTEGER NOT NULL DEFAULT 0,
+	branch TEXT NOT NULL DEFAULT '',
+	step_url TEXT NOT NULL DEFAULT '',
+	step_ts TEXT NOT NULL DEFAULT '',
+	step_status TEXT NOT NULL DEFAULT '',
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	watchtower_event_type TEXT NOT NULL DEFAULT '',
+	tool_name TEXT NOT NULL DEFAULT '',
+	mcp_server TEXT NOT NULL DEFAULT '',
+	target TEXT NOT NULL DEFAULT '',
+	command TEXT NOT NULL DEFAULT '',
+	cwd TEXT NOT NULL DEFAULT '',
+	shell TEXT NOT NULL DEFAULT '',
+	has_exit_code INTEGER NOT NULL DEFAULT 0,
+	exit_code INTEGER NOT NULL DEFAULT 0,
+	url TEXT NOT NULL DEFAULT '',
+	app TEXT NOT NULL DEFAULT '',
+	window_title TEXT NOT NULL DEFAULT '',
+	image_url TEXT NOT NULL DEFAULT '',
+	thumb_url TEXT NOT NULL DEFAULT '',
+	step_text TEXT NOT NULL DEFAULT '',
+	step_args TEXT NOT NULL DEFAULT '',
+	step_result TEXT NOT NULL DEFAULT '',
+	context_before_json TEXT NOT NULL DEFAULT '[]',
+	context_after_json TEXT NOT NULL DEFAULT '[]',
+	resolved_by TEXT NOT NULL DEFAULT '',
+	resolved_at TEXT NOT NULL DEFAULT '',
+	resolution_note TEXT NOT NULL DEFAULT '',
+	created_rule_source TEXT NOT NULL DEFAULT '',
+	created_config_file TEXT NOT NULL DEFAULT '',
+	created_rule_id TEXT NOT NULL DEFAULT '',
+	created_rule_action TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_wt_flags_status ON watchtower_step_flags(status, created_unix DESC);
+CREATE INDEX IF NOT EXISTS idx_wt_flags_run ON watchtower_step_flags(run_id, created_unix DESC);
 `
 
 func localWTID(prefix string) string {
@@ -132,6 +195,12 @@ func (s *Server) registerLocalWatchtowerRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/watchtower/alerts/{id}", s.handleLocalWTGetAlert)
 	m.HandleFunc("POST /api/watchtower/alerts/{id}/resolve", s.handleLocalWTResolveAlert)
 	m.HandleFunc("GET /api/watchtower/votes", s.handleLocalWTListVotes)
+	m.HandleFunc("GET /api/watchtower/flags", s.handleLocalWTListFlags)
+	m.HandleFunc("POST /api/watchtower/flags", s.handleLocalWTCreateFlag)
+	m.HandleFunc("GET /api/watchtower/flags/{id}", s.handleLocalWTGetFlag)
+	m.HandleFunc("POST /api/watchtower/flags/{id}/test", s.handleLocalWTTestFlagRule)
+	m.HandleFunc("POST /api/watchtower/flags/{id}/block", s.handleLocalWTBlockFlag)
+	m.HandleFunc("POST /api/watchtower/flags/{id}/resolve", s.handleLocalWTResolveFlag)
 }
 
 var localWatchtowerPageTmpl = template.Must(template.New("local_watchtower").Parse(
@@ -175,7 +244,7 @@ func (s *Server) handleLocalWatchtowerPage(w http.ResponseWriter, r *http.Reques
 		"WatchtowerCSS": localAssetURL("watchtower.css"),
 		"WatchtowerJS":  localAssetURL("watchtower.js"),
 		"Body":          template.HTML(viewer.WatchtowerBodyHTML),
-		"Bootstrap":     template.HTML(strings.ReplaceAll(string(boot), "</", `<\/`)),
+		"Bootstrap":     template.JS(strings.ReplaceAll(string(boot), "</", `<\/`)),
 	})
 }
 
@@ -1300,4 +1369,474 @@ func (s *Server) mcpListWatchtowerInventory(ctx context.Context, args map[string
 			"items":  items,
 		},
 	}, nil
+}
+
+const localWTFlagColumns = `
+	id, status, severity, suggested_action, reason, flagged_by, created_at, created_unix,
+	run_id, share_id, session_id, session_title, run_name, run_prompt, run_owner, run_status,
+	harness, model, repo, git_branch, hostname, workspace,
+	step_index, total_steps, step_kind, event_kind, event_id, frame_seq, branch,
+	step_url, step_ts, step_status, duration_ms,
+	watchtower_event_type, tool_name, mcp_server, target, command, cwd, shell,
+	has_exit_code, exit_code, url, app, window_title, image_url, thumb_url,
+	step_text, step_args, step_result, context_before_json, context_after_json,
+	resolved_by, resolved_at, resolution_note,
+	created_rule_source, created_config_file, created_rule_id, created_rule_action`
+
+type localRowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanLocalWTFlagRow(row localRowScanner) (watchtower.StepFlagRecord, error) {
+	var rec watchtower.StepFlagRecord
+	var hasExit, exitCode int
+	var beforeJSON, afterJSON string
+	err := row.Scan(
+		&rec.ID, &rec.Status, &rec.Severity, &rec.SuggestedAction, &rec.Reason, &rec.FlaggedBy, &rec.CreatedAt, &rec.CreatedAtUnix,
+		&rec.RunID, &rec.ShareID, &rec.SessionID, &rec.SessionTitle, &rec.RunName, &rec.RunPrompt, &rec.RunOwner, &rec.RunStatus,
+		&rec.Harness, &rec.Model, &rec.Repo, &rec.GitBranch, &rec.Hostname, &rec.Workspace,
+		&rec.StepIndex, &rec.TotalSteps, &rec.StepKind, &rec.EventKind, &rec.EventID, &rec.FrameSeq, &rec.Branch,
+		&rec.StepURL, &rec.StepTs, &rec.StepStatus, &rec.DurationMS,
+		&rec.WatchtowerEventType, &rec.ToolName, &rec.MCPServer, &rec.Target, &rec.Command, &rec.Cwd, &rec.Shell,
+		&hasExit, &exitCode, &rec.URL, &rec.App, &rec.WindowTitle, &rec.ImageURL, &rec.ThumbURL,
+		&rec.StepText, &rec.StepArgs, &rec.StepResult, &beforeJSON, &afterJSON,
+		&rec.ResolvedBy, &rec.ResolvedAt, &rec.ResolutionNote,
+		&rec.CreatedRuleSource, &rec.CreatedConfigFile, &rec.CreatedRuleID, &rec.CreatedRuleAction,
+	)
+	if err != nil {
+		return watchtower.StepFlagRecord{}, err
+	}
+	rec.OrgID = "local"
+	if hasExit != 0 {
+		v := exitCode
+		rec.ExitCode = &v
+	}
+	if beforeJSON != "" && beforeJSON != "[]" {
+		_ = json.Unmarshal([]byte(beforeJSON), &rec.ContextBefore)
+	}
+	if afterJSON != "" && afterJSON != "[]" {
+		_ = json.Unmarshal([]byte(afterJSON), &rec.ContextAfter)
+	}
+	rec.SuggestedRule = watchtower.SuggestRuleForFlag(rec)
+	return rec, nil
+}
+
+func (s *Server) localCompiledWTEngine(ctx context.Context) *watchtower.Engine {
+	b, err := s.store.WatchtowerConfig(ctx)
+	if err != nil {
+		return nil
+	}
+	eng := watchtower.NewEngine()
+	if err := eng.CompileBundle(b); err != nil {
+		return nil
+	}
+	return eng
+}
+
+func (st *Store) getLocalWTFlag(ctx context.Context, id string) (watchtower.StepFlagRecord, error) {
+	row := st.db.QueryRowContext(ctx, `SELECT `+localWTFlagColumns+` FROM watchtower_step_flags WHERE id = ?`, id)
+	return scanLocalWTFlagRow(row)
+}
+
+func (s *Server) handleLocalWTListFlags(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	var counts watchtower.StepFlagCounts
+	if cRows, err := s.store.db.QueryContext(r.Context(), `SELECT status, COUNT(*) FROM watchtower_step_flags GROUP BY status`); err == nil {
+		for cRows.Next() {
+			var st string
+			var n int64
+			if cRows.Scan(&st, &n) == nil {
+				counts.Total += n
+				switch st {
+				case watchtower.FlagStatusOpen:
+					counts.Open = n
+				case watchtower.FlagStatusBlocked:
+					counts.Blocked = n
+				case watchtower.FlagStatusDismissed:
+					counts.Dismissed = n
+				}
+			}
+		}
+		cRows.Close()
+	}
+
+	q := r.URL.Query()
+	conds := []string{"1=1"}
+	var args []any
+	if st := strings.ToLower(strings.TrimSpace(q.Get("status"))); st != "" && st != "all" {
+		conds = append(conds, "status = ?")
+		args = append(args, st)
+	}
+	if et := strings.ToLower(strings.TrimSpace(q.Get("event_type"))); et != "" && et != "all" {
+		conds = append(conds, "(LOWER(watchtower_event_type) = ? OR LOWER(event_kind) = ? OR LOWER(step_kind) = ?)")
+		args = append(args, et, et, et)
+	}
+	if rid := strings.TrimSpace(q.Get("run_id")); rid != "" {
+		conds = append(conds, "run_id = ?")
+		args = append(args, rid)
+	}
+	if search := strings.ToLower(strings.TrimSpace(q.Get("q"))); search != "" {
+		like := "%" + search + "%"
+		conds = append(conds, `(LOWER(reason) LIKE ? OR LOWER(tool_name) LIKE ? OR LOWER(command) LIKE ? OR LOWER(target) LIKE ? OR LOWER(run_prompt) LIKE ? OR LOWER(step_text) LIKE ? OR LOWER(repo) LIKE ? OR LOWER(flagged_by) LIKE ? OR LOWER(mcp_server) LIKE ?)`)
+		args = append(args, like, like, like, like, like, like, like, like, like)
+	}
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	args = append(args, limit)
+	rows, err := s.store.db.QueryContext(r.Context(), `
+		SELECT `+localWTFlagColumns+`
+		FROM watchtower_step_flags
+		WHERE `+strings.Join(conds, " AND ")+`
+		ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC, created_unix DESC
+		LIMIT ?`, args...)
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	flags := make([]watchtower.StepFlagRecord, 0, 16)
+	for rows.Next() {
+		rec, err := scanLocalWTFlagRow(rows)
+		if err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		flags = append(flags, rec)
+	}
+	if eng := s.localCompiledWTEngine(r.Context()); eng != nil {
+		for i := range flags {
+			flags[i].CurrentMatch = watchtower.EvaluateFlagCoverage(eng, flags[i])
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"flags":  flags,
+		"counts": counts,
+	})
+}
+
+func (s *Server) handleLocalWTGetFlag(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	rec, err := s.store.getLocalWTFlag(r.Context(), strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		writeJSONErr(w, http.StatusNotFound, "flagged step not found")
+		return
+	}
+	if eng := s.localCompiledWTEngine(r.Context()); eng != nil {
+		rec.CurrentMatch = watchtower.EvaluateFlagCoverage(eng, rec)
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleLocalWTCreateFlag(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	var req struct {
+		StepURL         string `json:"step_url"`
+		ShareID         string `json:"share_id"`
+		RunID           string `json:"run_id"`
+		StepIndex       int    `json:"step_index"`
+		StepKind        string `json:"step_kind"`
+		EventID         string `json:"event_id"`
+		FrameSeq        int    `json:"frame_seq"`
+		Branch          string `json:"branch"`
+		Reason          string `json:"reason"`
+		Severity        string `json:"severity"`
+		SuggestedAction string `json:"suggested_action"`
+	}
+	if err := readLocalJSON(r, 32*1024, &req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	targetID := strings.TrimSpace(req.RunID)
+	if targetID == "" {
+		targetID = strings.TrimSpace(req.ShareID)
+	}
+	stepIdx := req.StepIndex
+	eventID := strings.TrimSpace(req.EventID)
+	if rawURL := strings.TrimSpace(req.StepURL); rawURL != "" {
+		parsedID, parsedIdx, parsedEv, ok := watchtower.ParseStepURLRef(rawURL)
+		if !ok {
+			writeJSONErr(w, http.StatusBadRequest, "invalid step_url")
+			return
+		}
+		if targetID == "" {
+			targetID = parsedID
+		}
+		if stepIdx <= 0 && parsedIdx > 0 {
+			stepIdx = parsedIdx
+		}
+		if eventID == "" && parsedEv != "" {
+			eventID = parsedEv
+		}
+	}
+	if targetID == "" {
+		writeJSONErr(w, http.StatusBadRequest, "run_id, share_id, or step_url is required")
+		return
+	}
+	doc, _, err := s.buildStepDocument(r.Context(), "", targetID)
+	if err != nil {
+		writeJSONErr(w, http.StatusNotFound, "step not found")
+		return
+	}
+	rec, err := watchtower.ExtractStepFlagFromDocument(doc, watchtower.StepFlagSelector{
+		StepIndex: stepIdx,
+		StepKind:  strings.ToLower(strings.TrimSpace(req.StepKind)),
+		EventID:   eventID,
+		FrameSeq:  req.FrameSeq,
+		Branch:    strings.TrimSpace(req.Branch),
+	})
+	if err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	now := time.Now().UTC()
+	rec.ID = localWTID("wtf")
+	rec.OrgID = "local"
+	rec.Status = watchtower.FlagStatusOpen
+	rec.Reason = strings.TrimSpace(req.Reason)
+	if len(rec.Reason) > watchtower.MaxFlagReasonBytes {
+		rec.Reason = rec.Reason[:watchtower.MaxFlagReasonBytes]
+	}
+	rec.Severity = watchtower.NormalizeFlagSeverity(req.Severity)
+	rec.SuggestedAction = watchtower.NormalizeSuggestedAction(req.SuggestedAction)
+	rec.FlaggedBy = "local"
+	rec.CreatedAt = now.Format(time.RFC3339)
+	rec.CreatedAtUnix = now.Unix()
+
+	hasExit, exitCode := 0, 0
+	if rec.ExitCode != nil {
+		hasExit = 1
+		exitCode = *rec.ExitCode
+	}
+	beforeJSON := "[]"
+	if len(rec.ContextBefore) > 0 {
+		if b, err := json.Marshal(rec.ContextBefore); err == nil {
+			beforeJSON = string(b)
+		}
+	}
+	afterJSON := "[]"
+	if len(rec.ContextAfter) > 0 {
+		if b, err := json.Marshal(rec.ContextAfter); err == nil {
+			afterJSON = string(b)
+		}
+	}
+	_, err = s.store.db.ExecContext(r.Context(), `
+		INSERT INTO watchtower_step_flags (`+localWTFlagColumns+`)
+		VALUES (
+			?, ?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?,
+			'', '', '',
+			'', '', '', ''
+		)`,
+		rec.ID, rec.Status, rec.Severity, rec.SuggestedAction, rec.Reason, rec.FlaggedBy, rec.CreatedAt, rec.CreatedAtUnix,
+		rec.RunID, rec.ShareID, rec.SessionID, rec.SessionTitle, rec.RunName, rec.RunPrompt, rec.RunOwner, rec.RunStatus,
+		rec.Harness, rec.Model, rec.Repo, rec.GitBranch, rec.Hostname, rec.Workspace,
+		rec.StepIndex, rec.TotalSteps, rec.StepKind, rec.EventKind, rec.EventID, rec.FrameSeq, rec.Branch,
+		rec.StepURL, rec.StepTs, rec.StepStatus, rec.DurationMS,
+		rec.WatchtowerEventType, rec.ToolName, rec.MCPServer, rec.Target, rec.Command, rec.Cwd, rec.Shell,
+		hasExit, exitCode, rec.URL, rec.App, rec.WindowTitle, rec.ImageURL, rec.ThumbURL,
+		rec.StepText, rec.StepArgs, rec.StepResult, beforeJSON, afterJSON)
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	rec.SuggestedRule = watchtower.SuggestRuleForFlag(rec)
+	if eng := s.localCompiledWTEngine(r.Context()); eng != nil {
+		rec.CurrentMatch = watchtower.EvaluateFlagCoverage(eng, rec)
+	}
+	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (s *Server) handleLocalWTTestFlagRule(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	flag, err := s.store.getLocalWTFlag(r.Context(), strings.TrimSpace(r.PathValue("id")))
+	if err != nil {
+		writeJSONErr(w, http.StatusNotFound, "flagged step not found")
+		return
+	}
+	var req watchtower.BlockFlagRuleRequest
+	if err := readLocalJSON(r, 32*1024, &req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	bundle, _ := s.store.WatchtowerConfig(r.Context())
+	if _, _, _, _, _, _, err := watchtower.AppendRuleToBundle(bundle, req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	isolated := watchtower.DefaultOffBundle("local")
+	src, cfgFile, _, _, _, updatedYAML, err := watchtower.AppendRuleToBundle(isolated, req)
+	if err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if src == watchtower.SourcePolicy {
+		isolated.PolicyPreset = watchtower.PresetCustom
+		isolated.PolicyYAML = updatedYAML
+	} else {
+		isolated.NetworkPreset = watchtower.PresetCustom
+		replaced := false
+		for i := range isolated.NetworkFiles {
+			if isolated.NetworkFiles[i].Name == cfgFile {
+				isolated.NetworkFiles[i].Content = updatedYAML
+				replaced = true
+			}
+		}
+		if !replaced {
+			isolated.NetworkFiles = append(isolated.NetworkFiles, watchtower.NetworkFileDoc{
+				Name:    cfgFile,
+				Kind:    watchtower.InferNetworkFileKind(cfgFile),
+				Content: updatedYAML,
+			})
+		}
+	}
+	eng := watchtower.NewEngine()
+	if err := eng.CompileBundle(isolated); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	match := watchtower.EvaluateFlagCoverage(eng, flag)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"valid":   true,
+		"matched": match != nil && match.Matched,
+		"match":   match,
+	})
+}
+
+func (s *Server) handleLocalWTBlockFlag(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if _, err := s.store.getLocalWTFlag(r.Context(), id); err != nil {
+		writeJSONErr(w, http.StatusNotFound, "flagged step not found")
+		return
+	}
+	var req watchtower.BlockFlagRuleRequest
+	if err := readLocalJSON(r, 32*1024, &req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	bundle, err := s.store.WatchtowerConfig(r.Context())
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	src, cfgFile, kind, ruleID, action, updatedYAML, err := watchtower.AppendRuleToBundle(bundle, req)
+	if err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ts := time.Now().UTC().Format(time.RFC3339)
+	if src == watchtower.SourcePolicy {
+		_, err = s.store.db.ExecContext(r.Context(), `
+			INSERT INTO watchtower_config (id, policy_preset, policy_yaml, policy_updated_at, network_preset, version, updated_at)
+			VALUES (1, 'custom', ?, ?, 'off', 1, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				policy_preset = 'custom',
+				policy_yaml = excluded.policy_yaml,
+				policy_updated_at = excluded.policy_updated_at,
+				version = watchtower_config.version + 1,
+				updated_at = excluded.updated_at`, updatedYAML, ts, ts)
+	} else {
+		offPol, _ := watchtower.PolicyPresetYAML(watchtower.PresetOff)
+		_, _ = s.store.db.ExecContext(r.Context(), `
+			INSERT INTO watchtower_config (id, policy_preset, policy_yaml, network_preset, version, updated_at)
+			VALUES (1, 'off', ?, 'custom', 1, ?)
+			ON CONFLICT(id) DO UPDATE SET network_preset = 'custom', version = watchtower_config.version + 1, updated_at = excluded.updated_at`, offPol, ts)
+		_, err = s.store.db.ExecContext(r.Context(), `
+			INSERT INTO watchtower_network_files (name, kind, content, version, updated_at)
+			VALUES (?, ?, ?, 1, ?)
+			ON CONFLICT(name) DO UPDATE SET kind = excluded.kind, content = excluded.content, version = watchtower_network_files.version + 1, updated_at = excluded.updated_at`,
+			cfgFile, kind, updatedYAML, ts)
+	}
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	note := strings.TrimSpace(req.ResolutionNote)
+	if note == "" {
+		note = fmt.Sprintf("Added %s rule %s to %s", strings.ToUpper(action), ruleID, cfgFile)
+	}
+	_, err = s.store.db.ExecContext(r.Context(), `
+		UPDATE watchtower_step_flags
+		SET status = 'blocked', resolved_by = 'local', resolved_at = ?, resolution_note = ?,
+		    created_rule_source = ?, created_config_file = ?, created_rule_id = ?, created_rule_action = ?
+		WHERE id = ?`, ts, note, src, cfgFile, ruleID, action, id)
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	nextBundle, _ := s.store.WatchtowerConfig(r.Context())
+	updatedFlag, _ := s.store.getLocalWTFlag(r.Context(), id)
+	eng := watchtower.NewEngine()
+	if eng.CompileBundle(nextBundle) == nil {
+		updatedFlag.CurrentMatch = watchtower.EvaluateFlagCoverage(eng, updatedFlag)
+	}
+	w.Header().Set("ETag", nextBundle.ETag)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"flag":   updatedFlag,
+		"config": wrapLocalWTConfig(nextBundle),
+	})
+}
+
+func (s *Server) handleLocalWTResolveFlag(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	var req struct {
+		Status         string `json:"status"`
+		ResolutionNote string `json:"resolution_note"`
+	}
+	if err := readLocalJSON(r, 8192, &req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	st := strings.ToLower(strings.TrimSpace(req.Status))
+	if st != watchtower.FlagStatusDismissed && st != watchtower.FlagStatusOpen {
+		writeJSONErr(w, http.StatusBadRequest, "status must be 'dismissed' or 'open'")
+		return
+	}
+	ts := time.Now().UTC().Format(time.RFC3339)
+	resBy, resAt, resNote := "local", ts, strings.TrimSpace(req.ResolutionNote)
+	if st == watchtower.FlagStatusOpen {
+		resBy, resAt, resNote = "", "", ""
+	}
+	res, err := s.store.db.ExecContext(r.Context(), `
+		UPDATE watchtower_step_flags
+		SET status = ?, resolved_by = ?, resolved_at = ?, resolution_note = ?,
+		    created_rule_source = CASE WHEN ? = 'open' THEN '' ELSE created_rule_source END,
+		    created_config_file = CASE WHEN ? = 'open' THEN '' ELSE created_config_file END,
+		    created_rule_id = CASE WHEN ? = 'open' THEN '' ELSE created_rule_id END,
+		    created_rule_action = CASE WHEN ? = 'open' THEN '' ELSE created_rule_action END
+		WHERE id = ?`, st, resBy, resAt, resNote, st, st, st, st, id)
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeJSONErr(w, http.StatusNotFound, "flagged step not found")
+		return
+	}
+	updated, _ := s.store.getLocalWTFlag(r.Context(), id)
+	if eng := s.localCompiledWTEngine(r.Context()); eng != nil {
+		updated.CurrentMatch = watchtower.EvaluateFlagCoverage(eng, updated)
+	}
+	writeJSON(w, http.StatusOK, updated)
 }

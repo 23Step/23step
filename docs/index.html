@@ -390,24 +390,223 @@
     </section>
 
     <div class="wrap">
-      <div class="trust-strip" aria-label="Local trust guarantees">
-        <div class="trust-item">
-          <strong>Loopback by default</strong>
-          <span>Binds <code>127.0.0.1:8787</code> and refuses LAN binding without an explicit token.</span>
+      <section class="scenario-strip" data-scenario-strip aria-label="Common AI coding annoyances solved locally">
+        <div class="scenario-shell">
+          <div class="scenario-top">
+            <span class="scenario-label">Pick a daily annoyance</span>
+            <div class="scenario-tabs" role="tablist" aria-label="Choose a developer scenario">
+              <button
+                type="button"
+                role="tab"
+                class="scenario-tab is-active"
+                aria-selected="true"
+                aria-controls="scenario-limit"
+                tabindex="0"
+                data-scenario-tab="limit"
+              >
+                Hit Claude’s rate limit?
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="scenario-tab"
+                aria-selected="false"
+                aria-controls="scenario-spinners"
+                tabindex="-1"
+                data-scenario-tab="spinners"
+              >
+                3 agents spinning?
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="scenario-tab"
+                aria-selected="false"
+                aria-controls="scenario-steer"
+                tabindex="-1"
+                data-scenario-tab="steer"
+              >
+                Agent going off-track?
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="scenario-tab"
+                aria-selected="false"
+                aria-controls="scenario-search"
+                tabindex="-1"
+                data-scenario-tab="search"
+              >
+                Where did I fix that?
+              </button>
+            </div>
+          </div>
+
+          <div class="scenario-body" role="tabpanel" id="scenario-limit" data-scenario-panel="limit">
+            <div class="scenario-copy">
+              <div>
+                <span class="scenario-before-pill">✕ Without 23step</span>
+                <p class="scenario-pain">
+                  Normally you copy-paste 10 files into Codex or Gemini, re-explain what failed, and burn half a context window before it writes a single line.
+                </p>
+                <span class="scenario-after-pill">✓ With 23step Open (local · free)</span>
+                <h2 class="scenario-fix-title">Hand off a 40-step run in 1 local link</h2>
+                <p class="scenario-fix-copy">
+                  Paste a deep step link over keyless local MCP — the next model loads a compact manifest + exact diff in ~690 tokens (99.6% smaller than raw transcripts).
+                </p>
+              </div>
+              <div class="scenario-foot">
+                <span>6 harnesses · 15 MB binary · zero login</span>
+                <a href="#mcp">See MCP handoffs →</a>
+              </div>
+            </div>
+
+            <div class="scenario-visual">
+              <div class="scenario-handoff-flow">
+                <span class="harness-tag harness-claude">Claude Code · 184k raw</span>
+                <span class="scenario-arrow" aria-hidden="true">→</span>
+                <code class="scenario-link-pill">/s/9f4c2a1b?step=18</code>
+                <span class="scenario-arrow" aria-hidden="true">→</span>
+                <span class="harness-tag harness-codex">Codex · 690 tok</span>
+              </div>
+              <div class="scenario-code-box">
+                <span class="cm">// Codex calls 127.0.0.1:8787/mcp automatically</span>
+                <div>
+                  <span class="hi">get_run_summary</span> + <span class="hi">inspect_step(18)</span> → resumes fixing <strong>billing/webhook.go</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="scenario-body" role="tabpanel" id="scenario-spinners" data-scenario-panel="spinners" hidden>
+            <div class="scenario-copy">
+              <div>
+                <span class="scenario-before-pill">✕ Without 23step</span>
+                <p class="scenario-pain">
+                  Alt-tabbing across terminals and IDE panes every 2 minutes — only to discover one agent quietly paused 12 minutes ago waiting for a yes/no.
+                </p>
+                <span class="scenario-after-pill">✓ With 23step Open (local · free)</span>
+                <h2 class="scenario-fix-title">Floating desktop HUD with real progress &amp; red alerts</h2>
+                <p class="scenario-fix-copy">
+                  23step Overlay tracks every parallel agent with step-tick progress bars, remaining ETAs, and a pulsing red dot the second one blocks for your answer.
+                </p>
+              </div>
+              <div class="scenario-foot">
+                <span>macOS &amp; Linux Overlay + local web Live Widget</span>
+                <a href="#progress">See live progress →</a>
+              </div>
+            </div>
+
+            <div class="scenario-visual">
+              <div class="scenario-hud-card is-running">
+                <div class="scenario-hud-head">
+                  <span class="scenario-hud-agent">
+                    <span class="harness-tag harness-claude">Claude</span>
+                    <strong>Webhook retry queue</strong>
+                  </span>
+                  <span class="scenario-hud-eta">68% · ~35s</span>
+                </div>
+                <div class="scenario-mini-track" role="presentation">
+                  <div class="scenario-mini-fill is-running" style="width:68%"></div>
+                  <span class="prog-ticks" aria-hidden="true">
+                    <span style="left:20%"></span>
+                    <span style="left:40%"></span>
+                    <span style="left:60%"></span>
+                    <span style="left:80%"></span>
+                  </span>
+                </div>
+              </div>
+              <div class="scenario-hud-card is-waiting">
+                <div class="scenario-hud-head">
+                  <span class="scenario-hud-agent">
+                    <span class="scenario-wait-dot" aria-hidden="true"></span>
+                    <span class="harness-tag harness-cursor">Cursor</span>
+                    <strong>Checkout VAT logic</strong>
+                  </span>
+                  <span class="prog-source-badge src-waiting">Waiting for you</span>
+                </div>
+                <div class="scenario-mini-track" role="presentation">
+                  <div class="scenario-mini-fill is-waiting" style="width:52%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="scenario-body" role="tabpanel" id="scenario-steer" data-scenario-panel="steer" hidden>
+            <div class="scenario-copy">
+              <div>
+                <span class="scenario-before-pill">✕ Without 23step</span>
+                <p class="scenario-pain">
+                  Watching a coding or browser agent head down the wrong path and having to Ctrl+C, revert half-edited files, and start a fresh prompt from zero.
+                </p>
+                <span class="scenario-after-pill">✓ With 23step Open (local · free)</span>
+                <h2 class="scenario-fix-title">Pin a live screenshot or note — inject into next turn</h2>
+                <p class="scenario-fix-copy">
+                  Click directly on a captured browser frame or leave a steering note in the local UI. Active hooks poll <code>/runs/{id}/feedback</code> and course-correct live.
+                </p>
+              </div>
+              <div class="scenario-foot">
+                <span>Works with Playwright, Puppeteer &amp; coding hooks</span>
+                <a href="#features">See mid-run steering →</a>
+              </div>
+            </div>
+
+            <div class="scenario-visual">
+              <div class="scenario-steer-card">
+                <div class="scenario-steer-head">
+                  <span>Frame #14 · localhost:3000/checkout</span>
+                  <span class="scenario-pin-coord">● Live pin at (418, 226)</span>
+                </div>
+                <div class="scenario-pin-note">
+                  “Don’t rewrite the coupon validator — only fix UTC timestamp parsing.”
+                </div>
+                <div class="scenario-pin-foot">
+                  ↳ Injected via hook into turn #15 · zero restart needed
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="scenario-body" role="tabpanel" id="scenario-search" data-scenario-panel="search" hidden>
+            <div class="scenario-copy">
+              <div>
+                <span class="scenario-before-pill">✕ Without 23step</span>
+                <p class="scenario-pain">
+                  You solved that exact OAuth redirect bug last Tuesday — was it in Claude Code, Cursor, Codex, Copilot CLI, or Antigravity? Good luck digging through 6 chat silos.
+                </p>
+                <span class="scenario-after-pill">✓ With 23step Open (local · free)</span>
+                <h2 class="scenario-fix-title">One instant local search across all 6 harnesses</h2>
+                <p class="scenario-fix-copy">
+                  Every prompt, thought, command, diff, and exit code lands in one local SQLite index. Filter visually or ask any agent in plain English via local MCP.
+                </p>
+              </div>
+              <div class="scenario-foot">
+                <span>SQLite FTS + local MCP recall · 0 bytes to cloud</span>
+                <a href="#search">Explore local search →</a>
+              </div>
+            </div>
+
+            <div class="scenario-visual">
+              <div class="scenario-search-bar">
+                <span class="scenario-search-query">
+                  <svg class="search-icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="7" cy="7" r="4.5"></circle>
+                    <path d="M10.4 10.4L13.5 13.5"></path>
+                  </svg>
+                  <span>“OAuth redirect loop” <span class="hi">has:errors</span></span>
+                </span>
+                <span class="scenario-search-count">4 hits · 4 harnesses</span>
+              </div>
+              <div class="scenario-search-chips">
+                <span class="harness-tag harness-claude">Claude · /s/9f4c</span>
+                <span class="harness-tag harness-cursor">Cursor · /s/4b8e</span>
+                <span class="harness-tag harness-codex">Codex · /s/7c3a</span>
+                <span class="harness-tag harness-antigravity">Antigravity · /s/2e6d</span>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="trust-item">
-          <strong>Private 0700 / 0600 storage</strong>
-          <span>Saved in <code>~/.local/share/23step/local/</code> with automatic secret &amp; PII redaction.</span>
-        </div>
-        <div class="trust-item">
-          <strong>Signed &amp; verifiable</strong>
-          <span>Apple notarized, GPG-signed APT/RPM, Ed25519 manifests, GitHub build provenance attestations, and <code>23step doctor</code>.</span>
-        </div>
-        <div class="trust-item">
-          <strong>15 MB, zero dependencies</strong>
-          <span>Pure Go static binary (embedded SQLite + replay UI). No Docker, Postgres, or Redis.</span>
-        </div>
-      </div>
+      </section>
     </div>
 
     <section class="section" id="quickstart">
@@ -1376,26 +1575,27 @@ await generateText({
     </section>
 
     <section class="section" id="storage">
-      <div class="wrap split-2">
-        <div>
-          <p class="section-kicker">Transparent Local Storage</p>
-          <h2>Plain SQLite and PNG files you own completely.</h2>
-          <p class="section-lede" style="margin-bottom:16px">
-            Every run lives inside <code>~/.local/share/23step/local/</code> (or any directory passed via <code>--data</code>).
-            No opaque cloud buckets, zero recording telemetry phone-home, and automatic disk hygiene whenever you want it.
-          </p>
-          <p style="font-size:13.5px;color:var(--muted)">
-            Pause capture in any repository with <code>23step pause --repo</code> (creates <code>.23stepignore</code>),
-            preview secret/PII scrubbing offline with <code>23step redact</code>, and inspect every outbound endpoint with <code>23step doctor</code>.
-            Standalone CLI update checks respect <code>STEP23_NO_AUTO_UPDATE=1</code> (already off on Homebrew, APT, and RPM installs), and <code>23step Overlay</code> runs silent background auto-updates without reopening Settings.
-          </p>
-        </div>
-        <div class="install-card" style="margin-bottom:0">
-          <div class="tab-bar">
-            <span style="font-family:var(--mono);font-size:12px;color:var(--muted)">~/.local/share/23step/local/ (0700)</span>
-            <span style="font-family:var(--mono);font-size:11px;color:var(--accent)">--retain 14d --max-disk 2GB</span>
+      <div class="wrap">
+        <div class="split-2">
+          <div>
+            <p class="section-kicker">Transparent Local Storage</p>
+            <h2>Plain SQLite and PNG files you own completely.</h2>
+            <p class="section-lede" style="margin-bottom:16px">
+              Every run lives inside <code>~/.local/share/23step/local/</code> (or any directory passed via <code>--data</code>).
+              No opaque cloud buckets, zero recording telemetry phone-home, and automatic disk hygiene whenever you want it.
+            </p>
+            <p style="font-size:13.5px;color:var(--muted)">
+              Pause capture in any repository with <code>23step pause --repo</code> (creates <code>.23stepignore</code>),
+              preview secret/PII scrubbing offline with <code>23step redact</code>, and inspect every outbound endpoint with <code>23step doctor</code>.
+              Standalone CLI update checks respect <code>STEP23_NO_AUTO_UPDATE=1</code> (already off on Homebrew, APT, and RPM installs), and <code>23step Overlay</code> runs silent background auto-updates without reopening Settings.
+            </p>
           </div>
-          <pre class="code-pre">~/.local/share/23step/local/
+          <div class="install-card" style="margin-bottom:0">
+            <div class="tab-bar">
+              <span style="font-family:var(--mono);font-size:12px;color:var(--muted)">~/.local/share/23step/local/ (0700)</span>
+              <span style="font-family:var(--mono);font-size:11px;color:var(--accent)">--retain 14d --max-disk 2GB</span>
+            </div>
+            <pre class="code-pre">~/.local/share/23step/local/
 ├── index.db                   <span class="cm"># SQLite WAL (0600): runs, thoughts, tools, notes</span>
 └── runs/
     └── &lt;run_id&gt;/
@@ -1405,6 +1605,26 @@ await generateText({
             ├── 000001.json    <span class="cm"># Click coords, URL, DOM element, dedup ref</span>
             ├── 000001.png     <span class="cm"># Full viewport screenshot</span>
             └── 000001.jpg     <span class="cm"># Thumbnail for fast list &amp; Overlay HUD</span></pre>
+          </div>
+        </div>
+
+        <div class="trust-strip storage-trust-strip" aria-label="Local trust guarantees">
+          <div class="trust-item">
+            <strong>Loopback by default</strong>
+            <span>Binds <code>127.0.0.1:8787</code> and refuses LAN binding without an explicit token.</span>
+          </div>
+          <div class="trust-item">
+            <strong>Private 0700 / 0600 storage</strong>
+            <span>Saved in <code>~/.local/share/23step/local/</code> with automatic secret &amp; PII redaction.</span>
+          </div>
+          <div class="trust-item">
+            <strong>Signed &amp; verifiable</strong>
+            <span>Apple notarized, GPG-signed APT/RPM, Ed25519 manifests, GitHub build provenance attestations, and <code>23step doctor</code>.</span>
+          </div>
+          <div class="trust-item">
+            <strong>15 MB, zero dependencies</strong>
+            <span>Pure Go static binary (embedded SQLite + replay UI). No Docker, Postgres, or Redis.</span>
+          </div>
         </div>
       </div>
     </section>

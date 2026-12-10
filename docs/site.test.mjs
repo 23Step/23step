@@ -378,3 +378,49 @@ test("open-site documents Watchtower security, presets, local proxy, and MIT 23s
   const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
   assert.match(appJs, /initHeroSandbox/);
 });
+
+test("open-site replaces above-the-fold trust strip with interactive Option C scenario switcher and preserves trust guarantees under #storage", () => {
+  const heroEnd = html.indexOf("</section>", html.indexOf('<section class="hero">'));
+  const quickstartStart = html.indexOf('<section class="section" id="quickstart">');
+  assert.ok(heroEnd > 0 && quickstartStart > heroEnd, "expected hero before #quickstart");
+  const betweenHeroAndQuickstart = html.slice(heroEnd, quickstartStart);
+
+  assert.match(betweenHeroAndQuickstart, /data-scenario-strip/);
+  assert.match(betweenHeroAndQuickstart, /Pick a daily annoyance/);
+  assert.doesNotMatch(
+    betweenHeroAndQuickstart,
+    /Loopback by default|Private 0700 \/ 0600 storage|Signed &amp; verifiable/,
+    "dry infrastructure trust strip should not occupy above-the-fold space between hero and quickstart",
+  );
+
+  for (const id of ["limit", "spinners", "steer", "search"]) {
+    assert.match(
+      betweenHeroAndQuickstart,
+      new RegExp(`data-scenario-tab="${id}"`),
+      `missing scenario tab: ${id}`,
+    );
+    assert.match(
+      betweenHeroAndQuickstart,
+      new RegExp(`aria-controls="scenario-${id}"`),
+      `missing scenario aria-controls: scenario-${id}`,
+    );
+    assert.match(
+      betweenHeroAndQuickstart,
+      new RegExp(`id="scenario-${id}"[^>]*data-scenario-panel="${id}"`),
+      `missing scenario tabpanel: scenario-${id}`,
+    );
+  }
+
+  const storageMatch = html.match(/<section class="section" id="storage">([\s\S]*?)<\/section>/);
+  assert.ok(storageMatch, "missing #storage section");
+  const storageHtml = storageMatch[1];
+  assert.match(storageHtml, /storage-trust-strip/);
+  assert.match(storageHtml, /Loopback by default/);
+  assert.match(storageHtml, /Private 0700 \/ 0600 storage/);
+  assert.match(storageHtml, /Signed &amp; verifiable/);
+  assert.match(storageHtml, /15 MB, zero dependencies/);
+
+  const appJs = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(appJs, /initScenarioStrip/);
+  assert.match(appJs, /\[data-scenario-strip\]/);
+});

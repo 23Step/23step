@@ -3,6 +3,7 @@ package localserver
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -223,6 +225,48 @@ __LOCAL_HEAD__
 </body>
 </html>`, "__LOCAL_HEAD__", localHeadLinks, 1)))
 
+const localWatchtowerCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
+
+// checkLocalWTMutation guards mutating local Watchtower endpoints against cross-site
+// browser CSRF and DNS rebinding while preserving keyless CLI/hook/desktop loopback callers.
+func (s *Server) checkLocalWTMutation(w http.ResponseWriter, r *http.Request, requireBrowserCSRF bool) bool {
+	if !s.checkAuth(w, r) {
+		return false
+	}
+	if strings.TrimSpace(s.cfg.Token) != "" {
+		return true
+	}
+	if isLoopbackRemoteAddr(r.RemoteAddr) && !isLoopbackHostHeader(r.Host) {
+		writeJSONErr(w, http.StatusForbidden, "non-loopback Host header rejected")
+		return false
+	}
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	if sfs != "" && sfs != "same-origin" && sfs != "none" {
+		writeJSONErr(w, http.StatusForbidden, "cross-site watchtower request rejected")
+		return false
+	}
+	orig := strings.TrimSpace(r.Header.Get("Origin"))
+	if orig != "" {
+		u, err := url.Parse(orig)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, strings.TrimSpace(r.Host)) || !isLoopbackHostHeader(u.Host) {
+			writeJSONErr(w, http.StatusForbidden, "cross-origin watchtower request rejected")
+			return false
+		}
+	}
+	csrfHdr := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
+	isBrowserReq := orig != "" || sfs != ""
+	if csrfHdr != "" {
+		if subtle.ConstantTimeCompare([]byte(csrfHdr), []byte(s.launchCSRF)) != 1 {
+			writeJSONErr(w, http.StatusForbidden, "invalid csrf")
+			return false
+		}
+	} else if requireBrowserCSRF && isBrowserReq {
+		writeJSONErr(w, http.StatusForbidden, "missing csrf token")
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleLocalWatchtowerPage(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAuth(w, r) {
 		return
@@ -240,6 +284,7 @@ func (s *Server) handleLocalWatchtowerPage(w http.ResponseWriter, r *http.Reques
 	})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", localWatchtowerCSP)
 	_ = localWatchtowerPageTmpl.Execute(w, map[string]any{
 		"Header":        s.localPageHeader(r.Context(), "watchtower"),
 		"WatchtowerCSS": localAssetURL("watchtower.css"),
@@ -373,7 +418,7 @@ func (s *Server) handleLocalWTGetConfig(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleLocalWTSavePolicy(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	var req struct {
@@ -417,7 +462,7 @@ func (s *Server) handleLocalWTSavePolicy(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleLocalWTApplyPolicyPreset(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	var req struct{ Preset string `json:"preset"` }
@@ -450,7 +495,7 @@ func (s *Server) handleLocalWTApplyPolicyPreset(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleLocalWTSaveNetworkFile(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	name := strings.TrimSpace(r.PathValue("name"))
@@ -487,7 +532,7 @@ func (s *Server) handleLocalWTSaveNetworkFile(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleLocalWTDeleteNetworkFile(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	name := strings.TrimSpace(r.PathValue("name"))
@@ -511,7 +556,7 @@ func (s *Server) handleLocalWTDeleteNetworkFile(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleLocalWTApplyNetworkPreset(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	var req struct{ Preset string `json:"preset"` }
@@ -543,7 +588,7 @@ func (s *Server) handleLocalWTApplyNetworkPreset(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleLocalWTRuleAction(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	var req struct {
@@ -596,7 +641,7 @@ func (s *Server) handleLocalWTRuleAction(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleLocalWTTestEval(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, false) {
 		return
 	}
 	var req struct {
@@ -611,7 +656,10 @@ func (s *Server) handleLocalWTTestEval(w http.ResponseWriter, r *http.Request) {
 		Server     string `json:"server"`
 		Args       string `json:"args"`
 		Response   string `json:"response"`
+		Direction  string `json:"direction"`
 		PolicyYAML string `json:"policy_yaml"`
+		NetName    string `json:"network_file"`
+		NetContent string `json:"network_content"`
 	}
 	if err := readLocalJSON(r, watchtower.MaxConfigBytes+65536, &req); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
@@ -622,17 +670,42 @@ func (s *Server) handleLocalWTTestEval(w http.ResponseWriter, r *http.Request) {
 		b.PolicyYAML = req.PolicyYAML
 		b.PolicyPreset = watchtower.PresetCustom
 	}
+	if req.NetName != "" && strings.TrimSpace(req.NetContent) != "" {
+		replaced := false
+		for i := range b.NetworkFiles {
+			if b.NetworkFiles[i].Name == req.NetName {
+				b.NetworkFiles[i].Content = req.NetContent
+				replaced = true
+			}
+		}
+		if !replaced {
+			b.NetworkFiles = append(b.NetworkFiles, watchtower.NetworkFileDoc{
+				Name:    req.NetName,
+				Kind:    watchtower.InferNetworkFileKind(req.NetName),
+				Content: req.NetContent,
+			})
+		}
+		if b.NetworkPreset == watchtower.PresetOff {
+			b.NetworkPreset = watchtower.PresetCustom
+		}
+	}
 	eng := watchtower.NewEngine()
 	if err := eng.CompileBundle(b); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var m watchtower.EvalMatch
-	switch req.Mode {
+	switch strings.ToLower(strings.TrimSpace(req.Mode)) {
 	case "domain":
 		m = eng.EvaluateDomain("dry-run", req.Method, req.Host, req.Path)
 	case "mcp":
 		m = eng.EvaluateMCPCall(req.Server, req.ToolName, req.Args, req.Response)
+	case "dlp":
+		dir := req.Direction
+		if dir == "" {
+			dir = "request"
+		}
+		m = eng.EvaluateDLP(dir, req.Target, req.Text, false)
 	default:
 		m = eng.EvaluateEvent(watchtower.EvalInput{SessionID: "dry-run", EventType: req.EventType, ToolName: req.ToolName, Text: req.Text, Target: req.Target})
 	}
@@ -872,7 +945,7 @@ func (s *Server) handleLocalWTListInventory(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleLocalWTInventoryAction(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	var req struct {
@@ -943,7 +1016,7 @@ func (s *Server) handleLocalWTInventoryAction(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleLocalWTUpsertInventory(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, false) {
 		return
 	}
 	var req struct{ Items []watchtower.InventoryReportItem `json:"items"` }
@@ -1081,7 +1154,7 @@ func (s *Server) createLocalWTAlertRecord(ctx context.Context, req localWTCreate
 }
 
 func (s *Server) handleLocalWTEval(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, false) {
 		return
 	}
 	var req struct {
@@ -1314,7 +1387,7 @@ func (s *Server) handleLocalWTEval(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLocalWTCreateAlert(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, false) {
 		return
 	}
 	var req localWTCreateAlertReq
@@ -1454,7 +1527,7 @@ func (s *Server) handleLocalWTListAlerts(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleLocalWTResolveAlert(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	id := r.PathValue("id")
@@ -1471,25 +1544,41 @@ func (s *Server) handleLocalWTResolveAlert(w http.ResponseWriter, r *http.Reques
 	now := time.Now().UTC()
 	ts := now.Format(time.RFC3339)
 	nextStatus := rec.Status
+	resolvedBy := rec.ResolvedBy
+	resolvedAt := rec.ResolvedAt
 	voteKind := ""
 	switch strings.ToLower(strings.TrimSpace(req.Decision)) {
 	case "approve":
 		if rec.Status == watchtower.StatusPending {
 			nextStatus = watchtower.StatusApproved
+			resolvedBy = "local"
+			resolvedAt = ts
 		}
 	case "deny":
 		if rec.Status == watchtower.StatusPending {
 			nextStatus = watchtower.StatusDenied
+			resolvedBy = "local"
+			resolvedAt = ts
 		}
 	case "downvote":
-		voteKind = watchtower.VoteDownvote
-		if rec.Status == watchtower.StatusPending {
-			nextStatus = watchtower.StatusApprovedDownvoted
+		if rec.Action == watchtower.ActionAsk {
+			voteKind = watchtower.VoteDownvote
+			if rec.Status == watchtower.StatusPending {
+				nextStatus = watchtower.StatusApprovedDownvoted
+				resolvedBy = "local"
+				resolvedAt = ts
+			}
 		}
 	case "upvote":
-		voteKind = watchtower.VoteUpvote
-		if rec.Action == watchtower.ActionDeny && rec.Status == watchtower.StatusDenied {
-			nextStatus = watchtower.StatusUpvoted
+		if rec.Action == watchtower.ActionDeny {
+			voteKind = watchtower.VoteUpvote
+			if rec.Status == watchtower.StatusDenied {
+				nextStatus = watchtower.StatusUpvoted
+			}
+			if resolvedBy == "" {
+				resolvedBy = "local"
+				resolvedAt = ts
+			}
 		}
 	case "dismiss":
 	default:
@@ -1502,7 +1591,7 @@ func (s *Server) handleLocalWTResolveAlert(w http.ResponseWriter, r *http.Reques
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			localWTID("wtv"), rec.ID, rec.Source, rec.ConfigFile, rec.RuleID, rec.RuleName, voteKind, ts, now.Unix())
 	}
-	_, _ = s.store.db.ExecContext(r.Context(), `UPDATE watchtower_alerts SET status=?, resolved_by='local', resolved_at=?, acknowledged=1 WHERE id=?`, nextStatus, ts, id)
+	_, _ = s.store.db.ExecContext(r.Context(), `UPDATE watchtower_alerts SET status=?, resolved_by=?, resolved_at=?, acknowledged=1 WHERE id=?`, nextStatus, resolvedBy, resolvedAt, id)
 	updated, _ := s.store.getLocalWTAlert(r.Context(), id)
 	if updated.TraceEventID != "" && updated.RunID != "" {
 		resJSON, _ := json.Marshal(map[string]any{"status": updated.Status, "resolved_by": "local", "resolved_at": ts, "downvotes": updated.Downvotes, "upvotes": updated.Upvotes})
@@ -1801,7 +1890,7 @@ func (s *Server) handleLocalWTGetFlag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLocalWTCreateFlag(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, false) {
 		return
 	}
 	var req struct {
@@ -1928,7 +2017,7 @@ func (s *Server) handleLocalWTCreateFlag(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleLocalWTTestFlagRule(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, false) {
 		return
 	}
 	flag, err := s.store.getLocalWTFlag(r.Context(), strings.TrimSpace(r.PathValue("id")))
@@ -1986,7 +2075,7 @@ func (s *Server) handleLocalWTTestFlagRule(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleLocalWTBlockFlag(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
@@ -2063,7 +2152,7 @@ func (s *Server) handleLocalWTBlockFlag(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleLocalWTResolveFlag(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
+	if !s.checkLocalWTMutation(w, r, true) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))

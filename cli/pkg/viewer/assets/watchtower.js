@@ -478,10 +478,19 @@
     showToast(text, "ok");
   }
 
+  function safeStepHref(raw) {
+    if (!raw || typeof raw !== "string") return "";
+    var s = raw.trim();
+    if (!s) return "";
+    if (s.charAt(0) === "/" && s.charAt(1) !== "/") return s;
+    if (/^https?:\/\//i.test(s)) return s;
+    return "";
+  }
+
   function buildMCPWrapSnippet(it, meta) {
     var srv = it.server_name || it.name || "server";
     var cmd = (meta && meta.command) || it.endpoint || "npx";
-    return "23step watchtower mcp-wrap --server " + srv + " -- " + cmd;
+    return "23step watchtower mcp-wrap --server-name " + srv + " -- " + cmd;
   }
 
   function buildPostureBadge(posture) {
@@ -735,8 +744,9 @@
           }
         }));
       }
-      if (it.last_step_url) {
-        extraBtns.push(h("a", { class: "btn ghost wt-btn-sm", href: it.last_step_url, text: "Step →" }));
+      var invStepHref = safeStepHref(it.last_step_url);
+      if (invStepHref) {
+        extraBtns.push(h("a", { class: "btn ghost wt-btn-sm", href: invStepHref, text: "Step →" }));
       }
       var actRows = [];
       if (govBtns.length) actRows.push(h("div", { class: "wt-gov-seg", role: "group", "aria-label": "Governance posture" }, govBtns));
@@ -772,6 +782,7 @@
 
   function csvCell(v) {
     var s = v === null || v === undefined ? "" : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
     if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
     return s;
   }
@@ -1040,8 +1051,9 @@
         onClick: function () { copyTextToClipboard(r.pattern, "Copied regex for " + r.id + "."); }
       });
 
-      var stepCell = vs.last_step_url
-        ? h("td", null, h("a", { class: "btn ghost wt-btn-sm", href: vs.last_step_url, text: "Step →", title: vs.last_match_brief || "" }))
+      var voteStepHref = safeStepHref(vs.last_step_url);
+      var stepCell = voteStepHref
+        ? h("td", null, h("a", { class: "btn ghost wt-btn-sm", href: voteStepHref, text: "Step →", title: vs.last_match_brief || "" }))
         : h("td", { class: "muted", text: "—" });
 
       var cols = [
@@ -1193,7 +1205,7 @@
             h("td", { class: "wt-mono", text: String(v.hit_count || 0) }),
             h("td", null, v.downvotes > 0 ? h("span", { class: "wt-badge wt-badge-vote-down", text: "👎 " + v.downvotes }) : h("span", { class: "muted", text: "0" })),
             h("td", null, v.upvotes > 0 ? h("span", { class: "wt-badge wt-badge-vote-up", text: "👍 " + v.upvotes }) : h("span", { class: "muted", text: "0" })),
-            v.last_step_url ? h("td", null, h("a", { class: "btn ghost wt-btn-sm", href: v.last_step_url, text: "Step →" })) : h("td", { class: "muted", text: "—" })
+            safeStepHref(v.last_step_url) ? h("td", null, h("a", { class: "btn ghost wt-btn-sm", href: safeStepHref(v.last_step_url), text: "Step →" })) : h("td", { class: "muted", text: "—" })
           ];
           if (state.canManage) {
             rowCols.push(h("td", null, h("div", { class: "wt-actions" }, [
@@ -1293,9 +1305,10 @@
           onClick: function () { resolveAlert(a.id, "upvote"); }
         }));
       }
-      if (a.step_url) {
-        if (isPending) secondaryActs.push(h("a", { class: "btn ghost wt-btn-sm", href: a.step_url, text: "Step →" }));
-        else primaryActs.push(h("a", { class: "btn ghost wt-btn-sm", href: a.step_url, text: "Step →" }));
+      var alertStepHref = safeStepHref(a.step_url);
+      if (alertStepHref) {
+        if (isPending) secondaryActs.push(h("a", { class: "btn ghost wt-btn-sm", href: alertStepHref, text: "Step →" }));
+        else primaryActs.push(h("a", { class: "btn ghost wt-btn-sm", href: alertStepHref, text: "Step →" }));
       }
       var actRows = [];
       if (primaryActs.length) actRows.push(h("div", { class: "wt-alert-actions-row" }, primaryActs));
@@ -1762,8 +1775,9 @@
         headRight.push(h("span", { class: "wt-code-chip wt-mono", text: "Step #" + f.step_index + (f.total_steps > 0 ? (" / " + f.total_steps) : "") }));
       }
       headRight.push(h("span", { class: "muted", text: "Flagged by " + (f.flagged_by || "member") + " · " + fmtTime(f.created_at), title: f.created_at || "" }));
-      if (f.step_url) {
-        headRight.push(h("a", { class: "btn ghost wt-btn-sm", href: f.step_url, target: "_blank", rel: "noopener noreferrer", text: "Open replay ↗" }));
+      var flagStepHref = safeStepHref(f.step_url);
+      if (flagStepHref) {
+        headRight.push(h("a", { class: "btn ghost wt-btn-sm", href: flagStepHref, target: "_blank", rel: "noopener noreferrer", text: "Open replay ↗" }));
       }
 
       card.appendChild(h("div", { class: "wt-flag-head" }, [

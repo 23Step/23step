@@ -826,6 +826,10 @@ func (d *DB) ResolveWatchtowerAlert(ctx context.Context, p Principal, id, decisi
 			return err
 		}
 
+		if rec.Status == watchtower.StatusPending && rec.ExpiresAtUnix > 0 && unix >= rec.ExpiresAtUnix {
+			rec.Status = watchtower.StatusTimedOut
+		}
+
 		nextStatus := rec.Status
 		resolvedBy := rec.ResolvedBy
 		resolvedAt := rec.ResolvedAt
@@ -845,23 +849,25 @@ func (d *DB) ResolveWatchtowerAlert(ctx context.Context, p Principal, id, decisi
 			}
 		case "downvote":
 			// Per spec: Downvote records a vote to remove the ASK rule AND approves the call once.
-			voteKind = watchtower.VoteDownvote
-			if rec.Status == watchtower.StatusPending || rec.Action == watchtower.ActionAsk {
+			if rec.Action == watchtower.ActionAsk {
+				voteKind = watchtower.VoteDownvote
 				if rec.Status == watchtower.StatusPending {
 					nextStatus = watchtower.StatusApprovedDownvoted
+					resolvedBy = p.Email
+					resolvedAt = ts
 				}
-				resolvedBy = p.Email
-				resolvedAt = ts
 			}
 		case "upvote":
 			// Per spec: Upvote records a vote to relax the DENY rule to ASK.
-			voteKind = watchtower.VoteUpvote
-			if rec.Action == watchtower.ActionDeny && rec.Status == watchtower.StatusDenied {
-				nextStatus = watchtower.StatusUpvoted
-			}
-			if resolvedBy == "" {
-				resolvedBy = p.Email
-				resolvedAt = ts
+			if rec.Action == watchtower.ActionDeny {
+				voteKind = watchtower.VoteUpvote
+				if rec.Status == watchtower.StatusDenied {
+					nextStatus = watchtower.StatusUpvoted
+				}
+				if resolvedBy == "" {
+					resolvedBy = p.Email
+					resolvedAt = ts
+				}
 			}
 		case "dismiss":
 			// Marks unacknowledged deny/alert acknowledged without altering vote or verdict.

@@ -2,8 +2,11 @@ package watchtower
 
 import (
 	"fmt"
+	"net"
+	"net/netip"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -645,12 +648,85 @@ func (e *Engine) EvaluateEvent(in EvalInput) EvalMatch {
 	return EvalMatch{Action: ActionAllow, EventType: evType}
 }
 
+// normalizeDomainEvalHost canonicalizes host/authority strings before domain rule
+// matching: strips ports, IPv6 brackets, trailing FQDN dots, unmaps IPv4-mapped
+// IPv6 addresses, and converts BSD inet_aton obfuscated IPv4 literals
+// (decimal/hex/octal) to canonical dotted-quad form.
+func normalizeDomainEvalHost(raw string) string {
+	h := strings.ToLower(strings.TrimSpace(raw))
+	if h == "" {
+		return ""
+	}
+	if hostPart, _, err := net.SplitHostPort(h); err == nil {
+		h = hostPart
+	} else if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	} else if strings.Count(h, ":") == 1 {
+		if idx := strings.LastIndex(h, ":"); idx > 0 {
+			h = h[:idx]
+		}
+	}
+	h = strings.Trim(strings.TrimSpace(h), "[]")
+	h = strings.TrimRight(h, ".")
+	if h == "" {
+		return ""
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return addr.Unmap().String()
+	}
+	if ipv4, ok := canonicalizeObfuscatedIPv4(h); ok {
+		return ipv4
+	}
+	return h
+}
+
+func canonicalizeObfuscatedIPv4(host string) (string, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return "", false
+	}
+	vals := make([]uint64, len(parts))
+	for i, part := range parts {
+		if part == "" {
+			return "", false
+		}
+		// Reject signs or underscores accepted by Go's ParseUint.
+		if strings.ContainsAny(part, "+-_") {
+			return "", false
+		}
+		v, err := strconv.ParseUint(part, 0, 32)
+		if err != nil {
+			return "", false
+		}
+		vals[i] = v
+	}
+	var ip uint32
+	switch len(vals) {
+	case 1:
+		ip = uint32(vals[0])
+	case 2:
+		if vals[0] > 0xff || vals[1] > 0xffffff {
+			return "", false
+		}
+		ip = uint32(vals[0]<<24 | vals[1])
+	case 3:
+		if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xffff {
+			return "", false
+		}
+		ip = uint32(vals[0]<<24 | vals[1]<<16 | vals[2])
+	case 4:
+		if vals[0] > 0xff || vals[1] > 0xff || vals[2] > 0xff || vals[3] > 0xff {
+			return "", false
+		}
+		ip = uint32(vals[0]<<24 | vals[1]<<16 | vals[2]<<8 | vals[3])
+	}
+	addr := netip.AddrFrom4([4]byte{byte(ip >> 24), byte(ip >> 16), byte(ip >> 8), byte(ip)})
+	return addr.String(), true
+}
+
 // EvaluateDomain checks an outbound HTTP/HTTPS CONNECT proxy request against domains.yaml and taint.yaml.
 func (e *Engine) EvaluateDomain(sessionID, method, host, urlPath string) EvalMatch {
-	cleanHost := strings.ToLower(strings.TrimSpace(host))
-	if idx := strings.LastIndex(cleanHost, ":"); idx > 0 && !strings.Contains(cleanHost[idx:], "]") {
-		cleanHost = cleanHost[:idx]
-	}
+	cleanHost := normalizeDomainEvalHost(host)
 	cleanMethod := strings.ToUpper(strings.TrimSpace(method))
 
 	e.mu.RLock()

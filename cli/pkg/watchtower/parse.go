@@ -326,6 +326,9 @@ func ParseMCPProxyConfig(raw string) (MCPProxyConfig, error) {
 			return MCPProxyConfig{}, fmt.Errorf("server pattern %q: %w", s, err)
 		}
 	}
+	if len(c.Rules) > MaxRulesPerFile {
+		return MCPProxyConfig{}, fmt.Errorf("mcp config exceeds maximum %d rules", MaxRulesPerFile)
+	}
 	seen := make(map[string]bool, len(c.Rules))
 	for i := range c.Rules {
 		r := &c.Rules[i]
@@ -375,14 +378,25 @@ func ParseDLPConfig(raw string) (DLPConfig, error) {
 	if c.BuiltinSecretAction == "" {
 		c.BuiltinSecretAction = ActionDeny
 	}
+	c.BuiltinSecretAction = strings.ToLower(strings.TrimSpace(c.BuiltinSecretAction))
+	if c.BuiltinSecretAction != ActionAllow && c.BuiltinSecretAction != ActionAlert && c.BuiltinSecretAction != ActionAsk && c.BuiltinSecretAction != ActionDeny {
+		return DLPConfig{}, fmt.Errorf("invalid builtin_secret_action %q", c.BuiltinSecretAction)
+	}
 	if c.EntropyAction == "" {
 		c.EntropyAction = ActionAsk
+	}
+	c.EntropyAction = strings.ToLower(strings.TrimSpace(c.EntropyAction))
+	if c.EntropyAction != ActionAllow && c.EntropyAction != ActionAlert && c.EntropyAction != ActionAsk && c.EntropyAction != ActionDeny {
+		return DLPConfig{}, fmt.Errorf("invalid entropy_action %q", c.EntropyAction)
 	}
 	if c.EntropyThreshold == 0 {
 		c.EntropyThreshold = 4.6
 	}
 	if c.EntropyMinLength == 0 {
 		c.EntropyMinLength = 24
+	}
+	if len(c.Rules) > MaxRulesPerFile {
+		return DLPConfig{}, fmt.Errorf("dlp config exceeds maximum %d rules", MaxRulesPerFile)
 	}
 	seen := make(map[string]bool, len(c.Rules))
 	for i := range c.Rules {
@@ -433,6 +447,9 @@ func ParseTaintConfig(raw string) (TaintConfig, error) {
 	}
 	if c.TTLMinutes <= 0 {
 		c.TTLMinutes = 60
+	}
+	if len(c.SensitiveSources)+len(c.UntrustedSources)+len(c.Flows) > MaxRulesPerFile {
+		return TaintConfig{}, fmt.Errorf("taint config exceeds maximum %d entries", MaxRulesPerFile)
 	}
 	for _, s := range append(append([]TaintSource{}, c.SensitiveSources...), c.UntrustedSources...) {
 		if strings.TrimSpace(s.Tag) == "" {

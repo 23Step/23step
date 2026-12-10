@@ -683,6 +683,7 @@ func watchtowerProxyCmd(args []string) int {
 func watchtowerMCPWrapCmd(args []string) int {
 	fs := flag.NewFlagSet("watchtower mcp-wrap", flag.ContinueOnError)
 	serverName := fs.String("server-name", "", "logical MCP server name (defaults to command basename)")
+	fs.StringVar(serverName, "server", "", "alias for --server-name")
 	presetFlag := fs.String("preset", "", "run with embedded preset (off|relaxed|balanced|strict)")
 	apiFlag := fs.String("api", "", "API base URL")
 	tokenFile := fs.String("token-file", "", "file containing bearer token")

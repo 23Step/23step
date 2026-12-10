@@ -283,6 +283,23 @@ func localMCPToolDefs() []map[string]any {
 			},
 		},
 		{
+			"name":        "list_watchtower_inventory",
+			"description": "List Watchtower MCP servers, tools, skills, rules, and hooks with posture, drift, and risks.",
+			"annotations": ro,
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"kind":    map[string]any{"type": "string"},
+					"q":       map[string]any{"type": "string"},
+					"repo":    map[string]any{"type": "string"},
+					"drifted": map[string]any{"type": "boolean"},
+					"risk":    map[string]any{"type": "boolean"},
+					"posture": map[string]any{"type": "string"},
+					"limit":   map[string]any{"type": "integer"},
+				},
+			},
+		},
+		{
 			"name":        "set_run_prompt",
 			"description": "Store redacted user prompt and session/repo/agent metadata at run start.",
 			"annotations": rw,
@@ -371,6 +388,8 @@ func (s *Server) callLocalMCPTool(ctx context.Context, baseURL string, raw json.
 		out, err = s.mcpSearchRunLogs(ctx, baseURL, in.Arguments)
 	case "get_step_image", "get_moment_image", "inspect_moment_image", "get_frame":
 		out, err = s.mcpGetStepImage(ctx, baseURL, in.Arguments)
+	case "list_watchtower_inventory":
+		out, err = s.mcpListWatchtowerInventory(ctx, in.Arguments)
 	case "set_run_prompt", "set_step_prompt":
 		out, err = s.mcpSetRunPrompt(ctx, baseURL, in.Arguments)
 	case "record_command":

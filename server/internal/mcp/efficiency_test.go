@@ -113,7 +113,7 @@ func TestToolSurfaceTokenEfficiency(t *testing.T) {
 	if err := json.Unmarshal(res.Body, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"get_run_summary", "inspect_step", "search_run_logs", "get_step_image", "recall_memory"}
+	wantNames := []string{"get_run_summary", "inspect_step", "search_run_logs", "get_step_image", "recall_memory", "list_watchtower_inventory"}
 	if len(parsed.Result.Tools) != len(wantNames) {
 		t.Fatalf("read-only tools/list returned %d tools, want exact %d (%v)", len(parsed.Result.Tools), len(wantNames), parsed.Result.Tools)
 	}
@@ -125,8 +125,8 @@ func TestToolSurfaceTokenEfficiency(t *testing.T) {
 			t.Fatalf("tool %q description is bloated (%d chars): %q", w, len(parsed.Result.Tools[i].Description), parsed.Result.Tools[i].Description)
 		}
 	}
-	// Entire JSON-RPC tools/list payload stays lean (< ~800 tokens / 3200 bytes).
-	if len(res.Body) > 3200 {
+	// Entire JSON-RPC tools/list payload stays lean (< ~900 tokens / 3600 bytes).
+	if len(res.Body) > 3600 {
 		t.Fatalf("tools/list JSON payload too large: %d bytes", len(res.Body))
 	}
 

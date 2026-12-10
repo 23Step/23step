@@ -708,6 +708,175 @@ func MutateNetworkRule(kind, rawYAML, ruleID, action string) (string, error) {
 	}
 }
 
+// MutateMCPInventoryPolicy applies a 1-click admin governance decision from the
+// Watchtower Inventory tab ("allow", "ask", "deny", or "reset") onto mcp.yaml for
+// a specific MCP server or MCP tool. Setting allow/ask/deny automatically enables
+// mcp.yaml so the decision takes effect immediately.
+func MutateMCPInventoryPolicy(rawYAML, kind, serverName, toolName, action string) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	act := strings.ToLower(strings.TrimSpace(action))
+	srv := strings.TrimSpace(serverName)
+	tool := strings.TrimSpace(toolName)
+	if k == InvMCPServer && srv == "" {
+		srv = tool
+	}
+	if srv == "" {
+		return "", fmt.Errorf("server_name is required")
+	}
+	if k != InvMCPServer && k != InvMCPTool {
+		return "", fmt.Errorf("unsupported inventory kind %q (expected mcp_server or mcp_tool)", kind)
+	}
+	if k == InvMCPTool && tool == "" {
+		return "", fmt.Errorf("tool name is required for mcp_tool")
+	}
+	switch act {
+	case ActionAllow, ActionAsk, ActionDeny, "reset":
+	default:
+		return "", fmt.Errorf("unsupported inventory policy action %q (expected allow, ask, deny, or reset)", action)
+	}
+
+	var c MCPProxyConfig
+	if strings.TrimSpace(rawYAML) != "" {
+		var err error
+		c, err = ParseMCPProxyConfig(rawYAML)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		c = MCPProxyConfig{
+			Version:        CurrentSchemaVersion,
+			DefaultAction:  ActionAllow,
+			PinSchemas:     true,
+			OnSchemaChange: ActionAsk,
+			BlockLANBind:   true,
+		}
+	}
+
+	srvPat := "^" + regexp.QuoteMeta(srv) + "$"
+	if act != "reset" {
+		c.Enabled = true
+	}
+
+	removePattern := func(list []string, target string) []string {
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if strings.TrimSpace(item) == target {
+				continue
+			}
+			out = append(out, item)
+		}
+		return out
+	}
+	addPattern := func(list []string, target string) []string {
+		for _, item := range list {
+			if strings.TrimSpace(item) == target {
+				return list
+			}
+		}
+		return append(list, target)
+	}
+	removeRuleID := func(rules []MCPRule, id string) []MCPRule {
+		out := make([]MCPRule, 0, len(rules))
+		for _, r := range rules {
+			if r.ID == id {
+				continue
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+
+	if k == InvMCPServer {
+		ruleID := inventoryRuleID("wt-inv-srv-", srv)
+		c.AllowedServers = removePattern(c.AllowedServers, srvPat)
+		c.DeniedServers = removePattern(c.DeniedServers, srvPat)
+		c.Rules = removeRuleID(c.Rules, ruleID)
+
+		switch act {
+		case ActionAllow:
+			c.AllowedServers = addPattern(c.AllowedServers, srvPat)
+		case ActionDeny:
+			c.DeniedServers = addPattern(c.DeniedServers, srvPat)
+		case ActionAsk:
+			c.Rules = append([]MCPRule{{
+				ID:            ruleID,
+				Name:          "Confirm MCP server " + srv,
+				Enabled:       true,
+				Action:        ActionAsk,
+				ServerPattern: srvPat,
+				Severity:      SeverityMedium,
+				Message:       fmt.Sprintf("Confirm MCP tool call on server %q.", srv),
+			}}, c.Rules...)
+		}
+	} else {
+		toolPat := "^" + regexp.QuoteMeta(tool) + "$"
+		ruleID := inventoryRuleID("wt-inv-tool-", srv+"-"+tool)
+		c.Rules = removeRuleID(c.Rules, ruleID)
+		if act != "reset" {
+			// If explicitly allowing a specific tool, ensure its parent server is not hard-denied by an exact match.
+			if act == ActionAllow {
+				c.DeniedServers = removePattern(c.DeniedServers, srvPat)
+			}
+			label := "Allow"
+			sev := SeverityLow
+			msg := fmt.Sprintf("Allow MCP tool %s:%s.", srv, tool)
+			if act == ActionAsk {
+				label = "Confirm"
+				sev = SeverityMedium
+				msg = fmt.Sprintf("Confirm MCP tool call %s:%s.", srv, tool)
+			} else if act == ActionDeny {
+				label = "Block"
+				sev = SeverityHigh
+				msg = fmt.Sprintf("MCP tool %s:%s is blocked by Watchtower policy.", srv, tool)
+			}
+			newRule := MCPRule{
+				ID:            ruleID,
+				Name:          fmt.Sprintf("%s MCP tool %s:%s", label, srv, tool),
+				Enabled:       true,
+				Action:        act,
+				ServerPattern: srvPat,
+				ToolPattern:   toolPat,
+				Severity:      sev,
+				Message:       msg,
+			}
+			// Prepend explicit overrides so tool-level Allow/ASK/Deny rules take precedence over broad patterns.
+			c.Rules = append([]MCPRule{newRule}, c.Rules...)
+		}
+	}
+
+	b, err := yaml.Marshal(&c)
+	if err != nil {
+		return "", err
+	}
+	if _, err := ParseMCPProxyConfig(string(b)); err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func inventoryRuleID(prefix, raw string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && b.Len() > 0 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+		if b.Len() >= 56 {
+			break
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if slug == "" {
+		slug = "item"
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return prefix + slug + "-" + hex.EncodeToString(sum[:3])
+}
+
 // compileHostMatcher accepts simple domain globs ("*.github.com", "evil.com")
 // or explicit regexes ("re:^.*\\.ngrok\\.io$").
 func compileHostMatcher(pattern string) (*regexp.Regexp, error) {

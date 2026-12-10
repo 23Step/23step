@@ -126,6 +126,7 @@ func (s *Server) registerLocalWatchtowerRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/watchtower/test", s.handleLocalWTTestEval)
 	m.HandleFunc("GET /api/watchtower/inventory", s.handleLocalWTListInventory)
 	m.HandleFunc("POST /api/watchtower/inventory", s.handleLocalWTUpsertInventory)
+	m.HandleFunc("POST /api/watchtower/inventory/action", s.handleLocalWTInventoryAction)
 	m.HandleFunc("GET /api/watchtower/alerts", s.handleLocalWTListAlerts)
 	m.HandleFunc("POST /api/watchtower/alerts", s.handleLocalWTCreateAlert)
 	m.HandleFunc("GET /api/watchtower/alerts/{id}", s.handleLocalWTGetAlert)
@@ -571,7 +572,8 @@ func (s *Server) handleLocalWTTestEval(w http.ResponseWriter, r *http.Request) {
 func (st *Store) UpsertWatchtowerInventory(ctx context.Context, items []watchtower.InventoryReportItem) (int, int) {
 	now := time.Now().UTC()
 	up, dr := 0, 0
-	for _, it := range items {
+	for _, rawItem := range items {
+		it := watchtower.NormalizeInventoryScope(rawItem)
 		if it.Name == "" || it.Kind == "" {
 			continue
 		}
@@ -582,17 +584,15 @@ func (st *Store) UpsertWatchtowerInventory(ctx context.Context, items []watchtow
 			tsUnix = tsUnix / 1e9
 		}
 		ts := time.Unix(tsUnix, 0).UTC().Format(time.RFC3339)
-		if it.SchemaHash != "" {
-			var prev string
-			_ = st.db.QueryRowContext(ctx, `SELECT schema_hash FROM watchtower_inventory WHERE kind=? AND server_name=? AND name=?`, it.Kind, it.ServerName, it.Name).Scan(&prev)
-			if prev != "" && prev != it.SchemaHash {
-				dr++
-			}
+
+		var prevHash, prevMeta string
+		_ = st.db.QueryRowContext(ctx, `SELECT schema_hash, metadata_json FROM watchtower_inventory WHERE kind=? AND server_name=? AND name=?`, it.Kind, it.ServerName, it.Name).Scan(&prevHash, &prevMeta)
+		itemDrifted := it.SchemaHash != "" && prevHash != "" && prevHash != it.SchemaHash
+		if itemDrifted {
+			dr++
 		}
-		meta := it.MetadataJSON
-		if meta == "" {
-			meta = "{}"
-		}
+		meta := watchtower.MergeInventoryMetadata(prevMeta, it.MetadataJSON, it.Repo, it.Harness, it.Hostname, "", itemDrifted)
+
 		_, err := st.db.ExecContext(ctx, `
 			INSERT INTO watchtower_inventory (
 				id, kind, name, server_name, source_path, endpoint, schema_hash, prev_schema_hash, hash_change_count,
@@ -606,10 +606,12 @@ func (st *Store) UpsertWatchtowerInventory(ctx context.Context, items []watchtow
 				schema_hash = CASE WHEN excluded.schema_hash <> '' THEN excluded.schema_hash ELSE watchtower_inventory.schema_hash END,
 				harness = CASE WHEN excluded.harness <> '' THEN excluded.harness ELSE watchtower_inventory.harness END,
 				repo = CASE WHEN excluded.repo <> '' THEN excluded.repo ELSE watchtower_inventory.repo END,
+				hostname = CASE WHEN excluded.hostname <> '' THEN excluded.hostname ELSE watchtower_inventory.hostname END,
 				call_count = watchtower_inventory.call_count + excluded.call_count,
 				last_seen_at = excluded.last_seen_at,
 				last_seen_unix = MAX(watchtower_inventory.last_seen_unix, excluded.last_seen_unix),
-				last_run_id = CASE WHEN excluded.last_run_id <> '' THEN excluded.last_run_id ELSE watchtower_inventory.last_run_id END`,
+				last_run_id = CASE WHEN excluded.last_run_id <> '' THEN excluded.last_run_id ELSE watchtower_inventory.last_run_id END,
+				metadata_json = excluded.metadata_json`,
 			localWTID("wti"), it.Kind, it.Name, it.ServerName, it.SourcePath, it.Endpoint, it.SchemaHash,
 			it.Harness, it.Repo, it.Hostname, max(it.CallIncrement, 0), ts, tsUnix, ts, tsUnix, it.RunID, meta)
 		if err == nil {
@@ -629,62 +631,245 @@ func (s *Server) recordLocalPassiveInventory(ctx context.Context, events []otelm
 	}
 }
 
-func (s *Server) handleLocalWTListInventory(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(w, r) {
-		return
+type localWTInventoryItem struct {
+	ID              string                        `json:"id"`
+	Kind            string                        `json:"kind"`
+	Name            string                        `json:"name"`
+	ServerName      string                        `json:"server_name,omitempty"`
+	SourcePath      string                        `json:"source_path,omitempty"`
+	Endpoint        string                        `json:"endpoint,omitempty"`
+	SchemaHash      string                        `json:"schema_hash,omitempty"`
+	PrevSchemaHash  string                        `json:"prev_schema_hash,omitempty"`
+	HashChangeCount int                           `json:"hash_change_count,omitempty"`
+	Harness         string                        `json:"harness,omitempty"`
+	Repo            string                        `json:"repo,omitempty"`
+	Hostname        string                        `json:"hostname,omitempty"`
+	CallCount       int64                         `json:"call_count"`
+	FirstSeenAt     string                        `json:"first_seen_at"`
+	LastSeenAt      string                        `json:"last_seen_at"`
+	LastRunID       string                        `json:"last_run_id,omitempty"`
+	LastStepURL     string                        `json:"last_step_url,omitempty"`
+	MetadataJSON    string                        `json:"metadata_json,omitempty"`
+	Metadata        *watchtower.InventoryMetadata `json:"metadata,omitempty"`
+	Posture         *watchtower.InventoryPosture  `json:"posture,omitempty"`
+	Signals         []string                      `json:"signals,omitempty"`
+}
+
+type localWTInventoryFilter struct {
+	Kind        string
+	Repo        string
+	Query       string
+	DriftedOnly bool
+	RiskOnly    bool
+	Posture     string
+	Signal      string
+	Limit       int
+}
+
+func (s *Server) listLocalWatchtowerInventory(ctx context.Context, f localWTInventoryFilter) ([]localWTInventoryItem, map[string]int64, error) {
+	counts := map[string]int64{
+		"mcp_server": 0, "mcp_tool": 0, "tool": 0, "skill": 0, "rule_file": 0, "hook": 0,
+		"drifted": 0, "risk": 0, "unlisted": 0,
 	}
-	counts := map[string]int64{"mcp_server": 0, "mcp_tool": 0, "tool": 0, "skill": 0, "rule_file": 0, "hook": 0, "drifted": 0}
-	if cRows, err := s.store.db.QueryContext(r.Context(), `SELECT kind, COUNT(*), COALESCE(SUM(CASE WHEN hash_change_count>0 THEN 1 ELSE 0 END),0) FROM watchtower_inventory GROUP BY kind`); err == nil {
+	eng := watchtower.NewEngine()
+	if b, berr := s.store.WatchtowerConfig(ctx); berr == nil {
+		_ = eng.CompileBundle(b)
+	}
+
+	pinnedServers := map[string]bool{}
+	if cRows, err := s.store.db.QueryContext(ctx, `SELECT kind, server_name, name, schema_hash, hash_change_count, metadata_json FROM watchtower_inventory`); err == nil {
 		for cRows.Next() {
-			var k string
-			var n, d int64
-			if cRows.Scan(&k, &n, &d) == nil {
-				counts[k] = n
-				counts["drifted"] += d
+			var k, srv, nm, sh, metaRaw string
+			var hc int
+			if cRows.Scan(&k, &srv, &nm, &sh, &hc, &metaRaw) == nil {
+				counts[k]++
+				if hc > 0 {
+					counts["drifted"]++
+				}
+				if k == watchtower.InvMCPTool && sh != "" && srv != "" {
+					pinnedServers[srv] = true
+				}
+				if len(watchtower.ParseInventoryMetadata(metaRaw).RiskFlags) > 0 {
+					counts["risk"]++
+				}
+				if (k == watchtower.InvMCPServer || k == watchtower.InvMCPTool) && eng.EvaluateInventoryPosture(k, srv, nm, sh).Status == "unlisted" {
+					counts["unlisted"]++
+				}
 			}
 		}
 		cRows.Close()
 	}
-	q := r.URL.Query()
+
+	limit := f.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
 	conds := []string{"1=1"}
 	var args []any
-	if k := strings.TrimSpace(q.Get("kind")); k != "" && k != "all" {
+	if k := strings.ToLower(strings.TrimSpace(f.Kind)); k != "" && k != "all" {
 		conds = append(conds, "kind = ?")
 		args = append(args, k)
 	}
-	if search := strings.ToLower(strings.TrimSpace(q.Get("q"))); search != "" {
-		like := "%" + search + "%"
-		conds = append(conds, "(LOWER(name) LIKE ? OR LOWER(server_name) LIKE ? OR LOWER(source_path) LIKE ? OR LOWER(repo) LIKE ?)")
-		args = append(args, like, like, like, like)
+	if f.DriftedOnly {
+		conds = append(conds, "hash_change_count > 0")
 	}
-	rows, err := s.store.db.QueryContext(r.Context(), `
+	if repo := strings.ToLower(strings.TrimSpace(f.Repo)); repo != "" {
+		like := "%" + repo + "%"
+		conds = append(conds, "(LOWER(repo) LIKE ? OR LOWER(metadata_json) LIKE ?)")
+		args = append(args, like, like)
+	}
+	if search := strings.ToLower(strings.TrimSpace(f.Query)); search != "" {
+		like := "%" + search + "%"
+		conds = append(conds, "(LOWER(name) LIKE ? OR LOWER(server_name) LIKE ? OR LOWER(source_path) LIKE ? OR LOWER(repo) LIKE ? OR LOWER(endpoint) LIKE ?)")
+		args = append(args, like, like, like, like, like)
+	}
+	args = append(args, limit)
+	rows, err := s.store.db.QueryContext(ctx, `
 		SELECT id, kind, name, server_name, source_path, endpoint, schema_hash, prev_schema_hash, hash_change_count,
-		       harness, repo, hostname, call_count, first_seen_at, last_seen_at, last_run_id
-		FROM watchtower_inventory WHERE `+strings.Join(conds, " AND ")+` ORDER BY hash_change_count DESC, last_seen_unix DESC LIMIT 200`, args...)
+		       harness, repo, hostname, call_count, first_seen_at, last_seen_at, last_run_id, metadata_json
+		FROM watchtower_inventory WHERE `+strings.Join(conds, " AND ")+` ORDER BY hash_change_count DESC, last_seen_unix DESC, call_count DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, counts, err
+	}
+	defer rows.Close()
+
+	items := make([]localWTInventoryItem, 0, 32)
+	for rows.Next() {
+		var it localWTInventoryItem
+		if rows.Scan(
+			&it.ID, &it.Kind, &it.Name, &it.ServerName, &it.SourcePath, &it.Endpoint,
+			&it.SchemaHash, &it.PrevSchemaHash, &it.HashChangeCount,
+			&it.Harness, &it.Repo, &it.Hostname, &it.CallCount,
+			&it.FirstSeenAt, &it.LastSeenAt, &it.LastRunID, &it.MetadataJSON,
+		) == nil {
+			if it.LastRunID != "" {
+				it.LastStepURL = "/s/" + it.LastRunID
+			}
+			meta := watchtower.ParseInventoryMetadata(it.MetadataJSON)
+			it.Metadata = &meta
+			srvPinned := it.Kind == watchtower.InvMCPServer && pinnedServers[it.Name]
+			it.Signals = watchtower.ComputeInventorySignals(it.Kind, it.SchemaHash, it.CallCount, meta, srvPinned)
+			posture := eng.EvaluateInventoryPosture(it.Kind, it.ServerName, it.Name, it.SchemaHash)
+			if srvPinned {
+				posture.Pinned = true
+			}
+			it.Posture = &posture
+			if f.RiskOnly && len(meta.RiskFlags) == 0 {
+				continue
+			}
+			if f.Posture != "" && !strings.EqualFold(posture.Status, f.Posture) {
+				continue
+			}
+			if f.Signal != "" {
+				matched := false
+				for _, sig := range it.Signals {
+					if strings.EqualFold(sig, f.Signal) {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					continue
+				}
+			}
+			items = append(items, it)
+		}
+	}
+	return items, counts, nil
+}
+
+func (s *Server) handleLocalWTListInventory(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	items, counts, err := s.listLocalWatchtowerInventory(r.Context(), localWTInventoryFilter{
+		Kind:        q.Get("kind"),
+		Repo:        q.Get("repo"),
+		Query:       q.Get("q"),
+		DriftedOnly: q.Get("drifted") == "1" || strings.EqualFold(q.Get("drifted"), "true"),
+		RiskOnly:    q.Get("risk") == "1" || strings.EqualFold(q.Get("risk"), "true"),
+		Posture:     strings.ToLower(strings.TrimSpace(q.Get("posture"))),
+		Signal:      strings.ToLower(strings.TrimSpace(q.Get("signal"))),
+		Limit:       limit,
+	})
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var id, kind, name, srv, sp, ep, sh, psh, harn, repo, host, fs, ls, lrid string
-		var hc int
-		var cc int64
-		if rows.Scan(&id, &kind, &name, &srv, &sp, &ep, &sh, &psh, &hc, &harn, &repo, &host, &cc, &fs, &ls, &lrid) == nil {
-			stepURL := ""
-			if lrid != "" {
-				stepURL = "/s/" + lrid
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "counts": counts})
+}
+
+func (s *Server) handleLocalWTInventoryAction(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	var req struct {
+		ID         string `json:"id"`
+		Kind       string `json:"kind"`
+		ServerName string `json:"server_name"`
+		Name       string `json:"name"`
+		Action     string `json:"action"` // allow | ask | deny | reset | ack_drift
+	}
+	if err := readLocalJSON(r, 8192, &req); err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	act := strings.ToLower(strings.TrimSpace(req.Action))
+	if act == "ack_drift" {
+		id := strings.TrimSpace(req.ID)
+		var existingMeta string
+		if err := s.store.db.QueryRowContext(r.Context(), `SELECT metadata_json FROM watchtower_inventory WHERE id = ?`, id).Scan(&existingMeta); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				writeJSONErr(w, http.StatusNotFound, "inventory item not found")
+				return
 			}
-			items = append(items, map[string]any{
-				"id": id, "kind": kind, "name": name, "server_name": srv, "source_path": sp, "endpoint": ep,
-				"schema_hash": sh, "prev_schema_hash": psh, "hash_change_count": hc,
-				"harness": harn, "repo": repo, "hostname": host, "call_count": cc,
-				"first_seen_at": fs, "last_seen_at": ls, "last_run_id": lrid, "last_step_url": stepURL,
-			})
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		nextMeta := watchtower.AcknowledgeDriftMetadata(existingMeta, "local", time.Now().UTC())
+		if _, err := s.store.db.ExecContext(r.Context(), `UPDATE watchtower_inventory SET hash_change_count = 0, metadata_json = ? WHERE id = ?`, nextMeta, id); err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+		return
+	}
+
+	b, err := s.store.WatchtowerConfig(r.Context())
+	if err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	mcpYAML := ""
+	for _, f := range b.NetworkFiles {
+		if f.Name == watchtower.NetworkFileMCP {
+			mcpYAML = f.Content
+			break
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "counts": counts})
+	updatedYAML, err := watchtower.MutateMCPInventoryPolicy(mcpYAML, req.Kind, req.ServerName, req.Name, act)
+	if err != nil {
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	offPol, _ := watchtower.PolicyPresetYAML(watchtower.PresetOff)
+	ts := time.Now().UTC().Format(time.RFC3339)
+	_, _ = s.store.db.ExecContext(r.Context(), `
+		INSERT INTO watchtower_config (id, policy_preset, policy_yaml, network_preset, version, updated_at)
+		VALUES (1, 'off', ?, 'custom', 1, ?)
+		ON CONFLICT(id) DO UPDATE SET network_preset = 'custom', version = watchtower_config.version + 1, updated_at = excluded.updated_at`, offPol, ts)
+	if _, err := s.store.db.ExecContext(r.Context(), `
+		INSERT INTO watchtower_network_files (name, kind, content, version, updated_at)
+		VALUES (?, 'mcp', ?, 1, ?)
+		ON CONFLICT(name) DO UPDATE SET kind = 'mcp', content = excluded.content, version = watchtower_network_files.version + 1, updated_at = excluded.updated_at`,
+		watchtower.NetworkFileMCP, updatedYAML, ts); err != nil {
+		writeJSONErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	next, _ := s.store.WatchtowerConfig(r.Context())
+	writeJSON(w, http.StatusOK, wrapLocalWTConfig(next))
 }
 
 func (s *Server) handleLocalWTUpsertInventory(w http.ResponseWriter, r *http.Request) {
@@ -1050,4 +1235,69 @@ func (s *Server) handleLocalWTListVotes(w http.ResponseWriter, r *http.Request) 
 		out = append(out, *v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"votes": out})
+}
+
+func (s *Server) mcpListWatchtowerInventory(ctx context.Context, args map[string]any) (localMCPToolResult, error) {
+	limit := mcpIntArg(args, "limit", 50)
+	if limit < 1 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	items, counts, err := s.listLocalWatchtowerInventory(ctx, localWTInventoryFilter{
+		Kind:        mcpStrArg(args, "kind"),
+		Repo:        mcpStrArg(args, "repo"),
+		Query:       mcpStrArg(args, "q"),
+		DriftedOnly: mcpBoolArg(args, "drifted") || mcpBoolArg(args, "drifted_only"),
+		RiskOnly:    mcpBoolArg(args, "risk") || mcpBoolArg(args, "risk_only"),
+		Posture:     strings.ToLower(strings.TrimSpace(mcpStrArg(args, "posture"))),
+		Limit:       limit,
+	})
+	if err != nil {
+		return localMCPToolResult{}, err
+	}
+	var tb strings.Builder
+	fmt.Fprintf(&tb, "Watchtower inventory: %d items (mcp_servers=%d, mcp_tools=%d, tools=%d, skills=%d, rules=%d, hooks=%d, drifted=%d, risk=%d, unlisted=%d)\n",
+		len(items),
+		counts["mcp_server"], counts["mcp_tool"], counts["tool"],
+		counts["skill"], counts["rule_file"], counts["hook"],
+		counts["drifted"], counts["risk"], counts["unlisted"],
+	)
+	for _, it := range items {
+		posture := "off"
+		if it.Posture != nil && it.Posture.Status != "" {
+			posture = it.Posture.Status
+		}
+		flags := ""
+		if it.Metadata != nil && len(it.Metadata.RiskFlags) > 0 {
+			flags = " risk=[" + strings.Join(it.Metadata.RiskFlags, ",") + "]"
+		}
+		drift := ""
+		if it.HashChangeCount > 0 {
+			drift = fmt.Sprintf(" DRIFTx%d", it.HashChangeCount)
+			if it.Metadata != nil && it.Metadata.DriftSummary != "" {
+				drift += "(" + it.Metadata.DriftSummary + ")"
+			}
+		}
+		loc := it.ServerName
+		if loc == "" {
+			loc = it.SourcePath
+		}
+		if loc == "" {
+			loc = it.Endpoint
+		}
+		fmt.Fprintf(&tb, "- [%s] %s (%s) posture=%s calls=%d%s%s\n",
+			it.Kind, it.Name, loc, posture, it.CallCount, drift, flags)
+	}
+	return localMCPToolResult{
+		Content: []any{map[string]any{
+			"type": "text",
+			"text": s.mcpFenceStr("watchtower_inventory", strings.TrimRight(tb.String(), "\n")),
+		}},
+		StructuredContent: map[string]any{
+			"counts": counts,
+			"items":  items,
+		},
+	}, nil
 }

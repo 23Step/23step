@@ -118,4 +118,97 @@ func TestLocalWatchtowerPageConfigAlertsVotesAndInventory(t *testing.T) {
 	if resolved.Status != watchtower.StatusApprovedDownvoted || resolved.Downvotes != 1 {
 		t.Fatalf("expected approved_downvoted + 1 downvote, got %+v", resolved)
 	}
+
+	// Verify repo-scoped rule files do NOT collide/drift across different repos,
+	// blast-radius merges across hosts/harnesses, and 1-click governance + ack_drift work.
+	resp = reqJSON("POST", "/api/watchtower/inventory", map[string]any{
+		"items": []watchtower.InventoryReportItem{
+			{Kind: "rule_file", Name: "AGENTS.md", SourcePath: "AGENTS.md", Repo: "repo-alpha", SchemaHash: "hash-a"},
+			{Kind: "rule_file", Name: "AGENTS.md", SourcePath: "AGENTS.md", Repo: "repo-beta", SchemaHash: "hash-b"},
+			{Kind: "mcp_server", Name: "stripe", ServerName: "stripe", Endpoint: "npx", Harness: "claude", Repo: "repo-alpha", Hostname: "mac-1", MetadataJSON: `{"transport":"stdio","command":"npx","sources":["config"],"risk_flags":["unpinned_npx"]}`},
+			{Kind: "mcp_server", Name: "stripe", ServerName: "stripe", Endpoint: "npx", Harness: "cursor", Repo: "repo-beta", Hostname: "mac-2", CallIncrement: 3, MetadataJSON: `{"sources":["trace"]}`},
+		},
+	})
+	var multiRes map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&multiRes)
+	resp.Body.Close()
+	if multiRes["drifted"] != float64(0) {
+		t.Fatalf("different repos' AGENTS.md must not report false drift, got %+v", multiRes)
+	}
+
+	// Query with ?risk=1 -> should return stripe with merged blast radius (2 repos, 2 harnesses, 2 hosts).
+	resp = reqJSON("GET", "/api/watchtower/inventory?risk=1", nil)
+	var listRes struct {
+		Items  []localWTInventoryItem `json:"items"`
+		Counts map[string]int64       `json:"counts"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&listRes)
+	resp.Body.Close()
+	if len(listRes.Items) != 1 || listRes.Items[0].Name != "stripe" || listRes.Counts["risk"] != 1 {
+		t.Fatalf("expected 1 risk-flagged stripe item, got %+v counts=%+v", listRes.Items, listRes.Counts)
+	}
+	if listRes.Items[0].Metadata == nil || len(listRes.Items[0].Metadata.Repos) != 2 || len(listRes.Items[0].Metadata.Harnesses) != 2 {
+		t.Fatalf("expected merged blast radius on stripe, got %+v", listRes.Items[0].Metadata)
+	}
+
+	// 1-click Deny action on stripe updates mcp.yaml and sets stripe posture to deny.
+	resp = reqJSON("POST", "/api/watchtower/inventory/action", map[string]string{
+		"kind": "mcp_server", "server_name": "stripe", "name": "stripe", "action": "deny",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("inventory deny action: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp = reqJSON("GET", "/api/watchtower/inventory?posture=deny", nil)
+	var denyList struct {
+		Items []localWTInventoryItem `json:"items"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&denyList)
+	resp.Body.Close()
+	if len(denyList.Items) == 0 || denyList.Items[0].Name != "stripe" || denyList.Items[0].Posture == nil || denyList.Items[0].Posture.Status != "deny" {
+		t.Fatalf("expected stripe posture=deny after action, got %+v", denyList.Items)
+	}
+
+	// Ack drift on fs:read_file clears drifted count to 0.
+	resp = reqJSON("GET", "/api/watchtower/inventory?drifted=1", nil)
+	var driftedList struct {
+		Items []localWTInventoryItem `json:"items"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&driftedList)
+	resp.Body.Close()
+	if len(driftedList.Items) != 1 || driftedList.Items[0].Name != "read_file" {
+		t.Fatalf("expected 1 drifted item read_file, got %+v", driftedList.Items)
+	}
+	ackResp := reqJSON("POST", "/api/watchtower/inventory/action", map[string]string{
+		"id": driftedList.Items[0].ID, "action": "ack_drift",
+	})
+	if ackResp.StatusCode != http.StatusOK {
+		t.Fatalf("ack_drift status = %d", ackResp.StatusCode)
+	}
+	ackResp.Body.Close()
+
+	resp = reqJSON("GET", "/api/watchtower/inventory?drifted=1", nil)
+	var afterAck struct {
+		Items  []localWTInventoryItem `json:"items"`
+		Counts map[string]int64       `json:"counts"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&afterAck)
+	resp.Body.Close()
+	if len(afterAck.Items) != 0 || afterAck.Counts["drifted"] != 0 {
+		t.Fatalf("expected 0 drifted items after ack_drift, got items=%d counts=%+v", len(afterAck.Items), afterAck.Counts)
+	}
+
+	// Local MCP list_watchtower_inventory returns structured items + counts.
+	mcpResp, mcpBody := postLocalMCP(t, ts.URL+"/mcp", "", "", "tools/call", map[string]any{
+		"name":      "list_watchtower_inventory",
+		"arguments": map[string]any{"risk": true},
+	}, 99)
+	if mcpResp.StatusCode != http.StatusOK {
+		t.Fatalf("MCP list_watchtower_inventory status = %d", mcpResp.StatusCode)
+	}
+	mcpJSON, _ := json.Marshal(mcpBody)
+	if !strings.Contains(string(mcpJSON), "stripe") || !strings.Contains(string(mcpJSON), "unpinned_npx") {
+		t.Fatalf("expected stripe + unpinned_npx in MCP list_watchtower_inventory response, got %s", string(mcpJSON))
+	}
 }

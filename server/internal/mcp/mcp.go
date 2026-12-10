@@ -556,6 +556,23 @@ func readToolDefs() []map[string]any {
 				},
 			},
 		},
+		{
+			"name":        "list_watchtower_inventory",
+			"description": "List Watchtower MCP servers, tools, skills, rules, and hooks with posture, drift, and risks.",
+			"annotations": ro,
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"kind":    map[string]any{"type": "string"},
+					"q":       map[string]any{"type": "string"},
+					"repo":    map[string]any{"type": "string"},
+					"drifted": map[string]any{"type": "boolean"},
+					"risk":    map[string]any{"type": "boolean"},
+					"posture": map[string]any{"type": "string"},
+					"limit":   map[string]any{"type": "integer"},
+				},
+			},
+		},
 	}
 }
 
@@ -721,6 +738,12 @@ func (s *Server) call(ctx context.Context, p tenant.Principal, raw json.RawMessa
 			return toolError("forbidden"), nil
 		}
 		out, err = s.recallMemory(ctx, p, in.Arguments)
+	case "list_watchtower_inventory":
+		if !p.Has(tenant.ScopeRead) {
+			_ = s.DB.Audit(ctx, p, in.Name, "", "denied", 0)
+			return toolError("forbidden"), nil
+		}
+		out, err = s.listWatchtowerInventory(ctx, p, in.Arguments)
 	case "get_step_image", "get_moment_image", "inspect_moment_image":
 		if !p.Has(tenant.ScopeRead) {
 			_ = s.DB.Audit(ctx, p, in.Name, "", "denied", 0)

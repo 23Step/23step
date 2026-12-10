@@ -5,33 +5,36 @@ Stdlib-only, zero third-party dependencies, and fail-open by default unless
 sets `fail_closed: true`.
 """
 
-import glob
 import hashlib
 import json
 import os
 import re
 import socket
-import subprocess
-import sys
 import time
 from typing import NamedTuple
-import urllib.parse
 
-from step23.core.auth import _auth_headers
 from step23.core.posttool import extract_post_tool_result_str, extract_tool_info
 from step23.core.state import daemon_state_dir, read_json_file
 from step23.core.utils import first_str, parse_tool_args_dict, resolve_hostname, stringify
+from step23.core.watchtower_inventory import (
+    DEFAULT_INVENTORY_INTERVAL_S,
+    DEFAULT_INVENTORY_TIMEOUT_S,
+    MAX_BG_POST_BYTES,
+    MAX_CONFIG_FILE_BYTES,
+    MAX_INVENTORY_ITEMS,
+    _send_inventory_via_socket,
+    _spawn_background_inventory_post,
+    _touch_stamp_file,
+    discover_local_inventory,
+    inventory_stamp_path,
+    resolve_workspace_dir,
+)
 
 DEFAULT_EVAL_TIMEOUT_S = 125.0
 DEFAULT_NOWAIT_TIMEOUT_S = 0.5
-DEFAULT_INVENTORY_TIMEOUT_S = 0.45
-DEFAULT_INVENTORY_INTERVAL_S = 600.0
 MAX_EVAL_TEXT_CHARS = 65536
 MAX_EVAL_TARGET_CHARS = 512
 MAX_SOCKET_READ_BYTES = 1024 * 1024
-MAX_CONFIG_FILE_BYTES = 2 * 1024 * 1024
-MAX_INVENTORY_ITEMS = 250
-MAX_BG_POST_BYTES = 48 * 1024
 
 _EVAL_INPUT_KEYS = (
     "session_id", "run_id", "event_type", "tool_name", "server_name",
@@ -50,23 +53,9 @@ _FILE_EDIT_TOOL_RE = re.compile(
 )
 _MCP_PREFIX_RE = re.compile(r"^mcp__([a-zA-Z0-9._-]+)__([a-zA-Z0-9._:-]+)$")
 _MCP_BARE_PREFIX_RE = re.compile(r"^mcp__([a-zA-Z0-9._-]+)$")
-_HOOK_EVENT_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 _SERVER_KEYS = ("ServerName", "server_name", "serverName", "mcp_server", "mcpServer", "server")
 _FILE_TARGET_KEYS = ("file_path", "filePath", "TargetFile", "target_file", "AbsolutePath", "absolute_path", "Path", "path")
-_RULE_FILES_EXACT = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".windsurfrules", ".github/copilot-instructions.md")
-_DEDICATED_HOOK_FILES = (".agents/hooks.json", ".cursor/hooks.json", ".codex/hooks.json")
-_SETTINGS_HOOK_FILES = (".claude/settings.json", ".gemini/settings.json")
-
-_BG_INVENTORY_POST_CODE = (
-    "import json,sys,urllib.request\n"
-    "try:\n"
-    " job=json.loads(sys.stdin.buffer.read().decode('utf-8'))\n"
-    " req=urllib.request.Request(job['url'],data=json.dumps(job['body']).encode('utf-8'),"
-    "headers=job['headers'],method='POST')\n"
-    " with urllib.request.urlopen(req,timeout=float(job.get('timeout',0.5))): pass\n"
-    "except Exception: pass\n"
-)
 
 
 class WatchtowerClassification(NamedTuple):
@@ -463,286 +452,6 @@ def format_watchtower_deny_reason(result: dict) -> str:
     return f"{body} ({step_url})" if step_url else body
 
 
-def _read_small_json_dict(path: str) -> dict:
-    try:
-        if not path or not os.path.isfile(path) or os.path.getsize(path) > MAX_CONFIG_FILE_BYTES:
-            return {}
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            obj = json.load(fh)
-        return obj if isinstance(obj, dict) else {}
-    except Exception:
-        return {}
-
-
-def _sanitize_command_basename(raw_cmd: str) -> str:
-    s = (raw_cmd or "").strip()
-    if not s:
-        return ""
-    base = os.path.basename(s.replace("\\", "/")).strip()
-    if " " in base or "\t" in base:
-        base = base.split(None, 1)[0].strip()
-    return "" if (not base or "=" in base or len(base) > 120) else base
-
-
-def _sanitize_url_host(raw_url: str) -> tuple:
-    """Return ``(sanitized_origin, hostname)`` stripping userinfo, path, query, and fragment."""
-    try:
-        parsed = urllib.parse.urlparse((raw_url or "").strip())
-    except Exception:
-        return "", ""
-    scheme = (parsed.scheme or "").lower()
-    host = (parsed.hostname or "").strip().lower()
-    if scheme not in ("http", "https", "ws", "wss") or not host:
-        return "", ""
-    try:
-        port = parsed.port
-    except ValueError:
-        port = None
-    if port and not ((scheme in ("http", "ws") and port == 80) or (scheme in ("https", "wss") and port == 443)):
-        return f"{scheme}://{host}:{port}", host
-    return f"{scheme}://{host}", host
-
-
-def _display_source_path(abs_path: str, ws_abs: str, home_abs: str) -> str:
-    norm = os.path.normpath(abs_path)
-    for root, prefix in ((ws_abs, ""), (home_abs, "~/")):
-        if not root:
-            continue
-        try:
-            rel = os.path.relpath(norm, root)
-            if rel and not rel.startswith("..") and not os.path.isabs(rel):
-                return prefix + rel.replace(os.sep, "/")
-        except ValueError:
-            pass
-    return norm.replace(os.sep, "/")
-
-
-def _extract_mcp_servers_from_map(servers_map: dict, source_path: str, add_item) -> None:
-    if not isinstance(servers_map, dict):
-        return
-    for raw_name in sorted(servers_map.keys(), key=lambda k: str(k)):
-        cfg = servers_map.get(raw_name)
-        if not isinstance(raw_name, str) or not isinstance(cfg, dict):
-            continue
-        srv_name = raw_name.strip()[:200]
-        if not srv_name:
-            continue
-        # Strictly ignore env, headers, args, auth, token, secret, and password fields.
-        raw_url = next((cfg[k].strip() for k in ("url", "serverUrl", "httpUrl", "sseUrl", "endpoint") if isinstance(cfg.get(k), str) and cfg[k].strip()), "")
-        endpoint, meta = "", {}
-        if raw_url:
-            origin, host = _sanitize_url_host(raw_url)
-            if origin:
-                endpoint, meta = origin, {"transport": "http", "host": host}
-        elif isinstance(cfg.get("command"), str) and cfg["command"].strip():
-            cmd_base = _sanitize_command_basename(cfg["command"])
-            if cmd_base:
-                endpoint, meta = cmd_base, {"transport": "stdio", "command": cmd_base}
-        add_item(
-            kind="mcp_server",
-            name=srv_name,
-            server_name=srv_name,
-            source_path=source_path,
-            endpoint=endpoint,
-            metadata_json=json.dumps(meta, separators=(",", ":"), sort_keys=True) if meta else "",
-        )
-
-
-def _extract_hook_event_names(obj: dict) -> list:
-    """Return sorted safe hook event key names only — never hook commands or env vars."""
-    if not isinstance(obj, dict):
-        return []
-    node = obj.get("hooks") if isinstance(obj.get("hooks"), dict) else obj
-    if not isinstance(node, dict):
-        return []
-    names = set()
-    for k, v in node.items():
-        if not isinstance(k, str):
-            continue
-        if isinstance(v, dict) and k != "version":
-            names.update(sk for sk in v.keys() if isinstance(sk, str) and _HOOK_EVENT_KEY_RE.match(sk))
-        elif isinstance(v, list) and _HOOK_EVENT_KEY_RE.match(k):
-            names.add(k)
-    return sorted(names)[:32]
-
-
-def discover_local_inventory(
-    workspace_dir: str,
-    harness: str = "",
-    repo: str = "",
-    run_id: str = "",
-    hostname: str = "",
-    home_dir=None,
-) -> list:
-    """Read-only local scan for MCP configs, skills, rule files, and hook configs (zero secrets)."""
-    ws_abs = os.path.normpath(os.path.abspath(os.path.expanduser(workspace_dir))) if workspace_dir else ""
-    if home_dir is None:
-        raw_home = os.path.expanduser("~")
-        home_abs = os.path.normpath(os.path.abspath(raw_home)) if raw_home and raw_home != "~" else ""
-    else:
-        home_abs = os.path.normpath(os.path.abspath(os.path.expanduser(str(home_dir)))) if home_dir else ""
-
-    now_unix = int(time.time())
-    host = (hostname or "").strip() or resolve_hostname({})
-    common = {k: v for k, v in (("harness", str(harness or "").strip()), ("repo", str(repo or "").strip()), ("hostname", host), ("run_id", str(run_id or "").strip())) if v}
-    items, seen = [], set()
-
-    def add_item(kind: str, name: str, source_path: str = "", server_name: str = "", endpoint: str = "", metadata_json: str = "") -> None:
-        if len(items) >= MAX_INVENTORY_ITEMS:
-            return
-        clean = (name or "").strip()[:200]
-        key = (kind, server_name, clean, source_path)
-        if not clean or key in seen:
-            return
-        seen.add(key)
-        entry = {"kind": kind, "name": clean, "source_path": source_path, "observed_at_unix": now_unix}
-        entry.update(common)
-        for fk, fv in (("server_name", server_name), ("endpoint", endpoint), ("metadata_json", metadata_json)):
-            if fv:
-                entry[fk] = fv
-        items.append(entry)
-
-    # 1. MCP configs (server name + command basename or sanitized URL host only).
-    mcp_candidates = []
-    if ws_abs:
-        mcp_candidates += [(os.path.join(ws_abs, ".mcp.json"), True), (os.path.join(ws_abs, ".cursor", "mcp.json"), False)]
-    if home_abs:
-        mcp_candidates += [
-            (os.path.join(home_abs, ".cursor", "mcp.json"), False),
-            (os.path.join(home_abs, ".claude.json"), False),
-            (os.path.join(home_abs, ".gemini", "settings.json"), False),
-            (os.path.join(home_abs, ".gemini", "antigravity", "mcp_config.json"), False),
-        ]
-    seen_mcp = set()
-    for cfg_path, allow_servers_key in mcp_candidates:
-        norm_p = os.path.normpath(cfg_path)
-        if norm_p in seen_mcp:
-            continue
-        seen_mcp.add(norm_p)
-        obj = _read_small_json_dict(norm_p)
-        if not obj:
-            continue
-        disp = _display_source_path(norm_p, ws_abs, home_abs)
-        if isinstance(obj.get("mcpServers"), dict):
-            _extract_mcp_servers_from_map(obj["mcpServers"], disp, add_item)
-        elif allow_servers_key and isinstance(obj.get("servers"), dict):
-            _extract_mcp_servers_from_map(obj["servers"], disp, add_item)
-        if os.path.basename(norm_p) == ".claude.json" and ws_abs and isinstance(obj.get("projects"), dict):
-            for ws_key in dict.fromkeys((ws_abs, os.path.realpath(ws_abs))):
-                proj = obj["projects"].get(ws_key)
-                if isinstance(proj, dict) and isinstance(proj.get("mcpServers"), dict):
-                    _extract_mcp_servers_from_map(proj["mcpServers"], disp, add_item)
-
-    # 2. Skills (stat only; never read SKILL.md body).
-    skill_globs = [os.path.join(ws_abs, d, "skills", "*", "SKILL.md") for d in (".agents", ".claude", ".cursor")] if ws_abs else []
-    if home_abs:
-        skill_globs.append(os.path.join(home_abs, ".claude", "skills", "*", "SKILL.md"))
-    for pat in skill_globs:
-        for p in sorted(glob.glob(pat)):
-            if os.path.isfile(p):
-                add_item("skill", os.path.basename(os.path.dirname(p)), _display_source_path(p, ws_abs, home_abs))
-
-    # 3. Rule files (stat only) and 4. Hooks (event names only, never command strings).
-    if ws_abs:
-        for rel in _RULE_FILES_EXACT:
-            if os.path.isfile(os.path.join(ws_abs, *rel.split("/"))):
-                add_item("rule_file", rel, rel)
-        for p in sorted(glob.glob(os.path.join(ws_abs, ".cursor", "rules", "*.mdc"))):
-            if os.path.isfile(p):
-                disp = _display_source_path(p, ws_abs, home_abs)
-                add_item("rule_file", disp, disp)
-        for rel in _DEDICATED_HOOK_FILES:
-            hp = os.path.join(ws_abs, *rel.split("/"))
-            if os.path.isfile(hp):
-                evs = _extract_hook_event_names(_read_small_json_dict(hp))
-                add_item("hook", rel, rel, metadata_json=json.dumps({"events": evs}, separators=(",", ":")) if evs else "")
-        for rel in _SETTINGS_HOOK_FILES:
-            sp = os.path.join(ws_abs, *rel.split("/"))
-            obj = _read_small_json_dict(sp) if os.path.isfile(sp) else {}
-            if obj.get("hooks"):
-                evs = _extract_hook_event_names(obj)
-                add_item("hook", rel, rel, metadata_json=json.dumps({"events": evs}, separators=(",", ":")) if evs else "")
-        for p in sorted(glob.glob(os.path.join(ws_abs, ".github", "hooks", "*.json"))):
-            if os.path.isfile(p):
-                disp = _display_source_path(p, ws_abs, home_abs)
-                evs = _extract_hook_event_names(_read_small_json_dict(p))
-                add_item("hook", disp, disp, metadata_json=json.dumps({"events": evs}, separators=(",", ":")) if evs else "")
-
-    return items
-
-
-def inventory_stamp_path(workspace_dir: str, harness: str = "") -> str:
-    """Return the throttle mtime stamp path ``/tmp/s23-<uid>-wt-inv-<hash>.ts``."""
-    uid = os.getuid() if hasattr(os, "getuid") else 0
-    ws_norm = os.path.normpath(os.path.abspath(os.path.expanduser(workspace_dir))) if workspace_dir else ""
-    digest = hashlib.sha256(f"{ws_norm}\x00{(harness or '').strip().lower()}".encode("utf-8")).hexdigest()[:12]
-    return f"/tmp/s23-{uid}-wt-inv-{digest}.ts"
-
-
-def _touch_stamp_file(path: str) -> None:
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.close(fd)
-        os.utime(path, None)
-    except Exception:
-        pass
-
-
-def _send_inventory_via_socket(sock_path: str, items: list, timeout_s: float = DEFAULT_INVENTORY_TIMEOUT_S) -> bool:
-    if not sock_path or not hasattr(socket, "AF_UNIX") or not os.path.exists(sock_path):
-        return False
-    payload = (json.dumps({"action": "watchtower_inventory", "items": items}, separators=(",", ":")) + "\n").encode("utf-8")
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        sock.settimeout(min(max(float(timeout_s), 0.05), 0.5))
-        sock.connect(sock_path)
-        sock.sendall(payload)
-        try:
-            sock.recv(1024)
-        except Exception:
-            pass
-        return True
-    except Exception:
-        return False
-    finally:
-        try:
-            sock.close()
-        except Exception:
-            pass
-
-
-def _spawn_background_inventory_post(api_base: str, key: str, items: list) -> bool:
-    base = (api_base or "").strip().rstrip("/")
-    if not base or not key or not items:
-        return False
-    url = f"{base}/api/watchtower/inventory"
-    headers = _auth_headers(key, {"Content-Type": "application/json", "User-Agent": "23step-hook"})
-    trimmed, raw_job = list(items), b""
-    while trimmed:
-        raw_job = json.dumps({"url": url, "headers": headers, "body": {"items": trimmed}, "timeout": 0.5}, separators=(",", ":")).encode("utf-8")
-        if len(raw_job) <= MAX_BG_POST_BYTES:
-            break
-        if len(trimmed) == 1:
-            return False
-        trimmed = trimmed[: max(1, len(trimmed) // 2)]
-    try:
-        proc = subprocess.Popen(
-            [sys.executable or "python3", "-B", "-c", _BG_INVENTORY_POST_CODE],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-        if proc.stdin is not None:
-            try:
-                proc.stdin.write(raw_job)
-            finally:
-                proc.stdin.close()
-        return True
-    except Exception:
-        return False
-
-
 def discover_and_report_inventory(
     workspace_dir: str,
     harness: str = "",
@@ -775,20 +484,3 @@ def discover_and_report_inventory(
     if eff_sock and _send_inventory_via_socket(eff_sock, items):
         return True
     return _spawn_background_inventory_post(api_base, key, items) if (api_base and key) else False
-
-
-def resolve_workspace_dir(payload: dict, session_meta: dict = None) -> str:
-    """Extract the workspace root directory from session metadata or hook payload."""
-    if isinstance(session_meta, dict) and str(session_meta.get("workspace") or "").strip():
-        return str(session_meta["workspace"]).strip()
-    if isinstance(payload, dict):
-        direct = first_str(payload, ("cwd", "working_directory", "workingDirectory", "workspace", "workspace_root"))
-        if direct:
-            return direct
-        for rk in ("workspace_roots", "workspaceRoots"):
-            roots = payload.get(rk)
-            if isinstance(roots, list):
-                for entry in roots:
-                    if isinstance(entry, str) and entry.strip():
-                        return entry.strip()
-    return ""

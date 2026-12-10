@@ -437,6 +437,9 @@ class WatchtowerInventoryTests(unittest.TestCase):
             self.assertIn(("mcp_server", "github"), by_kind_name)
             self.assertEqual(by_kind_name[("mcp_server", "github")]["endpoint"], "npx")
             self.assertEqual(by_kind_name[("mcp_server", "github")]["source_path"], ".mcp.json")
+            gh_meta = json.loads(by_kind_name[("mcp_server", "github")]["metadata_json"])
+            self.assertIn("unpinned_npx", gh_meta.get("risk_flags", []))
+            self.assertIn("config", gh_meta.get("sources", []))
 
             self.assertIn(("mcp_server", "remote-api"), by_kind_name)
             self.assertEqual(by_kind_name[("mcp_server", "remote-api")]["endpoint"], "https://mcp.example.com:8443")
@@ -446,8 +449,12 @@ class WatchtowerInventoryTests(unittest.TestCase):
 
             self.assertIn(("skill", "deploy-app"), by_kind_name)
             self.assertEqual(by_kind_name[("skill", "deploy-app")]["source_path"], ".agents/skills/deploy-app/SKILL.md")
+            self.assertEqual(by_kind_name[("skill", "deploy-app")]["server_name"], "repo:acme/app")
+            self.assertEqual(len(by_kind_name[("skill", "deploy-app")].get("schema_hash", "")), 64)
 
             self.assertIn(("rule_file", "AGENTS.md"), by_kind_name)
+            self.assertEqual(by_kind_name[("rule_file", "AGENTS.md")]["server_name"], "repo:acme/app")
+            self.assertEqual(len(by_kind_name[("rule_file", "AGENTS.md")].get("schema_hash", "")), 64)
             self.assertIn(("rule_file", ".cursor/rules/security.mdc"), by_kind_name)
 
             self.assertIn(("hook", ".cursor/hooks.json"), by_kind_name)

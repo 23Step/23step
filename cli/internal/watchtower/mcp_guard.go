@@ -248,8 +248,8 @@ func (g *MCPGuard) GuardJSONRPCRequest(ctx context.Context, serverName string, r
 
 	if toolName != "" {
 		g.manager.ReportInventoryAsync([]wt.InventoryReportItem{
-			{Kind: wt.InvMCPServer, Name: srv, ServerName: srv, Harness: harness, RunID: runID, CallIncrement: 1},
-			{Kind: wt.InvMCPTool, Name: toolName, ServerName: srv, Harness: harness, RunID: runID, CallIncrement: 1},
+			{Kind: wt.InvMCPServer, Name: srv, ServerName: srv, Harness: harness, Repo: repo, Hostname: hostname, RunID: runID, CallIncrement: 1, MetadataJSON: `{"sources":["mcp_proxy"]}`},
+			{Kind: wt.InvMCPTool, Name: toolName, ServerName: srv, Harness: harness, Repo: repo, Hostname: hostname, RunID: runID, CallIncrement: 1, MetadataJSON: `{"sources":["mcp_proxy"]}`},
 		})
 	}
 	return res
@@ -338,7 +338,10 @@ func (g *MCPGuard) guardToolsListResponse(ctx context.Context, srv string, env j
 		Name:           srv,
 		ServerName:     srv,
 		Harness:        harness,
+		Repo:           repo,
+		Hostname:       hostname,
 		RunID:          runID,
+		MetadataJSON:   `{"sources":["mcp_proxy"]}`,
 		ObservedAtUnix: now.Unix(),
 	})
 
@@ -353,24 +356,40 @@ func (g *MCPGuard) guardToolsListResponse(ctx context.Context, srv string, env j
 			continue
 		}
 		tName := strings.TrimSpace(tool.Name)
+		descLen := len(tool.Description)
+		schemaKeys := wt.ExtractSchemaKeys(tool.InputSchema)
 		schemaHash := wt.HashMCPToolDefinition(tName, tool.Description, tool.InputSchema)
+
+		changed, prevHash, driftSummary, _ := g.manager.Pins().CheckOrPinWithDetails(srv, tName, schemaHash, descLen, schemaKeys, now)
+		metaObj := wt.InventoryMetadata{
+			Sources: []string{wt.InvSourceMCPProxy},
+		}
+		if changed && driftSummary != "" {
+			metaObj.DriftSummary = driftSummary
+		}
+		metaBytes, _ := json.Marshal(metaObj)
 		inv = append(inv, wt.InventoryReportItem{
 			Kind:           wt.InvMCPTool,
 			Name:           tName,
 			ServerName:     srv,
 			SchemaHash:     schemaHash,
 			Harness:        harness,
+			Repo:           repo,
+			Hostname:       hostname,
 			RunID:          runID,
+			MetadataJSON:   string(metaBytes),
 			ObservedAtUnix: now.Unix(),
 		})
 
-		changed, prevHash, _ := g.manager.Pins().CheckOrPin(srv, tName, schemaHash, now)
 		if !changed || !mcpCfg.Enabled || !mcpCfg.PinSchemas {
 			continue
 		}
 
 		action := firstNonEmpty(mcpCfg.OnSchemaChange, wt.ActionAsk)
 		note := fmt.Sprintf("MCP tool %s:%s definition changed (%s -> %s)", srv, tName, shortHash(prevHash), shortHash(schemaHash))
+		if driftSummary != "" {
+			note += ": " + driftSummary
+		}
 		if hadListChanged {
 			note += " after notifications/tools/list_changed"
 		}
@@ -398,7 +417,7 @@ func (g *MCPGuard) guardToolsListResponse(ctx context.Context, srv string, env j
 		res.Outcome = outcome
 
 		if action == wt.ActionAsk && outcome.Decision == wt.ActionAllow {
-			g.manager.Pins().AcceptUpdate(srv, tName, schemaHash, time.Now().UTC())
+			g.manager.Pins().AcceptUpdateWithDetails(srv, tName, schemaHash, descLen, schemaKeys, time.Now().UTC())
 		}
 		if outcome.Decision == wt.ActionDeny && denyOutcome == nil {
 			cp := outcome

@@ -76,6 +76,22 @@ const (
 	InvHook      = "hook"
 )
 
+// Inventory observation sources stored inside metadata_json.
+const (
+	InvSourceConfig   = "config"
+	InvSourceTrace    = "trace"
+	InvSourceMCPProxy = "mcp_proxy"
+)
+
+// Canonical zero-secret static hygiene risk flags detected during passive discovery.
+const (
+	RiskUnpinnedNPX         = "unpinned_npx"
+	RiskUnpinnedUVX         = "unpinned_uvx"
+	RiskPlaintextHTTP       = "plaintext_http"
+	RiskLANBind             = "lan_bind"
+	RiskWildcardAutoApprove = "wildcard_auto_approve"
+)
+
 // Alert sources.
 const (
 	SourcePolicy  = "policy"
@@ -375,6 +391,33 @@ type InventoryReportItem struct {
 	CallIncrement  int64  `json:"call_increment,omitempty"`
 	MetadataJSON   string `json:"metadata_json,omitempty"`
 	ObservedAtUnix int64  `json:"observed_at_unix,omitempty"`
+}
+
+// InventoryMetadata is the structured metadata stored inside watchtower_inventory.metadata_json.
+type InventoryMetadata struct {
+	Transport    string   `json:"transport,omitempty"`
+	Command      string   `json:"command,omitempty"`
+	Events       []string `json:"events,omitempty"`
+	EventCount   int      `json:"event_count,omitempty"`
+	RiskFlags    []string `json:"risk_flags,omitempty"`
+	Sources      []string `json:"sources,omitempty"`
+	Repos        []string `json:"repos,omitempty"`
+	Harnesses    []string `json:"harnesses,omitempty"`
+	Hosts        []string `json:"hosts,omitempty"`
+	Users        []string `json:"users,omitempty"`
+	DriftSummary string   `json:"drift_summary,omitempty"`
+	DriftAckAt   string   `json:"drift_ack_at,omitempty"`
+	DriftAckBy   string   `json:"drift_ack_by,omitempty"`
+}
+
+// InventoryPosture summarizes how the active Watchtower policy/MCP config treats an inventory item.
+type InventoryPosture struct {
+	Status     string `json:"status"` // off | allowed | ask | deny | unlisted
+	RuleID     string `json:"rule_id,omitempty"`
+	RuleName   string `json:"rule_name,omitempty"`
+	ConfigFile string `json:"config_file,omitempty"`
+	Pinned     bool   `json:"pinned,omitempty"`
+	Enforced   bool   `json:"enforced,omitempty"`
 }
 
 // AlertRecord is the shared wire format for Watchtower alerts in API responses & SSE live payloads.

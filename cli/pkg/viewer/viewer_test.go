@@ -158,7 +158,7 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		".agent-session-head-actions", "button.agent-session-head-btn", "button.agent-session-bg-btn.is-to-bg", "button.agent-session-bg-btn.is-to-live",
 		"button.agent-text-expand-btn", ".agent-activity-row", ".agent-item-title.is-expanded", ".agent-item-activity.is-expanded",
 		".agent-dot-popover-list", ".agent-dot-popover-list .agent-item.is-popover-hovered",
-		".agent-plugins-upsell", ".local-plugins-hero", ".local-plugins-grid", ".local-btn-selfhost",
+		".agent-plugins-upsell", ".local-plugins-hero", ".local-plugins-grid", ".local-plugins-catalog", ".local-plugins-suites", ".local-plugins-pill", ".local-btn-selfhost",
 		".sessions-list", ".session-card", ".session-runs-mini", ".session-hero-meta",
 		".chip.chip-session", ".chip.chip-repo", ".chip.chip-agent", ".chip.chip-killed",
 	} {

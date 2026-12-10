@@ -46,7 +46,7 @@ func (s *Server) registerCommercialMarketplaceWorkers() {}
 
 func (s *Server) ossCommercialUpgrade(w http.ResponseWriter, r *http.Request) {
 	if wantsJSON(r) || r.Header.Get("Authorization") != "" {
-		writeErr(w, http.StatusNotImplemented, "this feature is available in 23step Cloud & Enterprise (23step OSS includes core replay, MCP, CodeStamp, and BYOK LastLook)")
+		writeErr(w, http.StatusNotImplemented, "this feature is available in 23step Cloud & Enterprise (23step OSS includes core replay, Watchtower security, MCP, CodeStamp, and BYOK LastLook)")
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -55,7 +55,7 @@ func (s *Server) ossCommercialUpgrade(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>23step Cloud &amp; Enterprise</title>` +
 		appHeadLinks + `</head><body>` + string(s.pageHeader(r, "marketplace")) +
 		`<main class="wrap stack"><section class="card"><span class="kicker">23step OSS (AGPLv3)</span><h1>Available in 23step Cloud &amp; Enterprise</h1>` +
-		`<p class="muted">Your self-hosted 23step OSS (AGPL-3.0) instance includes unlimited local users, full capture, visual replay, search, OAuth 2.1 MCP, direct CodeStamp badges, and the BYOK <strong>LastLook</strong> review plugin. Enterprise SSO (OIDC, Trusted Auth Proxy, Microsoft Entra ID), Cloud Badge Relay, Shared Team Brain, and additional AI Marketplace suites (DebtRadar, SchemaWatch, Stride, TestForge, Aegis, Polygraph, Attest, ShipLog, GuideCraft, ADR, TechRadar, Skilled) are available on <a href="https://23step.com/pricing">23step Cloud &amp; Enterprise</a>.</p>` +
+		`<p class="muted">Your self-hosted 23step OSS (AGPL-3.0) instance includes unlimited local users, full capture, visual replay, Watchtower org security, search, OAuth 2.1 MCP, direct CodeStamp badges, and the BYOK <strong>LastLook</strong> review plugin. Enterprise SSO (OIDC, Trusted Auth Proxy, Microsoft Entra ID), Cloud Badge Relay, Shared Team Brain, and additional AI Marketplace suites (DebtRadar, SchemaWatch, Stride, TestForge, Aegis, Polygraph, Attest, ShipLog, GuideCraft, ADR, TechRadar, Skilled) are available on <a href="https://23step.com/pricing">23step Cloud &amp; Enterprise</a>.</p>` +
 		`<p><a class="btn" href="/app/marketplace/lastlook">Open LastLook (BYOK)</a> <a class="btn ghost" href="/app/sessions">Back to Sessions</a></p></section></main></body></html>`))
 }
 

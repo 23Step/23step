@@ -29,6 +29,7 @@ on:
           - all
           - onboarding
           - usage
+          - codestamp
       api_url:
         description: "Target API base URL"
         required: false

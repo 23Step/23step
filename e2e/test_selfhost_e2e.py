@@ -47,6 +47,7 @@ import glob
 import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -414,6 +415,136 @@ def record_turn_via_cli_hooks(loopback_url: str, api_key: str, repo_dir: Path, s
     return f"claude-agent-{session_id}"
 
 
+def verify_codestamp_pr_via_cli_hooks(
+    loopback_url: str,
+    api_key: str,
+    repo_dir: Path,
+    session_id: str,
+    pr_url: str,
+    initial_body: str,
+    expect_relayed_base: str = "",
+) -> tuple[str, str, str]:
+    """Exercises real installed Claude Code hooks making a PR with CodeStamp (`gh pr create --fill`)
+    and verifies a single live CodeStamp card is stamped onto the PR body idempotently."""
+    claude_cmd = extract_claude_hook_cmd()
+    tmp_dir = Path(tempfile.mkdtemp(prefix="sh-codestamp-pr-"))
+    try:
+        pr_body_file = tmp_dir / "pr_body.md"
+        edit_cnt_file = tmp_dir / "edit_count.txt"
+        pr_body_file.write_text(initial_body, encoding="utf-8")
+        edit_cnt_file.write_text("0", encoding="utf-8")
+
+        mock_gh = tmp_dir / "gh"
+        mock_gh.write_text(
+            """#!/usr/bin/env python3
+import os, sys
+body_file = os.environ["MOCK_PR_BODY_FILE"]
+cnt_file = os.environ["MOCK_EDIT_COUNT_FILE"]
+args = sys.argv[1:]
+if len(args) >= 2 and args[0] == "pr" and args[1] == "view":
+    with open(body_file, "r", encoding="utf-8") as f:
+        sys.stdout.write(f.read())
+    sys.exit(0)
+if len(args) >= 2 and args[0] == "pr" and args[1] == "edit":
+    with open(body_file, "w", encoding="utf-8") as f:
+        f.write(sys.stdin.read())
+    with open(cnt_file, "r", encoding="utf-8") as f:
+        c = int((f.read() or "0").strip())
+    with open(cnt_file, "w", encoding="utf-8") as f:
+        f.write(str(c + 1))
+    sys.exit(0)
+sys.exit(1)
+""",
+            encoding="utf-8",
+        )
+        os.chmod(mock_gh, 0o755)
+
+        hook_env = {
+            "STEP23_NO_DAEMON": "1",
+            "STEP23_DISABLE_DAEMON": "1",
+            "STEP23_NO_WATCHER": "1",
+            "STEP23_DISABLE_AUTO_UPDATE": "1",
+            "STEP23_SYNC_EXPORT": "1",
+            "STEP23_FEEDBACK_SEQ_FRESH_SEC": "0",
+            "STEP23_API": loopback_url,
+            "STEP23_OTEL_ENDPOINT": loopback_url,
+            "STEP23_OTEL_KEY": api_key,
+            "STEP23_GH_BIN": str(mock_gh),
+            "MOCK_PR_BODY_FILE": str(pr_body_file),
+            "MOCK_EDIT_COUNT_FILE": str(edit_cnt_file),
+        }
+
+        turn_start_out = run_cmd(
+            claude_cmd,
+            shell=True,
+            cwd=repo_dir,
+            env=hook_env,
+            stdin_text=json.dumps(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": session_id,
+                    "cwd": str(repo_dir),
+                    "prompt": "Commit changes and create a PR with CodeStamp",
+                }
+            ),
+        ).stdout
+        assert "[23step CodeStamp]" in turn_start_out, (
+            f"Expected [23step CodeStamp] instruction on UserPromptSubmit, got: {turn_start_out!r}"
+        )
+
+        post_payload = json.dumps(
+            {
+                "hook_event_name": "PostToolUse",
+                "session_id": session_id,
+                "cwd": str(repo_dir),
+                "tool_name": "Bash",
+                "tool_input": {"command": "gh pr create --fill"},
+                "tool_response": {"stdout": pr_url + "\n", "stderr": "", "exit_code": 0},
+            }
+        )
+        run_cmd(claude_cmd, shell=True, cwd=repo_dir, env=hook_env, stdin_text=post_payload)
+        # Replay the same PostToolUse event -> must be strictly idempotent (1 edit total).
+        run_cmd(claude_cmd, shell=True, cwd=repo_dir, env=hook_env, stdin_text=post_payload)
+        run_cmd(
+            claude_cmd,
+            shell=True,
+            cwd=repo_dir,
+            env=hook_env,
+            stdin_text=json.dumps(
+                {
+                    "hook_event_name": "Stop",
+                    "session_id": session_id,
+                    "cwd": str(repo_dir),
+                    "last_assistant_message": f"Opened PR {pr_url}",
+                }
+            ),
+        )
+
+        edit_count = int(edit_cnt_file.read_text(encoding="utf-8").strip() or "0")
+        pr_body = pr_body_file.read_text(encoding="utf-8")
+        assert edit_count == 1, f"Expected exactly 1 idempotent gh pr edit, got {edit_count}; body:\n{pr_body}"
+        matches = re.findall(r"\[!\[23step CodeStamp\]\(([^)]+)\)\]\(([^)]+)\)", pr_body)
+        assert len(matches) == 1, f"Expected exactly 1 CodeStamp card in PR body, got {len(matches)}:\n{pr_body}"
+        svg_url, step_url = matches[0]
+        if expect_relayed_base:
+            rel_base = expect_relayed_base.rstrip("/")
+            assert svg_url.startswith(f"{rel_base}/x/") and svg_url.endswith("/badge.svg"), (
+                f"Expected relayed badge URL on {rel_base}/x/..., got svg={svg_url!r} body:\n{pr_body}"
+            )
+            assert step_url.startswith(f"{rel_base}/x/"), (
+                f"Expected relayed redirect URL on {rel_base}/x/..., got step={step_url!r} body:\n{pr_body}"
+            )
+            assert loopback_url not in pr_body, f"Internal loopback URL leaked into relayed PR body:\n{pr_body}"
+        else:
+            assert svg_url.endswith("/codestamp.svg"), f"Expected direct /codestamp.svg URL, got {svg_url!r}"
+            assert "/badge.svg" not in pr_body and "/preview.svg" not in pr_body and "/badge/replay.svg" not in pr_body, (
+                f"Unexpected legacy badge URL in CodeStamp PR body:\n{pr_body}"
+            )
+        return svg_url, step_url, pr_body
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def find_run_id_for_session(base_url: str, cookie: str, session_id: str) -> tuple[str, str]:
     """Resolves (run_id, share_id) for a recorded session via `/app/sessions/<session_id>` JSON."""
     deadline = time.time() + 12.0
@@ -433,6 +564,200 @@ def find_run_id_for_session(base_url: str, cookie: str, session_id: str) -> tupl
                 return str(runs[0].get("id", "")), str(runs[0].get("share_id", ""))
         time.sleep(0.3)
     raise AssertionError(f"Could not find recorded run for session {session_id} on {base_url} (last HTTP {last_status})")
+
+
+def verify_selfhost_browser_search_e2e(
+    base_url: str,
+    cookie: str,
+    *,
+    label: str,
+    session_id: str,
+    run_id: str,
+    share_id: str,
+    prompt_phrase: str,
+    cdp_session_id: str = "",
+    cdp_run_id: str = "",
+) -> None:
+    """Browser E2E via Playwright Chromium for searching Sessions, Runs, and Replays on a self-hosted container."""
+    # Dismiss onboarding wizard if armed for a freshly bootstrapped admin account.
+    http_req(
+        "POST",
+        f"{base_url}/app/onboarding/wizard",
+        cookie=cookie,
+        headers={"Sec-Fetch-Site": "same-origin"},
+        json_body={"action": "complete"},
+    )
+
+    pw_cookies = []
+    for part in cookie.split(";"):
+        part = part.strip()
+        if "=" in part:
+            k, v = part.split("=", 1)
+            pw_cookies.append({"name": k.strip(), "value": v.strip(), "url": base_url})
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--remote-debugging-address=127.0.0.1",
+                "--remote-debugging-port=0",
+            ],
+        )
+        try:
+            context = browser.new_context(viewport={"width": 1440, "height": 900})
+            if pw_cookies:
+                context.add_cookies(pw_cookies)
+            page = context.new_page()
+
+            def wait_js(fn: str, arg=None, timeout: float = 15.0) -> None:
+                deadline = time.time() + timeout
+                last_err: Exception | None = None
+                while time.time() < deadline:
+                    try:
+                        if page.evaluate(fn, arg):
+                            return
+                        last_err = None
+                    except Exception as exc:
+                        last_err = exc
+                    time.sleep(0.08)
+                raise AssertionError(
+                    f"{label}: timed out waiting for JS condition ({fn}) on {page.url!r} (last_err={last_err!r})"
+                )
+
+            def submit_search(form_sel: str, query: str, scope: str = "") -> None:
+                page.fill(f'{form_sel} input[name="q"]', query)
+                scope_loc = page.locator(f'{form_sel} select[name="in"]')
+                if scope_loc.count() > 0:
+                    scope_loc.select_option(scope)
+                page.click(f'{form_sel} button[type="submit"]')
+
+            # 1. Sessions search (/app/sessions): exact phrase, in=prompts vs everything, syntax guide, optional has:screenshots, click-through.
+            page.goto(f"{base_url}/app/sessions", wait_until="domcontentloaded")
+            page.wait_for_selector(".session-card", timeout=15000)
+
+            exact_q = f'"{prompt_phrase}"'
+            submit_search("#sessions-filter-form", exact_q)
+            wait_js(
+                "([q, sid]) => new URLSearchParams(location.search).get('q') === q"
+                " && document.querySelectorAll('.session-card').length === 1"
+                " && !!document.querySelector(`.session-card[data-session-id=\"${sid}\"]`)",
+                [exact_q, session_id],
+            )
+            assert page.locator(".session-search-hit mark").count() >= 1, f"{label}: missing <mark> on /app/sessions"
+            assert page.locator("details.search-syntax-pop").count() == 1, f"{label}: missing search syntax guide on /app/sessions"
+
+            # Scope `in=prompts` skips terms present only in tool args / assistant response ("feat/e2e").
+            submit_search("#sessions-filter-form", "feat/e2e", "prompts")
+            wait_js(
+                "() => new URLSearchParams(location.search).get('in') === 'prompts'"
+                " && document.querySelector('.empty h2') !== null",
+            )
+            submit_search("#sessions-filter-form", "feat/e2e", "")
+            wait_js(
+                "(sid) => (new URLSearchParams(location.search).get('in') || '') === ''"
+                " && !!document.querySelector(`.session-card[data-session-id=\"${sid}\"]`)",
+                session_id,
+            )
+
+            if cdp_session_id:
+                submit_search("#sessions-filter-form", "has:screenshots", "")
+                wait_js(
+                    "(sid) => new URLSearchParams(location.search).get('q') === 'has:screenshots'"
+                    " && !!document.querySelector(`.session-card[data-session-id=\"${sid}\"]`)",
+                    cdp_session_id,
+                )
+
+            # Click-through from /app/sessions search -> /app/sessions/{session_id}?q=...
+            submit_search("#sessions-filter-form", exact_q, "")
+            wait_js(
+                "([q, sid]) => new URLSearchParams(location.search).get('q') === q"
+                " && !!document.querySelector(`.session-card[data-session-id=\"${sid}\"]`)",
+                [exact_q, session_id],
+            )
+            page.click(f'.session-card[data-session-id="{session_id}"] .session-title a')
+            wait_js(
+                "() => document.querySelector('.session-detail-query-bar') !== null"
+                " && document.querySelectorAll('.search-hit mark').length >= 1",
+            )
+
+            # 2. Runs search (/app/runs): Cards + List layout preserving q, tool/response search, click-through to replay.
+            page.goto(f"{base_url}/app/runs", wait_until="domcontentloaded")
+            page.wait_for_selector(".step-card", timeout=15000)
+
+            submit_search("#steps-filter-form", "tool:Bash", "")
+            wait_js(
+                "(rid) => new URLSearchParams(location.search).get('q') === 'tool:Bash'"
+                " && !!document.querySelector(`li.step-card[data-run-id=\"${rid}\"]`)",
+                run_id,
+            )
+            assert page.locator(".search-hit mark").count() >= 1, f"{label}: missing .search-hit <mark> on /app/runs cards"
+
+            page.click('.layout-seg a[href*="layout=list"]')
+            wait_js(
+                "(rid) => new URLSearchParams(location.search).get('layout') === 'list'"
+                " && new URLSearchParams(location.search).get('q') === 'tool:Bash'"
+                " && !!document.querySelector(`tr.step-row[data-run-id=\"${rid}\"]`)"
+                " && document.querySelectorAll('.list-step-sub mark').length >= 1",
+                run_id,
+            )
+
+            if cdp_run_id:
+                submit_search("#steps-filter-form", "has:screenshots", "")
+                wait_js(
+                    "(rid) => new URLSearchParams(location.search).get('q') === 'has:screenshots'"
+                    " && !!document.querySelector(`tr.step-row[data-run-id=\"${rid}\"]`)",
+                    cdp_run_id,
+                )
+
+            submit_search("#steps-filter-form", '"pushed branch feat/e2e"', "")
+            wait_js(
+                "(rid) => new URLSearchParams(location.search).get('q') === '\"pushed branch feat/e2e\"'"
+                " && !!document.querySelector(`tr.step-row[data-run-id=\"${rid}\"]`)",
+                run_id,
+            )
+            page.click(f'tr.step-row[data-run-id="{run_id}"] a.list-step-title')
+
+            # 3. Replay search (/s/{share_id}): propagated ?q=, match counter, field syntax, Raw view sync, zero-match, clear.
+            expected_path = f"/s/{share_id}" if share_id else f"/app/runs/{run_id}"
+            wait_js(
+                "(expPath) => (location.pathname === expPath || location.pathname.startsWith('/s/'))"
+                " && !!window.__step && !!document.getElementById('stepsearch')"
+                " && document.getElementById('stepsearch').value === '\"pushed branch feat/e2e\"'"
+                " && !document.getElementById('searchcount').hidden",
+                expected_path,
+            )
+            assert page.locator("#markers .marker-bar.is-match").count() >= 1, f"{label}: missing matching markers in replay"
+
+            page.fill("#stepsearch", "tool:Bash")
+            wait_js(
+                "() => !document.getElementById('searchcount').hidden"
+                " && document.querySelectorAll('#markers .marker-bar.is-match').length >= 1",
+            )
+
+            page.click("#mode-text")
+            wait_js(
+                "() => window.__step.view === 'raw'"
+                " && document.getElementById('textfilter').value === 'tool:Bash'"
+                " && document.querySelectorAll('#textlist .text-entry').length >= 1"
+                " && document.querySelectorAll('#textlist mark').length >= 1",
+            )
+
+            page.fill("#stepsearch", "zzz_no_such_match_999")
+            wait_js(
+                "() => document.getElementById('searchcount').textContent === '0 matches'"
+                " && document.getElementById('searchcount').classList.contains('is-zero')",
+            )
+
+            page.click("#searchclear")
+            wait_js(
+                "() => document.getElementById('searchcount').hidden"
+                " && !new URLSearchParams(location.search).get('q')",
+            )
+        finally:
+            browser.close()
+    log(f"  Verified browser E2E search across Sessions, Runs, and Replays ({label}).")
 
 
 def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
@@ -467,6 +792,39 @@ def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
 
         # Verify Authenticated MCP against self-hosted container
         verify_authenticated_mcp(SQLITE_URL, api_key, run_id)
+
+        # Enable free CodeStamp on OSS SQLite and verify real hook PR creation (`gh pr create --fill`)
+        # stamps a single live direct `/s/<id>/codestamp.svg` card onto the PR body!
+        code, _, _, cs_sub = http_req(
+            "POST",
+            f"{SQLITE_URL}/app/marketplace/plugins/codestamp/subscribe",
+            cookie=cookie,
+            headers={"Sec-Fetch-Site": "same-origin", "Accept": "application/json"},
+            json_body={},
+        )
+        assert code == 200, f"OSS subscribe codestamp -> {code}: {cs_sub!r}"
+        oss_svg_url, oss_step_url, _ = verify_codestamp_pr_via_cli_hooks(
+            proxy.url,
+            api_key,
+            repo_dir,
+            "sh-sqlite-codestamp-pr-1",
+            "https://github.com/acme/selfhost-oss/pull/42",
+            "feat: harden SQLite self-host\n\nAdds automated checks.\n",
+        )
+        # Fetch the exact stamped `/s/<id>/codestamp.svg` directly from SQLITE_URL unauthenticated!
+        oss_svg_path = urllib.parse.urlparse(oss_svg_url).path
+        code, oss_hdrs, _, oss_svg_body = http_req("GET", f"{SQLITE_URL}{oss_svg_path}")
+        assert code == 200, f"GET OSS stamped {oss_svg_path} -> {code}: {oss_svg_body!r}"
+        assert "image/svg+xml" in oss_hdrs.get("content-type", ""), oss_hdrs
+        assert "sandbox" in oss_hdrs.get("content-security-policy", ""), oss_hdrs
+        oss_etag = oss_hdrs.get("etag", "")
+        assert oss_etag and b"<svg" in oss_svg_body and b"23step CodeStamp" in oss_svg_body, (
+            f"Unexpected OSS codestamp.svg: hdrs={oss_hdrs} body={oss_svg_body[:300]!r}"
+        )
+        assert b"founder@acme.internal" not in oss_svg_body, "Owner email leaked into OSS codestamp.svg!"
+        code, _, _, _ = http_req("GET", f"{SQLITE_URL}{oss_svg_path}", headers={"If-None-Match": oss_etag})
+        assert code == 304, f"Expected 304 Not Modified on OSS codestamp.svg, got {code}"
+        log(f"  Direct OSS CodeStamp PR flow verified: svg={oss_svg_path} step={urllib.parse.urlparse(oss_step_url).path}")
 
         # Real Headless Chromium CDP screenshot upload to self-hosted Docker container!
         fixture_port = free_port()
@@ -599,6 +957,19 @@ def test_path_3a_sqlite_and_bootstrap(repo_dir: Path) -> None:
         assert code == 200 and len(img_bytes) > 500, f"Self-host frame 1 -> {code} len={len(img_bytes)}"
         log(f"  Captured & uploaded CDP screenshot into self-hosted SQLite: run_id={cdp_run_id} ({len(img_bytes)} bytes)")
 
+        # Browser E2E search across Sessions, Runs, and Replays against self-hosted SQLite container.
+        verify_selfhost_browser_search_e2e(
+            SQLITE_URL,
+            cookie,
+            label="SQLite",
+            session_id=sess_id,
+            run_id=run_id,
+            share_id=share_id,
+            prompt_phrase="self-hosted SQLite",
+            cdp_session_id=cdp_sess,
+            cdp_run_id=cdp_run_id,
+        )
+
         # Persist cookie + run_id so shell runner can test survival across `docker restart sh-sqlite`!
         if PERSIST_OUT:
             Path(PERSIST_OUT).write_text(
@@ -640,9 +1011,18 @@ def test_path_3b_postgres_forced_rls(repo_dir: Path) -> None:
     proxy = LoopbackTCPProxy(PG_URL)
     try:
         sess_id = record_turn_via_cli_hooks(proxy.url, api_key, repo_dir, "sh-pg-rls-sess-1", "Verify Postgres 16 forced RLS ingest")
-        run_id, _ = find_run_id_for_session(PG_URL, cookie, sess_id)
+        run_id, share_id = find_run_id_for_session(PG_URL, cookie, sess_id)
         verify_authenticated_mcp(PG_URL, api_key, run_id)
-        log(f"  Recorded run & verified MCP over Postgres 16 forced RLS: run_id={run_id}")
+        verify_selfhost_browser_search_e2e(
+            PG_URL,
+            cookie,
+            label="Postgres 16 Forced RLS",
+            session_id=sess_id,
+            run_id=run_id,
+            share_id=share_id,
+            prompt_phrase="Postgres 16 forced RLS",
+        )
+        log(f"  Recorded run, verified MCP & browser search E2E over Postgres 16 forced RLS: run_id={run_id}")
     finally:
         proxy.close()
 
@@ -800,6 +1180,30 @@ def test_path_3d_lastlook_byok_and_cloud_badge_relay(repo_dir: Path) -> None:
     )
     assert redirect_url.startswith(f"{CLOUD_RELAY_URL}/x/"), f"Unexpected step_url: {redirect_url}"
     log(f"  Relayed CodeStamp PR badge: svg={badge_url} redirect={redirect_url}")
+
+    # 6b. Exercise real installed CLI hook making a PR against `sh-enterprise` -> must stamp ONLY relayed Cloud URLs!
+    ent_proxy = LoopbackTCPProxy(ENTERPRISE_URL)
+    try:
+        rel_pr_svg, rel_pr_link, _ = verify_codestamp_pr_via_cli_hooks(
+            ent_proxy.url,
+            ent_key,
+            repo_dir,
+            "sh-ent-codestamp-pr-1",
+            "https://github.com/acme-corp/internal-api/pull/303",
+            "feat: enterprise OIDC rollout\n",
+            expect_relayed_base=CLOUD_RELAY_URL,
+        )
+        code, rel_pr_hdrs, _, rel_pr_body = http_req("GET", rel_pr_svg)
+        assert code == 200 and "image/svg+xml" in rel_pr_hdrs.get("content-type", "") and b"<svg" in rel_pr_body, (
+            f"GET hook-stamped relayed badge {rel_pr_svg} -> {code}: {rel_pr_body[:200]!r}"
+        )
+        code, rel_red_hdrs, _, _ = http_req("GET", rel_pr_link)
+        assert code == 302 and rel_red_hdrs.get("location", "").startswith("https://23step.internal.corp/s/"), (
+            f"GET hook-stamped relayed redirect {rel_pr_link} -> {code} loc={rel_red_hdrs.get('location')!r}"
+        )
+        log(f"  Enterprise hook PR CodeStamp relay verified: svg={rel_pr_svg} link={rel_pr_link}")
+    finally:
+        ent_proxy.close()
 
     # 7. Public unauthenticated GitHub Camo SVG fetch -> 200, image/svg+xml, sandbox CSP, ETag + 304, zero PII!
     code, svg_hdrs, _, svg_body = http_req("GET", badge_url)

@@ -11453,16 +11453,16 @@ button.ctx-step-act-btn.flag-step-btn.is-flagged {
 .wt-flag-pop {
   position: fixed;
   z-index: 640;
-  width: min(390px, calc(100vw - 24px));
-  padding: 14px;
-  border-radius: 12px;
-  border: 1px solid rgba(245, 158, 11, 0.45);
-  background: var(--card, #111827);
-  color: var(--ink, #e5e7eb);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  width: min(410px, calc(100vw - 24px));
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(251, 191, 36, 0.44);
+  background: linear-gradient(180deg, #162033 0%, #0f1624 100%);
+  color: var(--ink, #f3f4f6);
+  box-shadow: 0 24px 56px -10px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
 }
 .wt-flag-pop[hidden] { display: none; }
 .wt-flag-pop-head {
@@ -11471,27 +11471,29 @@ button.ctx-step-act-btn.flag-step-btn.is-flagged {
   justify-content: space-between;
   gap: 8px;
 }
-.wt-flag-pop-head strong { font-size: 0.92rem; }
+.wt-flag-pop-head strong { font-size: 0.94rem; font-weight: 650; color: #fff; }
 .wt-flag-pop-step {
-  padding: 7px 9px;
-  border-radius: 8px;
-  font: 500 0.77rem/1.35 var(--mono);
-  background: rgba(148, 163, 184, 0.1);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
+  padding: 8px 10px;
+  border-radius: 9px;
+  font: 500 0.76rem/1.4 var(--mono);
+  color: #e2e8f0;
+  background: #080d17;
+  border: 1px solid var(--line-soft, rgba(255, 255, 255, 0.09));
+  border-left: 3px solid #f59e0b;
   word-break: break-word;
-  max-height: 76px;
+  max-height: 82px;
   overflow: auto;
 }
 .wt-flag-pop-hint {
   margin: 0;
   font-size: 0.76rem;
-  line-height: 1.4;
-  color: var(--mute, #94a3b8);
+  line-height: 1.45;
+  color: var(--mute, #9ca3af);
 }
 .wt-flag-pop-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 9px;
 }
 .wt-flag-pop label {
   display: flex;
@@ -11499,18 +11501,25 @@ button.ctx-step-act-btn.flag-step-btn.is-flagged {
   gap: 4px;
   font-size: 0.75rem;
   font-weight: 600;
+  color: var(--ink-soft, #d1d5db);
 }
 .wt-flag-pop select,
 .wt-flag-pop textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 7px 9px;
-  border-radius: 7px;
+  padding: 7px 10px;
+  border-radius: 8px;
   font-size: 0.82rem;
   font-family: inherit;
-  border: 1px solid var(--line-strong, rgba(148, 163, 184, 0.32));
-  background: rgba(15, 23, 42, 0.45);
-  color: inherit;
+  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.15));
+  background: #0a101c;
+  color: var(--ink, #f3f4f6);
+}
+.wt-flag-pop select:focus,
+.wt-flag-pop textarea:focus {
+  outline: none;
+  border-color: var(--accent, #34d399);
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.18);
 }
 .wt-flag-pop-actions {
   display: flex;

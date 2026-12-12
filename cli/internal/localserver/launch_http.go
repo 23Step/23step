@@ -573,6 +573,18 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prompt := strings.TrimSpace(req.Prompt)
+	preset := ""
+	if strings.TrimSpace(req.Preset) != "" {
+		normPreset, ok := contract.NormalizeCommitAction(req.Preset)
+		if !ok {
+			writeJSONErr(w, http.StatusBadRequest, "invalid preset")
+			return
+		}
+		preset = normPreset
+	}
+	if prompt == "" && preset != "" {
+		prompt = contract.CommitActionPrompt(preset, req.Branch)
+	}
 	if prompt == "" {
 		writeJSONErr(w, http.StatusBadRequest, "prompt is required")
 		return
@@ -590,9 +602,13 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusBadRequest, "invalid model identifier")
 		return
 	}
-	targetHostKey := contract.NormalizeHostname(req.Hostname)
-	if targetHostKey == "" {
-		writeJSONErr(w, http.StatusBadRequest, "hostname is required")
+	ctxItems, err := s.resolveLocalContextItems(r.Context(), req.ContextSessions, req.ContextRuns, req.ContextSteps)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			writeJSONErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	localHost := s.currentLocalHostname()
@@ -602,49 +618,94 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	var matchedHost *contract.UserHostSummary
-	for i := range hosts {
-		if hosts[i].HostKey == targetHostKey {
-			matchedHost = &hosts[i]
-			break
+	var (
+		matchedHost    *contract.UserHostSummary
+		matchedHarness *contract.HostHarnessRecord
+		targetInfo     contract.LaunchHarnessInfo
+		targetHostKey  string
+	)
+	if req.AutoResolveTarget {
+		if localHostKey != "" {
+			for i := range hosts {
+				if hosts[i].HostKey != localHostKey {
+					continue
+				}
+				for j := range hosts[i].Harnesses {
+					har := &hosts[i].Harnesses[j]
+					if !har.CLILaunchable || har.Binary == "" {
+						continue
+					}
+					_, berr := launcher.ResolveBinary(har.Binary, s.launchHomeDir, s.launchLookPath)
+					avail := berr == nil
+					har.CLIAvailable = &avail
+				}
+			}
 		}
-	}
-	if matchedHost == nil {
-		writeJSONErr(w, http.StatusForbidden, "you can only launch sessions on hosts you have run from")
-		return
-	}
+		prefHost := strings.TrimSpace(req.Hostname)
+		prefHarness := strings.TrimSpace(req.Harness)
+		if prefHost == "" && len(ctxItems) > 0 {
+			prefHost = ctxItems[0].Hostname
+		}
+		if prefHost == "" {
+			prefHost = localHost
+		}
+		if prefHarness == "" && len(ctxItems) > 0 {
+			prefHarness = ctxItems[0].Harness
+		}
+		matchedHost, matchedHarness, targetInfo = contract.ResolveAutoLaunchTarget(hosts, prefHost, prefHarness)
+		if matchedHost == nil || matchedHarness == nil || targetInfo.ID == "" {
+			writeJSONErr(w, http.StatusBadRequest, "no CLI-launchable harness is available for auto-launch; open the Launch tab to choose a harness")
+			return
+		}
+		targetHostKey = matchedHost.HostKey
+	} else {
+		targetHostKey = contract.NormalizeHostname(req.Hostname)
+		if targetHostKey == "" {
+			writeJSONErr(w, http.StatusBadRequest, "hostname is required")
+			return
+		}
+		for i := range hosts {
+			if hosts[i].HostKey == targetHostKey {
+				matchedHost = &hosts[i]
+				break
+			}
+		}
+		if matchedHost == nil {
+			writeJSONErr(w, http.StatusForbidden, "you can only launch sessions on hosts you have run from")
+			return
+		}
 
-	targetInfo := contract.CanonicalLaunchHarness(req.Harness)
-	if targetInfo.ID == "" {
-		writeJSONErr(w, http.StatusBadRequest, "harness is required")
-		return
-	}
-	if !targetInfo.CLILaunchable {
-		msg := targetInfo.Hint
-		if msg == "" {
-			msg = fmt.Sprintf("harness %q cannot be launched via CLI", targetInfo.Label)
+		targetInfo = contract.CanonicalLaunchHarness(req.Harness)
+		if targetInfo.ID == "" {
+			writeJSONErr(w, http.StatusBadRequest, "harness is required")
+			return
 		}
-		writeJSONErr(w, http.StatusBadRequest, msg)
-		return
-	}
-	var matchedHarness *contract.HostHarnessRecord
-	for i := range matchedHost.Harnesses {
-		if matchedHost.Harnesses[i].Harness == targetInfo.ID {
-			matchedHarness = &matchedHost.Harnesses[i]
-			break
+		if !targetInfo.CLILaunchable {
+			msg := targetInfo.Hint
+			if msg == "" {
+				msg = fmt.Sprintf("harness %q cannot be launched via CLI", targetInfo.Label)
+			}
+			writeJSONErr(w, http.StatusBadRequest, msg)
+			return
 		}
-	}
-	if matchedHarness == nil {
 		for i := range matchedHost.Harnesses {
-			if contract.IsCompanionHostHarness(targetInfo.ID, matchedHost.Harnesses[i].Harness) {
+			if matchedHost.Harnesses[i].Harness == targetInfo.ID {
 				matchedHarness = &matchedHost.Harnesses[i]
 				break
 			}
 		}
-	}
-	if matchedHarness == nil {
-		writeJSONErr(w, http.StatusBadRequest, fmt.Sprintf("%s has not been recorded on host %s yet; select a harness used on this host", targetInfo.Label, matchedHost.Hostname))
-		return
+		if matchedHarness == nil {
+			for i := range matchedHost.Harnesses {
+				if contract.IsCompanionHostHarness(targetInfo.ID, matchedHost.Harnesses[i].Harness) {
+					matchedHarness = &matchedHost.Harnesses[i]
+					break
+				}
+			}
+		}
+		if matchedHarness == nil {
+			writeJSONErr(w, http.StatusBadRequest, fmt.Sprintf("%s has not been recorded on host %s yet; select a harness used on this host", targetInfo.Label, matchedHost.Hostname))
+			return
+		}
 	}
 
 	reqMachineID := strings.TrimSpace(req.MachineID)
@@ -670,15 +731,6 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		ws = cleanWS
 	}
 
-	ctxItems, err := s.resolveLocalContextItems(r.Context(), req.ContextSessions, req.ContextRuns, req.ContextSteps)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeJSONErr(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeJSONErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	if ws == "" && len(ctxItems) == 1 && ctxItems[0].Workspace != "" && contract.NormalizeHostname(ctxItems[0].Hostname) == targetHostKey {
 		ws = ctxItems[0].Workspace
 	}

@@ -247,7 +247,7 @@ func InstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 	}
 	if home != "" && (opts.AskIn23stepMode == "on" || opts.AskIn23stepMode == "off") {
 		prefsPath := filepath.Join(home, ".config", "23step", "preferences.json")
-		if err := updatePreferences(prefsPath, "", "", opts.AskIn23stepMode, ""); err != nil {
+		if err := updatePreferences(prefsPath, "", "", opts.AskIn23stepMode, "", ""); err != nil {
 			return nil, fmt.Errorf("update %s: %w", prefsPath, err)
 		}
 		res.UpdatedFiles = append(res.UpdatedFiles, prefsPath)

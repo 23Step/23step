@@ -581,6 +581,8 @@ type webUIPrefs struct {
 	ShowLogo                   bool    `json:"showLogo"`
 	ShowProgressBar            bool    `json:"showProgressBar"`
 	AskIn23step                bool    `json:"askIn23step"`
+	CommitReady                bool    `json:"commitReady"`
+	AutoLaunchCommitActions    bool    `json:"autoLaunchCommitActions"`
 	PanelWidthPx               int     `json:"panelWidthPx"`
 	DockEdge                   string  `json:"dockEdge"`
 	DockOffsetPct              float64 `json:"dockOffsetPct"`
@@ -636,6 +638,8 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 		ShowLogo:                   true,
 		ShowProgressBar:            false,
 		AskIn23step:                false,
+		CommitReady:                false,
+		AutoLaunchCommitActions:    false,
 		PanelWidthPx:               400,
 		DockEdge:                   "right",
 		DockOffsetPct:              50,
@@ -664,6 +668,8 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 		ShowLogo                   *bool    `json:"showLogo"`
 		ShowProgressBar            *bool    `json:"showProgressBar"`
 		AskIn23step                *bool    `json:"askIn23step"`
+		CommitReady                *bool    `json:"commitReady"`
+		AutoLaunchCommitActions    *bool    `json:"autoLaunchCommitActions"`
 		PanelWidthPx               *float64 `json:"panelWidthPx"`
 		DockEdge                   *string  `json:"dockEdge"`
 		DockOffsetPct              *float64 `json:"dockOffsetPct"`
@@ -703,6 +709,12 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 	}
 	if src.AskIn23step != nil {
 		out.AskIn23step = *src.AskIn23step
+	}
+	if src.CommitReady != nil {
+		out.CommitReady = *src.CommitReady
+	}
+	if src.AutoLaunchCommitActions != nil {
+		out.AutoLaunchCommitActions = *src.AutoLaunchCommitActions
 	}
 	if src.PanelWidthPx != nil {
 		out.PanelWidthPx = int(math.Round(clampFloat(*src.PanelWidthPx, 320, 640, float64(defaults.PanelWidthPx))))
@@ -826,6 +838,26 @@ func mergeAskIn23stepInUIPrefs(existingRaw string, enabled bool) (webUIPrefs, st
 	return sanitizeWebUIPrefs(merged)
 }
 
+func mergeCommitReadyInUIPrefs(existingRaw string, enabled bool) (webUIPrefs, string) {
+	m := make(map[string]any)
+	if strings.TrimSpace(existingRaw) != "" {
+		_ = json.Unmarshal([]byte(existingRaw), &m)
+	}
+	m["commitReady"] = enabled
+	merged, _ := json.Marshal(m)
+	return sanitizeWebUIPrefs(merged)
+}
+
+func mergeAutoLaunchCommitActionsInUIPrefs(existingRaw string, enabled bool) (webUIPrefs, string) {
+	m := make(map[string]any)
+	if strings.TrimSpace(existingRaw) != "" {
+		_ = json.Unmarshal([]byte(existingRaw), &m)
+	}
+	m["autoLaunchCommitActions"] = enabled
+	merged, _ := json.Marshal(m)
+	return sanitizeWebUIPrefs(merged)
+}
+
 func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAny(w, r, tenant.ScopeWrite, tenant.ScopeRead) {
 		return
@@ -850,11 +882,15 @@ func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ShowProgressBar      *bool           `json:"show_progress_bar"`
-		ShowProgressBarCamel *bool           `json:"showProgressBar"`
-		AskIn23step          *bool           `json:"ask_in_23step"`
-		AskIn23stepCamel     *bool           `json:"askIn23step"`
-		UIPrefs              json.RawMessage `json:"ui_prefs"`
+		ShowProgressBar              *bool           `json:"show_progress_bar"`
+		ShowProgressBarCamel         *bool           `json:"showProgressBar"`
+		AskIn23step                  *bool           `json:"ask_in_23step"`
+		AskIn23stepCamel             *bool           `json:"askIn23step"`
+		CommitReady                  *bool           `json:"commit_ready"`
+		CommitReadyCamel             *bool           `json:"commitReady"`
+		AutoLaunchCommitActions      *bool           `json:"auto_launch_commit_actions"`
+		AutoLaunchCommitActionsCamel *bool           `json:"autoLaunchCommitActions"`
+		UIPrefs                      json.RawMessage `json:"ui_prefs"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -868,9 +904,17 @@ func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 	if askPtr == nil {
 		askPtr = body.AskIn23stepCamel
 	}
+	crPtr := body.CommitReady
+	if crPtr == nil {
+		crPtr = body.CommitReadyCamel
+	}
+	autoPtr := body.AutoLaunchCommitActions
+	if autoPtr == nil {
+		autoPtr = body.AutoLaunchCommitActionsCamel
+	}
 	hasUIPrefs := len(bytesTrimSpace(body.UIPrefs)) > 0 && string(bytesTrimSpace(body.UIPrefs)) != "null"
-	if valPtr == nil && askPtr == nil && !hasUIPrefs {
-		writeErr(w, http.StatusBadRequest, "show_progress_bar, ask_in_23step, or ui_prefs is required")
+	if valPtr == nil && askPtr == nil && crPtr == nil && autoPtr == nil && !hasUIPrefs {
+		writeErr(w, http.StatusBadRequest, "show_progress_bar, ask_in_23step, commit_ready, auto_launch_commit_actions, or ui_prefs is required")
 		return
 	}
 	existing, _ := s.accounts.MemberUIPrefs(r.Context(), p.OrgID, targetPrincipal.Email)
@@ -885,6 +929,12 @@ func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 	if askPtr != nil {
 		cleaned, cleanJSON = mergeAskIn23stepInUIPrefs(cleanJSON, *askPtr)
 	}
+	if crPtr != nil {
+		cleaned, cleanJSON = mergeCommitReadyInUIPrefs(cleanJSON, *crPtr)
+	}
+	if autoPtr != nil {
+		cleaned, cleanJSON = mergeAutoLaunchCommitActionsInUIPrefs(cleanJSON, *autoPtr)
+	}
 	if err := s.accounts.SetMemberUIPrefs(r.Context(), targetPrincipal, cleanJSON); err != nil {
 		s.fail(w, err)
 		return
@@ -894,10 +944,12 @@ func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 	s.notifyLive(p.OrgID, "settings_changed", "")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":                true,
-		"show_progress_bar": cleaned.ShowProgressBar,
-		"ask_in_23step":     cleaned.AskIn23step,
-		"ui_prefs":          cleaned,
+		"ok":                         true,
+		"show_progress_bar":          cleaned.ShowProgressBar,
+		"ask_in_23step":              cleaned.AskIn23step,
+		"commit_ready":               cleaned.CommitReady,
+		"auto_launch_commit_actions": cleaned.AutoLaunchCommitActions,
+		"ui_prefs":                   cleaned,
 	})
 }
 

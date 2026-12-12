@@ -34,8 +34,12 @@ type NotificationSettings struct {
 	NotifyPlugins      bool
 	ShowProgressBar    bool
 	HasShowProgressBar bool
-	AskIn23step        bool
-	HasAskIn23step     bool
+	AskIn23step                bool
+	HasAskIn23step             bool
+	CommitReady                bool
+	HasCommitReady             bool
+	AutoLaunchCommitActions    bool
+	HasAutoLaunchCommitActions bool
 }
 
 // Team is an optional group designated from organization members.
@@ -477,8 +481,10 @@ func (d *DB) MemberNotifications(ctx context.Context, orgID, email string) (Noti
 		out.NotifyPlugins = np != 0
 		if trimmed := strings.TrimSpace(uiPrefs); trimmed != "" {
 			var parsed struct {
-				ShowProgressBar *bool `json:"showProgressBar"`
-				AskIn23step     *bool `json:"askIn23step"`
+				ShowProgressBar         *bool `json:"showProgressBar"`
+				AskIn23step             *bool `json:"askIn23step"`
+				CommitReady             *bool `json:"commitReady"`
+				AutoLaunchCommitActions *bool `json:"autoLaunchCommitActions"`
 			}
 			if json.Unmarshal([]byte(trimmed), &parsed) == nil {
 				if parsed.ShowProgressBar != nil {
@@ -488,6 +494,14 @@ func (d *DB) MemberNotifications(ctx context.Context, orgID, email string) (Noti
 				if parsed.AskIn23step != nil {
 					out.HasAskIn23step = true
 					out.AskIn23step = *parsed.AskIn23step
+				}
+				if parsed.CommitReady != nil {
+					out.HasCommitReady = true
+					out.CommitReady = *parsed.CommitReady
+				}
+				if parsed.AutoLaunchCommitActions != nil {
+					out.HasAutoLaunchCommitActions = true
+					out.AutoLaunchCommitActions = *parsed.AutoLaunchCommitActions
 				}
 			}
 		}

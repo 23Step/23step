@@ -171,17 +171,20 @@ type SessionLaunchJob struct {
 
 // CreateSessionLaunchRequest is posted by the Launch UI to enqueue a new session.
 type CreateSessionLaunchRequest struct {
-	Hostname        string   `json:"hostname"`
-	MachineID       string   `json:"machine_id,omitempty"`
-	Harness         string   `json:"harness"`
-	Workspace       string   `json:"workspace,omitempty"`
-	Model           string   `json:"model,omitempty"`
-	PermissionMode  string   `json:"permission_mode,omitempty"`
-	Prompt          string   `json:"prompt"`
-	ContextSessions []string `json:"context_sessions,omitempty"`
-	ContextRuns     []string `json:"context_runs,omitempty"`
-	ContextSteps    []string `json:"context_steps,omitempty"`
-	ForceNewWithMCP bool     `json:"force_new_with_mcp,omitempty"`
+	Hostname          string   `json:"hostname"`
+	MachineID         string   `json:"machine_id,omitempty"`
+	Harness           string   `json:"harness"`
+	Workspace         string   `json:"workspace,omitempty"`
+	Model             string   `json:"model,omitempty"`
+	PermissionMode    string   `json:"permission_mode,omitempty"`
+	Prompt            string   `json:"prompt"`
+	Preset            string   `json:"preset,omitempty"`
+	Branch            string   `json:"branch,omitempty"`
+	AutoResolveTarget bool     `json:"auto_resolve_target,omitempty"`
+	ContextSessions   []string `json:"context_sessions,omitempty"`
+	ContextRuns       []string `json:"context_runs,omitempty"`
+	ContextSteps      []string `json:"context_steps,omitempty"`
+	ForceNewWithMCP   bool     `json:"force_new_with_mcp,omitempty"`
 }
 
 // ClaimSessionLaunchesRequest is posted by the local 23step reconcile daemon.

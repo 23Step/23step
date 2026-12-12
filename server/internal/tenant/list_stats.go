@@ -336,6 +336,8 @@ type RunListSummary struct {
 	AIEstimatedSecs   int
 	ActionsSinceAIEst int
 	HasResponse       bool
+	CommitReady       bool
+	CommitBranch      string
 	LatestTraceNS     int64
 	LatestTraceKind   string
 	LatestTraceTool   string
@@ -621,6 +623,18 @@ func (d *DB) BatchRunSummaries(ctx context.Context, orgID string, runIDs []strin
 			b.sum.Model = b.id.model
 			if b.sum.Hostname == "" && teHost != "" {
 				b.sum.Hostname = teHost
+			}
+			if contract.IsCommitReadyTraceKind(kind) {
+				if sig, ok := contract.ParseCommitReadyText(text); ok {
+					b.sum.CommitReady = sig.Ready
+					if sig.Ready {
+						if sig.Branch != "" {
+							b.sum.CommitBranch = sig.Branch
+						}
+					} else {
+						b.sum.CommitBranch = ""
+					}
+				}
 			}
 			switch kind {
 			case "thought":

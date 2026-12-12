@@ -182,6 +182,7 @@ from step23.core.prefs import (
     _candidate_hook_dirs,
     _read_bool_pref,
     ask_in_23step_enabled,
+    commit_ready_enabled,
     format_step_link_for_agent,
     is_capture_suppressed,
     progress_bar_enabled,

@@ -75,6 +75,8 @@ const DEFAULT_PREFERENCES = Object.freeze({
   showLogo: true,
   showProgressBar: false,
   askIn23step: false,
+  commitReady: false,
+  autoLaunchCommitActions: false,
   panelWidthPx: DEFAULT_PANEL_WIDTH,
   dockEdge: "right",
   dockOffsetPct: 50,
@@ -216,6 +218,14 @@ function sanitizePreferences(raw) {
       typeof src.askIn23step === "boolean"
         ? src.askIn23step
         : DEFAULT_PREFERENCES.askIn23step,
+    commitReady:
+      typeof src.commitReady === "boolean"
+        ? src.commitReady
+        : DEFAULT_PREFERENCES.commitReady,
+    autoLaunchCommitActions:
+      typeof src.autoLaunchCommitActions === "boolean"
+        ? src.autoLaunchCommitActions
+        : DEFAULT_PREFERENCES.autoLaunchCommitActions,
     panelWidthPx: Math.round(
       clampNum(
         src.panelWidthPx,
@@ -396,6 +406,22 @@ function extractSharedAskIn23step(doc) {
   return undefined;
 }
 
+function extractSharedCommitReady(doc) {
+  if (!doc || typeof doc !== "object") return undefined;
+  for (const k of ["commitReady", "commit_ready", "detectCommitReady", "detect_commit_ready"]) {
+    if (typeof doc[k] === "boolean") return doc[k];
+  }
+  return undefined;
+}
+
+function extractSharedAutoLaunchCommitActions(doc) {
+  if (!doc || typeof doc !== "object") return undefined;
+  for (const k of ["autoLaunchCommitActions", "auto_launch_commit_actions"]) {
+    if (typeof doc[k] === "boolean") return doc[k];
+  }
+  return undefined;
+}
+
 function readSharedPreferencesWithMetaSafe() {
   const filePath = sharedPreferencesFilePath();
   if (!filePath) return { prefs: {}, mtimeMs: 0 };
@@ -434,8 +460,20 @@ function writeSharedShowProgressBarSafe(enabled) {
 }
 
 function writeSharedAskIn23stepSafe(enabled) {
+  writeSharedBoolPrefSafe("askIn23step", !!enabled);
+}
+
+function writeSharedCommitReadySafe(enabled) {
+  writeSharedBoolPrefSafe("commitReady", !!enabled);
+}
+
+function writeSharedAutoLaunchCommitActionsSafe(enabled) {
+  writeSharedBoolPrefSafe("autoLaunchCommitActions", !!enabled);
+}
+
+function writeSharedBoolPrefSafe(key, enabled) {
   const filePath = sharedPreferencesFilePath();
-  if (!filePath) return;
+  if (!filePath || !key) return;
   try {
     let doc = {};
     if (fs.existsSync(filePath)) {
@@ -446,7 +484,7 @@ function writeSharedAskIn23stepSafe(enabled) {
         }
       } catch (_e) {}
     }
-    doc.askIn23step = !!enabled;
+    doc[key] = !!enabled;
     const dir = path.dirname(filePath);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = path.join(dir, `.preferences-${process.pid}-${Date.now()}.tmp`);
@@ -511,6 +549,8 @@ function loadConfig() {
   const { prefs: sharedPrefs, mtimeMs: sharedMtimeMs } = readSharedPreferencesWithMetaSafe();
   const sharedShowProg = extractSharedShowProgressBar(sharedPrefs);
   const sharedAskIn23step = extractSharedAskIn23step(sharedPrefs);
+  const sharedCommitReady = extractSharedCommitReady(sharedPrefs);
+  const sharedAutoLaunchCommit = extractSharedAutoLaunchCommitActions(sharedPrefs);
   const rawPrefs =
     stored.preferences && typeof stored.preferences === "object"
       ? { ...stored.preferences }
@@ -536,6 +576,30 @@ function loadConfig() {
       rawPrefs.askIn23step = sharedAskIn23step;
       if (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs) {
         hasLocalAskIn23step = false;
+      }
+    }
+  }
+  let hasLocalCommitReady =
+    typeof stored.commitReadyExplicit === "boolean"
+      ? stored.commitReadyExplicit
+      : rawPrefs.commitReady === true;
+  if (typeof sharedCommitReady === "boolean") {
+    if (!hasLocalCommitReady || (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs)) {
+      rawPrefs.commitReady = sharedCommitReady;
+      if (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs) {
+        hasLocalCommitReady = false;
+      }
+    }
+  }
+  let hasLocalAutoLaunchCommitActions =
+    typeof stored.autoLaunchCommitActionsExplicit === "boolean"
+      ? stored.autoLaunchCommitActionsExplicit
+      : rawPrefs.autoLaunchCommitActions === true;
+  if (typeof sharedAutoLaunchCommit === "boolean") {
+    if (!hasLocalAutoLaunchCommitActions || (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs)) {
+      rawPrefs.autoLaunchCommitActions = sharedAutoLaunchCommit;
+      if (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs) {
+        hasLocalAutoLaunchCommitActions = false;
       }
     }
   }
@@ -584,6 +648,8 @@ function loadConfig() {
     preferences,
     hasLocalShowProgressBar,
     hasLocalAskIn23step,
+    hasLocalCommitReady,
+    hasLocalAutoLaunchCommitActions,
     hasExplicitOpenAtLogin,
     loginItemAppliedPath,
   };
@@ -612,6 +678,14 @@ function saveConfigToDisk(next) {
     typeof next.hasLocalAskIn23step === "boolean"
       ? next.hasLocalAskIn23step
       : !!(currentConfig && currentConfig.hasLocalAskIn23step);
+  const hasLocalCommitReady =
+    typeof next.hasLocalCommitReady === "boolean"
+      ? next.hasLocalCommitReady
+      : !!(currentConfig && currentConfig.hasLocalCommitReady);
+  const hasLocalAutoLaunchCommitActions =
+    typeof next.hasLocalAutoLaunchCommitActions === "boolean"
+      ? next.hasLocalAutoLaunchCommitActions
+      : !!(currentConfig && currentConfig.hasLocalAutoLaunchCommitActions);
   const loginItemAppliedPath =
     typeof next.loginItemAppliedPath === "string"
       ? next.loginItemAppliedPath.trim()
@@ -628,6 +702,8 @@ function saveConfigToDisk(next) {
       preferences,
       showProgressBarExplicit: hasLocalShowProgressBar,
       askIn23stepExplicit: hasLocalAskIn23step,
+      commitReadyExplicit: hasLocalCommitReady,
+      autoLaunchCommitActionsExplicit: hasLocalAutoLaunchCommitActions,
       loginItemAppliedPath,
     },
     safeStorage
@@ -643,6 +719,8 @@ function saveConfigToDisk(next) {
     preferences,
     hasLocalShowProgressBar,
     hasLocalAskIn23step,
+    hasLocalCommitReady,
+    hasLocalAutoLaunchCommitActions,
     hasExplicitOpenAtLogin: true,
     loginItemAppliedPath,
   };
@@ -1358,6 +1436,19 @@ function transformPayload(payload) {
     if (a.lastlook_status) {
       copy.lastlook_open_url = resolveExternalLastLookUrl(a);
     }
+    if (a.commit_actions && Array.isArray(a.commit_actions.options) && a.commit_actions.options.length > 0) {
+      const appBase = String((currentConfig && (currentConfig.appUrl || currentConfig.apiUrl)) || "https://app.23step.com").replace(/\/+$/, "");
+      copy.commit_actions = {
+        ...a.commit_actions,
+        options: a.commit_actions.options.map((opt) => ({
+          ...opt,
+          open_url:
+            opt && typeof opt.href === "string" && opt.href.startsWith("/")
+              ? appBase + opt.href
+              : (opt && opt.href) || "",
+        })),
+      };
+    }
     if (a.latest_shot) {
       const rawThumb = a.latest_shot.thumb_url || a.latest_shot.image_url;
       if (isThumbApiPath(rawThumb)) {
@@ -1464,6 +1555,9 @@ function transformPayload(payload) {
     }
   }
   lastTransformedPayload = out;
+  if (typeof payload.launch_csrf === "string" && payload.launch_csrf.trim()) {
+    lastLocalLaunchCSRF = payload.launch_csrf.trim();
+  }
   if (typeof payload.show_progress_bar === "boolean" && currentConfig) {
     const serverProg = payload.show_progress_bar;
     const serverProgChanged =
@@ -1516,6 +1610,64 @@ function transformPayload(payload) {
       }
     }
   }
+  if (typeof payload.commit_ready === "boolean" && currentConfig) {
+    const serverCR = payload.commit_ready;
+    const serverCRChanged =
+      lastServerCommitReady !== null &&
+      serverCR !== lastServerCommitReady;
+    lastServerCommitReady = serverCR;
+    if (
+      Date.now() >= localCommitReadyMutatedUntil &&
+      (payload.reason === "settings_changed" ||
+        serverCRChanged ||
+        !currentConfig.hasLocalCommitReady)
+    ) {
+      if (currentConfig.preferences.commitReady !== serverCR) {
+        currentConfig = saveConfigToDisk({
+          ...currentConfig,
+          preferences: {
+            ...currentConfig.preferences,
+            commitReady: serverCR,
+          },
+          hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+          hasLocalAskIn23step: !!currentConfig.hasLocalAskIn23step,
+          hasLocalCommitReady: !!currentConfig.hasLocalCommitReady,
+          hasLocalAutoLaunchCommitActions: !!currentConfig.hasLocalAutoLaunchCommitActions,
+        });
+        writeSharedCommitReadySafe(serverCR);
+        broadcastSettings();
+      }
+    }
+  }
+  if (typeof payload.auto_launch_commit_actions === "boolean" && currentConfig) {
+    const serverAuto = payload.auto_launch_commit_actions;
+    const serverAutoChanged =
+      lastServerAutoLaunchCommit !== null &&
+      serverAuto !== lastServerAutoLaunchCommit;
+    lastServerAutoLaunchCommit = serverAuto;
+    if (
+      Date.now() >= localAutoLaunchCommitMutatedUntil &&
+      (payload.reason === "settings_changed" ||
+        serverAutoChanged ||
+        !currentConfig.hasLocalAutoLaunchCommitActions)
+    ) {
+      if (currentConfig.preferences.autoLaunchCommitActions !== serverAuto) {
+        currentConfig = saveConfigToDisk({
+          ...currentConfig,
+          preferences: {
+            ...currentConfig.preferences,
+            autoLaunchCommitActions: serverAuto,
+          },
+          hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+          hasLocalAskIn23step: !!currentConfig.hasLocalAskIn23step,
+          hasLocalCommitReady: !!currentConfig.hasLocalCommitReady,
+          hasLocalAutoLaunchCommitActions: !!currentConfig.hasLocalAutoLaunchCommitActions,
+        });
+        writeSharedAutoLaunchCommitActionsSafe(serverAuto);
+        broadcastSettings();
+      }
+    }
+  }
   rebuildTrayMenu();
   notifyReconcilerActivity(runningCount, payload.reason);
   if (overlayUpdater && runningCount === 0 && securityAlertCount === 0) {
@@ -1528,8 +1680,13 @@ let lastServerShowProgressBar = null;
 let localShowProgressMutatedUntil = 0;
 let lastServerAskIn23step = null;
 let localAskIn23stepMutatedUntil = 0;
+let lastServerCommitReady = null;
+let localCommitReadyMutatedUntil = 0;
+let lastServerAutoLaunchCommit = null;
+let localAutoLaunchCommitMutatedUntil = 0;
+let lastLocalLaunchCSRF = "";
 
-async function syncAskIn23stepToServer(enabled) {
+async function syncLivePreferenceToServer(bodyObj) {
   if (!currentConfig || !currentConfig.apiUrl) return;
   const allowLocalNoAuth = isLoopbackApiUrl(currentConfig.apiUrl);
   const bearer = await ensureFreshOverlayToken(false);
@@ -1543,10 +1700,7 @@ async function syncAskIn23stepToServer(enabled) {
   } catch (_e) {
     return;
   }
-  const bodyBuf = Buffer.from(
-    JSON.stringify({ ask_in_23step: !!enabled }),
-    "utf8"
-  );
+  const bodyBuf = Buffer.from(JSON.stringify(bodyObj || {}), "utf8");
   const mod = target.protocol === "https:" ? https : http;
   const headers = {
     "Content-Type": "application/json",
@@ -1573,6 +1727,18 @@ async function syncAskIn23stepToServer(enabled) {
     req.write(bodyBuf);
     req.end();
   });
+}
+
+async function syncAskIn23stepToServer(enabled) {
+  return syncLivePreferenceToServer({ ask_in_23step: !!enabled });
+}
+
+async function syncCommitReadyToServer(enabled) {
+  return syncLivePreferenceToServer({ commit_ready: !!enabled });
+}
+
+async function syncAutoLaunchCommitActionsToServer(enabled) {
+  return syncLivePreferenceToServer({ auto_launch_commit_actions: !!enabled });
 }
 
 async function syncShowProgressBarToServer(enabled) {
@@ -1758,7 +1924,7 @@ async function requestApiBuffer(urlPath, timeoutMs = 10000, allowRefreshRetry = 
   return first;
 }
 
-async function postApiJson(urlPath, bodyObj, timeoutMs = 8000, allowRefreshRetry = true) {
+async function postApiJson(urlPath, bodyObj, timeoutMs = 8000, allowRefreshRetry = true, extraHeaders = null) {
   if (!currentConfig || !currentConfig.apiUrl) {
     return { ok: false, status: 0, error: "missing api url" };
   }
@@ -1786,6 +1952,11 @@ async function postApiJson(urlPath, bodyObj, timeoutMs = 8000, allowRefreshRetry
         "Content-Length": String(bodyBuf.length),
         Accept: "application/json",
       };
+      if (extraHeaders && typeof extraHeaders === "object") {
+        for (const [hk, hv] of Object.entries(extraHeaders)) {
+          if (hv) headers[hk] = String(hv);
+        }
+      }
       if (bearer) {
         headers.Authorization = "Bearer " + bearer;
       }
@@ -2915,6 +3086,26 @@ app.whenReady().then(async () => {
       typeof patch.askIn23step === "boolean" &&
       patch.askIn23step !== prevAskIn23step
     );
+    const prevCommitReady = !!(
+      currentConfig &&
+      currentConfig.preferences &&
+      currentConfig.preferences.commitReady
+    );
+    const commitReadyChanged = !!(
+      patch &&
+      typeof patch.commitReady === "boolean" &&
+      patch.commitReady !== prevCommitReady
+    );
+    const prevAutoLaunchCommit = !!(
+      currentConfig &&
+      currentConfig.preferences &&
+      currentConfig.preferences.autoLaunchCommitActions
+    );
+    const autoLaunchCommitChanged = !!(
+      patch &&
+      typeof patch.autoLaunchCommitActions === "boolean" &&
+      patch.autoLaunchCommitActions !== prevAutoLaunchCommit
+    );
     const prevAutoUpdate = !(
       currentConfig &&
       currentConfig.preferences &&
@@ -2945,6 +3136,10 @@ app.whenReady().then(async () => {
       progressBarChanged || !!currentConfig.hasLocalShowProgressBar;
     const nextHasLocalAsk =
       askIn23stepChanged || !!currentConfig.hasLocalAskIn23step;
+    const nextHasLocalCR =
+      commitReadyChanged || !!currentConfig.hasLocalCommitReady;
+    const nextHasLocalAutoLaunch =
+      autoLaunchCommitChanged || !!currentConfig.hasLocalAutoLaunchCommitActions;
     const mergedPrefs = sanitizePreferences({
       ...currentConfig.preferences,
       ...(patch || {}),
@@ -2964,6 +3159,8 @@ app.whenReady().then(async () => {
       preferences: mergedPrefs,
       hasLocalShowProgressBar: nextHasLocalProg,
       hasLocalAskIn23step: nextHasLocalAsk,
+      hasLocalCommitReady: nextHasLocalCR,
+      hasLocalAutoLaunchCommitActions: nextHasLocalAutoLaunch,
       loginItemAppliedPath: nextLoginItemAppliedPath,
     });
     if (progressBarChanged) {
@@ -2979,6 +3176,22 @@ app.whenReady().then(async () => {
       lastServerAskIn23step = mergedPrefs.askIn23step;
       writeSharedAskIn23stepSafe(mergedPrefs.askIn23step);
       syncAskIn23stepToServer(mergedPrefs.askIn23step)
+        .then(() => pollSnapshotOnce())
+        .catch(() => {});
+    }
+    if (commitReadyChanged) {
+      localCommitReadyMutatedUntil = Date.now() + 3000;
+      lastServerCommitReady = mergedPrefs.commitReady;
+      writeSharedCommitReadySafe(mergedPrefs.commitReady);
+      syncCommitReadyToServer(mergedPrefs.commitReady)
+        .then(() => pollSnapshotOnce())
+        .catch(() => {});
+    }
+    if (autoLaunchCommitChanged) {
+      localAutoLaunchCommitMutatedUntil = Date.now() + 3000;
+      lastServerAutoLaunchCommit = mergedPrefs.autoLaunchCommitActions;
+      writeSharedAutoLaunchCommitActionsSafe(mergedPrefs.autoLaunchCommitActions);
+      syncAutoLaunchCommitActionsToServer(mergedPrefs.autoLaunchCommitActions)
         .then(() => pollSnapshotOnce())
         .catch(() => {});
     }
@@ -3007,6 +3220,9 @@ app.whenReady().then(async () => {
       showLogo: currentConfig.preferences.showLogo,
       showProgressBar: currentConfig.preferences.showProgressBar,
       askIn23step: currentConfig.preferences.askIn23step,
+      commitReady: currentConfig.preferences.commitReady,
+      autoLaunchCommitActions: currentConfig.preferences.autoLaunchCommitActions,
+      enableRemoteLaunches: currentConfig.preferences.enableRemoteLaunches,
       panelWidthPx: currentConfig.preferences.panelWidthPx,
       dockEdge: currentConfig.preferences.dockEdge,
       dockOffsetPct: currentConfig.preferences.dockOffsetPct,
@@ -3379,6 +3595,43 @@ app.whenReady().then(async () => {
       `/api/questions/${encodeURIComponent(validated.id)}/answer`,
       { answers: validated.answers, cancel: validated.cancel }
     );
+    if (res.ok) {
+      pollSnapshotOnce().catch(() => {});
+    }
+    return res;
+  });
+
+  ipcMain.handle("quick-launch-commit-action", async (_ev, payload) => {
+    if (!payload || typeof payload !== "object") {
+      return { ok: false, status: 400, error: "invalid payload" };
+    }
+    const preset = String(payload.preset || "").trim();
+    if (!["push_commit", "create_pr", "push_and_merge"].includes(preset)) {
+      return { ok: false, status: 400, error: "invalid commit action preset" };
+    }
+    const sid = String(payload.session_id || "").trim();
+    const rid = String(payload.run_id || "").trim();
+    if (!sid && !rid) {
+      return { ok: false, status: 400, error: "session_id or run_id is required" };
+    }
+    const body = {
+      preset,
+      branch: String(payload.branch || "").trim(),
+      hostname: String(payload.hostname || "").trim(),
+      harness: String(payload.harness || "").trim(),
+      workspace: String(payload.workspace || "").trim(),
+      auto_resolve_target: true,
+    };
+    if (sid && !sid.startsWith("run:")) {
+      body.context_sessions = [sid];
+    } else if (rid) {
+      body.context_runs = [rid];
+    }
+    const extraHeaders = {};
+    if (lastLocalLaunchCSRF && currentConfig && isLoopbackApiUrl(currentConfig.apiUrl)) {
+      extraHeaders["X-Step23-CSRF"] = lastLocalLaunchCSRF;
+    }
+    const res = await postApiJson("/app/launch", body, 12000, true, extraHeaders);
     if (res.ok) {
       pollSnapshotOnce().catch(() => {});
     }

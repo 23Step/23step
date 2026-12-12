@@ -31,7 +31,7 @@ func hooksUsage() {
 	fmt.Fprintf(os.Stderr, `Manage 23step coding-agent hooks directly from the signed 23step binary (no curl|sh required).
 
 Usage:
-  23step hooks install [--global|--repo] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--ask-in-23step|--no-ask-in-23step] [--local-server|--api URL|--dev] [--dir PATH] [--json] <agent...>
+  23step hooks install [--global|--repo] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--ask-in-23step|--no-ask-in-23step] [--commit-ready|--no-commit-ready] [--local-server|--api URL|--dev] [--dir PATH] [--json] <agent...>
   23step hooks uninstall [--global|--repo] [--dir PATH] [--json] <agent...>
   23step hooks status [--global|--repo] [--dir PATH] [--json]
 
@@ -48,6 +48,7 @@ func hooksInstallCmd(args []string, uninstall bool) int {
 		stepLinkMode    string
 		progressMode    string
 		askIn23stepMode string
+		commitReadyMode string
 		asJSON          bool
 		agents          []string
 	)
@@ -73,6 +74,10 @@ func hooksInstallCmd(args []string, uninstall bool) int {
 			askIn23stepMode = "on"
 		case arg == "--no-ask-in-23step":
 			askIn23stepMode = "off"
+		case arg == "--commit-ready":
+			commitReadyMode = "on"
+		case arg == "--no-commit-ready":
+			commitReadyMode = "off"
 		case arg == "--dev":
 			apiEndpoint = "https://dev.23step.com"
 		case arg == "--local-server" || arg == "--open-local":
@@ -113,6 +118,7 @@ func hooksInstallCmd(args []string, uninstall bool) int {
 		StepLinkMode:    stepLinkMode,
 		ProgressMode:    progressMode,
 		AskIn23stepMode: askIn23stepMode,
+		CommitReadyMode: commitReadyMode,
 		CodexHome:       os.Getenv("CODEX_HOME"),
 		ClineHooksDir: os.Getenv("CLINE_HOOKS_DIR"),
 	}

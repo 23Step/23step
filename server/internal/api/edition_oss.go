@@ -18,7 +18,16 @@ const BuildEdition = "oss"
 
 type commercialFields struct{}
 
-func (s *Server) initLicense(_ Config)                  {}
+func (s *Server) initLicense(_ Config) {}
+
+func (s *Server) applyDBSelfHost() {
+	if s == nil || s.accounts == nil {
+		return
+	}
+	if s.edition == "oss" || s.edition == "enterprise" {
+		s.accounts.SetSelfHost(true, false, 0)
+	}
+}
 func (s *Server) mcpMemoryProvider() mcp.MemoryProvider { return nil }
 func (s *Server) initMemory(cfg Config)                 {}
 func (s *Server) initSupportChat(cfg Config)            {}

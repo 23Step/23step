@@ -23,8 +23,9 @@ const (
 )
 
 var (
-	ErrWeakPassword    = errors.New("password must be at least 8 characters")
+	ErrWeakPassword      = errors.New("password must be at least 8 characters")
 	ErrInvalidLocalCreds = errors.New("invalid email or password")
+	ErrLocalUserExists   = errors.New("a local account with that email already exists")
 )
 
 // LocalUser represents a self-hosted username/password user stored in local_users.
@@ -186,6 +187,185 @@ func (d *DB) HasLocalUsers(ctx context.Context) (bool, error) {
 		return qx.QueryRowContext(ctx, `SELECT COUNT(1) FROM local_users`).Scan(&n)
 	})
 	return n > 0, err
+}
+
+// HasLocalUser reports whether a local email/password credential already exists for email.
+func (d *DB) HasLocalUser(ctx context.Context, email string) (bool, error) {
+	if d == nil {
+		return false, nil
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return false, nil
+	}
+	var n int
+	err := d.execWorker(ctx, func(qx sqlExec) error {
+		return qx.QueryRowContext(ctx, d.rebind(`SELECT COUNT(1) FROM local_users WHERE email = ?`), email).Scan(&n)
+	})
+	return n > 0, err
+}
+
+// CreateLocalUserIfAbsent creates a new local email/password credential without
+// overwriting an existing user's password. Returns ErrLocalUserExists if email
+// already has a local credential.
+func (d *DB) CreateLocalUserIfAbsent(ctx context.Context, orgID, email, displayName, password, role string) (LocalUser, error) {
+	if d == nil {
+		return LocalUser{}, ErrNotFound
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" || !strings.Contains(email, "@") || len(email) > 254 {
+		return LocalUser{}, errors.New("valid email is required")
+	}
+	if exists, err := d.HasLocalUser(ctx, email); err != nil {
+		return LocalUser{}, err
+	} else if exists {
+		return LocalUser{}, ErrLocalUserExists
+	}
+	orgID = strings.TrimSpace(orgID)
+	if orgID == "" {
+		orgID = SeedOrgID
+	}
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role != "owner" && role != "admin" && role != "member" {
+		role = "member"
+	}
+	displayName = strings.TrimSpace(displayName)
+	if len(displayName) > 120 {
+		displayName = displayName[:120]
+	}
+	hash, err := HashLocalPassword(password)
+	if err != nil {
+		return LocalUser{}, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	if err := d.queryOrg(ctx, orgID, func(qx sqlExec) error {
+		if _, err := qx.ExecContext(ctx, d.rebind(`
+			INSERT INTO members (org_id, email, role, enabled)
+			VALUES (?, ?, ?, 1)
+			ON CONFLICT (org_id, email) DO UPDATE SET enabled = 1`), orgID, email, role); err != nil {
+			return err
+		}
+		res, err := qx.ExecContext(ctx, d.rebind(`
+			INSERT INTO local_users (email, org_id, display_name, password_hash, role, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (email) DO NOTHING`),
+			email, orgID, displayName, hash, role, now, now)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrLocalUserExists
+		}
+		return nil
+	}); err != nil {
+		return LocalUser{}, err
+	}
+	return LocalUser{
+		Email:       email,
+		OrgID:       orgID,
+		DisplayName: displayName,
+		Role:        role,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}, nil
+}
+
+// UpdateLocalPassword replaces the stored PBKDF2 hash for an existing local user.
+func (d *DB) UpdateLocalPassword(ctx context.Context, email, newPassword string) error {
+	if d == nil {
+		return ErrNotFound
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return ErrNotFound
+	}
+	hash, err := HashLocalPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	var orgID string
+	err = d.execWorker(ctx, func(qx sqlExec) error {
+		return qx.QueryRowContext(ctx, d.rebind(`SELECT org_id FROM local_users WHERE email = ?`), email).Scan(&orgID)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	return d.queryOrg(ctx, orgID, func(qx sqlExec) error {
+		res, err := qx.ExecContext(ctx, d.rebind(`
+			UPDATE local_users SET password_hash = ?, updated_at = ? WHERE email = ?`), hash, now, email)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+func isPlaceholderSeedEmail(email string) bool {
+	switch strings.ToLower(strings.TrimSpace(email)) {
+	case "", "admin@localhost", "konradjanica@23step.com", "konrad@23step.com":
+		return true
+	default:
+		return false
+	}
+}
+
+// ClaimSeedOrgOwner transfers ownership of SeedOrgID from an unused placeholder
+// seed email (such as admin@localhost) to newOwnerEmail during first-run local
+// admin setup or non-interactive admin bootstrap, removing the unused placeholder
+// member row so self-hosted orgs only contain real users.
+func (d *DB) ClaimSeedOrgOwner(ctx context.Context, newOwnerEmail string) error {
+	if d == nil {
+		return nil
+	}
+	newOwnerEmail = strings.ToLower(strings.TrimSpace(newOwnerEmail))
+	if newOwnerEmail == "" || !strings.Contains(newOwnerEmail, "@") {
+		return nil
+	}
+	var changed bool
+	err := d.queryOrg(ctx, SeedOrgID, func(qx sqlExec) error {
+		var curOwner string
+		if err := qx.QueryRowContext(ctx, d.rebind(`SELECT owner_email FROM orgs WHERE id = ?`), SeedOrgID).Scan(&curOwner); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		curLow := strings.ToLower(strings.TrimSpace(curOwner))
+		if curLow == newOwnerEmail || !isPlaceholderSeedEmail(curLow) {
+			return nil
+		}
+		if _, err := qx.ExecContext(ctx, d.rebind(`UPDATE orgs SET owner_email = ? WHERE id = ?`), newOwnerEmail, SeedOrgID); err != nil {
+			return err
+		}
+		if _, err := qx.ExecContext(ctx, d.rebind(`
+			INSERT INTO members (org_id, email, role, enabled)
+			VALUES (?, ?, 'owner', 1)
+			ON CONFLICT (org_id, email) DO UPDATE SET role = 'owner', enabled = 1`), SeedOrgID, newOwnerEmail); err != nil {
+			return err
+		}
+		changed = true
+		if curLow != "" {
+			var nLocal, nRuns int
+			_ = qx.QueryRowContext(ctx, d.rebind(`SELECT COUNT(1) FROM local_users WHERE email = ?`), curLow).Scan(&nLocal)
+			_ = qx.QueryRowContext(ctx, d.rebind(`SELECT COUNT(1) FROM runs WHERE org_id = ? AND lower(owner_email) = ?`), SeedOrgID, curLow).Scan(&nRuns)
+			if nLocal == 0 && nRuns == 0 {
+				_, _ = qx.ExecContext(ctx, d.rebind(`DELETE FROM members WHERE org_id = ? AND lower(email) = ?`), SeedOrgID, curLow)
+			}
+		}
+		return nil
+	})
+	if err == nil && changed {
+		d.keyCache.invalidateByOrg(SeedOrgID)
+	}
+	return err
 }
 
 // EnsureLocalMember ensures an email authenticated via Generic OIDC or a trusted

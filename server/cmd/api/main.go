@@ -67,7 +67,7 @@ func run() error {
 		DistBucket:                    os.Getenv("STEP23_DIST_BUCKET"),
 		SAEmail:                       os.Getenv("STEP23_SA_EMAIL"),
 		PublicBase:                    os.Getenv("STEP23_PUBLIC_URL"),
-		OwnerEmail:                    seedEmail(),
+		OwnerEmail:                    seedEmail(edition),
 		GoogleClient:                  os.Getenv("STEP23_GOOGLE_CLIENT_ID"),
 		MicrosoftClient:               os.Getenv("STEP23_MICROSOFT_CLIENT_ID"),
 		MicrosoftSecret:               os.Getenv("STEP23_MICROSOFT_CLIENT_SECRET"),
@@ -252,12 +252,18 @@ func workerMode(name string) bool {
 	return len(os.Args) > 1 && os.Args[1] == name
 }
 
-func seedEmail() string {
+func seedEmail(edition string) string {
 	if v := os.Getenv("STEP23_SEED_EMAIL"); v != "" {
 		return v
 	}
 	if v := os.Getenv("STEP23_OWNER_EMAIL"); v != "" {
 		return v
+	}
+	if edition == "oss" || edition == "enterprise" {
+		if v := strings.TrimSpace(os.Getenv("STEP23_LOCAL_ADMIN_EMAIL")); v != "" {
+			return v
+		}
+		return "admin@localhost"
 	}
 	return "konradjanica@23step.com"
 }

@@ -732,6 +732,8 @@ func (o Org) PlanAICreditLimit() int {
 		return 150
 	case "team":
 		return 600
+	case "selfhost":
+		return 0
 	case "enterprise":
 		if o.EnterpriseAICredits > 0 {
 			return o.EnterpriseAICredits
@@ -841,7 +843,9 @@ func (d *DB) RecordOrgAICreditUsage(ctx context.Context, orgID string, cost int,
 	if curExtra < 0 {
 		curExtra = 0
 	}
-	limit = Org{Plan: plan, PlanStatus: status, EnterpriseAICredits: entCredits}.PlanAICreditLimit()
+	o := Org{Plan: plan, PlanStatus: status, EnterpriseAICredits: entCredits}
+	d.applySelfHost(&o)
+	limit = o.PlanAICreditLimit()
 	if limit <= 0 {
 		curUsed += cost
 		overage = false

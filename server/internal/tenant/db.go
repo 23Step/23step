@@ -176,6 +176,8 @@ type Org struct {
 	EnterpriseAICredits    int
 	APIKeysDisabled        bool
 	LaunchesDisabled       bool
+	SelfHost               bool
+	SelfHostEnterprise     bool
 }
 
 // EffectiveDefaultVisibility returns the org's default visibility for new runs.
@@ -289,8 +291,42 @@ type DB struct {
 	keyCache         *apiKeyCache
 	orgWriteSeq      atomic.Uint64
 	pluginWriteSeq   atomic.Uint64
-	pgVectorState    atomic.Int32
+	pgVectorState       atomic.Int32
 	lastlookShareSecret atomic.Value
+	selfHost            bool
+	selfHostEnterprise  bool
+	selfHostMaxSeats    int
+}
+
+// SetSelfHost configures self-hosted plan behavior on this DB instance.
+// When enabled is true (AGPL-3.0 OSS or Enterprise self-hosted), Cloud Free
+// tier caps (1 seat, 300 runs/month, fixed 30-day retention) do not apply.
+// When enterprise is also true (active Enterprise license), orgs resolve as
+// Enterprise (honoring maxSeats > 0 from the signed license; 0 = unlimited).
+func (d *DB) SetSelfHost(enabled, enterprise bool, maxSeats int) {
+	if d == nil {
+		return
+	}
+	d.selfHost = enabled
+	d.selfHostEnterprise = enabled && enterprise
+	if maxSeats > 0 {
+		d.selfHostMaxSeats = maxSeats
+	} else {
+		d.selfHostMaxSeats = 0
+	}
+}
+
+func (d *DB) applySelfHost(o *Org) {
+	if d == nil || !d.selfHost || o == nil {
+		return
+	}
+	o.SelfHost = true
+	if d.selfHostEnterprise {
+		o.SelfHostEnterprise = true
+		if d.selfHostMaxSeats > 0 && o.EnterpriseSeats == 0 {
+			o.EnterpriseSeats = d.selfHostMaxSeats
+		}
+	}
 }
 
 // IsPostgres reports whether this DB is backed by PostgreSQL.
@@ -6414,6 +6450,7 @@ func (d *DB) Org(ctx context.Context, id string) (Org, error) {
 		o.RedactPIISet = true
 		o.APIKeysDisabled = apiKeysDisabled != 0
 		o.LaunchesDisabled = launchesDisabled != 0
+		d.applySelfHost(&o)
 		return nil
 	})
 	return o, err

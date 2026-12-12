@@ -9,6 +9,7 @@ import (
 	"errors"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -1043,6 +1044,40 @@ func sameSiteLogout(r *http.Request) bool {
 		return u.Scheme == "https"
 	}
 	return u.Scheme == "http" || u.Scheme == "https"
+}
+
+// isLoopbackHost reports whether host (with optional :port) refers to a
+// browser-trustworthy loopback host (localhost, *.localhost, 127.0.0.0/8, ::1).
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSpace(host)
+	if h == "" {
+		return false
+	}
+	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+		h = parsedHost
+	}
+	h = strings.Trim(h, "[]")
+	if strings.EqualFold(h, "localhost") || strings.HasSuffix(strings.ToLower(h), ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+// defaultReferrerPolicy returns "no-referrer" on HTTPS and loopback origins
+// (where browsers send Sec-Fetch-Site on same-origin form POSTs), and
+// "same-origin" on non-loopback plain HTTP (e.g. self-hosted LAN/Docker/VPS
+// IPs) where browsers omit Fetch Metadata headers and would otherwise send
+// Origin: null on HTML form POSTs under no-referrer, breaking sameSiteLogout
+// CSRF checks. Cross-origin requests still receive zero Referer under
+// "same-origin".
+func defaultReferrerPolicy(r *http.Request) string {
+	if r == nil || cookieSecure(r) || isLoopbackHost(r.Host) {
+		return "no-referrer"
+	}
+	return "same-origin"
 }
 
 func (s *Server) authMe(w http.ResponseWriter, r *http.Request) {

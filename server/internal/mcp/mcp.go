@@ -81,6 +81,12 @@ type Server struct {
 	NotifyRunUpdated func(orgID, runID string)
 	// NotifyPluginUpdated optionally notifies live subscribers after plugin comment or task updates.
 	NotifyPluginUpdated func(orgID, pluginID, targetID string)
+	// NotifyUserQuestion optionally notifies live subscribers when an interactive user question is created or answered.
+	NotifyUserQuestion func(orgID, kind, runID string)
+	// SubscribeLive optionally subscribes to live hub events for an org to wake waiting ask_user_in_23step calls immediately.
+	SubscribeLive func(orgID string) (<-chan string, func())
+	// MaxAskWaitSeconds optionally caps how long one ask_user_in_23step call blocks (defaults to contract.MaxUserQuestionWaitSeconds).
+	MaxAskWaitSeconds int
 	// RecordRunEstimate optionally updates live AI-reported progress/step estimates for an active run.
 	RecordRunEstimate func(orgID, runID string, pct, estSteps, estSecs int)
 	// Memory executes hybrid semantic + lexical Shared Team Brain recall across runs and plugin docs.
@@ -152,7 +158,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) preflight(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, X-23step-Ask")
 	w.Header().Set("Access-Control-Max-Age", "600")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -250,9 +256,12 @@ func (s *Server) serveMCPRequest(w http.ResponseWriter, r *http.Request, routeMe
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
-	ctx, cancel := context.WithTimeout(withMCPRouteMeta(r.Context(), routeMeta), 45*time.Second)
-	defer cancel()
-	r = r.WithContext(ctx)
+	if requestHasAskOptIn(r) {
+		routeMeta.askOptIn = true
+	}
+	authCtx, authCancel := context.WithTimeout(withMCPRouteMeta(r.Context(), routeMeta), 45*time.Second)
+	defer authCancel()
+	r = r.WithContext(authCtx)
 	p, err := s.principal(r)
 	if err != nil {
 		if errors.Is(err, tenant.ErrAPIKeysDisabled) {
@@ -265,7 +274,7 @@ func (s *Server) serveMCPRequest(w http.ResponseWriter, r *http.Request, routeMe
 	if routeMeta.pluginsOnly {
 		if !hasAnyPluginScope(p) {
 			log.Printf("mcp plugin scope denial org=%s key=%s", p.OrgID, p.KeyID)
-			if err := s.DB.Audit(r.Context(), p, "mcp_plugins", "", "denied", 0); err != nil {
+			if err := s.DB.Audit(authCtx, p, "mcp_plugins", "", "denied", 0); err != nil {
 				log.Printf("audit denial: %v", err)
 			}
 			s.insufficientScope(w, r, "plugins:read plugins:comment plugins:tasks", "plugins:read, plugins:comment, or plugins:tasks scope is required")
@@ -273,7 +282,7 @@ func (s *Server) serveMCPRequest(w http.ResponseWriter, r *http.Request, routeMe
 		}
 	} else if !p.Has(tenant.ScopeRead) && !hasAnyPluginScope(p) {
 		log.Printf("mcp scope denial org=%s key=%s", p.OrgID, p.KeyID)
-		if err := s.DB.Audit(r.Context(), p, "mcp", "", "denied", 0); err != nil {
+		if err := s.DB.Audit(authCtx, p, "mcp", "", "denied", 0); err != nil {
 			log.Printf("audit denial: %v", err)
 		}
 		s.insufficientScope(w, r, "runs:read plugins:read", "runs:read or plugins:* scope is required")
@@ -295,7 +304,17 @@ func (s *Server) serveMCPRequest(w http.ResponseWriter, r *http.Request, routeMe
 		http.Error(w, "unsupported MCP-Protocol-Version", http.StatusBadRequest)
 		return
 	}
-	result, rpcErr := s.dispatch(r.Context(), p, req)
+	callCtx := authCtx
+	if req.Method == "tools/call" {
+		if waitDur, ok := parseAskWaitDuration(req.Params, s.MaxAskWaitSeconds); ok {
+			var waitCancel context.CancelFunc
+			callCtx, waitCancel = context.WithTimeout(withMCPRouteMeta(r.Context(), routeMeta), waitDur+10*time.Second)
+			defer waitCancel()
+			rc := http.NewResponseController(w)
+			_ = rc.SetWriteDeadline(time.Now().Add(waitDur + 20*time.Second))
+		}
+	}
+	result, rpcErr := s.dispatch(callCtx, p, req)
 	w.Header().Set("Content-Type", "application/json")
 	resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
 	if rpcErr != nil {
@@ -401,8 +420,13 @@ func (s *Server) dispatch(ctx context.Context, p tenant.Principal, req rpcReques
 		isEntAdmin := s.DB.IsEnterpriseAdmin(ctx, p)
 		if rm.pluginsOnly {
 			instr = pluginOnlyServerInstructionsFor(isEntAdmin)
-		} else if hasAnyPluginScope(p) {
-			instr = serverInstructions + " " + pluginInstructionsSuffixFor(isEntAdmin)
+		} else {
+			if hasAnyPluginScope(p) {
+				instr = serverInstructions + " " + pluginInstructionsSuffixFor(isEntAdmin)
+			}
+			if s.askUserEnabledForPrincipal(ctx, p, rm) {
+				instr = instr + " " + askUserInstructionsSuffix
+			}
 		}
 		return initializeResponse{
 			ProtocolVersion: negotiate(req.Params),
@@ -798,6 +822,12 @@ func (s *Server) call(ctx context.Context, p tenant.Principal, raw json.RawMessa
 		out, err = s.recordCommand(ctx, p, in.Arguments)
 	case "annotate_run", "annotate_step":
 		out, err = s.annotate(ctx, p, in.Arguments)
+	case "ask_user_in_23step":
+		if !s.askUserEnabledForPrincipal(ctx, p, rm) {
+			_ = s.DB.Audit(ctx, p, "ask_user_in_23step", "", "disabled", 0)
+			return toolError("ask_user_in_23step is opt-in and currently disabled; enable 'Answer agent questions in 23step UI (opt-in)' in 23step Settings or reinstall MCP with --ask-in-23step"), nil
+		}
+		out, err = s.askUserIn23step(ctx, p, in.Arguments)
 	case "create_upload_token":
 		out, err = s.createUploadToken(ctx, p, in.Arguments)
 	case "get_plugin_summary":

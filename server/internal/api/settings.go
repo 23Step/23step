@@ -580,6 +580,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, p tenant
 type webUIPrefs struct {
 	ShowLogo                   bool    `json:"showLogo"`
 	ShowProgressBar            bool    `json:"showProgressBar"`
+	AskIn23step                bool    `json:"askIn23step"`
 	PanelWidthPx               int     `json:"panelWidthPx"`
 	DockEdge                   string  `json:"dockEdge"`
 	DockOffsetPct              float64 `json:"dockOffsetPct"`
@@ -634,6 +635,7 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 	defaults := webUIPrefs{
 		ShowLogo:                   true,
 		ShowProgressBar:            false,
+		AskIn23step:                false,
 		PanelWidthPx:               400,
 		DockEdge:                   "right",
 		DockOffsetPct:              50,
@@ -661,6 +663,7 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 	var src struct {
 		ShowLogo                   *bool    `json:"showLogo"`
 		ShowProgressBar            *bool    `json:"showProgressBar"`
+		AskIn23step                *bool    `json:"askIn23step"`
 		PanelWidthPx               *float64 `json:"panelWidthPx"`
 		DockEdge                   *string  `json:"dockEdge"`
 		DockOffsetPct              *float64 `json:"dockOffsetPct"`
@@ -697,6 +700,9 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 	}
 	if src.ShowProgressBar != nil {
 		out.ShowProgressBar = *src.ShowProgressBar
+	}
+	if src.AskIn23step != nil {
+		out.AskIn23step = *src.AskIn23step
 	}
 	if src.PanelWidthPx != nil {
 		out.PanelWidthPx = int(math.Round(clampFloat(*src.PanelWidthPx, 320, 640, float64(defaults.PanelWidthPx))))
@@ -810,6 +816,16 @@ func mergeShowProgressBarInUIPrefs(existingRaw string, enabled bool) (webUIPrefs
 	return sanitizeWebUIPrefs(merged)
 }
 
+func mergeAskIn23stepInUIPrefs(existingRaw string, enabled bool) (webUIPrefs, string) {
+	m := make(map[string]any)
+	if strings.TrimSpace(existingRaw) != "" {
+		_ = json.Unmarshal([]byte(existingRaw), &m)
+	}
+	m["askIn23step"] = enabled
+	merged, _ := json.Marshal(m)
+	return sanitizeWebUIPrefs(merged)
+}
+
 func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAny(w, r, tenant.ScopeWrite, tenant.ScopeRead) {
 		return
@@ -836,6 +852,8 @@ func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ShowProgressBar      *bool           `json:"show_progress_bar"`
 		ShowProgressBarCamel *bool           `json:"showProgressBar"`
+		AskIn23step          *bool           `json:"ask_in_23step"`
+		AskIn23stepCamel     *bool           `json:"askIn23step"`
 		UIPrefs              json.RawMessage `json:"ui_prefs"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&body); err != nil {
@@ -846,21 +864,26 @@ func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 	if valPtr == nil {
 		valPtr = body.ShowProgressBarCamel
 	}
+	askPtr := body.AskIn23step
+	if askPtr == nil {
+		askPtr = body.AskIn23stepCamel
+	}
 	hasUIPrefs := len(bytesTrimSpace(body.UIPrefs)) > 0 && string(bytesTrimSpace(body.UIPrefs)) != "null"
-	if valPtr == nil && !hasUIPrefs {
-		writeErr(w, http.StatusBadRequest, "show_progress_bar or ui_prefs is required")
+	if valPtr == nil && askPtr == nil && !hasUIPrefs {
+		writeErr(w, http.StatusBadRequest, "show_progress_bar, ask_in_23step, or ui_prefs is required")
 		return
 	}
 	existing, _ := s.accounts.MemberUIPrefs(r.Context(), p.OrgID, targetPrincipal.Email)
+	cleanJSON := existing
 	var cleaned webUIPrefs
-	var cleanJSON string
 	if hasUIPrefs {
-		cleaned, cleanJSON = mergeRawUIPrefs(existing, body.UIPrefs)
-		if valPtr != nil {
-			cleaned, cleanJSON = mergeShowProgressBarInUIPrefs(cleanJSON, *valPtr)
-		}
-	} else {
-		cleaned, cleanJSON = mergeShowProgressBarInUIPrefs(existing, *valPtr)
+		cleaned, cleanJSON = mergeRawUIPrefs(cleanJSON, body.UIPrefs)
+	}
+	if valPtr != nil {
+		cleaned, cleanJSON = mergeShowProgressBarInUIPrefs(cleanJSON, *valPtr)
+	}
+	if askPtr != nil {
+		cleaned, cleanJSON = mergeAskIn23stepInUIPrefs(cleanJSON, *askPtr)
 	}
 	if err := s.accounts.SetMemberUIPrefs(r.Context(), targetPrincipal, cleanJSON); err != nil {
 		s.fail(w, err)
@@ -873,6 +896,7 @@ func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                true,
 		"show_progress_bar": cleaned.ShowProgressBar,
+		"ask_in_23step":     cleaned.AskIn23step,
 		"ui_prefs":          cleaned,
 	})
 }

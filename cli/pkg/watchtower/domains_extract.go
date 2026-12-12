@@ -26,6 +26,7 @@ var (
 var nonNetworkToolNames = map[string]bool{
 	"send_message":          true,
 	"ask_question":          true,
+	"ask_user_in_23step":    true,
 	"ask_user":              true,
 	"askuser":               true,
 	"ask_user_question":     true,

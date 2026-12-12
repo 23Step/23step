@@ -105,11 +105,12 @@ def _emit_cursor_feedback_and_step_link(
     cur_argv = list(argv or [])
     want_link = helper.step_link_injection_enabled(cur_argv)
     want_prog = helper.progress_bar_enabled(cur_argv)
+    want_ask = helper.ask_in_23step_enabled(cur_argv) if hasattr(helper, "ask_in_23step_enabled") else False
     if (
         event_name in ("beforesubmitprompt", "userpromptsubmit")
         and run_id
         and not is_bg_sub
-        and (want_link or want_prog)
+        and (want_link or want_prog or want_ask)
     ):
         step_url = helper.ensure_step_url(api_base, key, run_id, state_dir=state_dir, timeout=timeout) if want_link else ""
         if (not want_link or step_url) and helper.claim_step_link_injection(state_dir, run_id, "cursor-prompt"):
@@ -117,6 +118,8 @@ def _emit_cursor_feedback_and_step_link(
                 step_url,
                 include_progress_bar=want_prog,
                 include_step_link=want_link,
+                include_ask_in_23step=want_ask,
+                run_id=run_id,
                 argv=cur_argv,
             )
             if step_msg:
@@ -130,7 +133,7 @@ def _emit_cursor_feedback_and_step_link(
         if (
             run_id
             and not is_bg_sub
-            and (want_link or want_prog)
+            and (want_link or want_prog or want_ask)
             and os.path.isfile(os.path.join(state_dir, "turn_start"))
         ):
             step_url = helper.ensure_step_url(api_base, key, run_id, state_dir=state_dir, timeout=timeout) if want_link else ""
@@ -139,6 +142,8 @@ def _emit_cursor_feedback_and_step_link(
                     step_url,
                     include_progress_bar=want_prog,
                     include_step_link=want_link,
+                    include_ask_in_23step=want_ask,
+                    run_id=run_id,
                     argv=cur_argv,
                 )
                 if step_msg:

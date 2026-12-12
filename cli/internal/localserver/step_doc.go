@@ -247,6 +247,7 @@ func (s *Server) buildStepDocument(ctx context.Context, baseURL, runID string) (
 		Session:         sessionSteps,
 		SessionRunCount: len(chain),
 		Comments:        docComments,
+		UserQuestions:   s.store.ListRunUserQuestions(ctx, run.ID),
 		Frames:          make([]contract.StepFrame, 0, len(detail.Frames)),
 		Commands:        make([]contract.CommandEntry, 0),
 		Events:          make([]contract.TraceEvent, 0, len(detail.Events)),

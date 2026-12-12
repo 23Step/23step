@@ -31,7 +31,7 @@ func hooksUsage() {
 	fmt.Fprintf(os.Stderr, `Manage 23step coding-agent hooks directly from the signed 23step binary (no curl|sh required).
 
 Usage:
-  23step hooks install [--global|--repo] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--local-server|--api URL|--dev] [--dir PATH] [--json] <agent...>
+  23step hooks install [--global|--repo] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--ask-in-23step|--no-ask-in-23step] [--local-server|--api URL|--dev] [--dir PATH] [--json] <agent...>
   23step hooks uninstall [--global|--repo] [--dir PATH] [--json] <agent...>
   23step hooks status [--global|--repo] [--dir PATH] [--json]
 
@@ -42,13 +42,14 @@ Agents:
 
 func hooksInstallCmd(args []string, uninstall bool) int {
 	var (
-		global       bool
-		explicitDir  string
-		apiEndpoint  string
-		stepLinkMode string
-		progressMode string
-		asJSON       bool
-		agents       []string
+		global          bool
+		explicitDir     string
+		apiEndpoint     string
+		stepLinkMode    string
+		progressMode    string
+		askIn23stepMode string
+		asJSON          bool
+		agents          []string
 	)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -68,6 +69,10 @@ func hooksInstallCmd(args []string, uninstall bool) int {
 			progressMode = "on"
 		case arg == "--no-progress-bar":
 			progressMode = "off"
+		case arg == "--ask-in-23step":
+			askIn23stepMode = "on"
+		case arg == "--no-ask-in-23step":
+			askIn23stepMode = "off"
 		case arg == "--dev":
 			apiEndpoint = "https://dev.23step.com"
 		case arg == "--local-server" || arg == "--open-local":
@@ -105,9 +110,10 @@ func hooksInstallCmd(args []string, uninstall bool) int {
 		Global:        global,
 		RootDir:       explicitDir,
 		APIEndpoint:   apiEndpoint,
-		StepLinkMode:  stepLinkMode,
-		ProgressMode:  progressMode,
-		CodexHome:     os.Getenv("CODEX_HOME"),
+		StepLinkMode:    stepLinkMode,
+		ProgressMode:    progressMode,
+		AskIn23stepMode: askIn23stepMode,
+		CodexHome:       os.Getenv("CODEX_HOME"),
 		ClineHooksDir: os.Getenv("CLINE_HOOKS_DIR"),
 	}
 

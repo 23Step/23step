@@ -271,6 +271,7 @@
   var DEFAULT_UI_PREFS = {
     showLogo: true,
     showProgressBar: false,
+    askIn23step: false,
     panelWidthPx: DEFAULT_PANEL_WIDTH,
     dockEdge: "right",
     dockOffsetPct: 50,
@@ -428,6 +429,7 @@
     return {
       showLogo: typeof src.showLogo === "boolean" ? src.showLogo : DEFAULT_UI_PREFS.showLogo,
       showProgressBar: typeof src.showProgressBar === "boolean" ? src.showProgressBar : DEFAULT_UI_PREFS.showProgressBar,
+      askIn23step: typeof src.askIn23step === "boolean" ? src.askIn23step : DEFAULT_UI_PREFS.askIn23step,
       panelWidthPx: Math.round(clampNum(src.panelWidthPx, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH, DEFAULT_UI_PREFS.panelWidthPx)),
       dockEdge: sanitizeDockEdge(src.dockEdge),
       dockOffsetPct: Math.round(clampNum(src.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10,
@@ -523,6 +525,7 @@
       String(!!body.notify_background),
       String(!!body.notify_plugins),
       typeof body.show_progress_bar === "boolean" ? String(body.show_progress_bar) : "",
+      typeof body.ask_in_23step === "boolean" ? String(body.ask_in_23step) : "",
       body.local_hostname || "",
       [q.plan_id || "", q.monthly_runs || 0, q.monthly_limit || 0, q.blocked_at || "", q.blocked_label || ""].join(":")
     ];
@@ -554,6 +557,12 @@
       var c = cts[ci];
       if (!c) continue;
       parts.push(["C", c.session_id || "", c.status || "", c.verdict || "", c.updated_unix_ms || 0].join("|"));
+    }
+    var uqs = Array.isArray(body.user_questions) ? body.user_questions : [];
+    for (var ui = 0; ui < uqs.length; ui++) {
+      var uq = uqs[ui];
+      if (!uq) continue;
+      parts.push(["Q", uq.id || "", uq.status || "", uq.run_id || "", uq.created_unix || 0].join("|"));
     }
     return parts.join("\n");
   }
@@ -1281,6 +1290,7 @@
           '</button>' +
           '<button type="button" class="agent-shot-close" data-shot-close aria-label="Dismiss notification">\u00d7</button>' +
         '</div>' +
+        '<div class="agent-shot-question" data-shot-question hidden></div>' +
         '<a class="agent-shot-thumb-wrap" data-shot-thumb-link href="/app/runs" hidden>' +
           '<img class="agent-shot-img" data-shot-img alt="" decoding="async">' +
           '<span class="agent-shot-seq" data-shot-seq></span>' +
@@ -1359,6 +1369,13 @@
         '</div>' +
         '<div class="agent-panel-body" data-panel-body>' +
           ((window.__step23CloudNav && window.__step23CloudNav.billingUrl) ? ('<div class="agent-quota-banner" data-quota-banner hidden><div class="agent-quota-banner-copy"><strong data-quota-banner-title>Plan limit reached</strong><span data-quota-banner-detail></span></div><a class="agent-quota-upgrade" data-quota-banner-cta href="' + window.__step23CloudNav.billingUrl + '">Upgrade \u2192</a></div>') : '') +
+          '<div class="agent-section agent-questions-section" data-questions-section hidden>' +
+            '<div class="agent-section-head">' +
+              '<span class="agent-section-label uq-section-label">Questions Waiting</span>' +
+              '<span class="uq-section-count" data-questions-count></span>' +
+            '</div>' +
+            '<div class="uq-stack" data-questions-list></div>' +
+          '</div>' +
           '<div class="agent-section" data-running-section hidden>' +
             '<div class="agent-section-label">Running</div>' +
             '<ul class="agent-list" data-running-list></ul>' +
@@ -1429,6 +1446,8 @@
   var shotHarnessCli = dock.querySelector("[data-shot-harness-cli]");
   var shotLink = dock.querySelector("[data-shot-link]");
   var shotClose = dock.querySelector("[data-shot-close]");
+  var shotQuestionEl = dock.querySelector("[data-shot-question]");
+  var shotActionsEl = dock.querySelector(".agent-shot-actions");
   var shotThumbLink = dock.querySelector("[data-shot-thumb-link]");
   var shotImg = dock.querySelector("[data-shot-img]");
   var shotSeq = dock.querySelector("[data-shot-seq]");
@@ -1544,6 +1563,9 @@
   var notifDrawerOpen = false;
   var disableBtn = dock.querySelector("[data-dock-disable]");
   var collapseBtn = dock.querySelector("[data-dock-collapse]");
+  var questionsSection = dock.querySelector("[data-questions-section]");
+  var questionsList = dock.querySelector("[data-questions-list]");
+  var questionsCount = dock.querySelector("[data-questions-count]");
   var runningSection = dock.querySelector("[data-running-section]");
   var runningList = dock.querySelector("[data-running-list]");
   var doneSection = dock.querySelector("[data-done-section]");
@@ -3049,6 +3071,7 @@
     if (flashHideTimer) clearTimeout(flashHideTimer);
     if (flashHovered || isShotPopTextExpanded()) return;
     var effectiveKind = kind || shotPop.getAttribute("data-flash-kind") || "shot";
+    if (effectiveKind === "user_question") return;
     flashHideTimer = setTimeout(function () {
       if (!flashHovered && !isShotPopTextExpanded()) hideShotPop();
     }, popupDurationMs(effectiveKind));
@@ -3127,6 +3150,13 @@
     clearShotPopExpanded();
     flashHovered = false;
     flashRunID = "";
+    flashQuestionID = "";
+    if (shotQuestionEl) {
+      shotQuestionEl.textContent = "";
+      shotQuestionEl.hidden = true;
+    }
+    if (shotFoot) shotFoot.hidden = false;
+    if (shotActionsEl) shotActionsEl.hidden = false;
     applyWebHarnessAnchor(shotHarness, null, true);
     applyWebHarnessCliCopyBtn(shotHarnessCli, null);
     shotPop.classList.remove("is-flash-red");
@@ -3181,6 +3211,13 @@
       clearShotPopExpanded();
     }
     flashRunID = agent.run_id;
+    flashQuestionID = "";
+    if (shotQuestionEl) {
+      shotQuestionEl.textContent = "";
+      shotQuestionEl.hidden = true;
+    }
+    if (shotFoot) shotFoot.hidden = false;
+    if (shotActionsEl) shotActionsEl.hidden = false;
     shotPop.setAttribute("data-flash-kind", kind || "shot");
     var href = safeHref(agent.run_url || agent.step_url);
     var shotShortTitle = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
@@ -3285,6 +3322,485 @@
     shotPop.hidden = false;
     syncExpandButtons(shotPop);
     scheduleShotPopHide(kind || "shot");
+  }
+
+  var userQuestions = [];
+  var userQuestionsByID = {};
+  var seenUserQuestionIDs = {};
+  var pendingUserQuestionSubmits = {};
+  var userQuestionErrors = {};
+  var optimisticResolvedQuestions = {};
+  var userQuestionDrafts = {};
+  var flashQuestionID = "";
+
+  function isUserQuestionActive(q) {
+    if (!q || !q.id) return false;
+    var opt = optimisticResolvedQuestions[q.id];
+    if (opt && opt.until > Date.now()) return false;
+    return q.status === "pending";
+  }
+
+  function getActiveUserQuestions() {
+    var out = [];
+    for (var i = 0; i < userQuestions.length; i++) {
+      if (isUserQuestionActive(userQuestions[i])) out.push(userQuestions[i]);
+    }
+    return out;
+  }
+
+  function userQuestionToRailAgent(q) {
+    var firstQ = (q && Array.isArray(q.questions) && q.questions[0] && q.questions[0].question) ? q.questions[0].question : (q && q.title) || "Question waiting for your answer";
+    return {
+      run_id: "uq:" + q.id,
+      is_user_question_synthetic: true,
+      user_question_id: q.id,
+      session_id: q.session_id || ("uq:" + q.id),
+      session_title: q.session_title || q.title || "Agent question",
+      label: q.title || q.session_title || "Question from agent",
+      prompt: firstQ,
+      activity: firstQ,
+      activity_full: firstQ,
+      visibility: "private",
+      is_mine: true,
+      running: true,
+      finalized: false,
+      status: "waiting_for_user",
+      status_label: "Waiting for user",
+      status_detail: firstQ,
+      stage: "waiting_for_user",
+      stage_label: "Waiting for user",
+      stage_color: "#ef4444",
+      step_url: q.open_url || "/app/runs",
+      run_url: q.open_url || "/app/runs",
+      harness: q.harness || "",
+      git_repo: q.repo || "",
+      hostname: q.hostname || "",
+      progress: 0,
+      token_summary: ""
+    };
+  }
+
+  function getUserQuestionDraft(qid) {
+    if (!userQuestionDrafts[qid]) {
+      userQuestionDrafts[qid] = { selected: {}, other: {} };
+    }
+    return userQuestionDrafts[qid];
+  }
+
+  function getPageCSRFToken() {
+    var el = document.getElementById("live-notif-csrf");
+    if (el && el.value) return el.value;
+    var card = document.getElementById("live-overlay-settings");
+    if (card && card.getAttribute("data-ui-csrf")) return card.getAttribute("data-ui-csrf");
+    return "";
+  }
+
+  function submitUserQuestionAnswer(q, answers, cancel) {
+    if (!q || !q.id) return;
+    var qid = q.id;
+    if (pendingUserQuestionSubmits[qid]) return;
+    pendingUserQuestionSubmits[qid] = cancel ? "cancel" : "submit";
+    delete userQuestionErrors[qid];
+    renderAll(true);
+    syncOpenUserQuestionShotPop();
+
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    var csrf = getPageCSRFToken();
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+
+    fetch("/api/questions/" + encodeURIComponent(qid) + "/answer", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: headers,
+      body: JSON.stringify({ answers: answers || [], cancel: !!cancel })
+    })
+      .then(function (res) {
+        return res.text().then(function (txt) {
+          var body = null;
+          try { body = txt ? JSON.parse(txt) : null; } catch (e) {}
+          if (!res.ok) throw new Error((body && (body.error || body.message)) || ("HTTP " + res.status));
+          return body;
+        });
+      })
+      .then(function () {
+        delete pendingUserQuestionSubmits[qid];
+        delete userQuestionDrafts[qid];
+        optimisticResolvedQuestions[qid] = { until: Date.now() + 12000 };
+        if (userQuestionsByID[qid]) {
+          userQuestionsByID[qid].status = cancel ? "canceled" : "answered";
+        }
+        if (flashQuestionID === qid) hideShotPop();
+        renderAll(true);
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+          try { window.dispatchEvent(new CustomEvent("step23:question-answered", { detail: { id: qid, cancel: !!cancel } })); } catch (e) {}
+        }
+      })
+      .catch(function (err) {
+        delete pendingUserQuestionSubmits[qid];
+        userQuestionErrors[qid] = {
+          msg: (err && err.message) || "Could not submit answer",
+          until: Date.now() + 8000
+        };
+        renderAll(true);
+        syncOpenUserQuestionShotPop();
+      });
+  }
+
+  function renderUserQuestionCard(q, opts) {
+    var context = (opts && opts.context) || "panel";
+    var now = Date.now();
+    var qid = q.id;
+    var items = Array.isArray(q.questions) ? q.questions : [];
+    var draft = getUserQuestionDraft(qid);
+    var busyMode = pendingUserQuestionSubmits[qid] || "";
+    var isBusy = !!busyMode;
+    var errObj = userQuestionErrors[qid];
+    var errMsg = (errObj && errObj.until > now) ? errObj.msg : "";
+    var singleQuickClick = items.length === 1 && !items[0].multi_select && Array.isArray(items[0].options) && items[0].options.length > 0;
+
+    var card = document.createElement("div");
+    card.className = "uq-card" + (isBusy ? " is-busy" : "");
+    card.setAttribute("data-uq-card", qid);
+    card.setAttribute("data-uq-context", context);
+
+    var head = document.createElement("div");
+    head.className = "uq-head";
+    var badges = document.createElement("div");
+    badges.className = "uq-badges";
+
+    var pill = document.createElement("span");
+    pill.className = "uq-pill";
+    pill.textContent = "QUESTION";
+    badges.appendChild(pill);
+
+    if (q.harness) {
+      var hPill = document.createElement("span");
+      hPill.className = "uq-meta-pill";
+      hPill.textContent = q.harness;
+      badges.appendChild(hPill);
+    }
+    if (q.repo) {
+      var rPill = document.createElement("span");
+      rPill.className = "uq-meta-pill";
+      rPill.textContent = q.repo;
+      badges.appendChild(rPill);
+    }
+    head.appendChild(badges);
+
+    var dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "uq-dismiss-btn";
+    dismissBtn.setAttribute("data-uq-cancel", qid);
+    dismissBtn.title = "Dismiss question";
+    dismissBtn.setAttribute("aria-label", "Dismiss question");
+    dismissBtn.disabled = isBusy;
+    dismissBtn.textContent = "\u00d7";
+    dismissBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitUserQuestionAnswer(q, [], true);
+    });
+    head.appendChild(dismissBtn);
+    card.appendChild(head);
+
+    if (q.title) {
+      var titleEl = document.createElement("div");
+      titleEl.className = "uq-title";
+      titleEl.textContent = q.title;
+      card.appendChild(titleEl);
+    }
+
+    var collectAnswers = function () {
+      var out = [];
+      for (var ii = 0; ii < items.length; ii++) {
+        var it = items[ii];
+        var selMap = draft.selected[it.id] || {};
+        var selList = [];
+        if (Array.isArray(it.options)) {
+          for (var oi = 0; oi < it.options.length; oi++) {
+            if (selMap[it.options[oi]]) selList.push(it.options[oi]);
+          }
+        }
+        var otherVal = String(draft.other[it.id] || "").trim();
+        if (selList.length > 0 || otherVal) {
+          out.push({ question_id: it.id, selected: selList, other: otherVal });
+        }
+      }
+      return out;
+    };
+
+    for (var qi = 0; qi < items.length; qi++) {
+      (function (item) {
+        var itemEl = document.createElement("div");
+        itemEl.className = "uq-item";
+        itemEl.setAttribute("data-uq-item", item.id);
+
+        if (item.header) {
+          var hdr = document.createElement("div");
+          hdr.className = "uq-item-header";
+          hdr.textContent = item.header;
+          itemEl.appendChild(hdr);
+        }
+
+        var promptEl = document.createElement("p");
+        promptEl.className = "uq-question-text";
+        promptEl.textContent = item.question;
+        itemEl.appendChild(promptEl);
+
+        var optsList = Array.isArray(item.options) ? item.options : [];
+        if (optsList.length > 0) {
+          var optsWrap = document.createElement("div");
+          optsWrap.className = "uq-options";
+          if (!draft.selected[item.id]) draft.selected[item.id] = {};
+
+          for (var oi = 0; oi < optsList.length; oi++) {
+            (function (optLabel) {
+              var btn = document.createElement("button");
+              btn.type = "button";
+              var isSel = !!draft.selected[item.id][optLabel];
+              btn.className = "uq-opt-btn" + (isSel ? " is-selected" : "") + (item.multi_select ? " is-multi" : "");
+              btn.setAttribute("data-uq-option", optLabel);
+              btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+              btn.disabled = isBusy;
+              btn.textContent = optLabel;
+              btn.addEventListener("click", function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (isBusy) return;
+                if (singleQuickClick) {
+                  draft.selected[item.id] = {};
+                  draft.selected[item.id][optLabel] = true;
+                  submitUserQuestionAnswer(q, [{ question_id: item.id, selected: [optLabel], other: String(draft.other[item.id] || "").trim() }], false);
+                  return;
+                }
+                if (item.multi_select) {
+                  draft.selected[item.id][optLabel] = !draft.selected[item.id][optLabel];
+                } else {
+                  draft.selected[item.id] = {};
+                  draft.selected[item.id][optLabel] = true;
+                }
+                btn.classList.toggle("is-selected", !!draft.selected[item.id][optLabel]);
+                btn.setAttribute("aria-pressed", draft.selected[item.id][optLabel] ? "true" : "false");
+                if (!item.multi_select) {
+                  var sibs = optsWrap.querySelectorAll(".uq-opt-btn");
+                  for (var si = 0; si < sibs.length; si++) {
+                    if (sibs[si] !== btn) {
+                      sibs[si].classList.remove("is-selected");
+                      sibs[si].setAttribute("aria-pressed", "false");
+                    }
+                  }
+                }
+              });
+              optsWrap.appendChild(btn);
+            })(optsList[oi]);
+          }
+          itemEl.appendChild(optsWrap);
+        }
+
+        if (item.allow_other !== false || optsList.length === 0) {
+          var otherRow = document.createElement("div");
+          otherRow.className = "uq-other-row";
+          var input = document.createElement("input");
+          input.type = "text";
+          input.className = "uq-other-input";
+          input.setAttribute("data-uq-other", item.id);
+          input.placeholder = item.placeholder || (optsList.length > 0 ? "Or type a custom answer\u2026" : "Type your answer\u2026");
+          input.value = draft.other[item.id] || "";
+          input.disabled = isBusy;
+          input.addEventListener("input", function () {
+            draft.other[item.id] = input.value;
+          });
+          input.addEventListener("keydown", function (ev) {
+            if (ev.key === "Enter" && !ev.shiftKey) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              var ans = collectAnswers();
+              if (ans.length > 0) submitUserQuestionAnswer(q, ans, false);
+            }
+          });
+          otherRow.appendChild(input);
+
+          if (singleQuickClick || (items.length === 1 && optsList.length === 0)) {
+            var sendBtn = document.createElement("button");
+            sendBtn.type = "button";
+            sendBtn.className = "uq-send-btn";
+            sendBtn.setAttribute("data-uq-submit", qid);
+            sendBtn.disabled = isBusy;
+            sendBtn.textContent = busyMode === "submit" ? "Sending\u2026" : "Send";
+            sendBtn.addEventListener("click", function (ev) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              var ans = collectAnswers();
+              if (ans.length === 0) {
+                input.focus();
+                return;
+              }
+              submitUserQuestionAnswer(q, ans, false);
+            });
+            otherRow.appendChild(sendBtn);
+          }
+          itemEl.appendChild(otherRow);
+        }
+
+        card.appendChild(itemEl);
+      })(items[qi]);
+    }
+
+    var footer = document.createElement("div");
+    footer.className = "uq-footer";
+    if (!singleQuickClick && !(items.length === 1 && (!items[0].options || items[0].options.length === 0))) {
+      var submitAllBtn = document.createElement("button");
+      submitAllBtn.type = "button";
+      submitAllBtn.className = "uq-submit-btn";
+      submitAllBtn.setAttribute("data-uq-submit", qid);
+      submitAllBtn.disabled = isBusy;
+      submitAllBtn.textContent = busyMode === "submit" ? "Sending\u2026" : (items.length > 1 ? "Send answers" : "Send answer");
+      submitAllBtn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var ans = collectAnswers();
+        if (ans.length === 0) {
+          userQuestionErrors[qid] = { msg: "Select an option or enter a response first.", until: Date.now() + 5000 };
+          renderAll(true);
+          syncOpenUserQuestionShotPop();
+          return;
+        }
+        submitUserQuestionAnswer(q, ans, false);
+      });
+      footer.appendChild(submitAllBtn);
+    }
+    if (q.open_url) {
+      var openLink = document.createElement("a");
+      openLink.className = "uq-open-link";
+      openLink.href = safeHref(q.open_url);
+      openLink.textContent = "Open run \u2192";
+      footer.appendChild(openLink);
+    }
+    if (footer.childNodes.length > 0) {
+      card.appendChild(footer);
+    }
+
+    if (errMsg) {
+      var errEl = document.createElement("div");
+      errEl.className = "uq-error";
+      errEl.setAttribute("role", "alert");
+      errEl.textContent = errMsg;
+      card.appendChild(errEl);
+    }
+
+    return card;
+  }
+
+  function showUserQuestionFlashPop(q) {
+    if (!q || !shotPop || !shotQuestionEl) return;
+    if (!canShowQuestionPopup()) return;
+    cancelShotFullUpgrade();
+    clearPopToneTransition();
+    clearDotToneTransition(shotDot);
+    if (shotDot) shotDot.setAttribute("data-dot-tone", "question");
+    if (flashHideTimer) {
+      clearTimeout(flashHideTimer);
+      flashHideTimer = null;
+    }
+    flashQuestionID = q.id;
+    flashRunID = q.run_id || ("uq:" + q.id);
+    shotPop.setAttribute("data-flash-kind", "user_question");
+    shotPop.setAttribute("data-pop-tone", "question");
+    shotPop.classList.toggle("is-flash-red", prefs.questionSurfaceFlashEnabled === true);
+    var headTitle = q.title || q.session_title || "Agent is asking a question";
+    shotTitle.removeAttribute("data-full-prompt");
+    configureExpandableText(shotTitle, shotTitleExpand, shotHead, {
+      key: "shot-title:uq:" + q.id,
+      collapsedText: headTitle,
+      fullText: headTitle,
+      noun: "title",
+      slot: "shot-title",
+      isCommand: false
+    });
+    shotDot.className = "agent-dot is-waiting is-flash-red";
+    setDotStyle(shotDot, "#ef4444", 100);
+    shotThumbLink.hidden = true;
+    if (shotFoot) shotFoot.hidden = true;
+    if (shotActionsEl) shotActionsEl.hidden = true;
+    shotQuestionEl.textContent = "";
+    shotQuestionEl.appendChild(renderUserQuestionCard(q, { context: "shot-pop" }));
+    shotQuestionEl.hidden = false;
+    shotPop.hidden = false;
+    syncExpandButtons(shotPop);
+  }
+
+  function syncOpenUserQuestionShotPop() {
+    if (!shotPop || shotPop.hidden || shotPop.getAttribute("data-flash-kind") !== "user_question" || !flashQuestionID) return;
+    var q = userQuestionsByID[flashQuestionID];
+    if (!q || !isUserQuestionActive(q)) {
+      hideShotPop();
+      return;
+    }
+    // Preserve active input focus if the user is typing in the popup.
+    var active = document.activeElement;
+    if (active && shotQuestionEl && shotQuestionEl.contains(active) && active.tagName === "INPUT") {
+      return;
+    }
+    if (shotQuestionEl) {
+      shotQuestionEl.textContent = "";
+      shotQuestionEl.appendChild(renderUserQuestionCard(q, { context: "shot-pop" }));
+      shotQuestionEl.hidden = false;
+    }
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("step23:question-answered", function (ev) {
+      var det = ev && ev.detail;
+      if (!det || !det.id) return;
+      var qid = det.id;
+      optimisticResolvedQuestions[qid] = { until: Date.now() + 12000 };
+      delete userQuestionDrafts[qid];
+      if (userQuestionsByID[qid]) {
+        userQuestionsByID[qid].status = det.cancel ? "canceled" : "answered";
+      }
+      if (flashQuestionID === qid) hideShotPop();
+      renderAll(true);
+    });
+  }
+
+  function ingestUserQuestions(rawList) {
+    var list = Array.isArray(rawList) ? rawList : [];
+    var nextList = [];
+    var nextByID = {};
+    var presentIDs = {};
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || !item.id) continue;
+      presentIDs[item.id] = true;
+      nextList.push(item);
+      nextByID[item.id] = item;
+    }
+    for (var k in userQuestionErrors) {
+      if (Object.prototype.hasOwnProperty.call(userQuestionErrors, k) && !presentIDs[k]) {
+        delete userQuestionErrors[k];
+      }
+    }
+    for (var dk in userQuestionDrafts) {
+      if (Object.prototype.hasOwnProperty.call(userQuestionDrafts, dk) && !presentIDs[dk]) {
+        delete userQuestionDrafts[dk];
+      }
+    }
+    userQuestions = nextList;
+    userQuestionsByID = nextByID;
+  }
+
+  function notifyNewUserQuestions(wasInitialized) {
+    var active = getActiveUserQuestions();
+    for (var i = 0; i < active.length; i++) {
+      var q = active[i];
+      var isNew = !seenUserQuestionIDs[q.id];
+      seenUserQuestionIDs[q.id] = true;
+      if (isNew && (wasInitialized || !flashQuestionID)) {
+        showUserQuestionFlashPop(q);
+        break;
+      }
+    }
+    syncOpenUserQuestionShotPop();
   }
 
   var lastlooksBySession = {};
@@ -3829,6 +4345,11 @@
 
   function lookupAgent(runID) {
     if (previewAgent && previewAgent.run_id === runID) return previewAgent;
+    if (typeof runID === "string" && runID.indexOf("uq:") === 0) {
+      var uqID = runID.slice("uq:".length);
+      var uqItem = userQuestionsByID[uqID];
+      return (uqItem && isUserQuestionActive(uqItem)) ? userQuestionToRailAgent(uqItem) : null;
+    }
     if (typeof runID === "string" && runID.indexOf("plugin:") === 0) {
       var pKey = runID.slice("plugin:".length);
       var pItem = pluginsRunningByID[pKey] || pluginsDoneByID[pKey];
@@ -4819,6 +5340,15 @@
         syncUISettingsInputs();
       }
     }
+    if (typeof payload.ask_in_23step === "boolean") {
+      if (prefs.askIn23step !== payload.ask_in_23step && payload.reason === "settings_changed") {
+        prefs.askIn23step = payload.ask_in_23step;
+        persistLocalUIPrefs();
+        syncUISettingsInputs();
+      }
+    }
+    var wasInitBeforeUQ = initialized;
+    ingestUserQuestions(payload.user_questions);
     if (payload.quota && typeof payload.quota === "object") {
       currentQuota = payload.quota;
     }
@@ -5183,6 +5713,7 @@
     initialized = true;
     persistDone();
     persistDonePlugins();
+    notifyNewUserQuestions(wasInitBeforeUQ);
     syncStepsPageCards(incoming);
     renderAll();
   }
@@ -5368,6 +5899,16 @@
       if (!seen[drKey] && pAnim && (pAnim.flashBlueUntil > now || pAnim.railDoneUntil > now)) {
         seen[drKey] = true;
         out.push(drKey);
+      }
+    }
+    var activeUQs = typeof getActiveUserQuestions === "function" ? getActiveUserQuestions() : [];
+    for (var uqi = 0; uqi < activeUQs.length; uqi++) {
+      var uq = activeUQs[uqi];
+      if (uq.run_id && seen[uq.run_id]) continue;
+      var uqRailID = "uq:" + uq.id;
+      if (!seen[uqRailID]) {
+        seen[uqRailID] = true;
+        out.push(uqRailID);
       }
     }
     return out;
@@ -7235,7 +7776,28 @@
     else { doneList.textContent = ""; doneList.appendChild(doneFrag); }
     if (panelBody && prevPanelTop > 0) panelBody.scrollTop = prevPanelTop;
 
-    var hasVisibleItems = (runningGroups.length + doneGroups.length + runningPluginGroups.length + donePluginGroups.length) > 0;
+    var activePanelUQs = getActiveUserQuestions();
+    if (questionsSection && questionsList) {
+      var activeElInQ = document.activeElement;
+      var typingInQuestions = activeElInQ && questionsSection.contains(activeElInQ) && activeElInQ.tagName === "INPUT";
+      if (activePanelUQs.length > 0 && activeTab === "live") {
+        if (questionsCount) questionsCount.textContent = String(activePanelUQs.length);
+        if (!typingInQuestions) {
+          var qFrag = document.createDocumentFragment();
+          for (var uqp = 0; uqp < activePanelUQs.length; uqp++) {
+            qFrag.appendChild(renderUserQuestionCard(activePanelUQs[uqp], { context: "panel" }));
+          }
+          if (typeof questionsList.replaceChildren === "function") questionsList.replaceChildren(qFrag);
+          else { questionsList.textContent = ""; questionsList.appendChild(qFrag); }
+        }
+        questionsSection.hidden = false;
+      } else {
+        questionsSection.hidden = true;
+        if (!typingInQuestions) questionsList.textContent = "";
+      }
+    }
+
+    var hasVisibleItems = (runningGroups.length + doneGroups.length + runningPluginGroups.length + donePluginGroups.length + (activeTab === "live" ? activePanelUQs.length : 0)) > 0;
     var showPluginsUpsell = (activeTab === "plugins" && isLocalPluginsUpsell() && !hasVisibleItems);
     if (pluginsUpsellEl) {
       pluginsUpsellEl.hidden = !showPluginsUpsell;
@@ -7502,6 +8064,7 @@
       uiSettingsCard: document.getElementById("live-overlay-settings"),
       showLogoEl: document.getElementById("pref-show-logo"),
       showProgressEl: document.getElementById("pref-show-progress"),
+      askIn23stepEl: document.getElementById("pref-ask-in-23step"),
       panelWidthEl: document.getElementById("pref-panel-width"),
       valPanelWidth: document.getElementById("val-panel-width"),
       dockLockedEl: document.getElementById("pref-dock-locked"),
@@ -7646,6 +8209,7 @@
     if (!dom.uiSettingsCard) return;
     if (dom.showLogoEl) dom.showLogoEl.checked = prefs.showLogo !== false;
     if (dom.showProgressEl) dom.showProgressEl.checked = prefs.showProgressBar === true;
+    if (dom.askIn23stepEl) dom.askIn23stepEl.checked = prefs.askIn23step === true;
     if (dom.panelWidthEl) dom.panelWidthEl.value = String(prefs.panelWidthPx);
     if (dom.valPanelWidth) dom.valPanelWidth.textContent = String(Math.round(prefs.panelWidthPx)) + "px";
     if (dom.dockLockedEl) dom.dockLockedEl.checked = prefs.dockLocked === true;
@@ -7917,6 +8481,7 @@
           return {
             showLogo: d.showLogoEl ? !!d.showLogoEl.checked : true,
             showProgressBar: d.showProgressEl ? !!d.showProgressEl.checked : prefs.showProgressBar,
+            askIn23step: d.askIn23stepEl ? !!d.askIn23stepEl.checked : prefs.askIn23step,
             panelWidthPx: d.panelWidthEl ? Number(d.panelWidthEl.value) : prefs.panelWidthPx,
             dockEdge: sanitizeDockEdge(prefs.dockEdge),
             dockOffsetPct: Math.round(clampNum(prefs.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10,
@@ -7943,7 +8508,7 @@
           };
         };
 
-        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.dockLockedEl, dom.notifyPrivateEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.bgShotPopupEl];
+        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.askIn23stepEl, dom.dockLockedEl, dom.notifyPrivateEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.bgShotPopupEl];
         for (var ti = 0; ti < toggleInputs.length; ti++) {
           if (toggleInputs[ti]) {
             toggleInputs[ti].addEventListener("change", function () {
@@ -8031,6 +8596,7 @@
             updateUIPrefs({
               showLogo: prefs.showLogo,
               showProgressBar: prefs.showProgressBar,
+              askIn23step: prefs.askIn23step,
               panelWidthPx: prefs.panelWidthPx,
               dockEdge: prefs.dockEdge,
               dockOffsetPct: prefs.dockOffsetPct,

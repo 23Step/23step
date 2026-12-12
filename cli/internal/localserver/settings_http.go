@@ -166,6 +166,7 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 			Action           string          `json:"action"`
 			NotifyBackground *bool           `json:"notify_background"`
 			ShowProgressBar  *bool           `json:"show_progress_bar"`
+			AskIn23step      *bool           `json:"ask_in_23step"`
 			UIPrefs          json.RawMessage `json:"ui_prefs"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&body); err != nil {
@@ -195,7 +196,7 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			merged, err := s.saveLocalUIPrefsPatch(r.Context(), patch, body.ShowProgressBar)
+			merged, err := s.saveLocalUIPrefsPatch(r.Context(), patch, body.ShowProgressBar, body.AskIn23step)
 			if err != nil {
 				writeJSONErr(w, http.StatusInternalServerError, err.Error())
 				return

@@ -540,7 +540,7 @@ func TestInstallMCPClaudeSettingsCloudIdempotentAndPrecedence(t *testing.T) {
 		if !hasClaudeMCPAllowRules(settingsPath, "23step") {
 			t.Fatalf("expected hasClaudeMCPAllowRules=true for wildcard %q", wild)
 		}
-		changed, err := upsertClaudeMCPAllowRules(settingsPath, "23step")
+		changed, err := upsertClaudeMCPAllowRules(settingsPath, "23step", false)
 		if err != nil || changed {
 			t.Fatalf("upsert with existing wildcard %q = (%v, %v), want (false, nil)", wild, changed, err)
 		}
@@ -556,7 +556,7 @@ func TestInstallMCPClaudeSettingsCloudIdempotentAndPrecedence(t *testing.T) {
 		{
 			name: "deny exact tool overrides allow",
 			doc: map[string]any{"permissions": map[string]any{
-				"allow": claudeMCPAllowRules("23step"),
+				"allow": claudeMCPAllowRules("23step", false),
 				"deny":  []string{"mcp__23step__get_run_summary"},
 			}},
 			want: false,
@@ -564,7 +564,7 @@ func TestInstallMCPClaudeSettingsCloudIdempotentAndPrecedence(t *testing.T) {
 		{
 			name: "deny server wildcard overrides allow",
 			doc: map[string]any{"permissions": map[string]any{
-				"allow": claudeMCPAllowRules("23step"),
+				"allow": claudeMCPAllowRules("23step", false),
 				"deny":  []string{"mcp__23step__*"},
 			}},
 			want: false,
@@ -572,7 +572,7 @@ func TestInstallMCPClaudeSettingsCloudIdempotentAndPrecedence(t *testing.T) {
 		{
 			name: "deny global mcp wildcard overrides allow",
 			doc: map[string]any{"permissions": map[string]any{
-				"allow": claudeMCPAllowRules("23step"),
+				"allow": claudeMCPAllowRules("23step", false),
 				"deny":  []string{"mcp__*"},
 			}},
 			want: false,
@@ -580,7 +580,7 @@ func TestInstallMCPClaudeSettingsCloudIdempotentAndPrecedence(t *testing.T) {
 		{
 			name: "ask overrides allow",
 			doc: map[string]any{"permissions": map[string]any{
-				"allow": claudeMCPAllowRules("23step"),
+				"allow": claudeMCPAllowRules("23step", false),
 				"ask":   []string{"mcp__23step__inspect_step"},
 			}},
 			want: false,
@@ -627,7 +627,7 @@ func TestInstallMCPClaudeSettingsCloudIdempotentAndPrecedence(t *testing.T) {
 	// Uninstall cleans up empty permissions object when only 23step rules existed, while keeping other keys.
 	if err := saveJSONMap(settingsPath, map[string]any{
 		"theme":       "dark",
-		"permissions": map[string]any{"allow": claudeMCPAllowRules("23step")},
+		"permissions": map[string]any{"allow": claudeMCPAllowRules("23step", false)},
 	}, 0o600); err != nil {
 		t.Fatalf("seed uninstall settings: %v", err)
 	}

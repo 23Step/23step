@@ -977,6 +977,20 @@ func (s *Server) stepDocumentResolvedWithOptions(r *http.Request, share contract
 		doc.Workspace = run.Workspace
 		doc.IsBackground = run.IsBackground
 		doc.BackgroundKind = run.BackgroundKind
+		if s.accounts != nil && run.OrgID != "" && email != "" && s.accounts.IsMember(ctx, run.OrgID, email) {
+			if qs, qerr := s.accounts.ListRunUserQuestions(ctx, run.OrgID, run.ID); qerr == nil && len(qs) > 0 {
+				viewerP := tenant.Principal{OrgID: run.OrgID, Email: email, Session: true}
+				visQs := make([]contract.UserQuestionRecord, 0, len(qs))
+				for _, q := range qs {
+					if s.canViewUserQuestion(ctx, viewerP, q) {
+						visQs = append(visQs, q)
+					}
+				}
+				if len(visQs) > 0 {
+					doc.UserQuestions = visQs
+				}
+			}
+		}
 		if hasChain {
 			doc.Session, doc.PreviousStepID, doc.NextStepID, doc.PreviousURL, doc.NextURL = sessionViewFromVisible(base, run.ID, visible, chainStats)
 			doc.PreviousRunID = doc.PreviousStepID

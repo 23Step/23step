@@ -3,6 +3,7 @@ package hooksinstall
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,9 +21,10 @@ type MCPInstallOptions struct {
 	HomeDir    string
 	ServerName string // defaults to "23step-local" for loopback URLs, else "23step"
 	MCPURL     string // Streamable HTTP MCP endpoint, e.g. http://127.0.0.1:8787/mcp
-	Stdio      bool   // write stdio `23step mcp-proxy --url <MCPURL>` instead of native HTTP
-	BinaryPath string // optional 23step binary path for stdio mode (defaults to "23step")
-	CodexHome  string // optional CODEX_HOME override
+	Stdio           bool   // write stdio `23step mcp-proxy --url <MCPURL>` instead of native HTTP
+	AskIn23stepMode string // "", "on", "off" — opt in to ask_user_in_23step MCP tool
+	BinaryPath      string // optional 23step binary path for stdio mode (defaults to "23step")
+	CodexHome       string // optional CODEX_HOME override
 }
 
 // MCPInstallResult lists files updated by InstallMCP / UninstallMCP.
@@ -156,6 +158,14 @@ func InstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 	if mcpURL == "" {
 		mcpURL = "http://127.0.0.1:8787/mcp"
 	}
+	askOn := opts.AskIn23stepMode == "on"
+	if !opts.Stdio {
+		if opts.AskIn23stepMode == "on" {
+			mcpURL = setURLAskQuery(mcpURL, true)
+		} else if opts.AskIn23stepMode == "off" {
+			mcpURL = setURLAskQuery(mcpURL, false)
+		}
+	}
 	name := strings.TrimSpace(opts.ServerName)
 	if name == "" {
 		name = defaultMCPServerName(mcpURL)
@@ -201,13 +211,13 @@ func InstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 			continue
 		}
 		if a == "codex" {
-			if err := upsertCodexTOMLMCP(p, name, mcpURL, opts.Stdio, bin); err != nil {
+			if err := upsertCodexTOMLMCP(p, name, mcpURL, opts.Stdio, askOn, bin); err != nil {
 				return nil, fmt.Errorf("update %s: %w", p, err)
 			}
 			res.UpdatedFiles = append(res.UpdatedFiles, p)
 			continue
 		}
-		entry := buildJSONMCPEntry(a, mcpURL, opts.Stdio, bin)
+		entry := buildJSONMCPEntry(a, mcpURL, opts.Stdio, askOn, bin)
 		if err := upsertJSONMCPServer(p, name, entry); err != nil {
 			return nil, fmt.Errorf("update %s: %w", p, err)
 		}
@@ -225,7 +235,7 @@ func InstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 		}
 		if a == "claude" {
 			if settingsPath := claudeSettingsPath(root); settingsPath != "" {
-				changed, err := upsertClaudeMCPAllowRules(settingsPath, name)
+				changed, err := upsertClaudeMCPAllowRules(settingsPath, name, askOn)
 				if err != nil {
 					return nil, fmt.Errorf("update %s: %w", settingsPath, err)
 				}
@@ -234,6 +244,13 @@ func InstallMCP(opts MCPInstallOptions) (*MCPInstallResult, error) {
 				}
 			}
 		}
+	}
+	if home != "" && (opts.AskIn23stepMode == "on" || opts.AskIn23stepMode == "off") {
+		prefsPath := filepath.Join(home, ".config", "23step", "preferences.json")
+		if err := updatePreferences(prefsPath, "", "", opts.AskIn23stepMode, ""); err != nil {
+			return nil, fmt.Errorf("update %s: %w", prefsPath, err)
+		}
+		res.UpdatedFiles = append(res.UpdatedFiles, prefsPath)
 	}
 	return res, nil
 }
@@ -366,11 +383,31 @@ func StatusMCP(root, home, serverName string, global bool, codexHome string) MCP
 	return rep
 }
 
-func buildJSONMCPEntry(agent, mcpURL string, stdio bool, bin string) map[string]any {
+func setURLAskQuery(raw string, enabled bool) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	q := u.Query()
+	if enabled {
+		q.Set("ask", "1")
+	} else {
+		q.Del("ask")
+		q.Del("ask_in_23step")
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func buildJSONMCPEntry(agent, mcpURL string, stdio, askOn bool, bin string) map[string]any {
 	if stdio {
+		args := []string{"mcp-proxy", "--url", mcpURL}
+		if askOn {
+			args = append(args, "--ask-in-23step")
+		}
 		entry := map[string]any{
 			"command": bin,
-			"args":    []string{"mcp-proxy", "--url", mcpURL},
+			"args":    args,
 		}
 		if agent == "copilot" {
 			entry["tools"] = []string{"*"}
@@ -637,10 +674,13 @@ func claudeSettingsPath(root string) string {
 	return filepath.Join(root, ".claude", "settings.json")
 }
 
-func claudeMCPAllowRules(serverName string) []string {
-	rules := make([]string, len(claudeReadOnlyMCPTools))
-	for i, tool := range claudeReadOnlyMCPTools {
-		rules[i] = fmt.Sprintf("mcp__%s__%s", serverName, tool)
+func claudeMCPAllowRules(serverName string, includeAsk bool) []string {
+	rules := make([]string, 0, len(claudeReadOnlyMCPTools)+1)
+	for _, tool := range claudeReadOnlyMCPTools {
+		rules = append(rules, fmt.Sprintf("mcp__%s__%s", serverName, tool))
+	}
+	if includeAsk {
+		rules = append(rules, fmt.Sprintf("mcp__%s__ask_user_in_23step", serverName))
 	}
 	return rules
 }
@@ -697,7 +737,7 @@ func claudeRuleListMatchesTool(list any, serverName, tool string, allowGlobalWil
 // permissions.allow in <root>/.claude/settings.json so headless `claude -p`
 // launches can read prior 23step context without being auto-denied. Existing
 // keys, hooks, and permission rules are preserved verbatim.
-func upsertClaudeMCPAllowRules(settingsPath, serverName string) (bool, error) {
+func upsertClaudeMCPAllowRules(settingsPath, serverName string, includeAsk bool) (bool, error) {
 	doc, err := loadJSONMap(settingsPath)
 	if err != nil {
 		return false, err
@@ -733,7 +773,7 @@ func upsertClaudeMCPAllowRules(settingsPath, serverName string) (bool, error) {
 		existing[trimmed] = true
 	}
 	added := false
-	for _, rule := range claudeMCPAllowRules(serverName) {
+	for _, rule := range claudeMCPAllowRules(serverName, includeAsk) {
 		if existing[rule] {
 			continue
 		}
@@ -774,8 +814,8 @@ func removeClaudeMCPAllowRules(settingsPath, serverName string) (bool, error) {
 	if !ok || len(allow) == 0 {
 		return false, nil
 	}
-	targets := make(map[string]bool, len(claudeReadOnlyMCPTools))
-	for _, rule := range claudeMCPAllowRules(serverName) {
+	targets := make(map[string]bool, len(claudeReadOnlyMCPTools)+1)
+	for _, rule := range claudeMCPAllowRules(serverName, true) {
 		targets[rule] = true
 	}
 	kept := make([]any, 0, len(allow))
@@ -872,7 +912,7 @@ func stripCodexTOMLSection(content, name string) (string, bool) {
 	return strings.TrimRight(strings.Join(out, "\n"), "\n"), removed
 }
 
-func upsertCodexTOMLMCP(path, name, mcpURL string, stdio bool, bin string) error {
+func upsertCodexTOMLMCP(path, name, mcpURL string, stdio, askOn bool, bin string) error {
 	var existing string
 	if raw, err := os.ReadFile(path); err == nil {
 		existing = string(raw)
@@ -885,7 +925,11 @@ func upsertCodexTOMLMCP(path, name, mcpURL string, stdio bool, bin string) error
 	fmt.Fprintf(&section, "[mcp_servers.%q]\n", name)
 	if stdio {
 		fmt.Fprintf(&section, "command = %q\n", bin)
-		fmt.Fprintf(&section, "args = [%q, %q, %q]\n", "mcp-proxy", "--url", mcpURL)
+		if askOn {
+			fmt.Fprintf(&section, "args = [%q, %q, %q, %q]\n", "mcp-proxy", "--url", mcpURL, "--ask-in-23step")
+		} else {
+			fmt.Fprintf(&section, "args = [%q, %q, %q]\n", "mcp-proxy", "--url", mcpURL)
+		}
 	} else {
 		fmt.Fprintf(&section, "url = %q\n", mcpURL)
 	}

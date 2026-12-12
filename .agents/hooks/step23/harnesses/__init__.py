@@ -1,5 +1,5 @@
 """Harness registry and cross-harness dispatch helpers."""
-from step23.core.prefs import progress_bar_enabled, step_link_injection_enabled
+from step23.core.prefs import ask_in_23step_enabled, progress_bar_enabled, step_link_injection_enabled
 from step23.core.utils import first_str
 from step23.harnesses.base import HarnessAdapter, parse_cli_flags
 from step23.harnesses.claude import ClaudeHarness
@@ -131,7 +131,7 @@ def can_inject_step_link(
 ) -> bool:
     if is_background:
         return False
-    if not step_link_injection_enabled(argv) and not progress_bar_enabled(argv):
+    if not step_link_injection_enabled(argv) and not progress_bar_enabled(argv) and not ask_in_23step_enabled(argv):
         return False
     adapter = _resolve_adapter_for_event(event_name, payload=payload, harness=harness, argv=argv)
     return adapter.can_inject_step_link(event_name, payload=payload, argv=argv, is_turn_start=is_turn_start)

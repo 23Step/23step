@@ -1422,6 +1422,31 @@ CREATE TABLE IF NOT EXISTS watchtower_step_flags (
 );
 CREATE INDEX IF NOT EXISTS watchtower_step_flags_org_status ON watchtower_step_flags(org_id, status, created_unix DESC);
 CREATE INDEX IF NOT EXISTS watchtower_step_flags_org_run ON watchtower_step_flags(org_id, run_id, created_unix DESC);
+
+CREATE TABLE IF NOT EXISTS user_questions (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
+  share_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  session_title TEXT NOT NULL DEFAULT '',
+  harness TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  user_email TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  title TEXT NOT NULL DEFAULT '',
+  questions_json TEXT NOT NULL DEFAULT '[]',
+  answers_json TEXT NOT NULL DEFAULT '[]',
+  answered_by TEXT NOT NULL DEFAULT '',
+  answered_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_unix BIGINT NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL DEFAULT '',
+  expires_unix BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS user_questions_org_live ON user_questions(org_id, status, created_unix DESC);
+CREATE INDEX IF NOT EXISTS user_questions_org_run ON user_questions(org_id, run_id, created_unix DESC);
 `
 
 // postgresSchema is applied by the migrator role under an advisory lock.
@@ -4585,5 +4610,49 @@ CREATE POLICY admin_all ON watchtower_step_flags FOR ALL
 
 var v66Tables = []string{
 	"watchtower_step_flags",
+}
+
+// postgresV67 adds user_questions under forced Row-Level Security for the opt-in
+// ask_user_in_23step MCP tool so coding agents can present interactive questions
+// in the 23step Web UI, Step Viewer, and Desktop Overlay and await human answers.
+const postgresV67 = `
+CREATE TABLE IF NOT EXISTS user_questions (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
+  share_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  session_title TEXT NOT NULL DEFAULT '',
+  harness TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  hostname TEXT NOT NULL DEFAULT '',
+  user_email TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  title TEXT NOT NULL DEFAULT '',
+  questions_json TEXT NOT NULL DEFAULT '[]',
+  answers_json TEXT NOT NULL DEFAULT '[]',
+  answered_by TEXT NOT NULL DEFAULT '',
+  answered_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  created_unix BIGINT NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL DEFAULT '',
+  expires_unix BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS user_questions_org_live ON user_questions (org_id, status, created_unix DESC);
+CREATE INDEX IF NOT EXISTS user_questions_org_run ON user_questions (org_id, run_id, created_unix DESC);
+ALTER TABLE user_questions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_questions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS user_questions_org ON user_questions;
+CREATE POLICY user_questions_org ON user_questions FOR ALL
+  USING (org_id = current_setting('app.org_id', true))
+  WITH CHECK (org_id = current_setting('app.org_id', true));
+DROP POLICY IF EXISTS admin_all ON user_questions;
+CREATE POLICY admin_all ON user_questions FOR ALL
+  USING (current_setting('app.admin_access', true) = '1')
+  WITH CHECK (current_setting('app.admin_access', true) = '1');
+`
+
+var v67Tables = []string{
+	"user_questions",
 }
 

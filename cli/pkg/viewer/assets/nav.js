@@ -381,6 +381,7 @@
   var hasLocalShowProgressBar = false;
   var lastServerShowProgressBar = null;
   var localShowProgressMutatedUntil = 0;
+  var localAskIn23stepMutatedUntil = 0;
 
   function persistLocalUIPrefs() {
     try {
@@ -551,7 +552,7 @@
         a.status || "", a.stage || "", a.progress || 0,
         a.progress_source || "", a.plan_done || 0, a.plan_total || 0, a.progress_label || "",
         a.total_tokens || 0, a.frame_count || 0, a.event_count || 0, a.command_count || 0, a.error_count || 0,
-        shotSeq, a.activity || "", a.activity_full || "", a.label || "", a.prompt || "", a.lastlook_status || "", a.lastlook_verdict || "",
+        shotSeq, a.activity || "", a.activity_full || "", a.waiting_event_id || "", a.label || "", a.prompt || "", a.lastlook_status || "", a.lastlook_verdict || "",
         a.harness_id || "", a.harness_url || "", a.harness_web_url || "", a.harness_cli || ""
       ].join("|"));
     }
@@ -842,6 +843,50 @@
     if (typeof u !== "string") return "/app/runs";
     if (/^\/(s|app|runs)\//.test(u)) return u;
     return "/app/runs";
+  }
+
+  function appendStepQueryParams(rawHref, params) {
+    var base = safeHref(rawHref);
+    if (!params || !/^\/(s|app\/runs|app\/steps)\/[^/?#]+/.test(base)) return base;
+    try {
+      var u = new URL(base, location.origin);
+      for (var k in params) {
+        if (Object.prototype.hasOwnProperty.call(params, k) && params[k]) {
+          u.searchParams.set(k, String(params[k]));
+        }
+      }
+      return u.pathname + (u.search || "") + (u.hash || "");
+    } catch (e) {
+      return base;
+    }
+  }
+
+  function hasActiveUserQuestionForRun(runID) {
+    if (!runID) return false;
+    for (var i = 0; i < userQuestions.length; i++) {
+      var q = userQuestions[i];
+      if (!isUserQuestionActive(q)) continue;
+      if (q.run_id === runID || q.share_id === runID) return true;
+    }
+    return false;
+  }
+
+  function canAnswerAgentIn23step(agent) {
+    if (prefs && prefs.askIn23step === true) return true;
+    if (!agent) return false;
+    return hasActiveUserQuestionForRun(agent.run_id || agent.share_id || "");
+  }
+
+  function questionActionLabel(agent) {
+    return canAnswerAgentIn23step(agent) ? "Answer \u2192" : "View \u2192";
+  }
+
+  function resolveAgentStepHref(agent, forQuestion) {
+    var base = safeHref(agent && (agent.run_url || agent.step_url));
+    if (!forQuestion || !agent || agent.is_preview) return base;
+    var q = { focus: "question" };
+    if (agent.waiting_event_id) q.event = String(agent.waiting_event_id);
+    return appendStepQueryParams(base, q);
   }
 
   var ALLOWED_HARNESS_SCHEMES = {
@@ -1953,6 +1998,10 @@
     }
     if (curAgent) {
       syncShotPopDot(curAgent, Date.now(), { opening: false });
+      if (curKind === "question") {
+        shotLink.textContent = questionActionLabel(curAgent);
+        shotLink.href = resolveAgentStepHref(curAgent, true);
+      }
     }
     if (curAgent && shotThumbLink && !shotThumbLink.hidden && !canShowShotPopupForAgent(curAgent)) {
       cancelShotFullUpgrade();
@@ -3228,7 +3277,7 @@
     if (shotFoot) shotFoot.hidden = false;
     if (shotActionsEl) shotActionsEl.hidden = false;
     shotPop.setAttribute("data-flash-kind", kind || "shot");
-    var href = safeHref(agent.run_url || agent.step_url);
+    var href = resolveAgentStepHref(agent, kind === "question" || isAgentWaitingForUser(agent));
     var shotShortTitle = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     var shotPromptTxt = agentPromptTooltipText(agent);
     if (shotPromptTxt) shotTitle.setAttribute("data-full-prompt", shotPromptTxt);
@@ -3241,7 +3290,7 @@
       slot: "shot-title",
       isCommand: false
     });
-    shotLink.textContent = kind === "question" ? "Answer \u2192" : "Open run \u2192";
+    shotLink.textContent = kind === "question" ? questionActionLabel(agent) : "Open run \u2192";
     shotLink.href = href;
     shotLink.hidden = !!agent.is_preview;
     var shotAction = resolveWebHarnessAction(agent);
@@ -3770,6 +3819,20 @@
       if (flashQuestionID === qid) hideShotPop();
       renderAll(true);
     });
+    window.addEventListener("step23:ask-in-23step-changed", function (ev) {
+      var det = ev && ev.detail;
+      if (!det || typeof det.enabled !== "boolean" || det.source === "nav") return;
+      localAskIn23stepMutatedUntil = Date.now() + 3000;
+      var nextPrefs = {};
+      for (var k in prefs) {
+        if (Object.prototype.hasOwnProperty.call(prefs, k)) nextPrefs[k] = prefs[k];
+      }
+      nextPrefs.askIn23step = det.enabled;
+      applyPreferencesToDom(nextPrefs);
+      persistLocalUIPrefs();
+      syncUISettingsInputs();
+      renderAll(true);
+    });
   }
 
   function ingestUserQuestions(rawList) {
@@ -4169,7 +4232,7 @@
       slot: "shot-title",
       isCommand: false
     });
-    var href = safeHref(agent.run_url || agent.step_url);
+    var href = resolveAgentStepHref(agent, isAgentWaitingForUser(agent));
     shotLink.href = href;
     var syncAction = resolveWebHarnessAction(agent);
     applyWebHarnessAnchor(shotHarness, syncAction, true);
@@ -4184,6 +4247,7 @@
     syncShotPopDot(agent, syncNow, { opening: false });
     if (curFlashKind === "question") {
       if (isAgentWaitingForUser(agent)) {
+        shotLink.textContent = questionActionLabel(agent);
         var qCap = agent.activity
           ? ("Waiting for user \u00b7 " + agent.activity)
           : "Agent asked a question \u2014 waiting for your answer";
@@ -4244,7 +4308,8 @@
       if (isAgentWaitingForUser(agent)) {
         if (canShowQuestionPopup()) {
           shotPop.setAttribute("data-flash-kind", "question");
-          shotLink.textContent = "Answer \u2192";
+          shotLink.textContent = questionActionLabel(agent);
+          shotLink.href = resolveAgentStepHref(agent, true);
           var upCap = agent.activity
             ? ("Waiting for user \u00b7 " + agent.activity)
             : "Agent asked a question \u2014 waiting for your answer";
@@ -5350,10 +5415,11 @@
       }
     }
     if (typeof payload.ask_in_23step === "boolean") {
-      if (prefs.askIn23step !== payload.ask_in_23step && payload.reason === "settings_changed") {
+      if (Date.now() >= localAskIn23stepMutatedUntil && prefs.askIn23step !== payload.ask_in_23step) {
         prefs.askIn23step = payload.ask_in_23step;
         persistLocalUIPrefs();
         syncUISettingsInputs();
+        reconcileOpenShotPopWithPrefs();
       }
     }
     var wasInitBeforeUQ = initialized;
@@ -6919,8 +6985,8 @@
 
       var stepLink = document.createElement("a");
       stepLink.className = "agent-open-btn agent-step-link";
-      stepLink.href = safeHref(agent.run_url || agent.step_url);
-      stepLink.textContent = waitingForUser ? "Answer \u2192" : (isRunning ? "Open live \u2192" : "Open run \u2192");
+      stepLink.href = resolveAgentStepHref(agent, waitingForUser);
+      stepLink.textContent = waitingForUser ? questionActionLabel(agent) : (isRunning ? "Open live \u2192" : "Open run \u2192");
       rowActions.appendChild(stepLink);
 
       var rowHarness = resolveWebHarnessAction(agent);
@@ -8342,11 +8408,13 @@
 
   function updateUIPrefs(patch, immediateServer) {
     var prevProg = prefs.showProgressBar === true;
+    var prevAsk = prefs.askIn23step === true;
     var merged = {};
     for (var k in prefs) {
       if (Object.prototype.hasOwnProperty.call(prefs, k)) merged[k] = prefs[k];
     }
     var progExplicit = false;
+    var askExplicit = false;
     if (patch && typeof patch === "object") {
       if (typeof patch.showProgressBar === "boolean") {
         var patchKeys = Object.keys(patch);
@@ -8354,6 +8422,9 @@
           hasLocalShowProgressBar = true;
           progExplicit = true;
         }
+      }
+      if (typeof patch.askIn23step === "boolean" && patch.askIn23step !== prevAsk) {
+        askExplicit = true;
       }
       for (var pk in patch) {
         if (Object.prototype.hasOwnProperty.call(patch, pk)) merged[pk] = patch[pk];
@@ -8363,6 +8434,12 @@
     if (progExplicit) {
       localShowProgressMutatedUntil = Date.now() + 3000;
       lastServerShowProgressBar = prefs.showProgressBar === true;
+    }
+    if (askExplicit) {
+      localAskIn23stepMutatedUntil = Date.now() + 3000;
+      try {
+        window.dispatchEvent(new CustomEvent("step23:ask-in-23step-changed", { detail: { enabled: prefs.askIn23step === true, source: "nav" } }));
+      } catch (e) {}
     }
     persistLocalUIPrefs();
     syncUISettingsInputs();
@@ -9593,6 +9670,10 @@
         } else if (opts && opts.scrollTop) {
           window.scrollTo(0, 0);
         }
+      } else if (window.__step && typeof window.__step.hasFocusedTarget === "function" && window.__step.hasFocusedTarget()) {
+        if (typeof window.__step.scrollFocusedIntoView === "function") {
+          window.__step.scrollFocusedIntoView();
+        }
       } else if (opts && opts.scrollTop) {
         window.scrollTo(0, 0);
       }
@@ -9901,10 +9982,19 @@
       if (a) {
         ev.preventDefault();
         var sameURL = false;
+        var sameStepPage = false;
         try {
           var u = new URL(a.href, location.origin);
           sameURL = (u.pathname === location.pathname && u.search === location.search);
+          sameStepPage = isStepViewerPath(u.pathname) && u.pathname === location.pathname && window.__step && typeof window.__step.syncFromURL === "function";
         } catch (e) {}
+        if (sameStepPage) {
+          try {
+            if (!sameURL) history.pushState({__step23Soft: 1, scrollX: 0, scrollY: 0}, "", a.href);
+          } catch (e) {}
+          window.__step.syncFromURL({ scrollIntoView: true });
+          return;
+        }
         softNavigate(a.href, {push: !sameURL, bypassCache: sameURL, scrollTop: !sameURL});
         return;
       }

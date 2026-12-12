@@ -299,3 +299,61 @@ test("renderUserQuestionCard supports 1-click single select, custom text focus t
     answers: [{ question_id: "q1", selected: ["Option 2"], other: "" }],
   });
 });
+
+test("renderer.js shows View (with waiting step deep link) when askIn23step is disabled and Answer when enabled or active question exists", () => {
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+  const ctx = vm.createContext({
+    URL,
+    prefs: { askIn23step: false },
+    hasLocalAskIn23step: false,
+    serverAskIn23step: false,
+    userQuestions: [],
+    optimisticResolvedQuestions: {},
+    Date,
+  });
+
+  vm.runInContext(
+    [
+      extractFn(rendererSrc, "isAskIn23stepEnabled"),
+      extractFn(rendererSrc, "isUserQuestionActive"),
+      extractFn(rendererSrc, "hasActiveUserQuestionForRun"),
+      extractFn(rendererSrc, "canAnswerAgentIn23step"),
+      extractFn(rendererSrc, "questionActionLabel"),
+      extractFn(rendererSrc, "appendStepQueryParams"),
+      extractFn(rendererSrc, "resolveAgentStepURL"),
+    ].join("\n"),
+    ctx
+  );
+
+  const waitingAgent = {
+    run_id: "run_wait_1",
+    share_id: "shr_wait_1",
+    open_url: "http://127.0.0.1:8787/s/shr_wait_1",
+    waiting_event_id: "ev_ask_42",
+    status: "waiting_for_user",
+  };
+
+  // Disabled & no pending interactive user_question -> View + focus/event deep link.
+  assert.equal(ctx.questionActionLabel(waitingAgent), "View \u2192");
+  assert.equal(
+    ctx.resolveAgentStepURL(waitingAgent, true),
+    "http://127.0.0.1:8787/s/shr_wait_1?focus=question&event=ev_ask_42"
+  );
+  assert.equal(
+    ctx.resolveAgentStepURL({ run_id: "r2", open_url: "https://app.23step.com/s/shr_2" }, true),
+    "https://app.23step.com/s/shr_2?focus=question"
+  );
+  assert.equal(
+    ctx.resolveAgentStepURL(waitingAgent, false),
+    "http://127.0.0.1:8787/s/shr_wait_1"
+  );
+
+  // Active pending ask_user_in_23step question for this run -> Answer even before pref flips.
+  ctx.userQuestions = [{ id: "uq_1", run_id: "run_wait_1", status: "pending" }];
+  assert.equal(ctx.questionActionLabel(waitingAgent), "Answer \u2192");
+
+  // No pending question, but user enabled askIn23step -> Answer.
+  ctx.userQuestions = [];
+  ctx.serverAskIn23step = true;
+  assert.equal(ctx.questionActionLabel(waitingAgent), "Answer \u2192");
+});

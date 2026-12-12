@@ -83,6 +83,7 @@ type LiveAgent struct {
 	StageColor      string    `json:"stage_color"`
 	Activity        string    `json:"activity,omitempty"`
 	ActivityFull    string    `json:"activity_full,omitempty"`
+	WaitingEventID  string    `json:"waiting_event_id,omitempty"`
 	ThinkingLevel   string    `json:"thinking_level"`
 	ThinkingLabel   string    `json:"thinking_label"`
 	Progress        int       `json:"progress"`
@@ -866,6 +867,10 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		}
 		thinkLevel, thinkLabel := contract.ResolveThinkingLevel(explicitLevel, model, thoughtCount, progSum.ThoughtRunes, r.OutputTokens)
 		stage, stageLabel, _, activity, activityFull := inferStage(r, evs, frames, st.StepStatus)
+		waitingEventID := ""
+		if stage == contract.StepStatusWaitingForUser || st.StepStatus == contract.StepStatusWaitingForUser {
+			waitingEventID = extractLiveWaitingEventID(evs)
+		}
 
 		frameCount := r.FrameCount
 		if len(frames) > frameCount {
@@ -1028,6 +1033,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			StageColor:      resolveLiveDotColor(stage, st.StepStatus, r.Finalized, progEst.Progress),
 			Activity:        activity,
 			ActivityFull:    activityFull,
+			WaitingEventID:  waitingEventID,
 			ThinkingLevel:   thinkLevel,
 			ThinkingLabel:   thinkLabel,
 			Progress:        progEst.Progress,
@@ -1102,6 +1108,24 @@ func resolveServerLocalHostname() string {
 		if contract.NormalizeHostname(h) != "" {
 			return h
 		}
+	}
+	return ""
+}
+
+func extractLiveWaitingEventID(evs []StoredEvent) string {
+	for i := len(evs) - 1; i >= 0; i-- {
+		ev := evs[i]
+		if ev.Kind == "session" && !contract.IsWaitingForUserStatus(ev.Status) {
+			continue
+		}
+		if contract.IsWaitingForUserEvent(contract.TraceEvent{
+			Kind:     ev.Kind,
+			ToolName: ev.ToolName,
+			Status:   ev.Status,
+		}) {
+			return strings.TrimSpace(ev.ID)
+		}
+		break
 	}
 	return ""
 }

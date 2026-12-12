@@ -11926,6 +11926,119 @@ button.uq-submit-btn:hover:not(:disabled) {
   font-weight: 500;
   color: var(--ink, #f3f4f6);
 }
+.ask-upsell-wrap {
+  margin-top: 8px;
+}
+.ask-upsell-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgb(30 27 18 / 0.88), rgb(17 24 39 / 0.92));
+  border: 1px solid rgb(245 158 11 / 0.44);
+  box-shadow: 0 8px 22px -14px rgb(0 0 0 / 0.72);
+}
+.ask-upsell-wrap .ask-upsell-card,
+.uq-step-wrap .ask-upsell-card {
+  margin-top: 0;
+}
+.ask-upsell-card.is-compact {
+  padding: 10px 12px;
+  gap: 6px;
+}
+.ask-upsell-card.is-enabled {
+  background: linear-gradient(180deg, rgb(12 31 25 / 0.88), rgb(17 24 39 / 0.92));
+  border-color: rgb(16 185 129 / 0.42);
+}
+.ask-upsell-card.is-busy {
+  opacity: 0.78;
+}
+.ask-upsell-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ask-upsell-title {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: #f9fafb;
+}
+.ask-upsell-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ink-soft, #cbd5e1);
+}
+.ask-upsell-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+button.ask-upsell-enable-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgb(245 158 11 / 0.72);
+  background: linear-gradient(180deg, #f59e0b, #d97706);
+  color: #0b0f17;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.14s ease, transform 0.14s ease;
+}
+button.ask-upsell-enable-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+button.ask-upsell-enable-btn:disabled {
+  opacity: 0.68;
+  cursor: wait;
+}
+.ask-upsell-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgb(6 10 18 / 0.78);
+  border: 1px solid var(--line-soft, rgb(255 255 255 / 0.1));
+}
+.ask-upsell-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: #e2e8f0;
+}
+.ask-upsell-copy-btn.is-copied {
+  color: #6ee7b7;
+  border-color: rgb(16 185 129 / 0.45);
+}
+@keyframes step23JumpPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(245 158 11 / 0.65);
+  }
+  45% {
+    box-shadow: 0 0 0 5px rgb(245 158 11 / 0.28);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(245 158 11 / 0);
+  }
+}
+.ctx-card.is-jump-highlight,
+.text-entry.is-jump-highlight,
+.stage.is-jump-highlight,
+.uq-card.is-jump-highlight {
+  animation: step23JumpPulse 1.6s ease-out 1;
+  border-color: rgb(245 158 11 / 0.78);
+}
 .sr-only {
   position: absolute;
   width: 1px;

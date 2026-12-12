@@ -2,6 +2,7 @@ package localserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	otelmap "github.com/23Step/23step/cli/pkg/otel"
 )
 
 func TestLocalServerAskUserIn23stepOptInAndBlockingAnswer(t *testing.T) {
@@ -127,6 +129,9 @@ func TestLocalServerAskUserIn23stepOptInAndBlockingAnswer(t *testing.T) {
 	if len(doc.UserQuestions) != 1 || doc.UserQuestions[0].ID != qid {
 		t.Fatalf("step doc user_questions = %+v", doc.UserQuestions)
 	}
+	if doc.AskIn23step == nil || !*doc.AskIn23step {
+		t.Fatalf("expected doc.AskIn23step=true after opting in, got %v", doc.AskIn23step)
+	}
 
 	// Answer via HTTP API.
 	ansResp, err := http.Post(ts.URL+"/api/questions/"+qid+"/answer", "application/json", strings.NewReader(`{"answers":[{"question_id":"q1","selected":["Deep refactor"]}]}`))
@@ -168,4 +173,101 @@ func hasLocalTool(body map[string]any, name string) bool {
 		}
 	}
 	return false
+}
+
+func TestLocalServerWaitingEventIDAndAskIn23stepDocFlag(t *testing.T) {
+	srv, err := New(Config{
+		DataDir:   t.TempDir(),
+		PrefsFile: filepath.Join(t.TempDir(), "preferences.json"),
+		Version:   "test",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	now := time.Now().UTC()
+	rec, _, err := srv.store.CreateOrJoinRun(context.Background(), contract.CreateRunRequest{
+		Prompt:  "Deploy staging release",
+		ScreenW: 1280,
+		ScreenH: 800,
+		Scale:   1,
+	})
+	if err != nil {
+		t.Fatalf("CreateOrJoinRun: %v", err)
+	}
+	runID := rec.ID
+	if _, _, err := srv.store.StoreTraceEvents(context.Background(), []otelmap.Event{
+		{
+			RunID:   runID,
+			Kind:    "thought",
+			Ts:      now.Format(time.RFC3339),
+			TsUnix:  now.UnixNano(),
+			Harness: "claude-code",
+			Text:    "Checking target region before deploy",
+		},
+		{
+			RunID:    runID,
+			Kind:     "tool_call",
+			Ts:       now.Add(time.Second).Format(time.RFC3339),
+			TsUnix:   now.Add(time.Second).UnixNano(),
+			Harness:  "claude-code",
+			ToolName: "AskUserQuestion",
+			Status:   "waiting_for_user",
+			Args:     `{"questions":[{"question":"Deploy to us-east1 or eu-west1?"}]}`,
+		},
+	}, false); err != nil {
+		t.Fatalf("StoreTraceEvents: %v", err)
+	}
+
+	snapResp, err := http.Get(ts.URL + "/app/live/snapshot")
+	if err != nil {
+		t.Fatalf("GET /app/live/snapshot: %v", err)
+	}
+	var snap LiveSnapshot
+	_ = json.NewDecoder(snapResp.Body).Decode(&snap)
+	snapResp.Body.Close()
+
+	if snap.AskIn23step != nil && *snap.AskIn23step {
+		t.Fatal("expected ask_in_23step=false by default")
+	}
+	var found *LiveAgent
+	for i := range snap.Agents {
+		if snap.Agents[i].RunID == runID {
+			found = &snap.Agents[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("run %s not in snapshot: %+v", runID, snap.Agents)
+	}
+	if found.Stage != contract.StepStatusWaitingForUser {
+		t.Fatalf("stage = %q, want waiting_for_user", found.Stage)
+	}
+	if found.WaitingEventID == "" {
+		t.Fatalf("expected non-empty waiting_event_id in LiveAgent")
+	}
+
+	docResp, err := http.Get(ts.URL + "/s/" + runID + ".json")
+	if err != nil {
+		t.Fatalf("GET step json: %v", err)
+	}
+	var doc contract.StepDocument
+	_ = json.NewDecoder(docResp.Body).Decode(&doc)
+	docResp.Body.Close()
+	if doc.AskIn23step == nil || *doc.AskIn23step {
+		t.Fatalf("expected doc.AskIn23step=false by default, got %v", doc.AskIn23step)
+	}
+	matchedEv := false
+	for _, ev := range doc.Events {
+		if ev.ID == found.WaitingEventID && ev.ToolName == "AskUserQuestion" {
+			matchedEv = true
+			break
+		}
+	}
+	if !matchedEv {
+		t.Fatalf("waiting_event_id %q did not match AskUserQuestion event in doc.Events: %+v", found.WaitingEventID, doc.Events)
+	}
 }

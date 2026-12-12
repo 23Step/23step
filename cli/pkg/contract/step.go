@@ -317,6 +317,7 @@ type StepDocument struct {
 	CanManage       bool                 `json:"can_manage"`
 	Comments        []Comment            `json:"comments"`
 	UserQuestions   []UserQuestionRecord `json:"user_questions,omitempty"`
+	AskIn23step     *bool                `json:"ask_in_23step,omitempty"`
 	AgentNote       string         `json:"agent_note,omitempty"`
 	Frames          []StepFrame    `json:"frames"`
 	Commands        []CommandEntry `json:"commands,omitempty"`

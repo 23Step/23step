@@ -2284,6 +2284,12 @@ func (s *Server) buildLiveAgentFromSummary(ctx context.Context, p tenant.Princip
 
 	shot := s.latestReadyShotFast(ctx, run.ID, run.ShareID, p.Session, storedFrames)
 	stage, stageLabel, _, activity, activityFull := classifyLiveStageSummary(run, stepStatus, stepStatusDetail, sum, storedFrames, shot)
+	waitingEventID := ""
+	if (stage == contract.StepStatusWaitingForUser || stepStatus == contract.StepStatusWaitingForUser) && s.accounts != nil {
+		if traces, err := s.accounts.ListTraceEvents(ctx, p.OrgID, run.ID); err == nil {
+			waitingEventID = extractLiveWaitingEventID(traces)
+		}
+	}
 	var hubEst liveRunEstimate
 	var hasHubEst bool
 	if s.live != nil {
@@ -2396,6 +2402,7 @@ func (s *Server) buildLiveAgentFromSummary(ctx context.Context, p tenant.Princip
 		StageColor:      resolveLiveDotColor(stage, stepStatus, run.Finalized, progEst.Progress),
 		Activity:        activity,
 		ActivityFull:    activityFull,
+		WaitingEventID:  waitingEventID,
 		ThinkingLevel:   thinkingLevel,
 		ThinkingLabel:   thinkingLabel,
 		Progress:        progEst.Progress,

@@ -1,0 +1,7 @@
+[23step]
+name=23step Open RPM Repository
+baseurl=https://open.23step.com/rpm
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://open.23step.com/23step.gpg.asc

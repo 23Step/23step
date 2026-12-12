@@ -1,0 +1,48 @@
+Package: 23step
+Version: 0.4.19-1
+Architecture: arm64
+Maintainer: 23step <hello@23step.com>
+Installed-Size: 21921
+Filename: pool/main/2/23step/23step_0.4.19_linux_arm64.deb
+Size: 8522030
+MD5sum: be1a690fa78241099b238af5f18bcbb7
+SHA1: 1d4e626cfd45e33ab7a58289e56a7b21fdf07cc8
+SHA256: 4675dc6b2bc41c48b350fb49d447cc381a7c7f6b9f9c8ab9ffbc33c017fa4bf3
+Section: devel
+Priority: optional
+Homepage: https://open.23step.com
+Description: Open-source local replay server, CLI capture daemon, and OpenTelemetry hooks
+ for AI coding agents (Claude Code, Cursor, Codex, Gemini CLI, Antigravity).
+
+Package: 23step
+Version: 0.4.20-1
+Architecture: arm64
+Maintainer: 23step <hello@23step.com>
+Installed-Size: 22049
+Filename: pool/main/2/23step/23step_0.4.20_linux_arm64.deb
+Size: 8555322
+MD5sum: 1c6ced109dbf93a366bc1cbe610add1b
+SHA1: 4f2c2bf83c84593152e5d0eea629e53686f5ffdb
+SHA256: a9438e3500644dba36c36af296b6d19efc28123a14ed250cb15f2010e7ba98a8
+Section: devel
+Priority: optional
+Homepage: https://open.23step.com
+Description: Open-source local replay server, CLI capture daemon, and OpenTelemetry hooks
+ for AI coding agents (Claude Code, Cursor, Codex, Gemini CLI, Antigravity).
+
+Package: 23step
+Version: 0.4.21-1
+Architecture: arm64
+Maintainer: 23step <hello@23step.com>
+Installed-Size: 22177
+Filename: pool/main/2/23step/23step_0.4.21_linux_arm64.deb
+Size: 8593588
+MD5sum: 35be574adaf6a7ac582b88c35905d67a
+SHA1: 9c544ac0cb4cf3873d25ed379b8230b165029cfb
+SHA256: ae9f4faec970657aad33ee264f263d753f44b99fe55b7e078cb5df94db9974d7
+Section: devel
+Priority: optional
+Homepage: https://open.23step.com
+Description: Open-source local replay server, CLI capture daemon, and OpenTelemetry hooks
+ for AI coding agents (Claude Code, Cursor, Codex, Gemini CLI, Antigravity).
+

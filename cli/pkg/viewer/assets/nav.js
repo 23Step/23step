@@ -272,6 +272,8 @@
     showLogo: true,
     showProgressBar: false,
     askIn23step: false,
+    commitReady: false,
+    autoLaunchCommitActions: false,
     panelWidthPx: DEFAULT_PANEL_WIDTH,
     dockEdge: "right",
     dockOffsetPct: 50,
@@ -439,6 +441,8 @@
       showLogo: typeof src.showLogo === "boolean" ? src.showLogo : DEFAULT_UI_PREFS.showLogo,
       showProgressBar: typeof src.showProgressBar === "boolean" ? src.showProgressBar : DEFAULT_UI_PREFS.showProgressBar,
       askIn23step: typeof src.askIn23step === "boolean" ? src.askIn23step : DEFAULT_UI_PREFS.askIn23step,
+      commitReady: typeof src.commitReady === "boolean" ? src.commitReady : DEFAULT_UI_PREFS.commitReady,
+      autoLaunchCommitActions: typeof src.autoLaunchCommitActions === "boolean" ? src.autoLaunchCommitActions : DEFAULT_UI_PREFS.autoLaunchCommitActions,
       panelWidthPx: Math.round(clampNum(src.panelWidthPx, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH, DEFAULT_UI_PREFS.panelWidthPx)),
       dockEdge: sanitizeDockEdge(src.dockEdge),
       dockOffsetPct: Math.round(clampNum(src.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10,
@@ -552,7 +556,8 @@
         a.progress_source || "", a.plan_done || 0, a.plan_total || 0, a.progress_label || "",
         a.total_tokens || 0, a.frame_count || 0, a.event_count || 0, a.command_count || 0, a.error_count || 0,
         shotSeq, a.activity || "", a.activity_full || "", a.label || "", a.prompt || "", a.lastlook_status || "", a.lastlook_verdict || "",
-        a.harness_id || "", a.harness_url || "", a.harness_web_url || "", a.harness_cli || ""
+        a.harness_id || "", a.harness_url || "", a.harness_web_url || "", a.harness_cli || "",
+        a.commit_ready ? 1 : 0, a.commit_branch || ""
       ].join("|"));
     }
     var pls = Array.isArray(body.plugins) ? body.plugins : [];
@@ -5356,6 +5361,24 @@
         syncUISettingsInputs();
       }
     }
+    if (typeof payload.commit_ready === "boolean") {
+      if (prefs.commitReady !== payload.commit_ready && payload.reason === "settings_changed") {
+        prefs.commitReady = payload.commit_ready;
+        persistLocalUIPrefs();
+        syncUISettingsInputs();
+      }
+    }
+    if (typeof payload.auto_launch_commit_actions === "boolean") {
+      if (prefs.autoLaunchCommitActions !== payload.auto_launch_commit_actions && payload.reason === "settings_changed") {
+        prefs.autoLaunchCommitActions = payload.auto_launch_commit_actions;
+        persistLocalUIPrefs();
+        syncUISettingsInputs();
+        syncCommitAutoLaunchCheckboxes();
+      }
+    }
+    if (typeof payload.launch_csrf === "string" && payload.launch_csrf) {
+      localLaunchCSRF = payload.launch_csrf;
+    }
     var wasInitBeforeUQ = initialized;
     ingestUserQuestions(payload.user_questions);
     if (payload.quota && typeof payload.quota === "object") {
@@ -6935,6 +6958,11 @@
         if (rowHarnessCliEl) rowActions.appendChild(rowHarnessCliEl);
       }
 
+      if (!isRunning && agent.commit_ready && agent.commit_actions) {
+        var rowCommitMenu = createCommitReadyDropdown(agent.commit_actions, true);
+        if (rowCommitMenu) rowActions.appendChild(rowCommitMenu);
+      }
+
       li.appendChild(rowActions);
     }
     return li;
@@ -7138,6 +7166,10 @@
           acknowledgeSessionWaitingFlashes(group);
         });
         if (sessHarnessCliEl) sessActions.appendChild(sessHarnessCliEl);
+      }
+      if (!isRunningSess && group.doneRuns && group.doneRuns.length > 0 && group.doneRuns[0].commit_ready && group.doneRuns[0].commit_actions) {
+        var sessCommitMenu = createCommitReadyDropdown(group.doneRuns[0].commit_actions, true);
+        if (sessCommitMenu) sessActions.appendChild(sessCommitMenu);
       }
     }
 
@@ -8066,6 +8098,195 @@
 
   var uiSaveTimer = null;
   var localPreviewTimer = null;
+  var localLaunchCSRF = "";
+
+  function readPageLaunchCSRF() {
+    if (localLaunchCSRF) return localLaunchCSRF;
+    var meta = document.querySelector('meta[name="step23-launch-csrf"]');
+    if (meta) {
+      var val = String(meta.getAttribute("content") || "").trim();
+      if (val) return val;
+    }
+    var hdr = document.querySelector("[data-launch-csrf]");
+    if (hdr) {
+      var hVal = String(hdr.getAttribute("data-launch-csrf") || "").trim();
+      if (hVal) return hVal;
+    }
+    return "";
+  }
+
+  function syncCommitAutoLaunchCheckboxes() {
+    var on = prefs.autoLaunchCommitActions === true;
+    var boxes = document.querySelectorAll("[data-commit-auto-launch]");
+    for (var i = 0; i < boxes.length; i++) {
+      boxes[i].checked = on;
+    }
+  }
+
+  function createCommitReadyDropdown(actions, compact) {
+    if (!actions || !actions.ready || !Array.isArray(actions.options) || actions.options.length === 0) {
+      return null;
+    }
+    var det = document.createElement("details");
+    det.className = "commit-ready-menu" + (compact ? " is-compact" : "");
+    det.setAttribute("data-commit-ready-menu", "");
+    if (actions.session_id) det.setAttribute("data-session-id", actions.session_id);
+    if (actions.run_id) det.setAttribute("data-run-id", actions.run_id);
+    if (actions.hostname) det.setAttribute("data-hostname", actions.hostname);
+    if (actions.harness) det.setAttribute("data-harness", actions.harness);
+    if (actions.workspace) det.setAttribute("data-workspace", actions.workspace);
+    if (actions.branch) det.setAttribute("data-branch", actions.branch);
+
+    var sum = document.createElement("summary");
+    sum.className = compact ? "agent-commit-btn commit-ready-trigger" : "ghost btn btn-xs commit-ready-trigger";
+    sum.title = actions.branch ? ("Commit ready on " + actions.branch) : "Commit ready for push, PR, or merge";
+    sum.innerHTML = '<svg class="commit-ready-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M1.5 8h3.5M11 8h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="commit-ready-label">Commit ready</span><span class="commit-ready-caret" aria-hidden="true">\u25be</span>';
+    det.appendChild(sum);
+
+    var pop = document.createElement("div");
+    pop.className = "commit-ready-pop";
+    pop.setAttribute("role", "menu");
+    for (var i = 0; i < actions.options.length; i++) {
+      var opt = actions.options[i];
+      if (!opt || !opt.href) continue;
+      var a = document.createElement("a");
+      a.className = "commit-ready-opt";
+      a.setAttribute("role", "menuitem");
+      a.setAttribute("data-commit-action", opt.id || "");
+      a.href = safeHref(opt.href);
+      a.textContent = opt.label || opt.id;
+      pop.appendChild(a);
+    }
+    var sep = document.createElement("div");
+    sep.className = "commit-ready-sep";
+    pop.appendChild(sep);
+
+    var foot = document.createElement("label");
+    foot.className = "commit-ready-auto";
+    foot.title = "Immediately launch this action in the background instead of opening /app/launch";
+    var chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.setAttribute("data-commit-auto-launch", "");
+    chk.checked = prefs.autoLaunchCommitActions === true;
+    var span = document.createElement("span");
+    span.textContent = "Auto-launch without opening UI";
+    foot.appendChild(chk);
+    foot.appendChild(span);
+    pop.appendChild(foot);
+
+    det.appendChild(pop);
+    return det;
+  }
+
+  function triggerQuickLaunchCommitAction(menuEl, linkEl, preset) {
+    if (!menuEl || !preset) return;
+    var fallbackHref = (linkEl && linkEl.getAttribute("href")) || "";
+    var labelEl = menuEl.querySelector(".commit-ready-label");
+    var origLabel = (labelEl && labelEl.getAttribute("data-orig-label")) || (labelEl ? labelEl.textContent : "Commit ready");
+    if (labelEl && !labelEl.getAttribute("data-orig-label")) {
+      labelEl.setAttribute("data-orig-label", origLabel);
+    }
+    menuEl.open = false;
+    menuEl.classList.add("is-launching");
+    if (labelEl) labelEl.textContent = "Launching\u2026";
+
+    var sid = String(menuEl.getAttribute("data-session-id") || "").trim();
+    var rid = String(menuEl.getAttribute("data-run-id") || "").trim();
+    var body = {
+      preset: preset,
+      branch: String(menuEl.getAttribute("data-branch") || "").trim(),
+      hostname: String(menuEl.getAttribute("data-hostname") || "").trim(),
+      harness: String(menuEl.getAttribute("data-harness") || "").trim(),
+      workspace: String(menuEl.getAttribute("data-workspace") || "").trim(),
+      auto_resolve_target: true
+    };
+    if (sid && sid.indexOf("run:") !== 0) {
+      body.context_sessions = [sid];
+    } else if (rid) {
+      body.context_runs = [rid];
+    }
+
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    var csrf = readPageLaunchCSRF();
+    if (csrf) headers["X-Step23-CSRF"] = csrf;
+
+    fetch("/app/launch", {
+      method: "POST",
+      headers: headers,
+      credentials: "same-origin",
+      body: JSON.stringify(body)
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: resp.ok, status: resp.status, data: data };
+      });
+    }).then(function (res) {
+      menuEl.classList.remove("is-launching");
+      if (res.ok) {
+        menuEl.classList.add("is-launched");
+        if (labelEl) labelEl.textContent = "Launched \u2713";
+        setTimeout(function () {
+          menuEl.classList.remove("is-launched");
+          if (labelEl) labelEl.textContent = origLabel;
+        }, 3200);
+        return;
+      }
+      if (labelEl) labelEl.textContent = origLabel;
+      if (fallbackHref) {
+        window.location.href = fallbackHref;
+      }
+    }).catch(function () {
+      menuEl.classList.remove("is-launching");
+      if (labelEl) labelEl.textContent = origLabel;
+      if (fallbackHref) {
+        window.location.href = fallbackHref;
+      }
+    });
+  }
+
+  document.addEventListener("change", function (ev) {
+    var t = ev && ev.target;
+    if (!t || !t.matches || !t.matches("[data-commit-auto-launch]")) return;
+    ev.stopPropagation();
+    updateUIPrefs({ autoLaunchCommitActions: !!t.checked }, true);
+    syncCommitAutoLaunchCheckboxes();
+  });
+
+  document.addEventListener("click", function (ev) {
+    var t = ev && ev.target;
+    if (!t || !t.closest) return;
+    var autoLabel = t.closest(".commit-ready-auto");
+    if (autoLabel) {
+      ev.stopPropagation();
+      return;
+    }
+    var opt = t.closest("[data-commit-action]");
+    if (opt) {
+      var menu = opt.closest("[data-commit-ready-menu]");
+      ev.stopPropagation();
+      if (prefs.autoLaunchCommitActions === true && menu) {
+        ev.preventDefault();
+        triggerQuickLaunchCommitAction(menu, opt, opt.getAttribute("data-commit-action"));
+      } else if (menu) {
+        menu.open = false;
+      }
+      return;
+    }
+    var curMenu = t.closest("[data-commit-ready-menu]");
+    var allOpen = document.querySelectorAll("details[data-commit-ready-menu][open]");
+    for (var i = 0; i < allOpen.length; i++) {
+      if (allOpen[i] !== curMenu) {
+        allOpen[i].open = false;
+      }
+    }
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape") return;
+    var allOpen = document.querySelectorAll("details[data-commit-ready-menu][open]");
+    for (var i = 0; i < allOpen.length; i++) {
+      allOpen[i].open = false;
+    }
+  });
 
   function getSettingsDom() {
     return {
@@ -8074,6 +8295,8 @@
       showLogoEl: document.getElementById("pref-show-logo"),
       showProgressEl: document.getElementById("pref-show-progress"),
       askIn23stepEl: document.getElementById("pref-ask-in-23step"),
+      commitReadyEl: document.getElementById("pref-commit-ready"),
+      autoLaunchCommitEl: document.getElementById("pref-auto-launch-commit-actions"),
       panelWidthEl: document.getElementById("pref-panel-width"),
       valPanelWidth: document.getElementById("val-panel-width"),
       dockLockedEl: document.getElementById("pref-dock-locked"),
@@ -8219,6 +8442,9 @@
     if (dom.showLogoEl) dom.showLogoEl.checked = prefs.showLogo !== false;
     if (dom.showProgressEl) dom.showProgressEl.checked = prefs.showProgressBar === true;
     if (dom.askIn23stepEl) dom.askIn23stepEl.checked = prefs.askIn23step === true;
+    if (dom.commitReadyEl) dom.commitReadyEl.checked = prefs.commitReady === true;
+    if (dom.autoLaunchCommitEl) dom.autoLaunchCommitEl.checked = prefs.autoLaunchCommitActions === true;
+    syncCommitAutoLaunchCheckboxes();
     if (dom.panelWidthEl) dom.panelWidthEl.value = String(prefs.panelWidthPx);
     if (dom.valPanelWidth) dom.valPanelWidth.textContent = String(Math.round(prefs.panelWidthPx)) + "px";
     if (dom.dockLockedEl) dom.dockLockedEl.checked = prefs.dockLocked === true;
@@ -8388,12 +8614,14 @@
         }
         applyPreferencesToDom(parsed);
         syncUISettingsInputs();
+        syncCommitAutoLaunchCheckboxes();
         renderAll();
       } catch (e) {}
     });
   }
 
   function bindSettingsPageControls() {
+    syncCommitAutoLaunchCheckboxes();
     var dom = getSettingsDom();
     if (dom.settingsChk && dom.settingsChk.getAttribute("data-dock-bound") !== "1") {
       dom.settingsChk.setAttribute("data-dock-bound", "1");
@@ -8491,6 +8719,8 @@
             showLogo: d.showLogoEl ? !!d.showLogoEl.checked : true,
             showProgressBar: d.showProgressEl ? !!d.showProgressEl.checked : prefs.showProgressBar,
             askIn23step: d.askIn23stepEl ? !!d.askIn23stepEl.checked : prefs.askIn23step,
+            commitReady: d.commitReadyEl ? !!d.commitReadyEl.checked : prefs.commitReady,
+            autoLaunchCommitActions: d.autoLaunchCommitEl ? !!d.autoLaunchCommitEl.checked : prefs.autoLaunchCommitActions,
             panelWidthPx: d.panelWidthEl ? Number(d.panelWidthEl.value) : prefs.panelWidthPx,
             dockEdge: sanitizeDockEdge(prefs.dockEdge),
             dockOffsetPct: Math.round(clampNum(prefs.dockOffsetPct, 0, 100, DEFAULT_UI_PREFS.dockOffsetPct) * 10) / 10,
@@ -8517,7 +8747,7 @@
           };
         };
 
-        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.askIn23stepEl, dom.dockLockedEl, dom.notifyPrivateEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.bgShotPopupEl];
+        var toggleInputs = [dom.showLogoEl, dom.showProgressEl, dom.askIn23stepEl, dom.commitReadyEl, dom.autoLaunchCommitEl, dom.dockLockedEl, dom.notifyPrivateEl, dom.stagePulseEl, dom.startFlashEl, dom.questionFlashEl, dom.questionSurfaceFlashEl, dom.doneFlashEl, dom.shotBlinkEl, dom.shotPopupEl, dom.bgShotPopupEl];
         for (var ti = 0; ti < toggleInputs.length; ti++) {
           if (toggleInputs[ti]) {
             toggleInputs[ti].addEventListener("change", function () {
@@ -8606,6 +8836,8 @@
               showLogo: prefs.showLogo,
               showProgressBar: prefs.showProgressBar,
               askIn23step: prefs.askIn23step,
+              commitReady: prefs.commitReady,
+              autoLaunchCommitActions: prefs.autoLaunchCommitActions,
               panelWidthPx: prefs.panelWidthPx,
               dockEdge: prefs.dockEdge,
               dockOffsetPct: prefs.dockOffsetPct,

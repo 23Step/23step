@@ -60,7 +60,11 @@ func (s *Server) localAccountSlotHTML(ctx context.Context) string {
 }
 
 func (s *Server) localPageHeader(ctx context.Context, active string) template.HTML {
-	return template.HTML(`<header class="topbar">` + localBrandHTML + localNavHTML(active) + s.localAccountSlotHTML(ctx) + `</header>` + localNavScript + localTourScript)
+	csrfAttr := ""
+	if strings.TrimSpace(s.cfg.Token) == "" && s.launchCSRF != "" {
+		csrfAttr = ` data-launch-csrf="` + template.HTMLEscapeString(s.launchCSRF) + `"`
+	}
+	return template.HTML(`<header class="topbar"` + csrfAttr + `>` + localBrandHTML + localNavHTML(active) + s.localAccountSlotHTML(ctx) + `</header>` + localNavScript + localTourScript)
 }
 
 type localPreviewCard struct {
@@ -84,8 +88,10 @@ type localListedRun struct {
 	RunRecord
 	Label            string
 	Href             string
-	LaunchHref       string                    `json:"launch_href,omitempty"`
-	Launch           contract.LaunchResumeLink `json:"-"`
+	LaunchHref        string                     `json:"launch_href,omitempty"`
+	Launch            contract.LaunchResumeLink  `json:"-"`
+	CommitActions     contract.CommitActionLinks `json:"commit_actions,omitempty"`
+	CommitActionsHTML template.HTML              `json:"-"`
 	PreviewText      string
 	ConciseSummary   string
 	Preview          localPreviewCard
@@ -139,8 +145,13 @@ type localListedSession struct {
 	Href            string                    `json:"href"`
 	RunsFilterHref  string                    `json:"runs_filter_href"`
 	LatestRunHref   string                    `json:"latest_run_href"`
-	LaunchHref      string                    `json:"launch_href,omitempty"`
-	Launch          contract.LaunchResumeLink `json:"-"`
+	LaunchHref        string                     `json:"launch_href,omitempty"`
+	Launch            contract.LaunchResumeLink  `json:"-"`
+	CommitReady       bool                       `json:"commit_ready,omitempty"`
+	CommitBranch      string                     `json:"commit_branch,omitempty"`
+	CommitActions     contract.CommitActionLinks `json:"commit_actions,omitempty"`
+	CommitActionsHTML template.HTML              `json:"-"`
+	LatestFgRunID     string                     `json:"-"`
 	Hostname        string                    `json:"hostname,omitempty"`
 	Harness         string                `json:"harness,omitempty"`
 	Model           string                `json:"model,omitempty"`
@@ -838,6 +849,7 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		latestRunHref      string
 		latestFgRunID      string
 		latestFgRunHref    string
+		latestFgRun        *localListedRun
 		fgTitle            string
 		bgTitle            string
 		fgConvID           string
@@ -931,6 +943,8 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		if !r.IsBackground {
 			latestFgRunID = r.ID
 			latestFgRunHref = cleanHref
+			cp := r
+			latestFgRun = &cp
 		}
 		href := cleanHref
 		if query != "" {
@@ -1048,16 +1062,35 @@ func buildLocalListedSession(sid string, runs []localListedRun, query string, ma
 		latestRunHref = sessHref
 	}
 	launch := contract.BuildLaunchResumeLink(sid, convID, latestRunID, harness, hostname, true)
+	var (
+		commitReady       bool
+		commitBranch      string
+		commitActions     contract.CommitActionLinks
+		commitActionsHTML template.HTML
+	)
+	if !running && latestFgRun != nil && latestFgRun.CommitReady && latestFgRun.Finalized && runStatusAllowsCommitReady(latestFgRun.StepStatus, latestFgRun.Killed) {
+		commitBranch = firstNonEmpty(effectiveCommitBranch(latestFgRun.RunRecord), gitBranch)
+		commitActions = contract.BuildCommitActionLinks(true, sid, latestFgRun.ID, harness, hostname, contract.CleanLocalWorkspacePath(workspace), commitBranch, true)
+		if commitActions.Ready {
+			commitReady = true
+			commitActionsHTML = viewer.RenderCommitReadyMenuHTML(commitActions, "btn-xs")
+		}
+	}
 	return localListedSession{
-		SessionID:       sid,
-		ConversationID:  convID,
-		HasDistinctConv: convID != "" && convID != sid,
-		Title:           title,
-		Href:            sessHref,
-		RunsFilterHref:  runsFilterHref,
-		LatestRunHref:   latestRunHref,
-		LaunchHref:      launch.Href,
-		Launch:          launch,
+		SessionID:         sid,
+		ConversationID:    convID,
+		HasDistinctConv:   convID != "" && convID != sid,
+		Title:             title,
+		Href:              sessHref,
+		RunsFilterHref:    runsFilterHref,
+		LatestRunHref:     latestRunHref,
+		LaunchHref:        launch.Href,
+		Launch:            launch,
+		CommitReady:       commitReady,
+		CommitBranch:      commitBranch,
+		CommitActions:     commitActions,
+		CommitActionsHTML: commitActionsHTML,
+		LatestFgRunID:     latestFgRunID,
 		Hostname:        hostname,
 		Harness:         harness,
 		Model:           model,
@@ -1176,6 +1209,28 @@ func (s *Server) handleSessionsPage(w http.ResponseWriter, r *http.Request) {
 		endIdx = totalSessions
 	}
 	pagedSessions := sessions[startIdx:endIdx]
+	if len(pagedSessions) > 0 && query != "" {
+		sids := make([]string, 0, len(pagedSessions))
+		for _, ps := range pagedSessions {
+			if ps.CommitReady && ps.SessionID != "" {
+				sids = append(sids, ps.SessionID)
+			}
+		}
+		if len(sids) > 0 {
+			latestFgBySess := s.store.LatestForegroundRunIDs(r.Context(), sids)
+			for i := range pagedSessions {
+				if !pagedSessions[i].CommitReady {
+					continue
+				}
+				if latestID := latestFgBySess[pagedSessions[i].SessionID]; latestID != "" && latestID != pagedSessions[i].LatestFgRunID {
+					pagedSessions[i].CommitReady = false
+					pagedSessions[i].CommitBranch = ""
+					pagedSessions[i].CommitActions = contract.CommitActionLinks{}
+					pagedSessions[i].CommitActionsHTML = ""
+				}
+			}
+		}
+	}
 	rangeStart, rangeEnd := 0, 0
 	if len(pagedSessions) > 0 {
 		rangeStart = startIdx + 1
@@ -1280,6 +1335,20 @@ func (s *Server) handleSessionDetailPage(w http.ResponseWriter, r *http.Request)
 		ll := contract.BuildLaunchResumeLink(listed[i].SessionID, conv, listed[i].ID, har, host, true)
 		listed[i].Launch = ll
 		listed[i].LaunchHref = ll.Href
+		if session.CommitReady && listed[i].ID == session.LatestFgRunID {
+			branch := firstNonEmpty(effectiveCommitBranch(listed[i].RunRecord), session.CommitBranch)
+			ws := contract.CleanLocalWorkspacePath(firstNonEmpty(listed[i].Workspace, session.Workspace))
+			ca := contract.BuildCommitActionLinks(true, firstNonEmpty(listed[i].SessionID, session.SessionID), listed[i].ID, har, host, ws, branch, true)
+			if ca.Ready {
+				listed[i].CommitReady = true
+				listed[i].CommitBranch = branch
+				listed[i].CommitActions = ca
+				listed[i].CommitActionsHTML = viewer.RenderCommitReadyMenuHTML(ca, "btn-xs")
+			}
+		} else {
+			listed[i].CommitReady = false
+			listed[i].CommitBranch = ""
+		}
 	}
 	// Sort runs latest-first on the specific session detail view (JSON + HTML).
 	slices.Reverse(session.PreviewRuns)
@@ -1442,6 +1511,39 @@ func (s *Server) handleRunsPage(w http.ResponseWriter, r *http.Request) {
 		endIdx = totalRuns
 	}
 	pagedRuns := filtered[startIdx:endIdx]
+	if len(pagedRuns) > 0 {
+		sids := make([]string, 0, len(pagedRuns))
+		seenSID := map[string]bool{}
+		for _, pr := range pagedRuns {
+			if sid := strings.TrimSpace(pr.SessionID); sid != "" && !seenSID[sid] {
+				seenSID[sid] = true
+				sids = append(sids, sid)
+			}
+		}
+		latestFgBySess := s.store.LatestForegroundRunIDs(r.Context(), sids)
+		sizeClass := "btn-xs"
+		if layout == "list" {
+			sizeClass = "btn-2xs"
+		}
+		for i := range pagedRuns {
+			pr := &pagedRuns[i]
+			sid := strings.TrimSpace(pr.SessionID)
+			ready := pr.CommitReady && !pr.IsBackground && pr.Finalized && runStatusAllowsCommitReady(pr.StepStatus, pr.Killed) &&
+				(sid == "" || latestFgBySess[sid] == pr.ID)
+			if ready {
+				branch := effectiveCommitBranch(pr.RunRecord)
+				ca := contract.BuildCommitActionLinks(true, sid, pr.ID, pr.Harness, pr.Hostname, contract.CleanLocalWorkspacePath(pr.Workspace), branch, true)
+				if ca.Ready {
+					pr.CommitBranch = branch
+					pr.CommitActions = ca
+					pr.CommitActionsHTML = viewer.RenderCommitReadyMenuHTML(ca, sizeClass)
+					continue
+				}
+			}
+			pr.CommitReady = false
+			pr.CommitBranch = ""
+		}
+	}
 	rangeStart, rangeEnd := 0, 0
 	if len(pagedRuns) > 0 {
 		rangeStart = startIdx + 1
@@ -1914,6 +2016,7 @@ __LOCAL_HEAD__</head><body>
 </p>
 </div>
 <div class="row">
+{{.CommitActionsHTML}}
 {{if .Launch.Href}}<a class="ghost btn btn-xs launch-resume-btn{{if .Launch.NativeResume}} is-native-resume{{end}}" href="{{.Launch.Href}}" title="{{.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Launch.Label}}</span></a>{{end}}
 <a class="ghost btn btn-xs" href="{{stepHref .Href $q}}">Session details</a>
 <button type="button" class="ghost btn btn-xs copy-url-btn js-copy-url" data-copy-url="{{.Href}}" data-copy-label="Copy URL" title="Copy session URL">Copy URL</button>
@@ -1984,6 +2087,7 @@ __LOCAL_HEAD__</head><body>
 <h1 style="margin:4px 0 0">{{.Session.Title}}</h1>
 </div>
 <div class="row">
+{{.Session.CommitActionsHTML}}
 {{if .Session.Launch.Href}}<a id="session-launch-resume-btn" class="ghost btn btn-xs launch-resume-btn{{if .Session.Launch.NativeResume}} is-native-resume{{end}}" href="{{.Session.Launch.Href}}" title="{{.Session.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Session.Launch.Label}}</span></a>{{end}}
 <button id="session-copy-url-btn" type="button" class="ghost btn btn-xs copy-url-btn js-copy-url" data-copy-url="{{.Session.Href}}" data-copy-label="Copy URL" title="Copy session URL">Copy URL</button>
 <form class="del-one step-del-only" method="POST" action="/app/sessions/delete"><input type="hidden" name="id" value="{{.Session.SessionID}}"><input type="hidden" name="return_to" value="/app/sessions"><button class="btn-step-delete" type="submit" title="Delete session {{.Session.Title}}"><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete session</span></button></form>
@@ -2030,6 +2134,7 @@ __LOCAL_HEAD__</head><body>
 {{if .TokenSummary}}<span class="chip chip-tokens" title="{{.TokenDetail}}">{{.TokenSummary}}</span>{{end}}
 </div>
 <div class="row" style="gap:6px">
+{{.CommitActionsHTML}}
 {{if .Launch.Href}}<a class="ghost btn btn-xs launch-resume-btn{{if .Launch.NativeResume}} is-native-resume{{end}}" href="{{.Launch.Href}}" title="{{.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Launch.CompactLabel}}</span></a>{{end}}
 <button type="button" class="ghost btn btn-xs copy-url-btn js-copy-url" data-copy-url="{{.Href}}" data-copy-label="Copy URL" title="Copy run URL">Copy URL</button>
 <a class="ghost btn btn-xs" href="{{$href}}">Open replay →</a>
@@ -2124,7 +2229,7 @@ __LOCAL_HEAD__</head><body>
 <td class="col-moments"><span class="mono-stat">{{.EntryCount}}</span></td>
 <td class="col-tokens">{{if .TokenSummary}}<span class="chip chip-tokens chip-compact" title="{{.TokenDetail}}">{{.TokenSummary}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
 <td class="col-time"><div class="list-time-cell">{{if and (eq $.Sort "updated") .UpdatedAt}}<time class="localtime" datetime="{{.UpdatedAt}}">{{when .UpdatedAt}} UTC</time>{{else if and (eq $.Sort "completed") .Finalized .FinalizedAt}}<time class="localtime" datetime="{{.FinalizedAt}}">{{when .FinalizedAt}} UTC</time>{{else}}<time class="localtime" datetime="{{.CreatedAt}}">{{when .CreatedAt}} UTC</time>{{end}}{{if .Hostname}}<span class="list-owner muted"><a class="step-host-link" href="{{$.Filter.WithHostname .Hostname}}">{{.Hostname}}</a></span>{{end}}</div></td>
-<td class="col-actions"><div class="row" style="justify-content:flex-end;gap:6px">{{if .Launch.Href}}<a class="ghost btn btn-2xs launch-resume-btn{{if .Launch.NativeResume}} is-native-resume{{end}}" href="{{.Launch.Href}}" title="{{.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Launch.CompactLabel}}</span></a>{{end}}<button type="button" class="ghost btn btn-2xs copy-url-btn js-copy-url" data-copy-url="{{.Href}}" data-copy-label="Copy URL">Copy URL</button><form class="del-one step-del-only" method="POST" action="/app/runs/delete"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="return_to" value="{{$returnTo}}"><button class="btn-step-delete" type="submit" title="Delete {{.Label}}"><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete</span></button></form></div></td>
+<td class="col-actions"><div class="row" style="justify-content:flex-end;gap:6px">{{.CommitActionsHTML}}{{if .Launch.Href}}<a class="ghost btn btn-2xs launch-resume-btn{{if .Launch.NativeResume}} is-native-resume{{end}}" href="{{.Launch.Href}}" title="{{.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Launch.CompactLabel}}</span></a>{{end}}<button type="button" class="ghost btn btn-2xs copy-url-btn js-copy-url" data-copy-url="{{.Href}}" data-copy-label="Copy URL">Copy URL</button><form class="del-one step-del-only" method="POST" action="/app/runs/delete"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="return_to" value="{{$returnTo}}"><button class="btn-step-delete" type="submit" title="Delete {{.Label}}"><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete</span></button></form></div></td>
 </tr>
 {{end}}
 </tbody>
@@ -2155,6 +2260,7 @@ __LOCAL_HEAD__</head><body>
 {{if .TokenSummary}}<span class="chip chip-tokens" title="{{.TokenDetail}}">{{.TokenSummary}}</span>{{end}}
 </div>
 <div class="row" style="gap:6px">
+{{.CommitActionsHTML}}
 {{if .Launch.Href}}<a class="ghost btn btn-xs launch-resume-btn{{if .Launch.NativeResume}} is-native-resume{{end}}" href="{{.Launch.Href}}" title="{{.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Launch.Label}}</span></a>{{end}}
 <button type="button" class="ghost btn btn-xs copy-url-btn js-copy-url" data-copy-url="{{.Href}}" data-copy-label="Copy URL" title="Copy run URL">Copy URL</button>
 <form class="del-one step-del-group" method="POST" action="/app/runs/delete"><label class="step-select-label" title="Select {{.Label}} for bulk delete"><input type="checkbox" name="id" value="{{.ID}}" form="bulk-delete" aria-label="Select {{.Label}}"><span class="step-select-indicator" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.3 6.2l2.4 2.4 5-5.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></label><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="return_to" value="{{$returnTo}}"><button class="btn-step-delete" type="submit" title="Delete run {{.Label}}"><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete</span></button></form>

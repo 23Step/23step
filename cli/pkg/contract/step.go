@@ -304,6 +304,8 @@ type StepDocument struct {
 	GitRepo         string         `json:"git_repo,omitempty"`
 	GitBranch       string         `json:"git_branch,omitempty"`
 	Workspace       string         `json:"workspace,omitempty"`
+	CommitReady     bool           `json:"commit_ready,omitempty"`
+	CommitBranch    string         `json:"commit_branch,omitempty"`
 	ScreenW         int            `json:"screen_w"`
 	ScreenH         int            `json:"screen_h"`
 	Scale           float64        `json:"scale"`

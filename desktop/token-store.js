@@ -90,7 +90,17 @@ function decryptToken(stored, safeStorage) {
 }
 
 function serializeConfig(
-  { apiUrl, appUrl, token, preferences, showProgressBarExplicit, askIn23stepExplicit, loginItemAppliedPath },
+  {
+    apiUrl,
+    appUrl,
+    token,
+    preferences,
+    showProgressBarExplicit,
+    askIn23stepExplicit,
+    commitReadyExplicit,
+    autoLaunchCommitActionsExplicit,
+    loginItemAppliedPath,
+  },
   safeStorage
 ) {
   const out = {
@@ -103,6 +113,12 @@ function serializeConfig(
   }
   if (typeof askIn23stepExplicit === "boolean") {
     out.askIn23stepExplicit = askIn23stepExplicit;
+  }
+  if (typeof commitReadyExplicit === "boolean") {
+    out.commitReadyExplicit = commitReadyExplicit;
+  }
+  if (typeof autoLaunchCommitActionsExplicit === "boolean") {
+    out.autoLaunchCommitActionsExplicit = autoLaunchCommitActionsExplicit;
   }
   if (typeof loginItemAppliedPath === "string" && loginItemAppliedPath.trim()) {
     out.loginItemAppliedPath = loginItemAppliedPath.trim();

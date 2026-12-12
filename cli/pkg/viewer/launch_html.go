@@ -687,6 +687,23 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
   }
   const prefillHost = (qs.get('host') || '').trim();
   const prefillHarness = (qs.get('harness') || '').trim();
+  const prefillPreset = (qs.get('preset') || '').trim().toLowerCase();
+  const prefillBranchRaw = (qs.get('branch') || '').trim();
+  const prefillBranch = /^[A-Za-z0-9][A-Za-z0-9._/\-]{0,119}$/.test(prefillBranchRaw) && !prefillBranchRaw.includes('..') ? prefillBranchRaw : '';
+
+  function resolvePresetPrompt(preset, branch) {
+    const ref = branch ? ('branch ' + branch) : 'this branch';
+    if (preset === 'push_commit' || preset === 'push' || preset === 'push-commit') {
+      return 'Push the ready commit on ' + ref + ' to origin.';
+    }
+    if (preset === 'create_pr' || preset === 'pr' || preset === 'create-pr') {
+      return 'Push the ready commit on ' + ref + ' and create a pull request with a concise summary and test plan.';
+    }
+    if (preset === 'push_and_merge' || preset === 'merge' || preset === 'push-and-merge' || preset === 'push_merge') {
+      return 'Push the ready commit on ' + ref + ', open a pull request, and merge it into main once checks pass.';
+    }
+    return '';
+  }
 
   const $ = (id) => document.getElementById(id);
   function el(tag, cls, text) {
@@ -2822,6 +2839,15 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
     openInClaudeUI($('launch-prompt').value, selectedContextItems(), $('launch-workspace').value.trim());
   });
   $('launch-refresh').addEventListener('click', () => loadData(false));
+
+  const initialPresetPrompt = resolvePresetPrompt(prefillPreset, prefillBranch);
+  if (initialPresetPrompt) {
+    const ta = $('launch-prompt');
+    if (ta && !ta.value.trim()) {
+      ta.value = initialPresetPrompt;
+      $('launch-prompt-chars').textContent = ta.value.length ? (ta.value.length + ' chars') : '';
+    }
+  }
 
   loadData(false);
 })();

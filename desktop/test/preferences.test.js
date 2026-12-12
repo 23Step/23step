@@ -1242,3 +1242,57 @@ test("default live widget popups disable start and completion while keeping ques
     );
   }
 });
+
+test("Agents settings tab groups opt-ins and Commit Ready dropdown + auto-launch are wired across desktop files", () => {
+  const settingsHtml = fs.readFileSync(path.join(DESKTOP_DIR, "settings.html"), "utf8");
+  const agentsTabBtn = settingsHtml.match(/<button[^>]*data-settings-tab="agents"[^>]*>/);
+  assert.ok(agentsTabBtn, "desktop settings.html must include Agents tab button");
+
+  const agentsPanelIdx = settingsHtml.indexOf('id="panel-agents"');
+  const notifPanelIdx = settingsHtml.indexOf('id="panel-notifications"');
+  assert.ok(agentsPanelIdx > 0 && notifPanelIdx > agentsPanelIdx, "panel-agents must appear before panel-notifications");
+
+  for (const id of [
+    "pref-enable-remote-launches",
+    "pref-show-progress",
+    "pref-ask-in-23step",
+    "pref-commit-ready",
+    "pref-auto-launch-commit-actions",
+  ]) {
+    const idx = settingsHtml.indexOf(`id="${id}"`);
+    assert.ok(idx > agentsPanelIdx && idx < notifPanelIdx, `#${id} must be inside #panel-agents`);
+  }
+  for (const optInId of ["pref-commit-ready", "pref-auto-launch-commit-actions"]) {
+    const m = settingsHtml.match(new RegExp(`<input[^>]*id="${optInId}"[^>]*>`));
+    assert.ok(m, `settings.html must include #${optInId}`);
+    assert.ok(!/\bchecked\b/i.test(m[0]), `#${optInId} must default to unchecked (opt-in)`);
+  }
+
+  const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
+  assert.match(mainSrc, /commitReady:\s*false/, "DEFAULT_PREFERENCES must default commitReady to false");
+  assert.match(mainSrc, /autoLaunchCommitActions:\s*false/, "DEFAULT_PREFERENCES must default autoLaunchCommitActions to false");
+  assert.match(mainSrc, /ipcMain\.handle\("quick-launch-commit-action"/, "main.js must handle quick-launch-commit-action IPC");
+  assert.match(mainSrc, /commit_ready:/, "main.js must sync commit_ready with server");
+  assert.match(mainSrc, /auto_launch_commit_actions:/, "main.js must sync auto_launch_commit_actions with server");
+
+  const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
+  assert.match(preloadSrc, /quickLaunchCommitAction:/, "preload.js must expose quickLaunchCommitAction");
+
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+  assert.match(rendererSrc, /createDesktopCommitReadyMenu\(/, "renderer.js must define createDesktopCommitReadyMenu");
+  assert.match(rendererSrc, /data-commit-ready-menu/, "renderer.js must render data-commit-ready-menu");
+  assert.match(rendererSrc, /data-commit-auto-launch/, "renderer.js must render auto-launch checkbox inside menu");
+  assert.match(rendererSrc, /quickLaunchCommitAction\(/, "renderer.js must call quickLaunchCommitAction when auto-launch is checked");
+
+  const tokenStore = require(path.join(DESKTOP_DIR, "token-store.js"));
+  const serialized = tokenStore.serializeConfig({
+    apiUrl: "http://127.0.0.1:8787",
+    appUrl: "http://127.0.0.1:8787",
+    preferences: {
+      commitReady: true,
+      autoLaunchCommitActions: true,
+    },
+  });
+  assert.equal(serialized.preferences.commitReady, true, "serializeConfig must preserve commitReady");
+  assert.equal(serialized.preferences.autoLaunchCommitActions, true, "serializeConfig must preserve autoLaunchCommitActions");
+});

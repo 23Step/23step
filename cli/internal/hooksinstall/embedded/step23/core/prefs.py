@@ -74,11 +74,29 @@ def ask_in_23step_enabled(argv: list = None) -> bool:
     return False
 
 
+def commit_ready_enabled(argv: list = None) -> bool:
+    env_val = os.environ.get("STEP23_COMMIT_READY", "").strip().lower()
+    if env_val in ("1", "true", "yes", "on"):
+        return True
+    if env_val in ("0", "false", "no", "off"):
+        return False
+    flags = {a.strip().lower().lstrip("-") for a in (argv or []) if isinstance(a, str) and a.startswith("-")}
+    if "no-commit-ready" in flags or "no_commit_ready" in flags:
+        return False
+    if "commit-ready" in flags or "commit_ready" in flags:
+        return True
+    found, pref_val = _read_bool_pref(("commitReady", "commit_ready", "detectCommitReady", "detect_commit_ready"))
+    if found:
+        return pref_val
+    return False
+
+
 def format_step_link_for_agent(
     step_url: str = "",
     include_progress_bar: bool = None,
     include_step_link: bool = None,
     include_ask_in_23step: bool = None,
+    include_commit_ready: bool = None,
     run_id: str = "",
     argv: list = None,
 ) -> str:
@@ -89,6 +107,8 @@ def format_step_link_for_agent(
         include_step_link = step_link_injection_enabled(eff_argv)
     if include_ask_in_23step is None:
         include_ask_in_23step = ask_in_23step_enabled(eff_argv)
+    if include_commit_ready is None:
+        include_commit_ready = commit_ready_enabled(eff_argv)
     url = (step_url or "").strip()
     rid = (run_id or "").strip()
     blocks = []
@@ -124,6 +144,12 @@ def format_step_link_for_agent(
                 "When you need clarifying input or an option choice from the user, call the 23step MCP tool ask_user_in_23step(questions=[...]) instead of only asking in plain chat."
             )
         blocks.append("\n".join(ask_lines))
+    if include_commit_ready:
+        blocks.append(
+            "[23step Commit Ready]\n"
+            "The user opted in to commit-ready actions in the 23step Web UI and Desktop Overlay.\n"
+            "When you have produced a clean local git commit that is ready to push, open a PR, or merge, emit [commit-ready] (or [commit-ready: branch=<name>]) in a brief thought or your final response. Do not emit it if changes are uncommitted, failing, or already pushed/merged."
+        )
     return "\n\n".join(blocks)
 
 

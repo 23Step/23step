@@ -368,6 +368,20 @@ func (s *Server) buildStepDocument(ctx context.Context, baseURL, runID string) (
 	doc.RunStatusLabel = st.StepStatusLabel
 	doc.DurationMS = st.DurationMS
 	doc.LiveStartMS = st.LiveStartMS
+	var latestFgID string
+	anyRunning := false
+	for _, sr := range chain {
+		if !sr.Finalized {
+			anyRunning = true
+		}
+		if !sr.IsBackground {
+			latestFgID = sr.ID
+		}
+	}
+	if !anyRunning && !run.IsBackground && run.CommitReady && run.Finalized && runStatusAllowsCommitReady(st.StepStatus, run.Killed) && (latestFgID == "" || latestFgID == run.ID) {
+		doc.CommitReady = true
+		doc.CommitBranch = effectiveCommitBranch(run)
+	}
 	doc.DurationLabel = contract.FormatStepDuration(st.DurationMS, doc.Running)
 
 	return doc, detail, nil
@@ -584,6 +598,13 @@ func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
 	safePayload := strings.ReplaceAll(string(payload), "</", `<\/`)
 
 	title := firstNonEmpty(doc.RunName, contract.PromptTitle(doc.Prompt), "Run "+doc.RunID[:8]) + " · 23step"
+	commitControl := ""
+	if doc.CommitReady {
+		ca := contract.BuildCommitActionLinks(true, doc.SessionID, doc.RunID, doc.Harness, doc.Hostname, contract.CleanLocalWorkspacePath(doc.Workspace), doc.CommitBranch, true)
+		if ca.Ready {
+			commitControl = string(viewer.RenderCommitReadyMenuHTML(ca, "btn-sm"))
+		}
+	}
 	launchControl := ""
 	if ll := contract.BuildLaunchResumeLink(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, true); ll.Href != "" {
 		cls := "ghost btn btn-sm launch-resume-btn"
@@ -593,15 +614,20 @@ func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
 		launchControl = `<a id="launch-resume-btn" class="` + cls + `" href="` + html.EscapeString(ll.Href) + `" title="` + html.EscapeString(ll.Title) + `" data-launch-resume>` + string(localLaunchResumeIcon()) + `<span>` + html.EscapeString(ll.Label) + `</span></a>`
 	}
 	shareControls := `<div class="share-controls">` +
+		commitControl +
 		launchControl +
 		`<div class="link-group">` +
 		`<input id="steplink" readonly value="` + html.EscapeString(doc.StepURL) + `" aria-label="Run link">` +
 		`<button id="copy" class="ghost btn-sm" type="button">Copy link</button>` +
 		`</div></div>`
 
+	headPre := ""
+	if strings.TrimSpace(s.cfg.Token) == "" && s.launchCSRF != "" {
+		headPre = `<meta name="step23-launch-csrf" content="` + html.EscapeString(s.launchCSRF) + `">`
+	}
 	localAgentInstr := viewer.LocalReplayAgentInstructions(strings.TrimRight(base, "/")+"/mcp", "run", doc.ShareID)
 	page := viewer.StepPageTemplate
-	page = strings.ReplaceAll(page, "__HEAD_PRE__", "")
+	page = strings.ReplaceAll(page, "__HEAD_PRE__", headPre)
 	page = strings.ReplaceAll(page, "__AGENT_META__", viewer.AgentMCPMetaTag(localAgentInstr))
 	page = strings.ReplaceAll(page, "__AGENT_HINT__", viewer.AgentMCPHiddenBlock(localAgentInstr))
 	page = strings.ReplaceAll(page, "__PAGE_TITLE__", html.EscapeString(title))

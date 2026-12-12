@@ -300,12 +300,20 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 						isMine = allRunsOwnedBy(sRuns, effectiveEmail)
 					}
 				}
+				commitControl := ""
+				if doc.CommitReady && isMine && !s.accounts.OrgLaunchesDisabled(r.Context(), pStep.OrgID) {
+					if ca := contract.BuildCommitActionLinks(true, doc.SessionID, doc.RunID, doc.Harness, doc.Hostname, cleanLocalWorkspacePath(doc.Workspace), doc.CommitBranch, true); ca.Ready {
+						commitControl = string(viewer.RenderCommitReadyMenuHTML(ca, "btn-sm"))
+					}
+				}
 				if ll := contract.BuildLaunchResumeLink(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, isMine); ll.Href != "" {
 					cls := "ghost btn btn-sm launch-resume-btn"
 					if ll.NativeResume {
 						cls += " is-native-resume"
 					}
-					launchControl = `<a id="launch-resume-btn" class="` + cls + `" href="` + html.EscapeString(ll.Href) + `" title="` + html.EscapeString(ll.Title) + `" data-launch-resume>` + string(launchResumeIcon()) + `<span>` + html.EscapeString(ll.Label) + `</span></a>`
+					launchControl = commitControl + `<a id="launch-resume-btn" class="` + cls + `" href="` + html.EscapeString(ll.Href) + `" title="` + html.EscapeString(ll.Title) + `" data-launch-resume>` + string(launchResumeIcon()) + `<span>` + html.EscapeString(ll.Label) + `</span></a>`
+				} else if commitControl != "" {
+					launchControl = commitControl
 				}
 			}
 		}
@@ -1201,6 +1209,42 @@ func (s *Server) stepDocumentResolvedWithOptions(r *http.Request, share contract
 	doc.RunStatusLabel = doc.StepStatusLabel
 	doc.DurationMS, doc.LiveStartMS = contract.ComputeStepTiming(doc.CreatedAt, doc.Finalized, doc.FinalizedAt, spans, now)
 	doc.DurationLabel = contract.FormatStepDuration(doc.DurationMS, doc.Running)
+	if !doc.IsBackground && doc.Finalized && cloudRunStatusAllowsCommitReady(doc.StepStatus, doc.Killed) {
+		cr, cb := false, ""
+		if hasRunMeta {
+			cr, cb = runMeta.CommitReadyState()
+		}
+		if !cr {
+			agentNote := ""
+			for _, c := range doc.Comments {
+				if strings.EqualFold(strings.TrimSpace(c.Author), "agent") {
+					agentNote = c.Text
+				}
+			}
+			cr, cb = contract.ReduceCommitReadyEvents(doc.Events, agentNote)
+		}
+		if cr {
+			superseded := false
+			if hasChain {
+				for _, vr := range visible {
+					if !vr.Finalized {
+						superseded = true
+						break
+					}
+				}
+			}
+			if !superseded && s.accounts != nil && eventOrg != "" && doc.SessionID != "" && !strings.HasPrefix(doc.SessionID, "run:") {
+				latestFg := s.accounts.LatestForegroundRunIDs(ctx, eventOrg, []string{doc.SessionID})
+				if lid := latestFg[doc.SessionID]; lid != "" && lid != doc.RunID {
+					superseded = true
+				}
+			}
+			if !superseded {
+				doc.CommitReady = true
+				doc.CommitBranch = firstNonEmptyLaunch(cb, contract.CleanCommitBranch(doc.GitBranch))
+			}
+		}
+	}
 
 	if hasPrincipal && principal.OrgID != "" && principal.OrgID == eventOrg && s.accounts != nil {
 		if lastlookSub, cerr := s.accounts.GetPluginSubscription(ctx, eventOrg, tenant.PluginLastLook); cerr == nil && lastlookSub.Active(now) {

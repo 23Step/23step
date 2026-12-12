@@ -52,8 +52,13 @@ type listedSession struct {
 	Href                 string                    `json:"href"`
 	RunsFilterHref       string                    `json:"runs_filter_href"`
 	LatestRunHref        string                    `json:"latest_run_href"`
-	LaunchHref           string                    `json:"launch_href,omitempty"`
-	Launch               contract.LaunchResumeLink `json:"-"`
+	LaunchHref           string                     `json:"launch_href,omitempty"`
+	Launch               contract.LaunchResumeLink  `json:"-"`
+	CommitReady          bool                       `json:"commit_ready,omitempty"`
+	CommitBranch         string                     `json:"commit_branch,omitempty"`
+	CommitActions        contract.CommitActionLinks `json:"commit_actions,omitempty"`
+	CommitActionsHTML    template.HTML              `json:"-"`
+	LatestFgRunID        string                     `json:"-"`
 	OwnerEmail           string                    `json:"owner_email,omitempty"`
 	Hostname             string             `json:"hostname,omitempty"`
 	Harness              string             `json:"harness,omitempty"`
@@ -332,6 +337,18 @@ func (f sessionsFilterState) Clear() string {
 	return (sessionsFilterState{View: nextView, Empty: f.Empty}).Href()
 }
 
+func cloudRunStatusAllowsCommitReady(status string, killed bool) bool {
+	if killed {
+		return false
+	}
+	switch status {
+	case contract.StepStatusError, contract.StepStatusStoppedByUser, contract.StepStatusQuotaExceeded:
+		return false
+	default:
+		return true
+	}
+}
+
 func formatRepoBranch(repo, branch string) string {
 	repo = strings.TrimSpace(repo)
 	branch = strings.TrimSpace(branch)
@@ -357,6 +374,9 @@ func buildListedSession(sg tenant.SessionGroup, statsByID map[string]runStats, q
 	hasWaitingActiveBg := false
 	hasRunningActiveFg := false
 	latestFgStatus := ""
+	var latestFgRun *tenant.RunMeta
+	var latestFgRunID string
+	var latestFgRunStatus string
 
 	mini := make([]listedSessionRun, 0, len(sg.Runs))
 	for _, r := range sg.Runs {
@@ -389,6 +409,12 @@ func buildListedSession(sg tenant.SessionGroup, statsByID map[string]runStats, q
 			} else if !r.IsBackground && stCode == contract.StepStatusRunning {
 				hasRunningActiveFg = true
 			}
+		}
+		if !r.IsBackground {
+			cp := r
+			latestFgRun = &cp
+			latestFgRunID = r.ID
+			latestFgRunStatus = stCode
 		}
 		if !r.IsBackground || sg.ForegroundCount == 0 {
 			latestFgStatus = stCode
@@ -509,6 +535,15 @@ func buildListedSession(sg tenant.SessionGroup, statsByID map[string]runStats, q
 		disc = contract.DiscHidden
 	}
 
+	var commitReady bool
+	var commitBranch string
+	if !sg.Running && latestFgRun != nil && latestFgRun.Finalized && cloudRunStatusAllowsCommitReady(latestFgRunStatus, latestFgRun.Killed) {
+		if cr, cb := latestFgRun.CommitReadyState(); cr {
+			commitReady = true
+			commitBranch = firstNonEmptyLaunch(cb, contract.CleanCommitBranch(latestFgRun.GitBranch), contract.CleanCommitBranch(sg.GitBranch))
+		}
+	}
+
 	return listedSession{
 		SessionID:            sg.SessionID,
 		ConversationID:       sg.ConversationID,
@@ -517,6 +552,9 @@ func buildListedSession(sg tenant.SessionGroup, statsByID map[string]runStats, q
 		Href:                 "/app/sessions/" + url.PathEscape(sg.SessionID),
 		RunsFilterHref:       "/app/runs?session_id=" + url.QueryEscape(sg.SessionID),
 		LatestRunHref:        latestHref,
+		CommitReady:          commitReady,
+		CommitBranch:         commitBranch,
+		LatestFgRunID:        latestFgRunID,
 		OwnerEmail:           sg.OwnerEmail,
 		Hostname:             sg.Hostname,
 		Harness:              sg.Harness,
@@ -662,6 +700,7 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	callerEmail := strings.ToLower(strings.TrimSpace(p.Email))
+	launchesDisabled := s.accounts != nil && s.accounts.OrgLaunchesDisabled(r.Context(), p.OrgID)
 	grouped := tenant.GroupRunsIntoSessions(runs)
 	sessions := make([]listedSession, 0, len(grouped))
 	anyOwned := false
@@ -674,6 +713,10 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		allOwned := allRunsOwnedBy(sg.Runs, callerEmail)
 		ls.Launch = contract.BuildLaunchResumeLink(ls.SessionID, ls.ConversationID, sg.LatestRunID, ls.Harness, ls.Hostname, allOwned)
 		ls.LaunchHref = ls.Launch.Href
+		if launchesDisabled || !allOwned {
+			ls.CommitReady = false
+			ls.CommitBranch = ""
+		}
 		if statusFilter != "" && ls.Status != statusFilter {
 			continue
 		}
@@ -706,6 +749,37 @@ func (s *Server) sessionsPage(w http.ResponseWriter, r *http.Request) {
 		endIdx = totalSessions
 	}
 	pagedSessions := sessions[startIdx:endIdx]
+	if len(pagedSessions) > 0 && !launchesDisabled {
+		sids := make([]string, 0, len(pagedSessions))
+		for _, ps := range pagedSessions {
+			if ps.CommitReady && ps.SessionID != "" && !strings.HasPrefix(ps.SessionID, "run:") {
+				sids = append(sids, ps.SessionID)
+			}
+		}
+		var latestFgBySess map[string]string
+		if len(sids) > 0 && s.accounts != nil {
+			latestFgBySess = s.accounts.LatestForegroundRunIDs(r.Context(), p.OrgID, sids)
+		}
+		for i := range pagedSessions {
+			ps := &pagedSessions[i]
+			if !ps.CommitReady {
+				continue
+			}
+			if latestID := latestFgBySess[ps.SessionID]; latestID != "" && latestID != ps.LatestFgRunID {
+				ps.CommitReady = false
+				ps.CommitBranch = ""
+				continue
+			}
+			ca := contract.BuildCommitActionLinks(true, ps.SessionID, ps.LatestFgRunID, ps.Harness, ps.Hostname, cleanLocalWorkspacePath(ps.Workspace), ps.CommitBranch, true)
+			if ca.Ready {
+				ps.CommitActions = ca
+				ps.CommitActionsHTML = viewer.RenderCommitReadyMenuHTML(ca, "btn-xs")
+			} else {
+				ps.CommitReady = false
+				ps.CommitBranch = ""
+			}
+		}
+	}
 	anyOwned = false
 	for _, ls := range pagedSessions {
 		if ls.CanManage {
@@ -912,9 +986,23 @@ func (s *Server) sessionDetailPage(w http.ResponseWriter, r *http.Request) {
 	// Sort runs latest-first on the specific session detail view (JSON + HTML).
 	slices.Reverse(sessionSummary.PreviewRuns)
 	sessionSummary.CanManage = ok && email != "" && p.OrgID == runsOrgID && strings.EqualFold(email, sessionSummary.OwnerEmail)
+	launchesDisabled := s.accounts != nil && p.OrgID != "" && s.accounts.OrgLaunchesDisabled(r.Context(), p.OrgID)
 	if canLaunch {
 		sessionSummary.Launch = contract.BuildLaunchResumeLink(sessionSummary.SessionID, sessionSummary.ConversationID, mainGroup.LatestRunID, sessionSummary.Harness, sessionSummary.Hostname, sessionAllOwned)
 		sessionSummary.LaunchHref = sessionSummary.Launch.Href
+	}
+	if canLaunch && !launchesDisabled && sessionAllOwned && sessionSummary.CommitReady {
+		ca := contract.BuildCommitActionLinks(true, sessionSummary.SessionID, sessionSummary.LatestFgRunID, sessionSummary.Harness, sessionSummary.Hostname, cleanLocalWorkspacePath(sessionSummary.Workspace), sessionSummary.CommitBranch, true)
+		if ca.Ready {
+			sessionSummary.CommitActions = ca
+			sessionSummary.CommitActionsHTML = viewer.RenderCommitReadyMenuHTML(ca, "btn-xs")
+		} else {
+			sessionSummary.CommitReady = false
+			sessionSummary.CommitBranch = ""
+		}
+	} else {
+		sessionSummary.CommitReady = false
+		sessionSummary.CommitBranch = ""
 	}
 	var sessionPluginEval *tenant.PluginAccessEvaluator
 	if ok && p.OrgID == runsOrgID {
@@ -978,6 +1066,10 @@ func (s *Server) sessionDetailPage(w http.ResponseWriter, r *http.Request) {
 			run.Discoverability = contract.DiscHidden
 		}
 		var runLaunch contract.LaunchResumeLink
+		var runCommitReady bool
+		var runCommitBranch string
+		var runCommitActions contract.CommitActionLinks
+		var runCommitActionsHTML template.HTML
 		if canLaunch {
 			conv := run.ConversationID
 			har := run.Harness
@@ -998,12 +1090,27 @@ func (s *Server) sessionDetailPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			runLaunch = contract.BuildLaunchResumeLink(run.SessionID, conv, run.ID, har, host, runCanNative)
+			if sessionSummary.CommitReady && run.ID == sessionSummary.LatestFgRunID && owned {
+				_, cb := run.CommitReadyState()
+				runCommitBranch = firstNonEmptyLaunch(cb, sessionSummary.CommitBranch, contract.CleanCommitBranch(run.GitBranch))
+				ws := cleanLocalWorkspacePath(firstNonEmptyLaunch(run.Workspace, sessionSummary.Workspace))
+				ca := contract.BuildCommitActionLinks(true, firstNonEmptyLaunch(run.SessionID, sessionSummary.SessionID), run.ID, har, host, ws, runCommitBranch, true)
+				if ca.Ready {
+					runCommitReady = true
+					runCommitActions = ca
+					runCommitActionsHTML = viewer.RenderCommitReadyMenuHTML(ca, "btn-xs")
+				}
+			}
 		}
 		runCards[i] = listedStep{
-			RunMeta:          run,
-			Owned:            owned,
-			Label:            label,
-			Launch:           runLaunch,
+			RunMeta:           run,
+			Owned:             owned,
+			Label:             label,
+			Launch:            runLaunch,
+			CommitReady:       runCommitReady,
+			CommitBranch:      runCommitBranch,
+			CommitActions:     runCommitActions,
+			CommitActionsHTML: runCommitActionsHTML,
 			Expires:          expires,
 			ExpiresShort:     expiresShort,
 			ExpiresAt:        expiresAt,
@@ -1361,6 +1468,7 @@ __APP_HEAD__</head><body>
 <label class="ctrl-pill ctrl-pill-sm" title="Session feed listing (Discoverability) — lists session runs in shared feeds"><span class="ctrl-label">Discoverability</span><select class="js-session-disc" data-session-id="{{.SessionID}}" aria-label="Session discoverability"><option value="hidden"{{if eq .Discoverability "hidden"}} selected{{end}}>Hidden</option><option value="squad"{{if eq .Discoverability "squad"}} selected{{end}}>Squad</option><option value="team"{{if eq .Discoverability "team"}} selected{{end}}>Team</option><option value="org"{{if eq .Discoverability "org"}} selected{{end}}>Org</option></select></label>
 <span class="access-save-note" data-access-status hidden></span>
 </div>{{end}}
+{{.CommitActionsHTML}}
 {{if .Launch.Href}}<a class="ghost btn btn-xs launch-resume-btn{{if .Launch.NativeResume}} is-native-resume{{end}}" href="{{.Launch.Href}}" title="{{.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Launch.Label}}</span></a>{{end}}
 <a class="ghost btn btn-xs" href="{{stepHref .Href $q}}">Session details</a>
 <button type="button" class="ghost btn btn-xs copy-url-btn js-copy-url" data-copy-url="{{.Href}}" data-copy-label="Copy URL" title="Copy session URL">Copy URL</button>
@@ -1449,6 +1557,7 @@ __APP_HEAD__</head><body>
 <h1 style="margin:4px 0 0">{{.Session.Title}}</h1>
 </div>
 <div class="row">
+{{if .CanLaunch}}{{.Session.CommitActionsHTML}}{{end}}
 {{if and .CanLaunch .Session.Launch.Href}}<a id="session-launch-resume-btn" class="ghost btn btn-xs launch-resume-btn{{if .Session.Launch.NativeResume}} is-native-resume{{end}}" href="{{.Session.Launch.Href}}" title="{{.Session.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Session.Launch.Label}}</span></a>{{end}}
 <button id="session-copy-url-btn" type="button" class="ghost btn btn-xs copy-url-btn js-copy-url" data-copy-url="{{.Session.Href}}" data-copy-label="Copy URL" title="Copy session URL">Copy URL</button>
 <button id="session-share-btn" type="button" class="ghost btn btn-xs share-url-btn js-share-item" data-share-kind="session" data-share-url="{{.Session.Href}}" data-share-title="{{.Session.Title}}" data-session-id="{{.Session.SessionID}}" data-visibility="{{.Session.Visibility}}" data-discoverability="{{.Session.Discoverability}}" data-can-manage="{{if .Session.CanManage}}true{{else}}false{{end}}" aria-haspopup="dialog" title="Share session">Share</button>
@@ -1516,7 +1625,7 @@ __APP_HEAD__</head><body>
 {{if and .Owned .ShareID}}<span class="run-access-inline" data-run-access="{{.ID}}"><select class="chip-access-select js-run-vis is-vis-{{.Visibility}}" data-share-id="{{.ShareID}}" data-session-id="{{$.Session.SessionID}}" data-session-title="{{$.Session.Title}}" data-session-runs="{{$.Session.RunCount}}" aria-label="Run visibility" title="Change run visibility"><option value="private"{{if eq .Visibility "private"}} selected{{end}}>private</option><option value="squad"{{if eq .Visibility "squad"}} selected{{end}}>squad</option><option value="team"{{if eq .Visibility "team"}} selected{{end}}>team</option><option value="org"{{if eq .Visibility "org"}} selected{{end}}>org</option><option value="public"{{if eq .Visibility "public"}} selected{{end}}>public</option></select><select class="chip-access-select js-run-disc" data-share-id="{{.ShareID}}" aria-label="Run discoverability" title="Change run discoverability"><option value="hidden"{{if eq .Discoverability "hidden"}} selected{{end}}>hidden</option><option value="squad"{{if eq .Discoverability "squad"}} selected{{end}}>squad</option><option value="team"{{if eq .Discoverability "team"}} selected{{end}}>team</option><option value="org"{{if eq .Discoverability "org"}} selected{{end}}>org</option></select></span>{{else if $.SignedIn}}<a class="chip chip-vis chip-vis-{{.Visibility}}" data-run-vis-chip href="{{$.RunsFilter.WithVisibility .Visibility}}" title="{{visibilityTitle .Visibility false}}">{{.Visibility}}</a><a class="chip chip-disc" data-run-disc-chip href="{{$.RunsFilter.WithDiscoverability .Discoverability}}" title="{{discoverabilityTitle .Discoverability false}}">{{.Discoverability}}</a>{{else}}<span class="chip chip-vis chip-vis-{{.Visibility}}" data-run-vis-chip>{{.Visibility}}</span>{{end}}
 {{if .TokenSummary}}<span class="chip chip-tokens" title="{{.TokenDetail}}">{{.TokenSummary}}</span>{{end}}
 {{if .Expires}}<span class="badge"{{if .ExpiresTitle}} title="{{.ExpiresTitle}}"{{end}}>{{.Expires}}</span>{{end}}
-</div><div class="row" style="gap:6px">{{if and $.CanLaunch .Launch.Href}}<a class="ghost btn btn-xs launch-resume-btn{{if .Launch.NativeResume}} is-native-resume{{end}}" href="{{.Launch.Href}}" title="{{.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Launch.CompactLabel}}</span></a>{{end}}<button type="button" class="ghost btn btn-xs copy-url-btn js-copy-url" data-copy-url="{{$cleanHref}}" data-copy-label="Copy URL" title="Copy run URL">Copy URL</button><button type="button" class="ghost btn btn-xs share-url-btn js-share-item" data-share-kind="run" data-share-url="{{$cleanHref}}" data-share-title="{{.Label}}"{{if .ShareID}} data-share-id="{{.ShareID}}"{{end}} data-session-id="{{$.Session.SessionID}}" data-session-title="{{$.Session.Title}}" data-visibility="{{.Visibility}}" data-discoverability="{{.Discoverability}}" data-can-manage="{{if and .Owned .ShareID}}true{{else}}false{{end}}" aria-haspopup="dialog" title="Share run">Share</button>{{if .LastLookSubscribed}}<span class="lastlook-action-slot" data-lastlook-box="{{.LastLookSessionID}}">{{if eq .LastLookStatus "ready"}}<a class="btn btn-xs lastlook-brief-btn" data-lastlook-link href="{{.LastLookHref}}" title="LastLook ({{.LastLookVerdict}}) — Open pre-merge LastLook review with merge verdict, file-level diff triage, risk findings, and visual proof" data-plugin-tip="LastLook ({{.LastLookVerdict}}) — Open pre-merge LastLook review with merge verdict, file-level diff triage, risk findings, and visual proof">✦ LastLook →</a>{{else if or (eq .LastLookStatus "queued") (eq .LastLookStatus "processing")}}<a class="ghost btn btn-xs lastlook-brief-btn is-pending" data-lastlook-pending href="{{.LastLookHref}}" title="LastLook — Running pre-merge LastLook analysis (merge verdict, triaged diffs, risk findings, and visual proof); updates live when ready" data-plugin-tip="LastLook — Running pre-merge LastLook analysis (merge verdict, triaged diffs, risk findings, and visual proof); updates live when ready">⟳ Ready soon…</a>{{else if and .LastLookEnabled .Finalized}}<form method="POST" action="/app/marketplace/lastlook/request" class="js-lastlook-request-form" data-lastlook-session-id="{{.LastLookSessionID}}" data-lastlook-run-id="{{.ID}}" style="display:inline"><input type="hidden" name="session_id" value="{{.LastLookSessionID}}"><input type="hidden" name="run_id" value="{{.ID}}"><button class="ghost btn btn-xs lastlook-trigger-btn" type="submit" title="LastLook — Find out one last look before merge: merge verdict, file-level diff triage, risk findings, and visual proof for this run" data-plugin-tip="LastLook — Find out one last look before merge: merge verdict, file-level diff triage, risk findings, and visual proof for this run">✦ LastLook</button></form>{{end}}<span class="lastlook-soon-inline" data-lastlook-note hidden></span></span>{{end}}{{if .Owned}}<form class="del-one step-del-only step-foot-del" method="POST" action="/app/runs/delete"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="return_to" value="{{$.Session.Href}}"><button class="btn-step-delete" type="submit" title="Delete run {{.Label}}"><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete</span></button></form>{{end}}</div></div>
+</div><div class="row" style="gap:6px">{{if $.CanLaunch}}{{.CommitActionsHTML}}{{end}}{{if and $.CanLaunch .Launch.Href}}<a class="ghost btn btn-xs launch-resume-btn{{if .Launch.NativeResume}} is-native-resume{{end}}" href="{{.Launch.Href}}" title="{{.Launch.Title}}" data-launch-resume>{{launchResumeIcon}}<span>{{.Launch.CompactLabel}}</span></a>{{end}}<button type="button" class="ghost btn btn-xs copy-url-btn js-copy-url" data-copy-url="{{$cleanHref}}" data-copy-label="Copy URL" title="Copy run URL">Copy URL</button><button type="button" class="ghost btn btn-xs share-url-btn js-share-item" data-share-kind="run" data-share-url="{{$cleanHref}}" data-share-title="{{.Label}}"{{if .ShareID}} data-share-id="{{.ShareID}}"{{end}} data-session-id="{{$.Session.SessionID}}" data-session-title="{{$.Session.Title}}" data-visibility="{{.Visibility}}" data-discoverability="{{.Discoverability}}" data-can-manage="{{if and .Owned .ShareID}}true{{else}}false{{end}}" aria-haspopup="dialog" title="Share run">Share</button>{{if .LastLookSubscribed}}<span class="lastlook-action-slot" data-lastlook-box="{{.LastLookSessionID}}">{{if eq .LastLookStatus "ready"}}<a class="btn btn-xs lastlook-brief-btn" data-lastlook-link href="{{.LastLookHref}}" title="LastLook ({{.LastLookVerdict}}) — Open pre-merge LastLook review with merge verdict, file-level diff triage, risk findings, and visual proof" data-plugin-tip="LastLook ({{.LastLookVerdict}}) — Open pre-merge LastLook review with merge verdict, file-level diff triage, risk findings, and visual proof">✦ LastLook →</a>{{else if or (eq .LastLookStatus "queued") (eq .LastLookStatus "processing")}}<a class="ghost btn btn-xs lastlook-brief-btn is-pending" data-lastlook-pending href="{{.LastLookHref}}" title="LastLook — Running pre-merge LastLook analysis (merge verdict, triaged diffs, risk findings, and visual proof); updates live when ready" data-plugin-tip="LastLook — Running pre-merge LastLook analysis (merge verdict, triaged diffs, risk findings, and visual proof); updates live when ready">⟳ Ready soon…</a>{{else if and .LastLookEnabled .Finalized}}<form method="POST" action="/app/marketplace/lastlook/request" class="js-lastlook-request-form" data-lastlook-session-id="{{.LastLookSessionID}}" data-lastlook-run-id="{{.ID}}" style="display:inline"><input type="hidden" name="session_id" value="{{.LastLookSessionID}}"><input type="hidden" name="run_id" value="{{.ID}}"><button class="ghost btn btn-xs lastlook-trigger-btn" type="submit" title="LastLook — Find out one last look before merge: merge verdict, file-level diff triage, risk findings, and visual proof for this run" data-plugin-tip="LastLook — Find out one last look before merge: merge verdict, file-level diff triage, risk findings, and visual proof for this run">✦ LastLook</button></form>{{end}}<span class="lastlook-soon-inline" data-lastlook-note hidden></span></span>{{end}}{{if .Owned}}<form class="del-one step-del-only step-foot-del" method="POST" action="/app/runs/delete"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="return_to" value="{{$.Session.Href}}"><button class="btn-step-delete" type="submit" title="Delete run {{.Label}}"><svg class="del-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.75h5M2.75 4.25h10.5M12 4.25l-.55 8.1a1.25 1.25 0 0 1-1.25 1.15H5.8a1.25 1.25 0 0 1-1.25-1.15L4 4.25M6.75 7v4M9.25 7v4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Delete</span></button></form>{{end}}</div></div>
 </div>
 </li>
 {{end}}

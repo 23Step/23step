@@ -15,6 +15,8 @@
   const showLogoEl = document.getElementById("pref-show-logo");
   const showProgressEl = document.getElementById("pref-show-progress");
   const askIn23stepEl = document.getElementById("pref-ask-in-23step");
+  const commitReadyEl = document.getElementById("pref-commit-ready");
+  const autoLaunchCommitEl = document.getElementById("pref-auto-launch-commit-actions");
   const panelWidthEl = document.getElementById("pref-panel-width");
   const valPanelWidth = document.getElementById("val-panel-width");
   const dockDisplayEl = document.getElementById("pref-dock-display");
@@ -573,6 +575,8 @@
     showLogoEl.checked = p.showLogo !== false;
     if (showProgressEl) showProgressEl.checked = !!p.showProgressBar;
     if (askIn23stepEl) askIn23stepEl.checked = !!p.askIn23step;
+    if (commitReadyEl) commitReadyEl.checked = !!p.commitReady;
+    if (autoLaunchCommitEl) autoLaunchCommitEl.checked = !!p.autoLaunchCommitActions;
     if (panelWidthEl) {
       const pw = Number(p.panelWidthPx ?? 400);
       panelWidthEl.value = String(pw);
@@ -782,6 +786,8 @@
       showLogo: !!showLogoEl.checked,
       showProgressBar: showProgressEl ? !!showProgressEl.checked : false,
       askIn23step: askIn23stepEl ? !!askIn23stepEl.checked : false,
+      commitReady: commitReadyEl ? !!commitReadyEl.checked : false,
+      autoLaunchCommitActions: autoLaunchCommitEl ? !!autoLaunchCommitEl.checked : false,
       panelWidthPx: panelWidthEl ? Number(panelWidthEl.value) : 400,
       dockEdge: currentDockEdge,
       dockOffsetPct: currentDockOffsetPct,
@@ -848,6 +854,8 @@
     showLogoEl,
     showProgressEl,
     askIn23stepEl,
+    commitReadyEl,
+    autoLaunchCommitEl,
     dockLockedEl,
     notifyPrivateEl,
     notifyBackgroundEl,

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/23Step/23step/cli/pkg/viewer"
 	"github.com/23Step/23step/server/internal/tenant"
 )
 
@@ -301,6 +302,9 @@ func (s *Server) writeLocalLogin(w http.ResponseWriter, r *http.Request, code in
 	view["SetupMode"] = setupMode
 	if r != nil {
 		view["Header"] = s.pageHeader(r, "")
+		instr := viewer.CloudLoginAgentInstructions(s.agentMCPEndpoint(r))
+		view["AgentMeta"] = template.HTML(viewer.AgentMCPMetaTag(instr))
+		view["AgentHint"] = template.HTML(viewer.AgentMCPHiddenBlock(instr))
 	}
 	_ = localLoginTmpl.Execute(w, view)
 }
@@ -314,6 +318,7 @@ __SMARTLOOK__
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">
+{{.AgentMeta}}
 <title>{{if .SetupMode}}Create Admin Account{{else}}Sign in{{end}} · 23step</title>
 __APP_HEAD__
 <style>
@@ -334,6 +339,7 @@ __APP_HEAD__
 <body class="gate-page">
 {{.Header}}
 <main class="gate">
+  {{.AgentHint}}
   <section class="card">
     <div class="gate-mark" aria-hidden="true"><img src="/app/mark.png" width="28" height="28" alt=""></div>
     {{if .SetupMode}}

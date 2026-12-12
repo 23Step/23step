@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/viewer"
 	"github.com/23Step/23step/server/internal/preview"
 	"github.com/23Step/23step/server/internal/tenant"
 )
@@ -308,7 +309,10 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		replayAgentInstr := viewer.CloudReplayAgentInstructions(s.agentMCPEndpoint(r), "run", doc.ShareID)
 		page := insertSmartlook(stepHTML)
+		page = strings.ReplaceAll(page, "__AGENT_META__", viewer.AgentMCPMetaTag(replayAgentInstr))
+		page = strings.ReplaceAll(page, "__AGENT_HINT__", viewer.AgentMCPHiddenBlock(replayAgentInstr))
 		page = strings.ReplaceAll(page, "__LAUNCH_CONTROL__", launchControl)
 		page = strings.ReplaceAll(page, "__PAGE_TITLE__", html.EscapeString(pageTitle))
 		page = strings.ReplaceAll(page, "__SEO_HEAD__", string(seoHead))

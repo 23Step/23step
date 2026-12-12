@@ -28,6 +28,7 @@ __HEAD_PRE__
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">
 <link rel="alternate" type="application/json" href="/s/__SHARE_ID__.json">
+__AGENT_META__
 <title>__PAGE_TITLE__</title>
 __SEO_HEAD__
 __HEAD_LINKS__
@@ -41,6 +42,7 @@ __HEAD_LINKS__
 </header>
 __PUBLIC_BANNER__
 <main class="wrap viewer-wrap layout">
+  __AGENT_HINT__
   <div class="stage-wrap">
     <section id="promptcard" class="prompt-card" hidden>
       <div class="prompt-head">

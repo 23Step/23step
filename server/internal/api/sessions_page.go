@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/viewer"
 	"github.com/23Step/23step/server/internal/tenant"
 )
 
@@ -1091,6 +1092,7 @@ func (s *Server) sessionDetailPage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	sessionAgentInstr := viewer.CloudReplayAgentInstructions(s.agentMCPEndpoint(r), "session", sessionSummary.SessionID)
 	w.Header().Set("Content-Security-Policy", stepsPageCSP())
 	compressHTML(w)
 	if err := sessionDetailTmpl.Execute(w, map[string]any{
@@ -1105,6 +1107,8 @@ func (s *Server) sessionDetailPage(w http.ResponseWriter, r *http.Request) {
 		"CanLaunch":      canLaunch,
 		"PublicBanner":   publicBanner,
 		"Header":         s.publicOrPageHeader(r, "sessions", r.URL.RequestURI()),
+		"AgentMeta":      template.HTML(viewer.AgentMCPMetaTag(sessionAgentInstr)),
+		"AgentHint":      template.HTML(viewer.AgentMCPHiddenBlock(sessionAgentInstr)),
 	}); err != nil {
 		log.Printf("session detail page: %v", err)
 	}
@@ -1432,11 +1436,12 @@ __APP_HEAD__</head><body>
 </main>
 `+stepsPreviewScript+`</body></html>`, "__APP_HEAD__", appHeadLinks, 1))))
 
-var sessionDetailTmpl = template.Must(template.New("session_detail").Funcs(sessionsTemplateFuncs).Parse(insertSmartlook(strings.Replace(`<!DOCTYPE html><html lang="en"><head>__SMARTLOOK__<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png"><title>{{.Session.Title}} · Session</title>
+var sessionDetailTmpl = template.Must(template.New("session_detail").Funcs(sessionsTemplateFuncs).Parse(insertSmartlook(strings.Replace(`<!DOCTYPE html><html lang="en"><head>__SMARTLOOK__<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">{{.AgentMeta}}<title>{{.Session.Title}} · Session</title>
 __APP_HEAD__</head><body>
 {{.Header}}
 {{.PublicBanner}}
 <main class="wrap wide stack">
+{{.AgentHint}}
 <section class="card stack-sm" data-session-detail-hero>
 <div class="session-head">
 <div class="session-title-group">

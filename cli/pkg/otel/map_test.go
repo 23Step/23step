@@ -510,3 +510,59 @@ func TestDecodeTracesAcceptsHexAndBase64OTLPJSON(t *testing.T) {
 		t.Fatalf("span id = %q, want 0102030405060708", evs[0].SpanID)
 	}
 }
+
+func TestFromSpansExtractsSafeLaunchID(t *testing.T) {
+	payload := []byte(`{
+		"resourceSpans": [{
+			"resource": {"attributes": [
+				{"key":"step23.session_id","value":{"stringValue":"claude-agent-lnch-1"}},
+				{"key":"step23.launch_id","value":{"stringValue":"lnch_abc123456789"}}
+			]},
+			"scopeSpans": [{
+				"spans": [{
+					"traceId": "0102030405060708090a0b0c0d0e0f10",
+					"spanId": "0102030405060709",
+					"name": "gen_ai.client.hook.UserPromptSubmit",
+					"startTimeUnixNano": "1733100000000000000",
+					"endTimeUnixNano": "1733100001000000000",
+					"attributes": [
+						{"key":"gen_ai.client.hook.event","value":{"stringValue":"UserPromptSubmit"}},
+						{"key":"gen_ai.input.messages","value":{"stringValue":"Fix failing tests"}}
+					]
+				}]
+			}]
+		}, {
+			"resource": {"attributes": [
+				{"key":"step23.session_id","value":{"stringValue":"claude-agent-lnch-bad"}},
+				{"key":"step23.launch_id","value":{"stringValue":"../escape"}}
+			]},
+			"scopeSpans": [{
+				"spans": [{
+					"traceId": "0102030405060708090a0b0c0d0e0f11",
+					"spanId": "010203040506070a",
+					"name": "gen_ai.client.hook.UserPromptSubmit",
+					"startTimeUnixNano": "1733100000000000000",
+					"endTimeUnixNano": "1733100001000000000",
+					"attributes": [
+						{"key":"gen_ai.client.hook.event","value":{"stringValue":"UserPromptSubmit"}},
+						{"key":"gen_ai.input.messages","value":{"stringValue":"Bad id"}}
+					]
+				}]
+			}]
+		}]
+	}`)
+	rs, err := DecodeTraces(payload, true)
+	if err != nil {
+		t.Fatalf("DecodeTraces: %v", err)
+	}
+	evs, rej := FromSpans(rs)
+	if rej != 0 || len(evs) != 2 {
+		t.Fatalf("got %d events (rej=%d)", len(evs), rej)
+	}
+	if evs[0].LaunchID != "lnch_abc123456789" {
+		t.Fatalf("expected LaunchID lnch_abc123456789, got %q", evs[0].LaunchID)
+	}
+	if evs[1].LaunchID != "" {
+		t.Fatalf("expected unsafe launch_id to be rejected, got %q", evs[1].LaunchID)
+	}
+}

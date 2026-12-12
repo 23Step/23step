@@ -3,12 +3,15 @@
 package launcher
 
 import (
+	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"unicode/utf8"
@@ -226,7 +229,7 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.Env = prependPathDir(cleanChildEnv(os.Environ()), filepath.Dir(binPath))
+	cmd.Env = append(prependPathDir(cleanChildEnv(os.Environ()), filepath.Dir(binPath)), "STEP23_LAUNCH_ID="+jobID)
 	configureDetachedProcess(cmd)
 
 	if err := cmd.Start(); err != nil {
@@ -253,11 +256,13 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 	}
 
 	done := make(chan struct{})
+	harnessID := info.ID
 	go func() {
 		defer close(done)
 		waitErr := cmd.Wait()
 		_ = logFile.Close()
 		tail := readRedactedLogTail(logPath, maxOutputTailBytes, !opt.DisablePIIRedaction)
+		detectedSessionID := extractLaunchedSessionID(harnessID, logPath)
 		exitCode := 0
 		if waitErr != nil {
 			exitCode = 1
@@ -274,6 +279,7 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 					OutputTail:     tail,
 					Error:          fmt.Sprintf("%s exited with status %d", binary, exitCode),
 					ExitCode:       &exitCode,
+					SessionID:      detectedSessionID,
 				})
 			}
 			return
@@ -286,6 +292,7 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 				CommandPreview: safePreview,
 				OutputTail:     tail,
 				ExitCode:       &exitCode,
+				SessionID:      detectedSessionID,
 			})
 		}
 	}()
@@ -572,6 +579,7 @@ func cleanChildEnv(env []string) []string {
 			"STEP23_RUN_ID",
 			"STEP23_SESSION_ID",
 			"STEP23_CONVERSATION_ID",
+			"STEP23_LAUNCH_ID",
 			"STEP23_STATE_DIR",
 			"STEP23_TOKEN",
 			"STEP23_LOCAL_TOKEN",
@@ -629,4 +637,76 @@ func truncateTail(s string, maxBytes int) string {
 		cut = cut[1:]
 	}
 	return strings.TrimSpace(cut)
+}
+
+var reCodexSessionIDLine = regexp.MustCompile(`(?i)^session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b`)
+
+// extractLaunchedSessionID parses structured CLI startup/stream-json session identifiers
+// emitted by harnesses such as Cursor CLI (`--output-format stream-json`) and Codex CLI
+// (`codex exec`) into canonical 23step session IDs.
+func extractLaunchedSessionID(harnessID, logPath string) string {
+	switch harnessID {
+	case "cursor", "codex":
+	default:
+		return ""
+	}
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+
+	if harnessID == "codex" {
+		sc := bufio.NewScanner(io.LimitReader(f, 16*1024))
+		sc.Buffer(make([]byte, 4096), 64*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if m := reCodexSessionIDLine.FindStringSubmatch(line); len(m) == 2 {
+				return "codex-agent-" + strings.ToLower(m[1])
+			}
+		}
+		return ""
+	}
+
+	// Cursor CLI runs with `--output-format stream-json`; look for system/init/result frames
+	// containing a safe session_id.
+	sc := bufio.NewScanner(io.LimitReader(f, 128*1024))
+	sc.Buffer(make([]byte, 8192), 256*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if !strings.HasPrefix(line, "{") || !strings.Contains(line, "session_id") {
+			continue
+		}
+		var frame struct {
+			Type      string `json:"type"`
+			SessionID string `json:"session_id"`
+		}
+		if json.Unmarshal([]byte(line), &frame) != nil {
+			continue
+		}
+		t := strings.ToLower(strings.TrimSpace(frame.Type))
+		if t != "system" && t != "result" && t != "init" {
+			continue
+		}
+		sid := strings.TrimSpace(frame.SessionID)
+		if contract.IsSafeLaunchID(sid) {
+			return "cursor-agent-" + sanitizeLaunchSessionToken(sid)
+		}
+	}
+	return ""
+}
+
+func sanitizeLaunchSessionToken(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		if b.Len() >= 100 {
+			break
+		}
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }

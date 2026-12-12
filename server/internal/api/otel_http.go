@@ -166,6 +166,8 @@ func (s *Server) storeTraceEvents(ctx context.Context, p tenant.Principal, event
 		finUnix        int64
 		thinkingLevel  string
 		est            *estHint
+		launchID       string
+		launchBg       bool
 		evs            []tenant.TraceEvent
 	}
 	groups := map[string]*group{}
@@ -273,6 +275,13 @@ func (s *Server) storeTraceEvents(ctx context.Context, p tenant.Principal, event
 		if ev.ThinkingLevel != "" {
 			g.thinkingLevel = ev.ThinkingLevel
 		}
+		if ev.LaunchID != "" {
+			isBg := ev.IsBackground || g.run.IsBackground
+			if g.launchID == "" || (g.launchBg && !isBg) {
+				g.launchID = ev.LaunchID
+				g.launchBg = isBg
+			}
+		}
 		if ev.ProgressPct > 0 || ev.EstimatedSteps > 0 || ev.ETASeconds > 0 {
 			curWork := (g.run.EventCount+len(g.evs)+1)/2 + g.run.CommandCount + g.run.FrameCount
 			g.est = &estHint{pct: ev.ProgressPct, estSteps: ev.EstimatedSteps, etaSecs: ev.ETASeconds, curWork: curWork}
@@ -291,6 +300,9 @@ func (s *Server) storeTraceEvents(ctx context.Context, p tenant.Principal, event
 		g := groups[id]
 		if err := s.accounts.InsertTraceEvents(ctx, p, g.evs); err != nil {
 			return stored, rejected, planLimited, runID, shareID, err
+		}
+		if g.launchID != "" && owner != "" {
+			_ = s.accounts.LinkSessionLaunchRun(ctx, p, owner, g.launchID, g.run.SessionID, g.run.ID, g.launchBg)
 		}
 		s.recordPassiveInventoryFromTraceEvents(ctx, p.OrgID, p.Email, g.run, g.evs)
 		if s.live != nil {

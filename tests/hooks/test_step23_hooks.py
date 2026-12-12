@@ -1793,5 +1793,47 @@ class UnrecoveredGenericErrorTests(unittest.TestCase):
                         os.environ[k] = old
 
 
+class LaunchIDPropagationTests(unittest.TestCase):
+    def test_step23_launch_id_attaches_to_otlp_spans_resources_and_cursor_env(self):
+        from step23.core.otlp import _build_resource_attrs, make_span
+        from step23.harnesses.cursor.auth import _build_otel_fallback_env
+
+        prev = os.environ.get("STEP23_LAUNCH_ID")
+        try:
+            os.environ["STEP23_LAUNCH_ID"] = "lnch_hook_test_123"
+            res = _build_resource_attrs(session_id="claude-agent-s1", run_id="run_1", client_name="claude")
+            self.assertEqual(res.get("step23.launch_id"), "lnch_hook_test_123")
+
+            sp = make_span("claude-agent-s1", "s1", "run_1", "claude", "", "UserPromptSubmit", "seed", 1000, {})
+            attr_map = {kv["key"]: kv["value"]["stringValue"] for kv in sp["attributes"]}
+            self.assertEqual(attr_map.get("step23.launch_id"), "lnch_hook_test_123")
+
+            class _FakeHelper:
+                LOCAL_NOAUTH_KEY = "__local__"
+
+                @staticmethod
+                def resolve_hostname():
+                    return "devbox"
+
+            cenv = _build_otel_fallback_env(
+                "http://127.0.0.1:8787", "__local__", "cursor-agent-c1", "run_c1", _FakeHelper(), {}
+            )
+            self.assertIn("step23.launch_id=lnch_hook_test_123", cenv.get("OTEL_RESOURCE_ATTRIBUTES", ""))
+
+            # Unsafe IDs must be rejected everywhere.
+            os.environ["STEP23_LAUNCH_ID"] = "../escape"
+            res_bad = _build_resource_attrs(session_id="claude-agent-s1", run_id="run_1", client_name="claude")
+            self.assertNotIn("step23.launch_id", res_bad)
+            cenv_bad = _build_otel_fallback_env(
+                "http://127.0.0.1:8787", "__local__", "cursor-agent-c1", "run_c1", _FakeHelper(), {}
+            )
+            self.assertNotIn("step23.launch_id=", cenv_bad.get("OTEL_RESOURCE_ATTRIBUTES", ""))
+        finally:
+            if prev is None:
+                os.environ.pop("STEP23_LAUNCH_ID", None)
+            else:
+                os.environ["STEP23_LAUNCH_ID"] = prev
+
+
 if __name__ == "__main__":
     unittest.main()

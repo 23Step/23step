@@ -219,6 +219,14 @@ def _build_otel_fallback_env(
     extra = "step23.session_id=" + session_id
     if run_id:
         extra += ",step23.run_id=" + run_id
+    launch_id = os.environ.get("STEP23_LAUNCH_ID", "").strip()
+    if (
+        3 <= len(launch_id) <= 128
+        and launch_id[0] not in ("-", ".")
+        and ".." not in launch_id
+        and all(ch.isalnum() or ch in ("-", "_", ".") for ch in launch_id)
+    ):
+        extra += ",step23.launch_id=" + launch_id
     otel_host = resolve_otel_hostname(helper, payload)
     if otel_host:
         extra += ",host.name=" + otel_host + ",step23.hostname=" + otel_host

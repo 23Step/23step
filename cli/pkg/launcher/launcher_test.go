@@ -333,3 +333,86 @@ func TestStartDetachedSecurityGuardsAndRedaction(t *testing.T) {
 		t.Fatalf("expected STEP23_TOKEN scrubbed from child env, got %q", updates[1].OutputTail)
 	}
 }
+
+func TestStartDetachedInjectsLaunchIDAndExtractsSessionID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fixture requires POSIX")
+	}
+	home := t.TempDir()
+	ws := filepath.Join(home, "repo")
+	logDir := filepath.Join(home, "logs")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify parent STEP23_LAUNCH_ID is replaced with the job's own ID and Codex/Cursor logs extract session IDs.
+	t.Setenv("STEP23_LAUNCH_ID", "lnch_stale_parent")
+
+	t.Run("codex banner session id and STEP23_LAUNCH_ID env", func(t *testing.T) {
+		mockCodex := filepath.Join(home, "mock-codex")
+		const codexUUID = "12345678-9abc-def0-1234-56789abcdef0"
+		script := "#!/bin/sh\necho \"OpenAI Codex v0.1\"\necho \"session id: " + codexUUID + "\"\necho \"LAUNCH_ENV=$STEP23_LAUNCH_ID\"\nexit 0\n"
+		if err := os.WriteFile(mockCodex, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var mu sync.Mutex
+		var updates []contract.UpdateSessionLaunchStatusRequest
+		h, err := StartDetached(contract.SessionLaunchJob{
+			ID: "lnch_codex_env_1", Harness: "codex", Workspace: ws, PermissionMode: "default", Mode: "new", EffectivePrompt: "hi",
+		}, Options{
+			HomeDir: home, LogDir: logDir,
+			LookPath: func(string) (string, error) { return mockCodex, nil },
+			OnStatus: func(u contract.UpdateSessionLaunchStatusRequest) {
+				mu.Lock()
+				updates = append(updates, u)
+				mu.Unlock()
+			},
+		})
+		if err != nil {
+			t.Fatalf("StartDetached codex failed: %v", err)
+		}
+		<-h.Done
+		mu.Lock()
+		defer mu.Unlock()
+		if len(updates) != 2 {
+			t.Fatalf("expected 2 updates, got %d", len(updates))
+		}
+		if !strings.Contains(updates[1].OutputTail, "LAUNCH_ENV=lnch_codex_env_1") {
+			t.Fatalf("expected STEP23_LAUNCH_ID=lnch_codex_env_1 in child env, got:\n%s", updates[1].OutputTail)
+		}
+		wantSess := "codex-agent-" + codexUUID
+		if updates[1].SessionID != wantSess {
+			t.Fatalf("expected extracted SessionID %q, got %q", wantSess, updates[1].SessionID)
+		}
+	})
+
+	t.Run("cursor stream-json session id extraction ignores untrusted assistant text", func(t *testing.T) {
+		mockCursor := filepath.Join(home, "mock-cursor")
+		script := "#!/bin/sh\necho '{\"type\":\"assistant\",\"session_id\":\"fake-from-text\"}'\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"cur-real-99\"}'\nexit 0\n"
+		if err := os.WriteFile(mockCursor, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var mu sync.Mutex
+		var last contract.UpdateSessionLaunchStatusRequest
+		h, err := StartDetached(contract.SessionLaunchJob{
+			ID: "lnch_cursor_stream_1", Harness: "cursor", Workspace: ws, PermissionMode: "default", Mode: "new", EffectivePrompt: "hi",
+		}, Options{
+			HomeDir: home, LogDir: logDir,
+			LookPath: func(string) (string, error) { return mockCursor, nil },
+			OnStatus: func(u contract.UpdateSessionLaunchStatusRequest) {
+				mu.Lock()
+				last = u
+				mu.Unlock()
+			},
+		})
+		if err != nil {
+			t.Fatalf("StartDetached cursor failed: %v", err)
+		}
+		<-h.Done
+		mu.Lock()
+		defer mu.Unlock()
+		if last.SessionID != "cursor-agent-cur-real-99" {
+			t.Fatalf("expected cursor-agent-cur-real-99, got %q", last.SessionID)
+		}
+	})
+}

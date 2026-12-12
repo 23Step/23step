@@ -784,5 +784,25 @@ exit 0
 			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Finish local agy native resume"));
 			return !!row && row.querySelector(".launch-job-exp") && row.querySelector(".launch-job-exp").textContent.includes("--conversation conv-br-agy-1 -p Finish local agy native resume");
 		})()`)
+
+		// Verify the resumed launch renders clickable Session links in both collapsed row and expanded panel,
+		// and clicking it navigates straight to /app/sessions/gemini-agent-conv-br-agy-1.
+		linkHref := evalLocalJS(t, `(() => {
+			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Finish local agy native resume"));
+			const rowLink = row && row.querySelector('.launch-job-right a[data-launch-link="session"]');
+			const expLink = row && row.querySelector('.launch-job-exp a[data-launch-link="session"]');
+			if (!rowLink || !expLink) return "";
+			return rowLink.getAttribute("href") + "|" + expLink.getAttribute("href");
+		})()`)
+		wantSessPath := "/app/sessions/gemini-agent-conv-br-agy-1"
+		if linkHref != wantSessPath+"|"+wantSessPath {
+			t.Fatalf("expected session links %q in row and expanded panel, got %q", wantSessPath, linkHref)
+		}
+		// Verify clicking the session link navigates directly to the session detail page.
+		evalLocalJS(t, `(() => {
+			const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Finish local agy native resume"));
+			row.querySelector('.launch-job-right a[data-launch-link="session"]').click();
+		})()`)
+		waitLocalJS(t, `location.pathname === "/app/sessions/gemini-agent-conv-br-agy-1"`)
 	})
 }

@@ -224,12 +224,12 @@ func TestPlayButtonIgnoresAllFilteredFramesInChrome(t *testing.T) {
 	waitJS(t, ws, `!!window.__step && document.getElementById("play") && !document.getElementById("play").disabled && document.getElementById("play").textContent === "Play"`)
 	evalJS(t, ws, installPlayRecorder)
 
-	// 1a. Default exclusion (-tool_call,-tool_result) skips indices 4 and 5!
+	// 1a. Default "all" filter visits all 8 moments (including tool_call 4 and tool_result 5).
 	evalJS(t, ws, `window.__step.show(0); window.__playFromCurrent(); "ok"`)
 	waitJS(t, ws, `!window.__step.playing && window.__step.index === 7`)
 	gotDefault := evalJS(t, ws, `(function(){ clearInterval(window.__playPoll); return window.__visited.join(","); })()`)
-	if gotDefault != "0,1,2,3,6,7" {
-		t.Fatalf("default-filtered playback visited %q, want 0,1,2,3,6,7", gotDefault)
+	if gotDefault != "0,1,2,3,4,5,6,7" {
+		t.Fatalf("default all-filter playback visited %q, want 0,1,2,3,4,5,6,7", gotDefault)
 	}
 
 	// 1b. Search filter ("billing") matches [2, 4, 5, 6] (including tool_call 4 & tool_result 5).
@@ -299,7 +299,7 @@ func TestPlayButtonIgnoresAllFilteredFramesInChrome(t *testing.T) {
 		inp.value = "no-match-zzz";
 		inp.dispatchEvent(new Event("input", {bubbles: true}));
 		var zeroDisabled = document.getElementById("play").disabled;
-		// Jump to tool_call (4) via search, then clear search -> steps off filtered tool_call & restores default filter.
+		// Jump to tool_call (4) via search, then clear search -> stays on tool_call (4) under default "all" filter.
 		inp.value = "read_billing_config";
 		inp.dispatchEvent(new Event("input", {bubbles: true}));
 		var onToolIdx = window.__step.index;
@@ -318,7 +318,7 @@ func TestPlayButtonIgnoresAllFilteredFramesInChrome(t *testing.T) {
 			tcRestored: tcRestored
 		});
 	})()`)
-	if noMatchJSON != `{"promptOnlyDisabled":true,"promptOnlyFC":"0 / 0","zeroDisabled":true,"onToolIdx":4,"afterClearIdx":6,"afterClearDisabled":false,"tcRestored":true}` {
+	if noMatchJSON != `{"promptOnlyDisabled":true,"promptOnlyFC":"0 / 0","zeroDisabled":true,"onToolIdx":4,"afterClearIdx":4,"afterClearDisabled":false,"tcRestored":false}` {
 		t.Fatalf("unexpected zero-match/clear search behavior: %s", noMatchJSON)
 	}
 
@@ -356,12 +356,14 @@ func TestPlayButtonIgnoresAllFilteredFramesInChrome(t *testing.T) {
 		t.Fatalf("unexpected 0-error filtered stage state: %s", emptyErrJSON)
 	}
 
-	// --- 3. Run 3 (Live): Landing on filtered-out tail tool_call (?step=3) shows Play (not Live) and plays allowed frames [0, 1] -> Live ---
+	// --- 3. Run 3 (Live): Direct ?step=3 opens unfiltered ("all"), and applying an explicit event filter that hides tail tool_call shows Play (not Live) and plays allowed frames [0, 1] -> Live ---
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + shLive.ShareID + "?step=3"})
 	time.Sleep(350 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `!!window.__step && window.__step.index === 2`)
+	waitJS(t, ws, `!!window.__step && window.__step.index === 2 && window.__step.eventFilterMode === "all"`)
 	evalJS(t, ws, installPlayRecorder)
+	// Explicitly exclude tool_call on the live run and seek onto filtered-out tail index 2 to verify Play ignores it.
+	evalJS(t, ws, `window.__step.setEventFilter("-tool_call"); window.__step.show(2); "ok"`)
 	liveTailBefore := evalJS(t, ws, `JSON.stringify({
 		text: document.getElementById("play").textContent,
 		isLive: document.getElementById("play").classList.contains("is-live"),

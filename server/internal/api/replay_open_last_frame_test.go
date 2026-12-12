@@ -172,13 +172,13 @@ func TestReplayAlwaysOpensAtLastFrameInChrome(t *testing.T) {
 		return s
 	}
 
-	// 1. Bare finalized URL opens on last default-allowed frame (4 = assistant_response), skipping excluded tool_call (5).
+	// 1. Bare finalized URL opens with "all" filter on the very last frame (5 = tool_call).
 	navAndWait(ts.URL+"/s/"+sh1.ShareID, `!!window.__step && document.getElementById("play") && !document.getElementById("play").disabled && document.getElementById("play").textContent === "Play"`)
-	if got := readSnap(); got.Opening != 4 || got.Idx != 4 || got.FC != "05 / 05" || got.Search != "" || !got.EmptyHidden || got.Live {
+	if got := readSnap(); got.Opening != 5 || got.Idx != 5 || got.FC != "06 / 06" || got.Search != "" || !got.EmptyHidden || got.Live {
 		t.Fatalf("bare finalized open mismatch: %+v", got)
 	}
 
-	// Pressing Play from the last frame wraps to frame 0 and plays through [0,1,2,3,4].
+	// Pressing Play from the last frame wraps to frame 0 and plays through [0,1,2,3,4,5].
 	evalJS(t, ws, `(function(){
 		var sp = document.getElementById("speed");
 		var opt = document.createElement("option");
@@ -190,9 +190,9 @@ func TestReplayAlwaysOpensAtLastFrameInChrome(t *testing.T) {
 		}, 10);
 		document.getElementById("play").click();
 	})()`)
-	waitJS(t, ws, `!window.__step.playing && window.__step.index === 4 && window.__visited.length >= 5`)
-	if visited := evalJS(t, ws, `(function(){ clearInterval(window.__poll); return window.__visited.join(","); })()`); visited != "0,1,2,3,4" {
-		t.Fatalf("Play wrap from last frame visited %q, want 0,1,2,3,4", visited)
+	waitJS(t, ws, `!window.__step.playing && window.__step.index === 5 && window.__visited.length >= 6`)
+	if visited := evalJS(t, ws, `(function(){ clearInterval(window.__poll); return window.__visited.join(","); })()`); visited != "0,1,2,3,4,5" {
+		t.Fatalf("Play wrap from last frame visited %q, want 0,1,2,3,4,5", visited)
 	}
 
 	// 2. ?event=all opens at very last frame (5 = tool_call).
@@ -213,20 +213,20 @@ func TestReplayAlwaysOpensAtLastFrameInChrome(t *testing.T) {
 		t.Fatalf("?errors=1 open mismatch: %+v", got)
 	}
 
-	// 5. ?view=preview opens at very last frame (5), ?view=raw opens at last default-allowed frame (4).
+	// 5. ?view=preview and ?view=raw both default to "all" and open at very last frame (5).
 	navAndWait(ts.URL+"/s/"+sh1.ShareID+"?view=preview", `!!window.__step && window.__step.view === "preview"`)
 	if got := readSnap(); got.Opening != 5 || got.Idx != 5 || got.FC != "06 / 06" || !got.EmptyHidden {
 		t.Fatalf("?view=preview open mismatch: %+v", got)
 	}
 	navAndWait(ts.URL+"/s/"+sh1.ShareID+"?view=raw", `!!window.__step && window.__step.view === "raw"`)
-	if got := readSnap(); got.Opening != 4 || got.Idx != 4 || got.FC != "05 / 05" || !got.EmptyHidden {
+	if got := readSnap(); got.Opening != 5 || got.Idx != 5 || got.FC != "06 / 06" || !got.EmptyHidden {
 		t.Fatalf("?view=raw open mismatch: %+v", got)
 	}
 
 	// 6. Explicit deep links (?step=1, ?index=1, ?frame=1) still honor target, and popstate to bare URL returns to last frame cleanly.
 	navAndWait(ts.URL+"/s/"+sh1.ShareID+"?step=1&view=raw", `!!window.__step && window.__step.view === "raw" && window.__step.index === 0`)
 	evalJS(t, ws, `history.pushState(null, "", "/s/`+sh1.ShareID+`"); window.dispatchEvent(new PopStateEvent("popstate"));`)
-	waitJS(t, ws, `window.__step.view === "context" && window.__step.index === 4 && location.search === ""`)
+	waitJS(t, ws, `window.__step.view === "context" && window.__step.index === 5 && location.search === ""`)
 
 	navAndWait(ts.URL+"/s/"+sh1.ShareID+"?index=1", `!!window.__step && window.__step.index === 1`)
 	navAndWait(ts.URL+"/s/"+sh1.ShareID+"?frame=1", `!!window.__step && window.__step.index === 0`)
@@ -237,9 +237,9 @@ func TestReplayAlwaysOpensAtLastFrameInChrome(t *testing.T) {
 		t.Fatalf("prompt-only search + ?screenshots=1 open mismatch: %+v", got)
 	}
 
-	// 8. Live (unfinalized) run ending in default-excluded tool_call opens at last allowed frame (1) in Live mode and auto-advances.
+	// 8. Live (unfinalized) run ending in tool_call opens with "all" filter at last frame (2) in Live mode and auto-advances.
 	navAndWait(ts.URL+"/s/"+sh2.ShareID, `!!window.__step && window.__step.live === true && document.getElementById("play").classList.contains("is-live")`)
-	if got := readSnap(); got.Opening != 1 || got.Idx != 1 || got.FC != "02 / 02" || got.Search != "" || !got.EmptyHidden || got.PlayText != "Live" {
+	if got := readSnap(); got.Opening != 2 || got.Idx != 2 || got.FC != "03 / 03" || got.Search != "" || !got.EmptyHidden || got.PlayText != "Live" {
 		t.Fatalf("live tail open mismatch: %+v", got)
 	}
 	if behind := evalJS(t, ws, `String(document.getElementById("golive").classList.contains("is-behind"))`); behind != "false" {
@@ -250,5 +250,37 @@ func TestReplayAlwaysOpensAtLastFrameInChrome(t *testing.T) {
 		X: 120, Y: 90, WindowTitle: "Ready", App: "Chrome", URL: "http://127.0.0.1/ready",
 	}, false)
 	putPNG(t, liveUp3.UploadURL, gridLabeled(t, "Ready", 120, 90))
-	waitJS(t, ws, `window.__step.index === 3 && document.getElementById("framecount").textContent === "03 / 03" && window.__step.live === true`)
+	waitJS(t, ws, `window.__step.index === 3 && document.getElementById("framecount").textContent === "04 / 04" && window.__step.live === true`)
+
+	// 9. Opening a run from the Live Widget always defaults to "all" filter (never inheriting previous filter or stale localStorage),
+	//    even when clicking "Open live ->" on a different run or re-opening the currently filtered run.
+	evalJS(t, ws, `localStorage.setItem("step23_step_event_filters_v2", JSON.stringify({mode:"include",keys:["command"]}));`)
+	navAndWait(ts.URL+"/s/"+sh1.ShareID, `!!window.__step && window.__step.eventFilterMode === "all" && !!window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized()`)
+	evalJS(t, ws, `document.querySelector('#contextkinds [data-kind-filter="command"]').click();`)
+	waitJS(t, ws, `window.__step.eventFilterMode === "include" && location.search.indexOf("event=command") >= 0`)
+	// Expand Live Widget dock and click the live run's "Open live ->" link.
+	evalJS(t, ws, `var tbtn = document.querySelector("[data-dock-toggle]"); if (tbtn && document.querySelector("[data-dock-panel]").hidden) tbtn.click(); "ok"`)
+	waitJS(t, ws, `!!document.querySelector('[data-agent-row="`+r2.RunID+`"] .agent-step-link') || !!document.querySelector('[data-session-toggle="run:`+r2.RunID+`"]')`)
+	evalJS(t, ws, `(function(){
+		var row = document.querySelector('[data-agent-row="`+r2.RunID+`"] .agent-step-link');
+		if (!row) {
+			var st = document.querySelector('[data-session-toggle="run:`+r2.RunID+`"]');
+			if (st) st.click();
+		}
+		return "ok";
+	})()`)
+	waitJS(t, ws, `!!document.querySelector('[data-agent-row="`+r2.RunID+`"] .agent-step-link')`)
+	evalJS(t, ws, `document.querySelector('[data-agent-row="`+r2.RunID+`"] .agent-step-link').click(); "ok"`)
+	waitJS(t, ws, `location.pathname === "/s/`+sh2.ShareID+`" && window.__step && window.__step.shareID === "`+sh2.ShareID+`" && window.__step.eventFilterMode === "all"`)
+	if got := evalJS(t, ws, `JSON.stringify({mode: window.__step.eventFilterMode, active: Array.prototype.map.call(document.querySelectorAll('#contextkinds .kind-pill.is-on'), function(b){ return b.getAttribute('data-kind-filter'); }).join(','), fc: document.getElementById("framecount").textContent, search: location.search})`); got != `{"mode":"all","active":"all","fc":"04 / 04","search":""}` {
+		t.Fatalf("live widget open run filter mismatch: %s", got)
+	}
+	// Filter the live run to "command", then click "Open live ->" on the SAME run in the Live Widget -> resets back to "all"!
+	evalJS(t, ws, `document.querySelector('#contextkinds [data-kind-filter="command"]').click();`)
+	waitJS(t, ws, `window.__step.eventFilterMode === "include" && location.search.indexOf("event=command") >= 0`)
+	evalJS(t, ws, `document.querySelector('[data-agent-row="`+r2.RunID+`"] .agent-step-link').click(); "ok"`)
+	waitJS(t, ws, `location.pathname === "/s/`+sh2.ShareID+`" && location.search === "" && window.__step && window.__step.eventFilterMode === "all"`)
+	if got := evalJS(t, ws, `JSON.stringify({mode: window.__step.eventFilterMode, active: Array.prototype.map.call(document.querySelectorAll('#contextkinds .kind-pill.is-on'), function(b){ return b.getAttribute('data-kind-filter'); }).join(','), fc: document.getElementById("framecount").textContent})`); got != `{"mode":"all","active":"all","fc":"04 / 04"}` {
+		t.Fatalf("live widget re-open same run filter mismatch: %s", got)
+	}
 }

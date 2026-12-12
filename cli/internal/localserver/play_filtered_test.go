@@ -159,8 +159,8 @@ func TestPlayButtonIgnoresFilteredFramesInChrome(t *testing.T) {
 	ws := startAndConnectTourChrome(t, chrome, ts.URL+"/s/"+runID)
 	defer ws.Close(websocket.StatusNormalClosure, "")
 	waitTourJS(t, ws, `!!window.__step && document.getElementById("play") && !document.getElementById("play").disabled && document.getElementById("play").textContent === "Play"`)
-	if got := evalTourJS(t, ws, `JSON.stringify({opening: window.__step.opening, idx: window.__step.index, fc: document.getElementById("framecount").textContent, search: location.search})`); got != `{"opening":5,"idx":5,"fc":"05 / 05","search":""}` {
-		t.Fatalf("expected local replay to open at last allowed frame (index 5, 05 / 05), got %s", got)
+	if got := evalTourJS(t, ws, `JSON.stringify({opening: window.__step.opening, idx: window.__step.index, fc: document.getElementById("framecount").textContent, search: location.search, mode: window.__step.eventFilterMode})`); got != `{"opening":5,"idx":5,"fc":"06 / 06","search":"","mode":"all"}` {
+		t.Fatalf("expected local replay to open at last frame with all filter (index 5, 06 / 06), got %s", got)
 	}
 
 	// Speed up playback to 25x so tests finish quickly and deterministically.
@@ -205,7 +205,7 @@ func TestPlayButtonIgnoresFilteredFramesInChrome(t *testing.T) {
 		t.Fatalf("expected search-filtered Play to visit only 1,2,4; got %q", visitedSearch)
 	}
 
-	// 2. Zero-match search disables Play; clearing search restores default exclusion (tool_call index 2 skipped).
+	// 2. Zero-match search disables Play; clearing search restores all frames (including tool_call index 2).
 	zeroState := evalTourJS(t, ws, `(function(){
 		var inp = document.getElementById("stepsearch");
 		inp.value = "does_not_exist_anywhere";
@@ -218,7 +218,7 @@ func TestPlayButtonIgnoresFilteredFramesInChrome(t *testing.T) {
 		var clearedToolFiltered = document.querySelectorAll("#markers .marker-bar")[2].classList.contains("is-filtered-out");
 		return JSON.stringify({zeroDisabled: zeroDisabled, zeroFC: zeroFC, clearedDisabled: clearedDisabled, clearedToolFiltered: clearedToolFiltered});
 	})()`)
-	if zeroState != `{"zeroDisabled":true,"zeroFC":"0 / 0","clearedDisabled":false,"clearedToolFiltered":true}` {
+	if zeroState != `{"zeroDisabled":true,"zeroFC":"0 / 0","clearedDisabled":false,"clearedToolFiltered":false}` {
 		t.Fatalf("unexpected zero-match/clear search state: %s", zeroState)
 	}
 

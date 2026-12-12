@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -227,6 +228,7 @@ func (s *Server) authLocalSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	_ = s.accounts.ClaimSeedOrgOwner(r.Context(), u.Email)
 	s.setSession(w, r, u.Email, "", u.DisplayName)
 	if htmlResp {
 		http.Redirect(w, r, next, http.StatusSeeOther)
@@ -237,6 +239,320 @@ func (s *Server) authLocalSetup(w http.ResponseWriter, r *http.Request) {
 		"email": u.Email,
 		"next":  next,
 	})
+}
+
+// registerInviteLocal lets an unauthenticated teammate create a new local email/password
+// account directly from a valid shareable invite link (`/invite/{token}/register`) on
+// self-hosted servers with local auth enabled. Never overwrites an existing local user.
+func (s *Server) registerInviteLocal(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", defaultReferrerPolicy(r))
+	if !s.hasLocalAuth() {
+		writeErr(w, http.StatusNotFound, "local auth is not enabled")
+		return
+	}
+	if !sameSiteLogout(r) && !wantsJSON(r) {
+		writeErr(w, http.StatusForbidden, "cross-site registration is not allowed")
+		return
+	}
+	if s.localAuthLimit != nil {
+		ipKey := "local-auth:" + r.RemoteAddr
+		if ip, ok := remoteAddrIP(r.RemoteAddr); ok {
+			ipKey = "local-auth:" + ip.String()
+		}
+		if !s.localAuthLimit.allow(ipKey, time.Now()) {
+			writeErr(w, http.StatusTooManyRequests, "too many attempts; wait a moment and try again")
+			return
+		}
+	}
+	token := strings.TrimSpace(r.PathValue("token"))
+	email, password, confirm, displayName, _, htmlResp, err := parseLocalSetupForm(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	respondErr := func(code int, msg string) {
+		if htmlResp {
+			s.renderInvitePage(w, r, token, code, msg)
+			return
+		}
+		writeErr(w, code, msg)
+	}
+	if htmlResp && confirm != password {
+		respondErr(http.StatusBadRequest, "Passwords do not match.")
+		return
+	}
+	if !validOIDCEmail(email) {
+		respondErr(http.StatusBadRequest, "Enter a valid email address.")
+		return
+	}
+	if len(password) < 8 {
+		respondErr(http.StatusBadRequest, tenant.ErrWeakPassword.Error())
+		return
+	}
+	now := time.Now().UTC()
+	prev, err := s.accounts.LookupOrgInvite(r.Context(), token)
+	if err != nil {
+		if errors.Is(err, tenant.ErrNotFound) {
+			respondErr(http.StatusNotFound, "Invite link is invalid or no longer exists.")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	switch {
+	case prev.Invite.Revoked:
+		respondErr(http.StatusGone, "This invite link has been revoked.")
+		return
+	case prev.Invite.Expired(now):
+		respondErr(http.StatusGone, "This invite link has expired.")
+		return
+	case prev.Invite.Exhausted():
+		respondErr(http.StatusGone, "This invite link has reached its maximum number of uses.")
+		return
+	case prev.SeatLimit > 0 && prev.EnabledCount >= prev.SeatLimit:
+		respondErr(http.StatusForbidden, "This organization has reached its seat limit.")
+		return
+	}
+	// Check for an existing local user BEFORE redeeming the invite so duplicate
+	// emails never consume an invite use or overwrite an existing password.
+	if exists, herr := s.accounts.HasLocalUser(r.Context(), email); herr != nil {
+		s.fail(w, herr)
+		return
+	} else if exists {
+		respondErr(http.StatusConflict, "An account with that email already exists. Sign in with your password to accept this invite.")
+		return
+	}
+
+	org, _, err := s.accounts.AcceptOrgInvite(r.Context(), token, email, now)
+	if err != nil {
+		switch {
+		case errors.Is(err, tenant.ErrNotFound):
+			respondErr(http.StatusNotFound, "Invite link is invalid or no longer exists.")
+		case errors.Is(err, tenant.ErrInviteRevoked):
+			respondErr(http.StatusGone, "This invite link has been revoked.")
+		case errors.Is(err, tenant.ErrInviteExpired):
+			respondErr(http.StatusGone, "This invite link has expired.")
+		case errors.Is(err, tenant.ErrInviteExhausted):
+			respondErr(http.StatusGone, "This invite link has reached its maximum number of uses.")
+		case errors.Is(err, tenant.ErrSeatLimit):
+			respondErr(http.StatusForbidden, "This organization has reached its seat limit.")
+		default:
+			s.fail(w, err)
+		}
+		return
+	}
+	role := prev.Invite.Role
+	if role != "admin" {
+		role = "member"
+	}
+	if displayName == "" {
+		displayName = strings.Split(email, "@")[0]
+	}
+	u, err := s.accounts.CreateLocalUserIfAbsent(r.Context(), org.ID, email, displayName, password, role)
+	if err != nil {
+		if errors.Is(err, tenant.ErrLocalUserExists) {
+			respondErr(http.StatusConflict, "An account with that email already exists. Sign in with your password to accept this invite.")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	s.setSession(w, r, u.Email, "", u.DisplayName)
+	s.setActiveOrg(w, r, u.Email, org.ID)
+	s.notifyLive(org.ID, "settings_changed", "")
+	if htmlResp {
+		http.Redirect(w, r, "/app/dashboard", http.StatusSeeOther)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok":       true,
+		"email":    u.Email,
+		"org_id":   org.ID,
+		"org_name": org.Name,
+		"role":     u.Role,
+		"redirect": "/app/dashboard",
+	})
+}
+
+// authLocalPasswordChange lets a signed-in local user update their own password.
+func (s *Server) authLocalPasswordChange(w http.ResponseWriter, r *http.Request) {
+	if !s.hasLocalAuth() {
+		writeErr(w, http.StatusNotFound, "local auth is not enabled")
+		return
+	}
+	if _, _, impOK := s.activePerspective(r); impOK {
+		writeErr(w, http.StatusForbidden, "cannot change password while in perspective mode")
+		return
+	}
+	p, ok := s.optionalPrincipal(r)
+	if !ok || strings.TrimSpace(p.Email) == "" {
+		writeErr(w, http.StatusUnauthorized, "sign in required")
+		return
+	}
+	if !p.Session {
+		writeErr(w, http.StatusForbidden, "a signed-in session is required to change password")
+		return
+	}
+	if !sameSiteLogout(r) {
+		writeErr(w, http.StatusForbidden, "cross-site request is not allowed")
+		return
+	}
+	fields, jsonResp, err := s.parseOrgPostFields(w, r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	csrfVal := fields["csrf"]
+	if csrfVal == "" {
+		csrfVal = r.Header.Get("X-CSRF-Token")
+	}
+	if !s.csrfOK(p.Email, csrfVal) {
+		writeErr(w, http.StatusForbidden, "invalid csrf")
+		return
+	}
+	curPass := fields["current_password"]
+	newPass := fields["new_password"]
+	confirmPass := fields["confirm_password"]
+	respondErr := func(code int, msg string) {
+		if jsonResp {
+			writeErr(w, code, msg)
+			return
+		}
+		http.Redirect(w, r, "/app/account?err="+url.QueryEscape(msg)+"#local-password", http.StatusSeeOther)
+	}
+	if !jsonResp && confirmPass != newPass {
+		respondErr(http.StatusBadRequest, "New passwords do not match.")
+		return
+	}
+	if len(newPass) < 8 {
+		respondErr(http.StatusBadRequest, tenant.ErrWeakPassword.Error())
+		return
+	}
+	if _, err := s.accounts.VerifyLocalUser(r.Context(), p.Email, curPass); err != nil {
+		respondErr(http.StatusUnauthorized, "Current password is incorrect.")
+		return
+	}
+	if err := s.accounts.UpdateLocalPassword(r.Context(), p.Email, newPass); err != nil {
+		if errors.Is(err, tenant.ErrNotFound) {
+			respondErr(http.StatusNotFound, "No local password account found for this email.")
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	if jsonResp {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	http.Redirect(w, r, "/app/account?password_updated=1#local-password", http.StatusSeeOther)
+}
+
+// adminCreateLocalUser lets an organization owner or admin create a local email/password
+// user (or reset a non-owner member's local password) directly in self-hosted mode.
+func (s *Server) adminCreateLocalUser(w http.ResponseWriter, r *http.Request) {
+	if !s.hasLocalAuth() {
+		writeErr(w, http.StatusNotFound, "local auth is not enabled")
+		return
+	}
+	if _, _, impOK := s.activePerspective(r); impOK {
+		writeErr(w, http.StatusForbidden, "cannot manage local users while in perspective mode")
+		return
+	}
+	p, ok := s.optionalPrincipal(r)
+	if !ok || !p.Session || strings.TrimSpace(p.Email) == "" {
+		writeErr(w, http.StatusUnauthorized, "sign in required")
+		return
+	}
+	if !sameSiteLogout(r) {
+		writeErr(w, http.StatusForbidden, "cross-site request is not allowed")
+		return
+	}
+	fields, jsonResp, err := s.parseOrgPostFields(w, r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	csrfVal := fields["csrf"]
+	if csrfVal == "" {
+		csrfVal = r.Header.Get("X-CSRF-Token")
+	}
+	if !s.csrfOK(p.Email, csrfVal) {
+		writeErr(w, http.StatusForbidden, "invalid csrf")
+		return
+	}
+	if !s.accounts.CanManageOrg(r.Context(), p.OrgID, p.Email) {
+		writeErr(w, http.StatusForbidden, "only organization owners and admins can manage local users")
+		return
+	}
+	respondErr := func(code int, msg string) {
+		if jsonResp {
+			writeErr(w, code, msg)
+			return
+		}
+		http.Redirect(w, r, "/app/organization?err="+url.QueryEscape(msg)+"#local-users", http.StatusSeeOther)
+	}
+	email := strings.ToLower(strings.TrimSpace(fields["email"]))
+	password := fields["password"]
+	displayName := strings.TrimSpace(fields["display_name"])
+	role := strings.ToLower(strings.TrimSpace(fields["role"]))
+	if role == "" {
+		role = "member"
+	}
+	if role != "member" && role != "admin" {
+		respondErr(http.StatusBadRequest, "role must be member or admin")
+		return
+	}
+	if !validOIDCEmail(email) {
+		respondErr(http.StatusBadRequest, "valid email is required")
+		return
+	}
+	if len(password) < 8 {
+		respondErr(http.StatusBadRequest, tenant.ErrWeakPassword.Error())
+		return
+	}
+	viewerRole, _ := s.accounts.MemberRole(r.Context(), p.OrgID, p.Email)
+	targetRole, _ := s.accounts.MemberRole(r.Context(), p.OrgID, email)
+	if targetRole == "owner" && viewerRole != "owner" {
+		respondErr(http.StatusForbidden, "only an organization owner can update an owner's local password")
+		return
+	}
+	if _, err := s.accounts.AddOrgMembers(r.Context(), p, email, true); err != nil {
+		if errors.Is(err, tenant.ErrSeatLimit) {
+			respondErr(http.StatusForbidden, "This organization has reached its seat limit.")
+			return
+		}
+		respondErr(http.StatusBadRequest, err.Error())
+		return
+	}
+	effectiveRole := role
+	if targetRole == "owner" {
+		effectiveRole = "owner"
+	} else if role == "admin" {
+		if err := s.accounts.SetOrgMemberRole(r.Context(), p, email, "admin"); err != nil {
+			respondErr(http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if displayName == "" {
+		displayName = strings.Split(email, "@")[0]
+	}
+	u, err := s.accounts.UpsertLocalUser(r.Context(), p.OrgID, email, displayName, password, effectiveRole)
+	if err != nil {
+		respondErr(http.StatusBadRequest, err.Error())
+		return
+	}
+	s.notifyLive(p.OrgID, "settings_changed", "")
+	if jsonResp {
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"ok":           true,
+			"email":        u.Email,
+			"display_name": u.DisplayName,
+			"role":         u.Role,
+		})
+		return
+	}
+	http.Redirect(w, r, "/app/organization#local-users", http.StatusSeeOther)
 }
 
 func parseLocalAuthForm(r *http.Request) (email, password, next string, htmlResp bool, err error) {

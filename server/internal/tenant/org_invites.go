@@ -23,19 +23,26 @@ const (
 
 // UserOrg summarizes an organization that a user belongs to, used by the workspace switcher.
 type UserOrg struct {
-	OrgID         string `json:"org_id"`
-	Name          string `json:"name"`
-	Role          string `json:"role"`
-	Enabled       bool   `json:"enabled"`
-	Plan          string `json:"plan"`
-	PlanStatus    string `json:"plan_status"`
-	PrimaryDomain string `json:"primary_domain,omitempty"`
-	OwnerEmail    string `json:"owner_email,omitempty"`
+	OrgID              string `json:"org_id"`
+	Name               string `json:"name"`
+	Role               string `json:"role"`
+	Enabled            bool   `json:"enabled"`
+	Plan               string `json:"plan"`
+	PlanStatus         string `json:"plan_status"`
+	PrimaryDomain      string `json:"primary_domain,omitempty"`
+	OwnerEmail         string `json:"owner_email,omitempty"`
+	SelfHost           bool   `json:"-"`
+	SelfHostEnterprise bool   `json:"-"`
 }
 
 // EffectivePlanDisplayName returns the human-readable plan label for a UserOrg.
 func (u UserOrg) EffectivePlanDisplayName() string {
-	return Org{Plan: u.Plan, PlanStatus: u.PlanStatus}.PlanDisplayName()
+	return Org{
+		Plan:               u.Plan,
+		PlanStatus:         u.PlanStatus,
+		SelfHost:           u.SelfHost,
+		SelfHostEnterprise: u.SelfHostEnterprise,
+	}.PlanDisplayName()
 }
 
 // OrgInvite represents a revocable shareable invite link for an organization.
@@ -164,6 +171,8 @@ func (d *DB) ListUserOrgs(ctx context.Context, email string) ([]UserOrg, error) 
 				return err
 			}
 			u.Enabled = en != 0 || u.Role == "owner"
+			u.SelfHost = d.selfHost
+			u.SelfHostEnterprise = d.selfHostEnterprise
 			out = append(out, u)
 		}
 		return rows.Err()

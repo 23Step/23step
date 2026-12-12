@@ -265,7 +265,7 @@ var orgAccessTmpl = template.Must(template.New("org-access").Parse(`
     <h3>Organization members (<span data-member-total>{{.TotalCount}}</span>)</h3>
     <div class="row">
       <span class="badge" data-enabled-summary>{{.EnabledCount}} of {{.TotalCount}} enabled</span>
-      <span class="badge" data-seat-limit>{{if eq .SeatLimit 0}}custom seats{{else}}max {{.SeatLimit}} {{if eq .SeatLimit 1}}seat{{else}}seats{{end}}{{end}}</span>
+      <span class="badge" data-seat-limit>{{if eq .SeatLimit 0}}{{if .Org.SelfHost}}unlimited seats{{else}}custom seats{{end}}{{else}}max {{.SeatLimit}} {{if eq .SeatLimit 1}}seat{{else}}seats{{end}}{{end}}</span>
     </div>
   </div>
 

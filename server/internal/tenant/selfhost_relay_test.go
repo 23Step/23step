@@ -43,6 +43,61 @@ func runSelfHostAndRelaySuite(t *testing.T, db *DB) {
 		t.Fatalf("PrincipalForEmail local user = (%+v, %v)", pAdmin, err)
 	}
 
+	// 1b. CreateLocalUserIfAbsent prevents overwriting an existing password; UpdateLocalPassword rotates it.
+	if _, err := db.CreateLocalUserIfAbsent(ctx, SeedOrgID, "admin@acme.internal", "Attacker", "hijack-pass-999", "member"); !errors.Is(err, ErrLocalUserExists) {
+		t.Fatalf("CreateLocalUserIfAbsent existing user = %v, want ErrLocalUserExists", err)
+	}
+	if _, err := db.VerifyLocalUser(ctx, "admin@acme.internal", "super-secret-pass"); err != nil {
+		t.Fatalf("existing user password should remain intact after conflict: %v", err)
+	}
+	u2, err := db.CreateLocalUserIfAbsent(ctx, SeedOrgID, "bob@acme.internal", "Bob Dev", "bob-initial-pass", "member")
+	if err != nil || u2.Email != "bob@acme.internal" {
+		t.Fatalf("CreateLocalUserIfAbsent bob = (%+v, %v)", u2, err)
+	}
+	if err := db.UpdateLocalPassword(ctx, "bob@acme.internal", "bob-rotated-pass"); err != nil {
+		t.Fatalf("UpdateLocalPassword: %v", err)
+	}
+	if _, err := db.VerifyLocalUser(ctx, "bob@acme.internal", "bob-initial-pass"); !errors.Is(err, ErrInvalidLocalCreds) {
+		t.Fatalf("old password should fail after UpdateLocalPassword, got %v", err)
+	}
+	if _, err := db.VerifyLocalUser(ctx, "bob@acme.internal", "bob-rotated-pass"); err != nil {
+		t.Fatalf("new password should succeed after UpdateLocalPassword: %v", err)
+	}
+	if err := db.UpdateLocalPassword(ctx, "nobody@acme.internal", "some-new-pass"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("UpdateLocalPassword unknown = %v, want ErrNotFound", err)
+	}
+
+	// 1c. ClaimSeedOrgOwner transfers ownership away from placeholder admin@localhost.
+	if err := db.EnsureSeed(ctx, "admin@localhost", nil); err != nil {
+		t.Fatalf("EnsureSeed placeholder: %v", err)
+	}
+	_ = db.execOrg(ctx, SeedOrgID, `UPDATE orgs SET owner_email = 'admin@localhost' WHERE id = ?`, SeedOrgID)
+	if err := db.ClaimSeedOrgOwner(ctx, "admin@acme.internal"); err != nil {
+		t.Fatalf("ClaimSeedOrgOwner: %v", err)
+	}
+	claimedOrg, err := db.Org(ctx, SeedOrgID)
+	if err != nil || claimedOrg.OwnerEmail != "admin@acme.internal" {
+		t.Fatalf("after ClaimSeedOrgOwner org = (%+v, %v), want owner admin@acme.internal", claimedOrg, err)
+	}
+	if db.IsMember(ctx, SeedOrgID, "admin@localhost") {
+		t.Fatalf("unused placeholder admin@localhost should be removed after ClaimSeedOrgOwner")
+	}
+
+	// 1d. SetSelfHost lifts Cloud Free seat/run/retention caps cleanly without mutating DB schema.
+	db.SetSelfHost(true, false, 0)
+	shOrg, err := db.Org(ctx, SeedOrgID)
+	if err != nil {
+		t.Fatalf("Org(selfhost): %v", err)
+	}
+	if !shOrg.Paid() || shOrg.EffectivePlanID() != "selfhost" || shOrg.PlanSeatLimit() != 0 || shOrg.PlanRunsLimit() != 0 {
+		t.Fatalf("unexpected self-host org plan semantics: %+v", shOrg)
+	}
+	_, _, allowCustom, allowForever := shOrg.PlanRetentionLimits()
+	if !allowCustom || !allowForever {
+		t.Fatalf("expected self-host org to allow custom & forever retention")
+	}
+	db.SetSelfHost(false, false, 0)
+
 	// 2. Self-host member auto-provisioning (OIDC / Auth Proxy).
 	pProxy, err := db.EnsureSelfHostMember(ctx, "alice@acme.internal", SeedOrgID)
 	if err != nil || pProxy.OrgID != SeedOrgID || pProxy.Email != "alice@acme.internal" {

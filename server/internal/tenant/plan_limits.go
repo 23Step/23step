@@ -11,7 +11,7 @@ import (
 func NormalizePlanID(raw string) string {
 	p := strings.ToLower(strings.TrimSpace(raw))
 	switch p {
-	case "pro", "team", "enterprise":
+	case "pro", "team", "enterprise", "selfhost":
 		return p
 	case "enterprise_custom":
 		return "enterprise"
@@ -22,6 +22,12 @@ func NormalizePlanID(raw string) string {
 
 // EffectivePlanID returns the active subscription tier ID, falling back to "free" when unpaid.
 func (o Org) EffectivePlanID() string {
+	if o.SelfHost {
+		if o.SelfHostEnterprise || NormalizePlanID(o.Plan) == "enterprise" {
+			return "enterprise"
+		}
+		return "selfhost"
+	}
 	if !o.Paid() {
 		return "free"
 	}
@@ -63,6 +69,8 @@ func (o Org) PlanDisplayName() string {
 		return "Team"
 	case "enterprise":
 		return "Enterprise"
+	case "selfhost":
+		return "Self-Hosted"
 	default:
 		return "Free"
 	}
@@ -85,6 +93,8 @@ func (o Org) PlanSeatLimit() int {
 		return 1
 	case "team":
 		return 8
+	case "selfhost":
+		return 0
 	case "enterprise":
 		if o.EnterpriseSeats > 0 {
 			return o.EnterpriseSeats
@@ -103,6 +113,8 @@ func (o Org) PlanRunsLimit() int {
 		return 3000
 	case "team":
 		return 15000
+	case "selfhost":
+		return 0
 	case "enterprise":
 		if o.EnterpriseRunsPerMonth > 0 {
 			return o.EnterpriseRunsPerMonth
@@ -121,7 +133,7 @@ func (o Org) PlanRetentionLimits() (defaultDays, maxDays int, allowCustom, allow
 		return 180, 180, true, false
 	case "team":
 		return 365, 365, true, false
-	case "enterprise":
+	case "selfhost", "enterprise":
 		return 365, RetentionMaxEnterprise, true, true
 	default:
 		return FreeRetentionDays, FreeRetentionDays, false, false
@@ -136,7 +148,7 @@ func (o Org) PlanMediaRetentionLimits() (defaultDays, maxDays int, allowForever 
 		return 30, 30, false
 	case "team":
 		return 90, 90, false
-	case "enterprise":
+	case "selfhost", "enterprise":
 		return 365, RetentionMaxEnterprise, true
 	default:
 		return FreeMediaRetentionDays, FreeMediaRetentionDays, false
@@ -151,6 +163,9 @@ func (d *DB) orgTx(ctx context.Context, qx sqlExec, orgID string) (Org, error) {
 		FROM orgs WHERE id = ?`), orgID).Scan(&o.Plan, &o.PlanStatus, &o.PrimaryDomain, new(int), &o.EnterpriseSeats, &o.EnterpriseRunsPerMonth, &o.EnterpriseAICredits)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Org{}, ErrNotFound
+	}
+	if err == nil {
+		d.applySelfHost(&o)
 	}
 	return o, err
 }

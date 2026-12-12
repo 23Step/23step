@@ -296,9 +296,24 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	db.SetLastLookShareSecret([]byte(cfg.MediaKey))
+	edition := strings.ToLower(strings.TrimSpace(cfg.Edition))
+	if edition == "" {
+		edition = BuildEdition
+	}
+	if edition != "cloud" && edition != "oss" && edition != "enterprise" {
+		return nil, fmt.Errorf("invalid STEP23_EDITION %q (expected cloud, oss, or enterprise)", cfg.Edition)
+	}
 	owner := strings.ToLower(strings.TrimSpace(cfg.OwnerEmail))
 	if owner == "" {
-		owner = tenant.SeedEmail
+		if edition == "oss" || edition == "enterprise" {
+			if adminEmail := strings.ToLower(strings.TrimSpace(cfg.LocalAdminEmail)); adminEmail != "" {
+				owner = adminEmail
+			} else {
+				owner = "admin@localhost"
+			}
+		} else {
+			owner = tenant.SeedEmail
+		}
 	}
 	if err := db.EnsureSeed(context.Background(), owner, strings.Split(cfg.Team, ",")); err != nil {
 		return nil, err
@@ -307,13 +322,6 @@ func New(cfg Config) (*Server, error) {
 		if err := db.ImportPlainKey(context.Background(), tenant.SeedOrgID, "imported-shared-token", token, []string{tenant.ScopeRead, tenant.ScopeWrite}); err != nil {
 			return nil, err
 		}
-	}
-	edition := strings.ToLower(strings.TrimSpace(cfg.Edition))
-	if edition == "" {
-		edition = BuildEdition
-	}
-	if edition != "cloud" && edition != "oss" && edition != "enterprise" {
-		return nil, fmt.Errorf("invalid STEP23_EDITION %q (expected cloud, oss, or enterprise)", cfg.Edition)
 	}
 	localAuth := serveMCPEnabled(cfg.LocalAuth) || strings.TrimSpace(cfg.LocalAdminPassword) != ""
 	if strings.TrimSpace(cfg.LocalAdminPassword) != "" {
@@ -328,6 +336,7 @@ func New(cfg Config) (*Server, error) {
 		if _, err := db.UpsertLocalUser(context.Background(), tenant.SeedOrgID, adminEmail, adminName, cfg.LocalAdminPassword, "owner"); err != nil {
 			return nil, fmt.Errorf("bootstrap local admin: %w", err)
 		}
+		_ = db.ClaimSeedOrgOwner(context.Background(), adminEmail)
 	}
 	srv := &Server{
 		token:              token,
@@ -390,6 +399,7 @@ func New(cfg Config) (*Server, error) {
 		statusCache:     &statusCache{},
 	}
 	srv.initLicense(cfg)
+	srv.applyDBSelfHost()
 	srv.initBadgeRelay(cfg)
 	if err := srv.initSSO(cfg); err != nil {
 		return nil, err
@@ -523,6 +533,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/local", s.localSignInPage)
 	mux.HandleFunc("POST /auth/local", s.authLocal)
 	mux.HandleFunc("POST /auth/local/setup", s.authLocalSetup)
+	mux.HandleFunc("POST /auth/local/password", s.authLocalPasswordChange)
 	mux.HandleFunc("GET /auth/github/start", s.authGitHubStart)
 	mux.HandleFunc("GET /auth/github/callback", s.authGitHubCallback)
 	mux.HandleFunc("POST /auth/google", s.authGoogle)
@@ -576,6 +587,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /app/settings", s.saveSettings)
 	mux.HandleFunc("GET /app/organization", s.organizationPage)
 	mux.HandleFunc("POST /app/organization", s.saveOrganization)
+	mux.HandleFunc("POST /app/organization/local-users", s.adminCreateLocalUser)
 	mux.HandleFunc("GET /app/orgs", s.listOrgs)
 	mux.HandleFunc("POST /app/orgs", s.createOrg)
 	mux.HandleFunc("POST /app/orgs/switch", s.switchOrg)
@@ -583,6 +595,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /app/orgs/invites", s.createOrgInvite)
 	mux.HandleFunc("POST /app/orgs/invites/{id}/revoke", s.revokeOrgInvite)
 	mux.HandleFunc("GET /invite/{token}", s.invitePage)
+	mux.HandleFunc("POST /invite/{token}/register", s.registerInviteLocal)
 	mux.HandleFunc("POST /invite/{token}", s.acceptInvite)
 	// The legacy setup wizard was retired; old links land on Settings.
 	mux.HandleFunc("GET /app/onboarding", func(w http.ResponseWriter, r *http.Request) {
@@ -713,7 +726,7 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.restoreRevHopHost(r)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Referrer-Policy", defaultReferrerPolicy(r))
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()")
 		if s.isPreprod() || isNoIndexAppPath(r.URL.Path) {
@@ -865,7 +878,7 @@ func routeAllowed(r *http.Request) bool {
 		return true
 	case (r.Method == http.MethodGet || r.Method == http.MethodHead) && (p == "/oauth/authorize" || p == "/oauth/device" || p == "/health" || p == "/demo" || p == "/demo/" || p == "/request-demo" || p == "/book-demo" || p == "/status" || p == "/status/" || p == "/status.json" || p == "/app/status" || p == "/app/status/" || p == "/robots.txt" || p == "/install.sh" || p == "/favicon.ico" || p == "/badge/replay.svg" || strings.HasPrefix(p, "/x/") || strings.HasPrefix(p, "/invite/") || p == "/app" || p == "/app/account" || p == "/app/organization" || p == "/app/orgs" || p == "/app/relay-keys" || p == "/app/billing" || p == "/app/billing/enterprise" || p == "/app/keys/new" || p == "/app/settings" || p == "/app/onboarding" || p == "/app/admin" || p == "/app/admin/object" || p == "/app/sessions" || p == "/app/plugins" || p == "/app/marketplace" || strings.HasPrefix(p, "/app/marketplace/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/r/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/e/") || strings.HasPrefix(p, "/d/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/b/") || strings.HasPrefix(p, "/a/") || strings.HasPrefix(p, "/t/") || strings.HasPrefix(p, "/w/") || strings.HasPrefix(p, "/f/") || strings.HasPrefix(p, "/g/") || strings.HasPrefix(p, "/n/") || strings.HasPrefix(p, "/k/") || p == "/app/runs" || p == "/app/steps" || p == "/app/launch" || p == "/app/launch/data" || p == "/app/dashboard" || p == "/app/brain" || p == "/app/brain/recall" || p == "/api/memory/recall" || p == "/app/live/events" || p == "/app/live/snapshot" || p == "/app/avatar" || p == "/app/mark.png" || p == "/app/pr-lastlook-preview.webp" || p == "/app/font/inter-latin.woff2" || p == "/auth/start" || p == "/auth/google/start" || p == "/auth/microsoft/start" || p == "/auth/microsoft/callback" || p == "/auth/github/start" || p == "/auth/github/callback" || p == "/auth/oidc/start" || p == "/auth/oidc/callback" || p == "/auth/local" || p == "/auth/me" || p == "/runs/reconcile/open" || strings.HasPrefix(p, "/dist/") || strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(p, "/media/") || strings.HasPrefix(p, "/s/") || stepOpenPath(p) || sessionOpenPath(p) || runMediaReadPath(p) || (strings.HasPrefix(p, "/runs/") && (strings.HasSuffix(p, "/view") || strings.HasSuffix(p, "/feedback")))):
 		return true
-	case r.Method == http.MethodPost && (p == "/demo" || p == "/api/support/chat" || p == "/v1/relay/badges" || p == "/oauth/register" || p == "/oauth/authorize" || p == "/oauth/device_authorization" || p == "/oauth/device" || p == "/oauth/token" || p == "/oauth/cli-key" || p == "/oauth/revoke" || p == "/auth/google" || p == "/auth/local" || p == "/auth/local/setup" || p == "/auth/logout" || p == "/billing/webhook" || p == "/billing/checkout" || p == "/billing/credits/checkout" || p == "/billing/portal" || p == "/app/billing/enterprise" || p == "/app/keys" || p == "/app/orgs" || p == "/app/orgs/switch" || p == "/app/orgs/leave" || p == "/app/orgs/invites" || (strings.HasPrefix(p, "/app/orgs/invites/") && strings.HasSuffix(p, "/revoke")) || strings.HasPrefix(p, "/invite/") || p == "/app/relay-keys" || (strings.HasPrefix(p, "/app/relay-keys/") && (strings.HasSuffix(p, "/revoke") || strings.HasSuffix(p, "/base-url"))) || (strings.HasPrefix(p, "/app/keys/") && strings.HasSuffix(p, "/revoke")) || (strings.HasPrefix(p, "/app/oauth-sessions/") && strings.HasSuffix(p, "/revoke")) || p == "/app/live/preferences" || p == "/app/live/sessions/complete" || p == "/app/live/sessions/background" || p == "/app/onboarding/wizard" || strings.HasPrefix(p, "/app/marketplace/") || p == "/app/sessions/delete" || p == "/app/runs/delete" || p == "/app/steps/delete" || p == "/app/launch" || (strings.HasPrefix(p, "/app/launch/") && strings.HasSuffix(p, "/cancel")) || p == "/app/admin" || p == "/app/admin/perspective/stop" || p == "/app/brain/recall" || p == "/app/brain/ask" || p == "/app/brain/sync" || p == "/api/memory/recall" || p == "/api/memory/ask" || p == "/api/memory/reindex"):
+	case r.Method == http.MethodPost && (p == "/demo" || p == "/api/support/chat" || p == "/v1/relay/badges" || p == "/oauth/register" || p == "/oauth/authorize" || p == "/oauth/device_authorization" || p == "/oauth/device" || p == "/oauth/token" || p == "/oauth/cli-key" || p == "/oauth/revoke" || p == "/auth/google" || p == "/auth/local" || p == "/auth/local/setup" || p == "/auth/local/password" || p == "/auth/logout" || p == "/billing/webhook" || p == "/billing/checkout" || p == "/billing/credits/checkout" || p == "/billing/portal" || p == "/app/billing/enterprise" || p == "/app/keys" || p == "/app/organization/local-users" || p == "/app/orgs" || p == "/app/orgs/switch" || p == "/app/orgs/leave" || p == "/app/orgs/invites" || (strings.HasPrefix(p, "/app/orgs/invites/") && strings.HasSuffix(p, "/revoke")) || strings.HasPrefix(p, "/invite/") || p == "/app/relay-keys" || (strings.HasPrefix(p, "/app/relay-keys/") && (strings.HasSuffix(p, "/revoke") || strings.HasSuffix(p, "/base-url"))) || (strings.HasPrefix(p, "/app/keys/") && strings.HasSuffix(p, "/revoke")) || (strings.HasPrefix(p, "/app/oauth-sessions/") && strings.HasSuffix(p, "/revoke")) || p == "/app/live/preferences" || p == "/app/live/sessions/complete" || p == "/app/live/sessions/background" || p == "/app/onboarding/wizard" || strings.HasPrefix(p, "/app/marketplace/") || p == "/app/sessions/delete" || p == "/app/runs/delete" || p == "/app/steps/delete" || p == "/app/launch" || (strings.HasPrefix(p, "/app/launch/") && strings.HasSuffix(p, "/cancel")) || p == "/app/admin" || p == "/app/admin/perspective/stop" || p == "/app/brain/recall" || p == "/app/brain/ask" || p == "/app/brain/sync" || p == "/api/memory/recall" || p == "/api/memory/ask" || p == "/api/memory/reindex"):
 		return true
 	case r.Method == http.MethodPatch && (strings.HasPrefix(p, "/app/marketplace/plugins/") || strings.HasPrefix(p, "/app/marketplace/lastlook/") || strings.HasPrefix(p, "/app/marketplace/shiplog/") || strings.HasPrefix(p, "/app/marketplace/adr/") || strings.HasPrefix(p, "/app/marketplace/lore/") || strings.HasPrefix(p, "/app/marketplace/stride/") || strings.HasPrefix(p, "/app/marketplace/debtradar/") || strings.HasPrefix(p, "/app/marketplace/polygraph/") || strings.HasPrefix(p, "/app/marketplace/aegis/") || strings.HasPrefix(p, "/app/marketplace/attest/") || strings.HasPrefix(p, "/app/marketplace/schemawatch/") || strings.HasPrefix(p, "/app/marketplace/testforge/") || strings.HasPrefix(p, "/app/marketplace/guidecraft/") || strings.HasPrefix(p, "/app/marketplace/techradar/") || strings.HasPrefix(p, "/app/marketplace/skilled/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/r/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/e/") || strings.HasPrefix(p, "/d/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/a/") || strings.HasPrefix(p, "/t/") || strings.HasPrefix(p, "/w/") || strings.HasPrefix(p, "/f/") || strings.HasPrefix(p, "/g/") || strings.HasPrefix(p, "/n/") || strings.HasPrefix(p, "/k/")):
 		return true
@@ -2059,6 +2072,29 @@ func (s *Server) runVisible(r *http.Request, id string) bool {
 var errPlanLimited = errors.New("plan limit")
 
 func (s *Server) effectivePlan(org tenant.Org) billing.Plan {
+	if org.SelfHost || s.edition == "oss" || s.edition == "enterprise" {
+		if org.EffectivePlanID() == "enterprise" {
+			plan := s.plans.Get("enterprise")
+			plan.Seats = org.PlanSeatLimit()
+			plan.RunsPerMonth = org.PlanRunsLimit()
+			plan.AICreditsPerMonth = org.PlanAICreditLimit()
+			plan.UnlimitedRetention = true
+			return plan
+		}
+		return billing.Plan{
+			ID:                 "selfhost",
+			Name:               "Self-Hosted",
+			Seats:              0,
+			RunsPerMonth:       0,
+			RetentionDays:      365,
+			MediaRetentionDays: 365,
+			UnlimitedRetention: true,
+			AICreditsPerMonth:  0,
+			KeyRPM:             6000,
+			OrgRPM:             15000,
+			DailyImageBytes:    0,
+		}
+	}
 	if !org.Paid() {
 		return s.plans.Get("free")
 	}

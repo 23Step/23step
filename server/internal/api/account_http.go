@@ -497,6 +497,10 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, p tenant.
 		"TotalRelayCount":    len(relayKeys),
 		"ShowBadgeRelayCard": s.showBadgeRelayCard(),
 		"CanMintBadgeRelay":  s.canMintBadgeRelay(r.Context(), p),
+		"HasLocalAuth":       s.hasLocalAuth(),
+		"PasswordUpdated":    r.URL.Query().Get("password_updated") == "1",
+		"AccountError":       strings.TrimSpace(r.URL.Query().Get("err")),
+		"CSRF":               s.csrfToken(p.Email),
 		"Session":            p.CanMintTokens(),
 		"KeyName":            keyName,
 		"ScopeOptions":       scopeOpts,
@@ -784,6 +788,25 @@ __APP_HEAD__</head><body>
         </div>
       </li>{{else}}<li class="account-keys-empty"><p class="muted">{{if .CanMintBadgeRelay}}No self-hosted badge relay keys yet. Create an Enterprise relay key above to connect your VPC server.{{else}}No self-hosted badge relay keys.{{end}}</p></li>{{end}}</ul>
     </div>
+  </section>
+  {{end}}
+  {{if and .HasLocalAuth .Session}}
+  <section class="card" id="local-password">
+    <div class="account-section-head">
+      <div>
+        <h2>Local password</h2>
+        <p class="muted account-section-sub">Update the password used to sign in to this self-hosted 23step server.</p>
+      </div>
+    </div>
+    {{if .PasswordUpdated}}<p class="badge" role="status">Password updated.</p>{{end}}
+    {{if .AccountError}}<p class="settings-alert" role="alert">{{.AccountError}}</p>{{end}}
+    <form class="row" method="POST" action="/auth/local/password" style="flex-wrap:wrap;gap:8px">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input name="current_password" type="password" placeholder="Current password" autocomplete="current-password" required aria-label="Current password">
+      <input name="new_password" type="password" minlength="8" placeholder="New password (min 8 chars)" autocomplete="new-password" required aria-label="New password">
+      <input name="confirm_password" type="password" minlength="8" placeholder="Confirm new password" autocomplete="new-password" required aria-label="Confirm new password">
+      <button type="submit" class="btn-sm">Update password</button>
+    </form>
   </section>
   {{end}}
 </main>

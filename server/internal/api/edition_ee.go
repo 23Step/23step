@@ -92,6 +92,23 @@ func (s *Server) initLicense(cfg Config) {
 	}
 }
 
+func (s *Server) applyDBSelfHost() {
+	if s == nil || s.accounts == nil {
+		return
+	}
+	switch s.edition {
+	case "oss":
+		s.accounts.SetSelfHost(true, false, 0)
+	case "enterprise":
+		licensed := s.licenseTestBypass || s.licenseState.Active
+		maxSeats := 0
+		if licensed {
+			maxSeats = s.licenseState.MaxSeats()
+		}
+		s.accounts.SetSelfHost(true, licensed, maxSeats)
+	}
+}
+
 func (s *Server) eeHas(feature string) bool {
 	if s == nil || s.edition == "oss" {
 		return false

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCanonicalLaunchHarness(t *testing.T) {
@@ -459,5 +460,111 @@ func TestParseLaunchStepRefAndMCPPromptStepPin(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("expected MCP prompt to contain %q, got:\n%s", want, prompt)
 		}
+	}
+}
+
+func TestResolveLaunchJobLinks(t *testing.T) {
+	base := int64(1760000000)
+	iso := func(offsetSec int64) string {
+		return time.Unix(base+offsetSec, 0).UTC().Format(time.RFC3339)
+	}
+
+	runs := []LaunchRunCandidate{
+		{
+			ID: "run_old_res", SessionID: "claude-agent-conv-res", ShareID: "sh_old",
+			ConversationID: "conv-res", Hostname: "macbook.local", Harness: "claude-code",
+			Workspace: "/repo/app", Prompt: "Earlier turn", CreatedUnix: base - 600,
+		},
+		{
+			ID: "run_new_res", SessionID: "claude-agent-conv-res", ShareID: "sh_new_res",
+			ConversationID: "conv-res", Hostname: "macbook", Harness: "claude",
+			Workspace: "/repo/app", Prompt: "Continue auth refactor", CreatedUnix: base + 5,
+		},
+		{
+			ID: "run_explicit", SessionID: "gemini-agent-exp-1", ShareID: "sh_explicit",
+			Hostname: "macbook", Harness: "antigravity-cli",
+			Workspace: "/repo/app", Prompt: "Unrelated sanitized text", CreatedUnix: base + 12,
+		},
+		{
+			ID: "run_codex_log", SessionID: "codex-agent-11111111-2222-3333-4444-555555555555", ShareID: "sh_codex_log",
+			Hostname: "linux-box", Harness: "codex",
+			Workspace: "/srv/proj", Prompt: "Write unit tests for billing", CreatedUnix: base + 30,
+		},
+		{
+			ID: "run_mcp_heur", SessionID: "claude-agent-heur-9", ShareID: "sh_mcp_heur",
+			Hostname: "macbook", Harness: "claude",
+			Workspace: "/repo/app",
+			Prompt:    "Before starting the task below...\n\nUser task:\nInvestigate flaky checkout timeout on staging",
+			CreatedUnix: base + 45,
+		},
+		{
+			ID: "run_bg", SessionID: "claude-agent-heur-9", ShareID: "sh_bg",
+			Hostname: "macbook", Harness: "claude",
+			Workspace: "/repo/app", Prompt: "Investigate flaky checkout timeout on staging",
+			CreatedUnix: base + 44, IsBackground: true,
+		},
+		{
+			ID: "run_other_host", SessionID: "claude-agent-other", ShareID: "sh_other",
+			Hostname: "other-box", Harness: "claude",
+			Workspace: "/repo/app", Prompt: "Pending job prompt", CreatedUnix: base + 60,
+		},
+	}
+
+	jobs := []LaunchJobLinkRef{
+		{
+			ID: "lnch_explicit", Status: LaunchStatusRunning, Mode: LaunchModeNew,
+			HostKey: "macbook", Harness: "antigravity-cli", Prompt: "Deploy canary",
+			RunID: "run_explicit", CreatedAt: iso(10), StartedAt: iso(11),
+		},
+		{
+			ID: "lnch_resume", Status: LaunchStatusCompleted, Mode: LaunchModeResume,
+			HostKey: "macbook", Harness: "claude", Prompt: "Continue auth refactor",
+			ResumeSessionID: "claude-agent-conv-res", ResumeConversationID: "conv-res",
+			CreatedAt: iso(0), StartedAt: iso(2), FinishedAt: iso(20),
+		},
+		{
+			ID: "lnch_codex", Status: LaunchStatusCompleted, Mode: LaunchModeNew,
+			HostKey: "linux-box", Harness: "codex", Prompt: "Write unit tests for billing",
+			SessionID: "codex-agent-11111111-2222-3333-4444-555555555555",
+			CreatedAt: iso(25), StartedAt: iso(26), FinishedAt: iso(40),
+		},
+		{
+			ID: "lnch_mcp", Status: LaunchStatusCompleted, Mode: LaunchModeMCPContext,
+			HostKey: "macbook", Harness: "claude", Workspace: "/repo/app",
+			Prompt:          "Investigate flaky checkout timeout on staging",
+			EffectivePrompt: "Before starting the task below, read context...\n\nUser task:\nInvestigate flaky checkout timeout on staging",
+			CreatedAt: iso(40), StartedAt: iso(42), FinishedAt: iso(70),
+		},
+		{
+			ID: "lnch_pending_resume", Status: LaunchStatusPending, Mode: LaunchModeResume,
+			HostKey: "macbook", Harness: "claude", Prompt: "Queued resume",
+			ResumeSessionID: "claude-agent-conv-res", CreatedAt: iso(55),
+		},
+		{
+			ID: "lnch_canceled", Status: LaunchStatusCanceled, Mode: LaunchModeNew,
+			HostKey: "other-box", Harness: "claude", Prompt: "Pending job prompt",
+			CreatedAt: iso(58),
+		},
+	}
+
+	ResolveLaunchJobLinks(jobs, runs)
+
+	if jobs[0].RunID != "run_explicit" || jobs[0].ShareID != "sh_explicit" || jobs[0].SessionID != "gemini-agent-exp-1" {
+		t.Fatalf("explicit job mismatch: %+v", jobs[0])
+	}
+	if jobs[1].SessionID != "claude-agent-conv-res" || jobs[1].RunID != "run_new_res" || jobs[1].ShareID != "sh_new_res" {
+		t.Fatalf("resume job mismatch: %+v", jobs[1])
+	}
+	if jobs[2].SessionID != "codex-agent-11111111-2222-3333-4444-555555555555" || jobs[2].RunID != "run_codex_log" || jobs[2].ShareID != "sh_codex_log" {
+		t.Fatalf("codex log-session job mismatch: %+v", jobs[2])
+	}
+	if jobs[3].RunID != "run_mcp_heur" || jobs[3].ShareID != "sh_mcp_heur" || jobs[3].SessionID != "claude-agent-heur-9" {
+		t.Fatalf("mcp heuristic job mismatch: %+v", jobs[3])
+	}
+	if jobs[4].SessionID != "claude-agent-conv-res" || jobs[4].RunID != "" {
+		t.Fatalf("pending resume should link session only without claiming a run: %+v", jobs[4])
+	}
+	if jobs[5].RunID != "" || jobs[5].SessionID != "" {
+		t.Fatalf("canceled job must never correlate with a run: %+v", jobs[5])
 	}
 }

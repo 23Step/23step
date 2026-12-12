@@ -444,6 +444,108 @@ func (s *Server) hydrateCloudLaunchContext(ctx context.Context, p tenant.Princip
 	return sessions, runItems
 }
 
+func (s *Server) enrichCloudLaunchLinks(ctx context.Context, p tenant.Principal, ownerEmail string, launches []tenant.SessionLaunchJob, runs []tenant.RunMeta) {
+	if len(launches) == 0 {
+		return
+	}
+	ownerLow := strings.ToLower(strings.TrimSpace(ownerEmail))
+	if ownerLow == "" {
+		return
+	}
+	candidates := make([]contract.LaunchRunCandidate, 0, len(runs))
+	seenRun := make(map[string]bool, len(runs))
+	liveSessions := make(map[string]bool)
+	addCandidate := func(r tenant.RunMeta) {
+		if r.ID == "" || seenRun[r.ID] {
+			return
+		}
+		if !strings.EqualFold(strings.TrimSpace(r.OwnerEmail), ownerLow) {
+			return
+		}
+		seenRun[r.ID] = true
+		sid := contract.CleanLaunchSessionID(r.SessionID)
+		if sid != "" {
+			liveSessions[sid] = true
+		}
+		candidates = append(candidates, contract.LaunchRunCandidate{
+			ID:             r.ID,
+			SessionID:      sid,
+			ShareID:        strings.TrimSpace(r.ShareID),
+			ConversationID: strings.TrimSpace(r.ConversationID),
+			Hostname:       strings.TrimSpace(r.Hostname),
+			Harness:        strings.TrimSpace(r.Harness),
+			Workspace:      strings.TrimSpace(r.Workspace),
+			Prompt:         r.Prompt,
+			CreatedUnix:    r.CreatedUnix,
+			LastUnix:       r.LastActivityUnix,
+			IsBackground:   r.IsBackground,
+		})
+	}
+	for _, r := range runs {
+		addCandidate(r)
+	}
+
+	// Verify explicit persisted RunIDs / SessionIDs outside the top-1500 window (and drop deleted ones).
+	checkedSess := make(map[string]bool)
+	for i := range launches {
+		j := &launches[i]
+		if rid := contract.CleanLaunchLinkID(j.RunID); rid != "" && !seenRun[rid] {
+			if r, err := s.accounts.GetRun(ctx, p, rid); err == nil && strings.EqualFold(strings.TrimSpace(r.OwnerEmail), ownerLow) {
+				addCandidate(r)
+			} else {
+				j.RunID = ""
+			}
+		}
+		sid := contract.CleanLaunchSessionID(firstNonEmptyLaunch(j.SessionID, j.ResumeSessionID))
+		if sid != "" && !liveSessions[sid] && !checkedSess[sid] {
+			checkedSess[sid] = true
+			if sRuns, err := s.accounts.SessionRuns(ctx, p, sid); err == nil && len(sRuns) > 0 {
+				for _, r := range sRuns {
+					addCandidate(r)
+				}
+			}
+		}
+	}
+
+	refs := make([]contract.LaunchJobLinkRef, len(launches))
+	for i, j := range launches {
+		refs[i] = contract.LaunchJobLinkRef{
+			ID:                   j.ID,
+			Status:               j.Status,
+			Mode:                 j.Mode,
+			HostKey:              j.HostKey,
+			Harness:              j.Harness,
+			Workspace:            j.Workspace,
+			Prompt:               j.Prompt,
+			EffectivePrompt:      j.EffectivePrompt,
+			ResumeSessionID:      j.ResumeSessionID,
+			ResumeConversationID: j.ResumeConversationID,
+			SessionID:            j.SessionID,
+			RunID:                j.RunID,
+			ShareID:              j.ShareID,
+			CreatedAt:            j.CreatedAt,
+			ClaimedAt:            j.ClaimedAt,
+			StartedAt:            j.StartedAt,
+			FinishedAt:           j.FinishedAt,
+		}
+	}
+	contract.ResolveLaunchJobLinks(refs, candidates)
+	for i := range launches {
+		if refs[i].RunID != "" && seenRun[refs[i].RunID] {
+			launches[i].RunID = refs[i].RunID
+			launches[i].ShareID = refs[i].ShareID
+		} else {
+			launches[i].RunID = ""
+			launches[i].ShareID = ""
+		}
+		if refs[i].SessionID != "" && liveSessions[refs[i].SessionID] {
+			launches[i].SessionID = refs[i].SessionID
+		} else {
+			launches[i].SessionID = ""
+		}
+	}
+}
+
 func (s *Server) launchPage(w http.ResponseWriter, r *http.Request) {
 	if s.checkDisabledSession(w, r) {
 		return
@@ -547,6 +649,7 @@ func (s *Server) getLaunchData(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.enrichCloudLaunchLinks(r.Context(), p, ownerEmail, launches, runs)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                    true,

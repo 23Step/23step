@@ -215,6 +215,7 @@ func (s *Server) buildLocalLaunchData(ctx context.Context, opts localLaunchQuery
 	if err != nil {
 		return nil, err
 	}
+	s.enrichLocalLaunchLinks(ctx, launches, runs, rootByRunID)
 	return map[string]any{
 		"ok":                true,
 		"local_mode":        true,
@@ -409,6 +410,105 @@ func buildContextItemsFromLocalRunsWithRoots(runs []RunRecord, rootByRunID map[s
 		})
 	}
 	return sessions, runItems
+}
+
+func (s *Server) enrichLocalLaunchLinks(ctx context.Context, launches []contract.SessionLaunchJob, runs []RunRecord, rootByRunID map[string]string) {
+	if len(launches) == 0 {
+		return
+	}
+	candidates := make([]contract.LaunchRunCandidate, 0, len(runs))
+	seenRun := make(map[string]bool, len(runs))
+	liveSessions := make(map[string]bool)
+	addCandidate := func(r RunRecord, canonSID string) {
+		if r.ID == "" || seenRun[r.ID] {
+			return
+		}
+		seenRun[r.ID] = true
+		sid := contract.CleanLaunchSessionID(firstNonEmpty(canonSID, r.SessionID))
+		if sid != "" {
+			liveSessions[sid] = true
+		}
+		if rawSID := contract.CleanLaunchSessionID(r.SessionID); rawSID != "" {
+			liveSessions[rawSID] = true
+		}
+		candidates = append(candidates, contract.LaunchRunCandidate{
+			ID:             r.ID,
+			SessionID:      sid,
+			ShareID:        r.ID,
+			ConversationID: strings.TrimSpace(r.ConversationID),
+			Hostname:       strings.TrimSpace(r.Hostname),
+			Harness:        strings.TrimSpace(r.Harness),
+			Workspace:      strings.TrimSpace(r.Workspace),
+			Prompt:         r.Prompt,
+			CreatedUnix:    r.CreatedUnix,
+			LastUnix:       r.UpdatedUnix,
+			IsBackground:   r.IsBackground,
+		})
+	}
+	for _, r := range runs {
+		addCandidate(r, rootByRunID[r.ID])
+	}
+
+	// Verify explicit persisted RunIDs / SessionIDs outside the top-2000 window (and drop deleted ones).
+	checkedSess := make(map[string]bool)
+	for i := range launches {
+		j := &launches[i]
+		if rid := contract.CleanLaunchLinkID(j.RunID); rid != "" && !seenRun[rid] {
+			if r, err := s.store.GetRun(ctx, rid); err == nil {
+				addCandidate(r, "")
+			} else {
+				j.RunID = ""
+			}
+		}
+		sid := contract.CleanLaunchSessionID(firstNonEmpty(j.SessionID, j.ResumeSessionID))
+		if sid != "" && !liveSessions[sid] && !checkedSess[sid] {
+			checkedSess[sid] = true
+			if sRuns, err := s.store.ListRunsBySession(ctx, sid); err == nil && len(sRuns) > 0 {
+				liveSessions[sid] = true
+				for _, r := range sRuns {
+					addCandidate(r, sid)
+				}
+			}
+		}
+	}
+
+	refs := make([]contract.LaunchJobLinkRef, len(launches))
+	for i, j := range launches {
+		refs[i] = contract.LaunchJobLinkRef{
+			ID:                   j.ID,
+			Status:               j.Status,
+			Mode:                 j.Mode,
+			HostKey:              j.HostKey,
+			Harness:              j.Harness,
+			Workspace:            j.Workspace,
+			Prompt:               j.Prompt,
+			EffectivePrompt:      j.EffectivePrompt,
+			ResumeSessionID:      j.ResumeSessionID,
+			ResumeConversationID: j.ResumeConversationID,
+			SessionID:            j.SessionID,
+			RunID:                j.RunID,
+			ShareID:              j.ShareID,
+			CreatedAt:            j.CreatedAt,
+			ClaimedAt:            j.ClaimedAt,
+			StartedAt:            j.StartedAt,
+			FinishedAt:           j.FinishedAt,
+		}
+	}
+	contract.ResolveLaunchJobLinks(refs, candidates)
+	for i := range launches {
+		if refs[i].RunID != "" && seenRun[refs[i].RunID] {
+			launches[i].RunID = refs[i].RunID
+			launches[i].ShareID = firstNonEmpty(refs[i].ShareID, refs[i].RunID)
+		} else {
+			launches[i].RunID = ""
+			launches[i].ShareID = ""
+		}
+		if refs[i].SessionID != "" && liveSessions[refs[i].SessionID] {
+			launches[i].SessionID = refs[i].SessionID
+		} else {
+			launches[i].SessionID = ""
+		}
+	}
 }
 
 func (s *Server) checkLocalLaunchCSRF(w http.ResponseWriter, r *http.Request) bool {

@@ -127,6 +127,9 @@ type SessionLaunchJob struct {
 	ModeReason           string                     `json:"mode_reason,omitempty"`
 	ResumeSessionID      string                     `json:"resume_session_id,omitempty"`
 	ResumeConversationID string                     `json:"resume_conversation_id,omitempty"`
+	SessionID            string                     `json:"session_id,omitempty"`
+	RunID                string                     `json:"run_id,omitempty"`
+	ShareID              string                     `json:"share_id,omitempty"`
 	ContextItems         []SessionLaunchContextItem `json:"context_items,omitempty"`
 	CommandPreview       string                     `json:"command_preview,omitempty"`
 	Status               string                     `json:"status"`
@@ -153,6 +156,8 @@ type UpdateSessionLaunchStatusInput struct {
 	OutputTail     string `json:"output_tail,omitempty"`
 	Error          string `json:"error,omitempty"`
 	ExitCode       *int   `json:"exit_code,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+	RunID          string `json:"run_id,omitempty"`
 }
 
 // NormalizeLaunchHostname canonicalizes a hostname for cross-OS same-host checks (.local stripping).
@@ -1073,6 +1078,7 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 const tenantLaunchSelectCols = `
 	id, owner_email, host_key, hostname, harness, workspace, model, permission_mode,
 	prompt, effective_prompt, mode, mode_reason, resume_session_id, resume_conversation_id,
+	session_id, run_id,
 	context_items_json, command_preview, status, pid, log_path, output_tail, error,
 	claimed_by_host, target_machine_id, claimed_by_machine_id, created_at, claimed_at, started_at, finished_at, updated_at`
 
@@ -1082,6 +1088,7 @@ func scanTenantLaunch(scan func(dest ...any) error) (SessionLaunchJob, error) {
 	if err := scan(
 		&j.ID, &j.OwnerEmail, &j.HostKey, &j.Hostname, &j.Harness, &j.Workspace, &j.Model, &j.PermissionMode,
 		&j.Prompt, &j.EffectivePrompt, &j.Mode, &j.ModeReason, &j.ResumeSessionID, &j.ResumeConversationID,
+		&j.SessionID, &j.RunID,
 		&ctxJSON, &j.CommandPreview, &j.Status, &j.PID, &j.LogPath, &j.OutputTail, &j.Error,
 		&j.ClaimedByHost, &j.TargetMachineID, &j.ClaimedByMachineID, &j.CreatedAt, &j.ClaimedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt,
 	); err != nil {
@@ -1130,6 +1137,11 @@ func (d *DB) CreateSessionLaunch(ctx context.Context, p Principal, ownerEmail st
 	job.Status = LaunchStatusPending
 	job.CreatedAt = nowISO
 	job.UpdatedAt = nowISO
+	job.SessionID = contract.CleanLaunchSessionID(job.SessionID)
+	if job.SessionID == "" && job.ResumeSessionID != "" {
+		job.SessionID = contract.CleanLaunchSessionID(job.ResumeSessionID)
+	}
+	job.RunID = contract.CleanLaunchLinkID(job.RunID)
 	ctxJSON := "[]"
 	if len(job.ContextItems) > 0 {
 		if b, err := json.Marshal(job.ContextItems); err == nil {
@@ -1141,11 +1153,13 @@ func (d *DB) CreateSessionLaunch(ctx context.Context, p Principal, ownerEmail st
 			INSERT INTO session_launch_requests (
 				id, org_id, owner_email, host_key, hostname, harness, workspace, model, permission_mode,
 				prompt, effective_prompt, mode, mode_reason, resume_session_id, resume_conversation_id,
+				session_id, run_id,
 				context_items_json, command_preview, status, pid, log_path, output_tail, error,
 				claimed_by_host, target_machine_id, claimed_by_machine_id, created_at, created_unix, claimed_at, started_at, finished_at, updated_at, updated_unix
-			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','','',?,'',?,?, '','','',?,?)`),
+			) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','','',?,'',?,?, '','','',?,?)`),
 			job.ID, p.OrgID, owner, job.HostKey, job.Hostname, job.Harness, job.Workspace, job.Model, job.PermissionMode,
 			job.Prompt, job.EffectivePrompt, job.Mode, job.ModeReason, job.ResumeSessionID, job.ResumeConversationID,
+			job.SessionID, job.RunID,
 			ctxJSON, job.CommandPreview, job.Status, job.TargetMachineID, nowISO, nowUnix, nowISO, nowUnix,
 		)
 		return err
@@ -1363,12 +1377,21 @@ func (d *DB) UpdateSessionLaunchStatus(ctx context.Context, p Principal, ownerEm
 		if tail == "" {
 			tail = cur.OutputTail
 		}
+		sessID := cur.SessionID
+		if sessID == "" {
+			sessID = contract.CleanLaunchSessionID(upd.SessionID)
+		}
+		runID := cur.RunID
+		if runID == "" {
+			runID = contract.CleanLaunchLinkID(upd.RunID)
+		}
 		_, err = qx.ExecContext(ctx, d.rebind(`
 			UPDATE session_launch_requests
 			SET status = ?, pid = ?, log_path = ?, command_preview = ?, output_tail = ?, error = ?,
+				session_id = ?, run_id = ?,
 				started_at = ?, finished_at = ?, updated_at = ?, updated_unix = ?
 			WHERE id = ? AND org_id = ? AND lower(owner_email) = ?`),
-			status, pid, logPath, preview, tail, errMsg, startedAt, finishedAt, nowISO, nowUnix, id, p.OrgID, owner,
+			status, pid, logPath, preview, tail, errMsg, sessID, runID, startedAt, finishedAt, nowISO, nowUnix, id, p.OrgID, owner,
 		)
 		if err != nil {
 			return err
@@ -1380,6 +1403,58 @@ func (d *DB) UpdateSessionLaunchStatus(ctx context.Context, p Principal, ownerEm
 		return err
 	})
 	return out, err
+}
+
+// LinkSessionLaunchRun attaches a recorded session_id and/or foreground run_id to an owner's launch job.
+func (d *DB) LinkSessionLaunchRun(ctx context.Context, p Principal, ownerEmail, launchID, sessionID, runID string, isBackground bool) error {
+	owner := strings.ToLower(strings.TrimSpace(ownerEmail))
+	id := strings.TrimSpace(launchID)
+	if p.OrgID == "" || owner == "" || !IsSafeLaunchID(id) {
+		return nil
+	}
+	sessID := contract.CleanLaunchSessionID(sessionID)
+	rid := contract.CleanLaunchLinkID(runID)
+	if isBackground {
+		rid = ""
+	}
+	if sessID == "" && rid == "" {
+		return nil
+	}
+	now := time.Now().UTC()
+	nowISO := now.Format(time.RFC3339Nano)
+	nowUnix := now.Unix()
+	return d.withFlags(ctx, p.OrgID, nil, func(qx sqlExec) error {
+		var status, curSess, curRun string
+		err := qx.QueryRowContext(ctx, d.rebind(`
+			SELECT status, session_id, run_id
+			FROM session_launch_requests
+			WHERE id = ? AND org_id = ? AND lower(owner_email) = ?`), id, p.OrgID, owner).
+			Scan(&status, &curSess, &curRun)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil || status == LaunchStatusCanceled {
+			return err
+		}
+		nextSess := curSess
+		if nextSess == "" && sessID != "" {
+			nextSess = sessID
+		}
+		nextRun := curRun
+		if nextRun == "" && rid != "" {
+			nextRun = rid
+		}
+		if nextSess == curSess && nextRun == curRun {
+			return nil
+		}
+		_, err = qx.ExecContext(ctx, d.rebind(`
+			UPDATE session_launch_requests
+			SET session_id = ?, run_id = ?, updated_at = ?, updated_unix = ?
+			WHERE id = ? AND org_id = ? AND lower(owner_email) = ?`),
+			nextSess, nextRun, nowISO, nowUnix, id, p.OrgID, owner,
+		)
+		return err
+	})
 }
 
 // CancelSessionLaunch transitions a pending job owned by ownerEmail to 'canceled'.

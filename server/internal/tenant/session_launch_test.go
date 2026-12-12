@@ -132,4 +132,61 @@ func TestUserHostHarnessTrackingAndLaunchQueue(t *testing.T) {
 	if err != nil || !ok || canceledJob.Status != LaunchStatusCanceled {
 		t.Fatalf("unexpected cancel result: ok=%v job=%+v err=%v", ok, canceledJob, err)
 	}
+
+	// LinkSessionLaunchRun enforces owner isolation, ignores background run_id hijacks,
+	// ignores canceled jobs, and preserves first-linked foreground run_id.
+	job3, err := db.CreateSessionLaunch(ctx, alice, alice.Email, SessionLaunchJob{
+		Hostname: "alice-mac", Harness: "claude", PermissionMode: LaunchPermDefault,
+		Prompt: "Link test", EffectivePrompt: "Link test", Mode: LaunchModeNew,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bob cannot link his run onto Alice's launch job.
+	if err := db.LinkSessionLaunchRun(ctx, bob, bob.Email, job3.ID, "claude-agent-bob", "run_bob", false); err != nil {
+		t.Fatal(err)
+	}
+	// Background event must not hijack run_id.
+	if err := db.LinkSessionLaunchRun(ctx, alice, alice.Email, job3.ID, "claude-agent-fg-1", "run_bg_sub", true); err != nil {
+		t.Fatal(err)
+	}
+	// Foreground event sets run_id without clobbering session_id.
+	if err := db.LinkSessionLaunchRun(ctx, alice, alice.Email, job3.ID, "claude-agent-fg-1", "run_fg_1", false); err != nil {
+		t.Fatal(err)
+	}
+	// Second foreground run must not overwrite the first linked run_id.
+	if err := db.LinkSessionLaunchRun(ctx, alice, alice.Email, job3.ID, "claude-agent-other", "run_fg_2", false); err != nil {
+		t.Fatal(err)
+	}
+	// Canceled job must not be linked.
+	if err := db.LinkSessionLaunchRun(ctx, alice, alice.Email, job2.ID, "claude-agent-c", "run_c", false); err != nil {
+		t.Fatal(err)
+	}
+	// Resume job automatically pre-fills session_id from resume_session_id.
+	jobRes, err := db.CreateSessionLaunch(ctx, alice, alice.Email, SessionLaunchJob{
+		Hostname: "alice-mac", Harness: "claude", PermissionMode: LaunchPermDefault,
+		Prompt: "Resume test", EffectivePrompt: "Resume test", Mode: LaunchModeResume,
+		ResumeSessionID: "claude-agent-existing-1", ResumeConversationID: "existing-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobRes.SessionID != "claude-agent-existing-1" {
+		t.Fatalf("expected resume job SessionID pre-filled, got %q", jobRes.SessionID)
+	}
+
+	list, err := db.ListSessionLaunches(ctx, alice, alice.Email, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]SessionLaunchJob{}
+	for _, j := range list {
+		byID[j.ID] = j
+	}
+	if got := byID[job3.ID]; got.SessionID != "claude-agent-fg-1" || got.RunID != "run_fg_1" {
+		t.Fatalf("expected job3 linked to claude-agent-fg-1 / run_fg_1, got %+v", got)
+	}
+	if got := byID[job2.ID]; got.SessionID != "" || got.RunID != "" {
+		t.Fatalf("expected canceled job2 to stay unlinked, got %+v", got)
+	}
 }

@@ -505,17 +505,24 @@ func (s *Store) CreateSessionLaunch(ctx context.Context, job contract.SessionLau
 	} else {
 		job.TargetMachineID = tm
 	}
+	job.SessionID = contract.CleanLaunchSessionID(job.SessionID)
+	if job.SessionID == "" && job.ResumeSessionID != "" {
+		job.SessionID = contract.CleanLaunchSessionID(job.ResumeSessionID)
+	}
+	job.RunID = contract.CleanLaunchLinkID(job.RunID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO session_launch_requests (
 			id, host_key, hostname, harness, workspace, model, permission_mode,
 			prompt, effective_prompt, mode, mode_reason, resume_session_id, resume_conversation_id,
+			session_id, run_id,
 			context_items_json, command_preview, status, pid, log_path, output_tail, error,
 			claimed_by_host, target_machine_id, claimed_by_machine_id, created_at, created_unix, claimed_at, started_at, finished_at, updated_at, updated_unix
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'','','','',?,'',?,?, '','','',?,?)`,
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,0,'','','','',?,'',?,?, '','','',?,?)`,
 		job.ID, job.HostKey, job.Hostname, job.Harness, job.Workspace, job.Model, job.PermissionMode,
 		job.Prompt, job.EffectivePrompt, job.Mode, job.ModeReason, job.ResumeSessionID, job.ResumeConversationID,
+		job.SessionID, job.RunID,
 		ctxJSON, job.CommandPreview, job.Status, job.TargetMachineID, nowISO, nowUnix, nowISO, nowUnix,
 	)
 	if err != nil {
@@ -527,6 +534,7 @@ func (s *Store) CreateSessionLaunch(ctx context.Context, job contract.SessionLau
 const localLaunchSelectCols = `
 	id, host_key, hostname, harness, workspace, model, permission_mode,
 	prompt, effective_prompt, mode, mode_reason, resume_session_id, resume_conversation_id,
+	session_id, run_id,
 	context_items_json, command_preview, status, pid, log_path, output_tail, error,
 	claimed_by_host, target_machine_id, claimed_by_machine_id, created_at, claimed_at, started_at, finished_at, updated_at`
 
@@ -536,6 +544,7 @@ func scanLocalLaunch(scan func(dest ...any) error) (contract.SessionLaunchJob, e
 	if err := scan(
 		&j.ID, &j.HostKey, &j.Hostname, &j.Harness, &j.Workspace, &j.Model, &j.PermissionMode,
 		&j.Prompt, &j.EffectivePrompt, &j.Mode, &j.ModeReason, &j.ResumeSessionID, &j.ResumeConversationID,
+		&j.SessionID, &j.RunID,
 		&ctxJSON, &j.CommandPreview, &j.Status, &j.PID, &j.LogPath, &j.OutputTail, &j.Error,
 		&j.ClaimedByHost, &j.TargetMachineID, &j.ClaimedByMachineID, &j.CreatedAt, &j.ClaimedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt,
 	); err != nil {
@@ -756,17 +765,73 @@ func (s *Store) UpdateSessionLaunchStatus(ctx context.Context, id string, upd co
 	if tail == "" {
 		tail = cur.OutputTail
 	}
+	sessID := cur.SessionID
+	if sessID == "" {
+		sessID = contract.CleanLaunchSessionID(upd.SessionID)
+	}
+	runID := cur.RunID
+	if runID == "" {
+		runID = contract.CleanLaunchLinkID(upd.RunID)
+	}
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE session_launch_requests
 		SET status = ?, pid = ?, log_path = ?, command_preview = ?, output_tail = ?, error = ?,
+			session_id = ?, run_id = ?,
 			started_at = ?, finished_at = ?, updated_at = ?, updated_unix = ?
 		WHERE id = ?`,
-		status, pid, logPath, preview, tail, errMsg, startedAt, finishedAt, nowISO, nowUnix, id,
+		status, pid, logPath, preview, tail, errMsg, sessID, runID, startedAt, finishedAt, nowISO, nowUnix, id,
 	)
 	if err != nil {
 		return contract.SessionLaunchJob{}, err
 	}
 	return scanLocalLaunch(s.db.QueryRowContext(ctx, `SELECT `+localLaunchSelectCols+` FROM session_launch_requests WHERE id = ?`, id).Scan)
+}
+
+// LinkSessionLaunchRun attaches a recorded session_id and/or foreground run_id to an existing launch job.
+func (s *Store) LinkSessionLaunchRun(ctx context.Context, launchID, sessionID, runID string, isBackground bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.linkSessionLaunchRunLocked(ctx, launchID, sessionID, runID, isBackground)
+}
+
+func (s *Store) linkSessionLaunchRunLocked(ctx context.Context, launchID, sessionID, runID string, isBackground bool) {
+	id := strings.TrimSpace(launchID)
+	if !contract.IsSafeLaunchID(id) {
+		return
+	}
+	sessID := contract.CleanLaunchSessionID(sessionID)
+	rid := contract.CleanLaunchLinkID(runID)
+	if isBackground {
+		rid = ""
+	}
+	if sessID == "" && rid == "" {
+		return
+	}
+	var status, curSess, curRun string
+	if err := s.db.QueryRowContext(ctx, `SELECT status, session_id, run_id FROM session_launch_requests WHERE id = ?`, id).Scan(&status, &curSess, &curRun); err != nil {
+		return
+	}
+	if status == contract.LaunchStatusCanceled {
+		return
+	}
+	nextSess := curSess
+	if nextSess == "" && sessID != "" {
+		nextSess = sessID
+	}
+	nextRun := curRun
+	if nextRun == "" && rid != "" {
+		nextRun = rid
+	}
+	if nextSess == curSess && nextRun == curRun {
+		return
+	}
+	now := time.Now().UTC()
+	_, _ = s.db.ExecContext(ctx, `
+		UPDATE session_launch_requests
+		SET session_id = ?, run_id = ?, updated_at = ?, updated_unix = ?
+		WHERE id = ?`,
+		nextSess, nextRun, now.Format(time.RFC3339Nano), now.Unix(), id,
+	)
 }
 
 // CancelSessionLaunch cancels a still-pending launch job.

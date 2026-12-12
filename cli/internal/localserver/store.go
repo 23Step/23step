@@ -427,6 +427,8 @@ CREATE TABLE IF NOT EXISTS session_launch_requests (
 	mode_reason TEXT NOT NULL DEFAULT '',
 	resume_session_id TEXT NOT NULL DEFAULT '',
 	resume_conversation_id TEXT NOT NULL DEFAULT '',
+	session_id TEXT NOT NULL DEFAULT '',
+	run_id TEXT NOT NULL DEFAULT '',
 	context_items_json TEXT NOT NULL DEFAULT '[]',
 	command_preview TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'pending',
@@ -461,6 +463,8 @@ CREATE INDEX IF NOT EXISTS idx_launch_req_created ON session_launch_requests(cre
 		`ALTER TABLE host_daemons ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_launch_requests ADD COLUMN target_machine_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_launch_requests ADD COLUMN claimed_by_machine_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_launch_requests ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_launch_requests ADD COLUMN run_id TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
@@ -912,6 +916,9 @@ func (s *Store) StoreTraceEvents(ctx context.Context, events []otelmap.Event, re
 		)
 		if run.Hostname != "" && run.Harness != "" {
 			s.upsertHostHarnessLocked(ctx, run.Hostname, run.Harness, run.Workspace, run.Model, run.CreatedAt, run.UpdatedUnix, 0)
+		}
+		if ev.LaunchID != "" {
+			s.linkSessionLaunchRunLocked(ctx, ev.LaunchID, run.SessionID, run.ID, ev.IsBackground || run.IsBackground)
 		}
 	}
 

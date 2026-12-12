@@ -1229,6 +1229,8 @@ CREATE TABLE IF NOT EXISTS session_launch_requests (
   mode_reason TEXT NOT NULL DEFAULT '',
   resume_session_id TEXT NOT NULL DEFAULT '',
   resume_conversation_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  run_id TEXT NOT NULL DEFAULT '',
   context_items_json TEXT NOT NULL DEFAULT '[]',
   command_preview TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending',
@@ -4655,4 +4657,11 @@ CREATE POLICY admin_all ON user_questions FOR ALL
 var v67Tables = []string{
 	"user_questions",
 }
+
+// postgresV68 adds linked session_id and run_id columns to session_launch_requests
+// so Launch rows link directly to the recorded session and run.
+const postgresV68 = `
+ALTER TABLE session_launch_requests ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE session_launch_requests ADD COLUMN IF NOT EXISTS run_id TEXT NOT NULL DEFAULT '';
+`
 

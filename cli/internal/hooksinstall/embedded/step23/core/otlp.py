@@ -204,6 +204,16 @@ def kv_list(attrs: dict) -> list:
     return out
 
 
+def _resolve_launch_id() -> str:
+    raw = os.environ.get("STEP23_LAUNCH_ID", "").strip()
+    if len(raw) < 3 or len(raw) > 128 or raw[0] in ("-", ".") or ".." in raw:
+        return ""
+    for ch in raw:
+        if not (ch.isalnum() or ch in ("-", "_", ".")):
+            return ""
+    return raw
+
+
 def make_span(
     session_id: str,
     raw_session: str,
@@ -234,6 +244,9 @@ def make_span(
         attrs["step23.hostname"] = host
     if run_id:
         attrs["step23.run_id"] = run_id
+    launch_id = _resolve_launch_id()
+    if launch_id:
+        attrs["step23.launch_id"] = launch_id
     if model:
         attrs["gen_ai.request.model"] = model
     if thinking_level:
@@ -309,6 +322,9 @@ def _build_resource_attrs(
         res_attrs["step23.hostname"] = host
     if run_id:
         res_attrs["step23.run_id"] = run_id
+    launch_id = _resolve_launch_id()
+    if launch_id:
+        res_attrs["step23.launch_id"] = launch_id
     if previous_run_id:
         res_attrs["step23.previous_run_id"] = previous_run_id
     if is_background or background_kind:

@@ -65,6 +65,8 @@ __APP_HEAD__
 .launch-sel-chip.is-resume{background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.4);color:#d1fae5}
 .launch-sel-chip-k{font-family:var(--mono,monospace);font-size:.67rem;font-weight:700;opacity:.85;flex-shrink:0}
 .launch-sel-chip-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+a.launch-sel-chip-link{color:inherit;text-decoration:none}
+a.launch-sel-chip-link:hover{color:#fff;text-decoration:underline}
 .launch-sel-chip button{border:none;background:none;color:inherit;opacity:.68;cursor:pointer;padding:0 3px;min-height:0;font-size:.9rem;line-height:1}
 .launch-sel-chip button:hover{opacity:1;background:none}
 
@@ -217,6 +219,15 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
 .launch-job-prompt-inline{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
 .launch-job-right{display:flex;align-items:center;gap:7px;flex-shrink:0;font-size:.73rem;color:var(--mute,#9ca3af);flex-wrap:wrap}
 .launch-job-host{font-family:var(--mono,monospace)}
+a.launch-job-link{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:.71rem;font-weight:600;line-height:1.35;white-space:nowrap;text-decoration:none;border:1px solid rgba(52,211,153,.35);background:rgba(16,185,129,.1);color:#6ee7b7;transition:background .12s,border-color .12s,color .12s}
+a.launch-job-link:hover{background:rgba(16,185,129,.22);border-color:rgba(52,211,153,.65);color:#fff;text-decoration:none}
+a.launch-job-link.is-run{border-color:rgba(56,189,248,.36);background:rgba(56,189,248,.11);color:#7dd3fc}
+a.launch-job-link.is-run:hover{background:rgba(56,189,248,.22);border-color:rgba(56,189,248,.68);color:#fff}
+a.launch-job-link.is-ctx{border-color:rgba(148,163,184,.28);background:rgba(148,163,184,.08);color:#cbd5e1;font-weight:500;max-width:min(260px,70vw)}
+a.launch-job-link.is-ctx:hover{border-color:rgba(255,255,255,.32);background:rgba(255,255,255,.1);color:#fff}
+.launch-job-link-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.launch-job-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.launch-job-links-lbl{font-size:.7rem;color:var(--mute,#9ca3af);margin-right:2px}
 .launch-job-exp{padding:4px 14px 12px 32px;border-top:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015);display:flex;flex-direction:column;gap:7px;font-size:.76rem}
 .launch-job-prompt-full{color:var(--ink,#f3f4f6);overflow-wrap:anywhere;line-height:1.45}
 .launch-job-meta{font-family:var(--mono,monospace);font-size:.71rem;color:var(--mute,#9ca3af);overflow-wrap:anywhere}
@@ -245,6 +256,9 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
 .launch-ctx-item input{margin-top:2px;flex-shrink:0}
 .launch-ctx-body{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
 .launch-ctx-item-top{display:flex;align-items:flex-start;justify-content:space-between;gap:7px;min-width:0}
+.launch-ctx-item-right{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
+a.launch-ctx-open{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--mute,#9ca3af);font-size:.74rem;line-height:1;text-decoration:none;transition:background .12s,border-color .12s,color .12s}
+a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.48);color:#fff;text-decoration:none}
 .launch-ctx-title{font-size:.8rem;font-weight:600;color:#f3f4f6;overflow-wrap:anywhere;line-height:1.32}
 .launch-ctx-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:.7rem;color:var(--mute,#9ca3af);font-family:var(--mono,monospace)}
 .launch-ctx-err{color:#fca5a5}
@@ -765,6 +779,31 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
   }
   function isSafeID(id) {
     return /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/.test(id || '') && !String(id).includes('..');
+  }
+  function sessionHref(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!sid || sid.startsWith('run:')) return '';
+    return '/app/sessions/' + encodeURIComponent(sid);
+  }
+  function runHref(runId, shareId, stepNum) {
+    const sh = String(shareId || '').trim();
+    const rid = String(runId || '').trim();
+    let base = '';
+    if (sh) base = '/s/' + encodeURIComponent(sh);
+    else if (rid) base = state.localMode ? ('/s/' + encodeURIComponent(rid)) : ('/app/runs/' + encodeURIComponent(rid));
+    if (!base) return '';
+    const n = Number(stepNum || 0);
+    if (Number.isFinite(n) && n > 0) return base + '?step=' + encodeURIComponent(String(n));
+    return base;
+  }
+  function contextItemHref(item) {
+    if (!item) return '';
+    if (item.kind === 'run' || Number(item.step || 0) > 0) {
+      return runHref(item.id, item.share_id, item.step);
+    }
+    const sid = String(item.id || item.session_id || '').trim();
+    if (sid.startsWith('run:')) return runHref(sid.slice(4), item.share_id, item.step);
+    return sessionHref(sid);
   }
   function extractConvID(item) {
     if (item.conversation_id) return String(item.conversation_id).trim();
@@ -1595,8 +1634,18 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
       const chip = el('span', 'launch-sel-chip ' + cls);
       chip.appendChild(el('span', 'launch-sel-chip-k', isStep ? ('#' + it.step) : (it.kind === 'run' ? 'run' : 'ses')));
       const txt = (it.title && it.title !== it.id ? it.title + ' · ' : '') + it.id + (isStep ? (':' + it.step) : '');
-      const lbl = el('span', 'launch-sel-chip-t', txt);
-      lbl.title = txt;
+      const href = contextItemHref(it);
+      let lbl;
+      if (href) {
+        lbl = el('a', 'launch-sel-chip-t launch-sel-chip-link', txt);
+        lbl.href = href;
+        lbl.target = '_blank';
+        lbl.rel = 'noopener noreferrer';
+        lbl.title = 'Open ' + (isStep ? ('step #' + it.step + ' of ' + it.id) : (it.kind === 'run' ? ('run ' + it.id) : ('session ' + it.id))) + ' in new tab';
+      } else {
+        lbl = el('span', 'launch-sel-chip-t', txt);
+        lbl.title = txt;
+      }
       chip.appendChild(lbl);
       const rm = el('button', '', '×');
       rm.type = 'button';
@@ -1678,7 +1727,20 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
             pillCls = 'resume';
           }
         }
-        top.appendChild(el('span', 'launch-badge ' + pillCls, pillText));
+        const topRight = el('span', 'launch-ctx-item-right');
+        topRight.appendChild(el('span', 'launch-badge ' + pillCls, pillText));
+        const itemHref = isRun ? runHref(it.id, it.share_id, 0) : sessionHref(it.id);
+        if (itemHref) {
+          const openA = el('a', 'launch-ctx-open', '↗');
+          openA.href = itemHref;
+          openA.target = '_blank';
+          openA.rel = 'noopener noreferrer';
+          openA.title = 'Open ' + (isRun ? 'run' : 'session') + ' in new tab';
+          openA.setAttribute('aria-label', 'Open ' + (isRun ? ('run ' + it.id) : ('session ' + it.id)) + ' in new tab');
+          openA.addEventListener('click', (ev) => ev.stopPropagation());
+          topRight.appendChild(openA);
+        }
+        top.appendChild(topRight);
         body.appendChild(top);
         const meta = el('div', 'launch-ctx-meta');
         meta.appendChild(el('span', '', it.id));
@@ -1924,6 +1986,26 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
       row.appendChild(tog);
 
       const right = el('div', 'launch-job-right');
+      const sHref = sessionHref(j.session_id);
+      const rHref = runHref(j.run_id, j.share_id, 0);
+      if (sHref) {
+        const sLink = el('a', 'launch-job-link is-session');
+        sLink.href = sHref;
+        sLink.dataset.launchLink = 'session';
+        sLink.title = 'Open session ' + j.session_id;
+        sLink.appendChild(el('span', '', 'Session'));
+        sLink.appendChild(el('span', '', '→'));
+        right.appendChild(sLink);
+      }
+      if (rHref) {
+        const rLink = el('a', 'launch-job-link is-run');
+        rLink.href = rHref;
+        rLink.dataset.launchLink = 'run';
+        rLink.title = 'Open run ' + j.run_id;
+        rLink.appendChild(el('span', '', 'Run'));
+        rLink.appendChild(el('span', '', '→'));
+        right.appendChild(rLink);
+      }
       const modeLbl = j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new');
       const modeCls = j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new');
       right.appendChild(el('span', 'launch-badge ' + modeCls, modeLbl));
@@ -1950,6 +2032,51 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
       if (exp) {
         const box = el('div', 'launch-job-exp');
         if (j.prompt) box.appendChild(el('div', 'launch-job-prompt-full', j.prompt));
+        if (sHref || rHref) {
+          const linkRow = el('div', 'launch-job-links');
+          if (sHref) {
+            const sa = el('a', 'launch-job-link is-session');
+            sa.href = sHref;
+            sa.dataset.launchLink = 'session';
+            sa.title = 'Open session ' + j.session_id;
+            sa.appendChild(el('span', '', 'Open session'));
+            sa.appendChild(el('span', '', '→'));
+            linkRow.appendChild(sa);
+          }
+          if (rHref) {
+            const ra = el('a', 'launch-job-link is-run');
+            ra.href = rHref;
+            ra.dataset.launchLink = 'run';
+            ra.title = 'Open run ' + j.run_id;
+            ra.appendChild(el('span', '', 'Open run'));
+            ra.appendChild(el('span', '', '→'));
+            linkRow.appendChild(ra);
+          }
+          box.appendChild(linkRow);
+        }
+        const ctxItems = (j.context_items || []).filter((ci) => {
+          if (!ci) return false;
+          if (j.mode === 'resume' && ci.kind !== 'run' && ci.id === j.session_id && sHref) return false;
+          return !!contextItemHref(ci);
+        });
+        if (ctxItems.length) {
+          const ctxRow = el('div', 'launch-job-links');
+          ctxRow.appendChild(el('span', 'launch-job-links-lbl', 'Context:'));
+          for (const ci of ctxItems) {
+            const cHref = contextItemHref(ci);
+            const ca = el('a', 'launch-job-link is-ctx');
+            ca.href = cHref;
+            ca.dataset.launchContextLink = ci.kind || 'session';
+            const isStep = ci.kind === 'run' && Number(ci.step || 0) > 0;
+            const prefix = isStep ? ('#' + ci.step + ' · ') : (ci.kind === 'run' ? 'run · ' : 'ses · ');
+            const label = ci.title && ci.title !== ci.id ? ci.title : ci.id;
+            ca.title = 'Open ' + (isStep ? ('step #' + ci.step + ' of ' + ci.id) : ((ci.kind === 'run' ? 'run ' : 'session ') + ci.id));
+            ca.appendChild(el('span', 'launch-job-link-txt', prefix + label));
+            ca.appendChild(el('span', '', '↗'));
+            ctxRow.appendChild(ca);
+          }
+          box.appendChild(ctxRow);
+        }
         const mParts = [j.id, (j.harness_label || j.harness) + ' @ ' + j.hostname];
         if (j.workspace) mParts.push('cwd: ' + j.workspace);
         if (j.pid) mParts.push('pid: ' + j.pid);
@@ -2277,7 +2404,15 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
   }
   function schedulePoll() {
     if (state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = null; }
-    const active = state.launches.some((j) => j.status === 'pending' || j.status === 'claimed' || j.status === 'running');
+    const nowMs = Date.now();
+    const active = state.launches.some((j) => {
+      if (j.status === 'pending' || j.status === 'claimed' || j.status === 'running') return true;
+      if (j.status === 'completed' && !j.run_id && j.finished_at) {
+        const fin = Date.parse(j.finished_at);
+        if (Number.isFinite(fin) && nowMs - fin >= 0 && nowMs - fin < 45000) return true;
+      }
+      return false;
+    });
     if (active) state.pollTimer = setTimeout(() => loadData(true), 4000);
   }
   async function loadData(silent) {

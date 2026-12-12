@@ -360,10 +360,11 @@ func TestPlayButtonIgnoresAllFilteredFramesInChrome(t *testing.T) {
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + shLive.ShareID + "?step=3"})
 	time.Sleep(350 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `!!window.__step && window.__step.index === 2 && window.__step.eventFilterMode === "all"`)
+	waitJS(t, ws, `!!window.__step && window.__step.index === 2 && window.__step.eventFilterMode === "all" && document.getElementById("play") && !document.getElementById("play").disabled`)
 	evalJS(t, ws, installPlayRecorder)
 	// Explicitly exclude tool_call on the live run and seek onto filtered-out tail index 2 to verify Play ignores it.
 	evalJS(t, ws, `window.__step.setEventFilter("-tool_call"); window.__step.show(2); "ok"`)
+	waitJS(t, ws, `document.getElementById("play") && !document.getElementById("play").disabled`)
 	liveTailBefore := evalJS(t, ws, `JSON.stringify({
 		text: document.getElementById("play").textContent,
 		isLive: document.getElementById("play").classList.contains("is-live"),

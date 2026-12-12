@@ -386,9 +386,12 @@ type LiveAgent struct {
 	Harness         string    `json:"harness,omitempty"`
 	ConversationID  string    `json:"conversation_id,omitempty"`
 	Workspace       string    `json:"workspace,omitempty"`
-	GitRepo         string    `json:"git_repo,omitempty"`
-	GitBranch       string    `json:"git_branch,omitempty"`
-	HarnessID       string    `json:"harness_id,omitempty"`
+	GitRepo         string                      `json:"git_repo,omitempty"`
+	GitBranch       string                      `json:"git_branch,omitempty"`
+	CommitReady     bool                        `json:"commit_ready,omitempty"`
+	CommitBranch    string                      `json:"commit_branch,omitempty"`
+	CommitActions   *contract.CommitActionLinks `json:"commit_actions,omitempty"`
+	HarnessID       string                      `json:"harness_id,omitempty"`
 	HarnessLabel    string    `json:"harness_label,omitempty"`
 	HarnessURL      string    `json:"harness_url,omitempty"`
 	HarnessWebURL   string    `json:"harness_web_url,omitempty"`
@@ -511,9 +514,11 @@ type livePayload struct {
 	NotifyTeams      *bool            `json:"notify_teams,omitempty"`
 	NotifyBackground *bool            `json:"notify_background,omitempty"`
 	NotifyPlugins    *bool            `json:"notify_plugins,omitempty"`
-	ShowProgressBar  *bool                         `json:"show_progress_bar,omitempty"`
-	AskIn23step      *bool                         `json:"ask_in_23step,omitempty"`
-	Quota            *LiveQuota                    `json:"quota,omitempty"`
+	ShowProgressBar         *bool                         `json:"show_progress_bar,omitempty"`
+	AskIn23step             *bool                         `json:"ask_in_23step,omitempty"`
+	CommitReady             *bool                         `json:"commit_ready,omitempty"`
+	AutoLaunchCommitActions *bool                         `json:"auto_launch_commit_actions,omitempty"`
+	Quota                   *LiveQuota                    `json:"quota,omitempty"`
 	Agents           []LiveAgent                   `json:"agents"`
 	LastLooks        []LiveLastLook                `json:"lastlooks,omitempty"`
 	Plugins          []LivePluginItem              `json:"plugins,omitempty"`
@@ -683,15 +688,27 @@ func (s *Server) liveSnapshot(w http.ResponseWriter, r *http.Request) {
 		ask := prefs.AskIn23step
 		askPtr = &ask
 	}
+	var crPtr *bool
+	if prefs.HasCommitReady {
+		cr := prefs.CommitReady
+		crPtr = &cr
+	}
+	var autoLaunchPtr *bool
+	if prefs.HasAutoLaunchCommitActions {
+		al := prefs.AutoLaunchCommitActions
+		autoLaunchPtr = &al
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, livePayload{
-		Reason:           "snapshot",
-		NotifySquads:     &ns,
-		NotifyTeams:      &nt,
-		NotifyBackground: &nb,
-		NotifyPlugins:    &np,
-		ShowProgressBar:  spbPtr,
-		AskIn23step:      askPtr,
+		Reason:                  "snapshot",
+		NotifySquads:            &ns,
+		NotifyTeams:             &nt,
+		NotifyBackground:        &nb,
+		NotifyPlugins:           &np,
+		ShowProgressBar:         spbPtr,
+		AskIn23step:             askPtr,
+		CommitReady:             crPtr,
+		AutoLaunchCommitActions: autoLaunchPtr,
 		Quota:            quota,
 		Agents:           agents,
 		LastLooks:        lastlooks,
@@ -1779,15 +1796,27 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 			ask := prefs.AskIn23step
 			askPtr = &ask
 		}
+		var crPtr *bool
+		if prefs.HasCommitReady {
+			cr := prefs.CommitReady
+			crPtr = &cr
+		}
+		var autoLaunchPtr *bool
+		if prefs.HasAutoLaunchCommitActions {
+			al := prefs.AutoLaunchCommitActions
+			autoLaunchPtr = &al
+		}
 		raw, err := json.Marshal(livePayload{
-			Reason:           reason,
-			RunID:            runID,
-			NotifySquads:     &ns,
-			NotifyTeams:      &nt,
-			NotifyBackground: &nb,
-			NotifyPlugins:    &np,
-			ShowProgressBar:  spbPtr,
-			AskIn23step:      askPtr,
+			Reason:                  reason,
+			RunID:                   runID,
+			NotifySquads:            &ns,
+			NotifyTeams:             &nt,
+			NotifyBackground:        &nb,
+			NotifyPlugins:           &np,
+			ShowProgressBar:         spbPtr,
+			AskIn23step:             askPtr,
+			CommitReady:             crPtr,
+			AutoLaunchCommitActions: autoLaunchPtr,
 			Quota:            quota,
 			Agents:           agents,
 			LastLooks:        lastlooks,
@@ -1922,11 +1951,11 @@ func liveFingerprint(agents []LiveAgent) string {
 		if a.LatestShot != nil {
 			shotSeq = a.LatestShot.Seq
 		}
-		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%t|%s|%t|%s|%t|%s|%s|%d|%s|%d/%d|%s|%d|%d|%d|%d|%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n",
+		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%t|%s|%t|%s|%t|%s|%s|%d|%s|%d/%d|%s|%d|%d|%d|%d|%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%t|%s\n",
 			a.RunID, a.SessionID, a.SessionTitle, a.PreviousRunID, a.Visibility, a.IsMine, a.Hostname, a.IsBackground, a.BackgroundKind,
 			a.Finalized, a.Status, a.Stage, a.Progress, a.ProgressSource, a.PlanDone, a.PlanTotal, a.ProgressLabel,
 			a.TotalTokens, a.FrameCount, a.EventCount, a.CommandCount, shotSeq, a.Activity, a.ActivityFull, a.Label, a.Prompt, a.LastLookStatus, a.LastLookVerdict,
-			a.HarnessID, a.HarnessURL, a.HarnessWebURL, a.HarnessCLI)
+			a.HarnessID, a.HarnessURL, a.HarnessWebURL, a.HarnessCLI, a.CommitReady, a.CommitBranch)
 	}
 	return b.String()
 }
@@ -1946,7 +1975,7 @@ func liveStateFingerprint(agents []LiveAgent, plugins []LivePluginItem, prefs te
 	for _, q := range userQuestions {
 		fmt.Fprintf(&pfp, "Q|%s|%s|%s|%d\n", q.ID, q.Status, q.AnsweredAt, len(q.Answers))
 	}
-	return fmt.Sprintf("ns=%t|nt=%t|nb=%t|np=%t|spb=%t:%t|ask=%t:%t|%s\n%s%s", prefs.NotifySquads, prefs.NotifyTeams, prefs.NotifyBackground, prefs.NotifyPlugins, prefs.HasShowProgressBar, prefs.ShowProgressBar, prefs.HasAskIn23step, prefs.AskIn23step, qfp, pfp.String(), liveFingerprint(agents))
+	return fmt.Sprintf("ns=%t|nt=%t|nb=%t|np=%t|spb=%t:%t|ask=%t:%t|cr=%t:%t|al=%t:%t|%s\n%s%s", prefs.NotifySquads, prefs.NotifyTeams, prefs.NotifyBackground, prefs.NotifyPlugins, prefs.HasShowProgressBar, prefs.ShowProgressBar, prefs.HasAskIn23step, prefs.AskIn23step, prefs.HasCommitReady, prefs.CommitReady, prefs.HasAutoLaunchCommitActions, prefs.AutoLaunchCommitActions, qfp, pfp.String(), liveFingerprint(agents))
 }
 
 func (s *Server) liveRunIsMine(ctx context.Context, p tenant.Principal, run tenant.RunMeta, now time.Time) bool {

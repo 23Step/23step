@@ -31,6 +31,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 {{end}}
   <div class="overlay-settings-tabs" role="tablist" aria-label="Overlay settings sections">
     <button type="button" class="overlay-settings-tab is-active" role="tab" id="overlay-tab-display" aria-selected="true" aria-controls="overlay-panel-display" data-overlay-tab="display">Display</button>
+    <button type="button" class="overlay-settings-tab" role="tab" id="overlay-tab-agents" aria-selected="false" aria-controls="overlay-panel-agents" data-overlay-tab="agents">Agents</button>
     <button type="button" class="overlay-settings-tab" role="tab" id="overlay-tab-notifications" aria-selected="false" aria-controls="overlay-panel-notifications" data-overlay-tab="notifications">Notifications</button>
     <button type="button" class="overlay-settings-tab" role="tab" id="overlay-tab-animations" aria-selected="false" aria-controls="overlay-panel-animations" data-overlay-tab="animations">Animations</button>
   </div>
@@ -57,32 +58,6 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
       </div>
       <label class="overlay-switch">
         <input id="pref-show-logo" type="checkbox" checked aria-label="Show logo on overlay">
-        <span class="overlay-switch-track"></span>
-      </label>
-    </div>
-
-    <div class="overlay-divider"></div>
-
-    <div class="overlay-setting-row">
-      <div class="overlay-setting-info">
-        <span class="overlay-setting-title">Use accurate progress bar</span>
-        <span class="overlay-setting-desc">Use agent-provided progress estimates (plan checklists and scope tags) instead of a rough estimate based on steps, time, and run history. Off by default because agent estimates use extra tokens and can slow down turns.</span>
-      </div>
-      <label class="overlay-switch">
-        <input id="pref-show-progress" type="checkbox" aria-label="Use accurate progress bar">
-        <span class="overlay-switch-track"></span>
-      </label>
-    </div>
-
-    <div class="overlay-divider"></div>
-
-    <div class="overlay-setting-row">
-      <div class="overlay-setting-info">
-        <span class="overlay-setting-title">Answer agent questions in 23step UI (opt-in)</span>
-        <span class="overlay-setting-desc">Off by default. Exposes the <code>ask_user_in_23step</code> MCP tool and instructs coding agents to present clickable choices directly in the 23step Web UI and Desktop Overlay instead of your IDE&rsquo;s native prompt. Requires 23step MCP (<code>23step mcp install --ask-in-23step</code>).</span>
-      </div>
-      <label class="overlay-switch">
-        <input id="pref-ask-in-23step" type="checkbox" aria-label="Answer agent questions in 23step UI">
         <span class="overlay-switch-track"></span>
       </label>
     </div>
@@ -144,7 +119,60 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
     </div>
   </div>
 
-  <!-- Tab 2: Notifications (Presets, Events, Sources & Pop-up Timing) -->
+  <!-- Tab 2: Agents (Opt-in Coding Agent Hooks, MCP Prompts & Commit Actions) -->
+  <div class="overlay-settings-panel" id="overlay-panel-agents" role="tabpanel" aria-labelledby="overlay-tab-agents" data-overlay-panel="agents" hidden>
+    <div class="overlay-setting-row">
+      <div class="overlay-setting-info">
+        <span class="overlay-setting-title">Use accurate progress bar</span>
+        <span class="overlay-setting-desc">Use agent-provided progress estimates (plan checklists and scope tags) instead of a rough estimate based on steps, time, and run history. Off by default because agent estimates use extra tokens and can slow down turns.</span>
+      </div>
+      <label class="overlay-switch">
+        <input id="pref-show-progress" type="checkbox" aria-label="Use accurate progress bar">
+        <span class="overlay-switch-track"></span>
+      </label>
+    </div>
+
+    <div class="overlay-divider"></div>
+
+    <div class="overlay-setting-row">
+      <div class="overlay-setting-info">
+        <span class="overlay-setting-title">Answer agent questions in 23step UI (opt-in)</span>
+        <span class="overlay-setting-desc">Off by default. Exposes the <code>ask_user_in_23step</code> MCP tool and instructs coding agents to present clickable choices directly in the 23step Web UI and Desktop Overlay instead of your IDE&rsquo;s native prompt. Requires 23step MCP (<code>23step mcp install --ask-in-23step</code>).</span>
+      </div>
+      <label class="overlay-switch">
+        <input id="pref-ask-in-23step" type="checkbox" aria-label="Answer agent questions in 23step UI">
+        <span class="overlay-switch-track"></span>
+      </label>
+    </div>
+
+    <div class="overlay-divider"></div>
+
+    <div class="overlay-setting-row">
+      <div class="overlay-setting-info">
+        <span class="overlay-setting-title">Report ready-to-merge commits (opt-in)</span>
+        <span class="overlay-setting-desc">Off by default. Instructs coding agents to emit <code>[commit-ready]</code> when they finish a clean local commit ready to push, open a PR, or merge, revealing the commit actions menu on Sessions, Runs, Replay, and the Live Widget.</span>
+      </div>
+      <label class="overlay-switch">
+        <input id="pref-commit-ready" type="checkbox" aria-label="Report ready-to-merge commits">
+        <span class="overlay-switch-track"></span>
+      </label>
+    </div>
+
+    <div class="overlay-divider"></div>
+
+    <div class="overlay-setting-row">
+      <div class="overlay-setting-info">
+        <span class="overlay-setting-title">Auto-launch commit actions without opening Launch UI</span>
+        <span class="overlay-setting-desc">Off by default. When checked, clicking <strong>Push commit</strong>, <strong>Create PR</strong>, or <strong>Push and Merge</strong> immediately queues and launches the agent session instead of opening <code>/app/launch</code> first. Also controllable from the checkbox inside the Commit Ready menu.</span>
+      </div>
+      <label class="overlay-switch">
+        <input id="pref-auto-launch-commit-actions" type="checkbox" aria-label="Auto-launch commit actions without opening Launch UI">
+        <span class="overlay-switch-track"></span>
+      </label>
+    </div>
+  </div>
+
+  <!-- Tab 3: Notifications (Presets, Events, Sources & Pop-up Timing) -->
   <div class="overlay-settings-panel" id="overlay-panel-notifications" role="tabpanel" aria-labelledby="overlay-tab-notifications" data-overlay-panel="notifications" hidden>
     <div class="overlay-preset-box">
       <div class="overlay-preset-head">

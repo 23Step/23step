@@ -41,7 +41,7 @@ const (
 	// SchemaVersion is the applied DDL generation. The migrate job skips a
 	// version that is already recorded, so a repeat run does not take
 	// ACCESS EXCLUSIVE locks. Services only check this; they never migrate.
-	SchemaVersion = 67
+	SchemaVersion = 68
 	// RetentionDefault is the period applied until an owner chooses another.
 	// NULL retention_days means keep forever. RetentionMin, RetentionMax, and
 	// RetentionMaxEnterprise bound finite periods per plan tier.
@@ -176,6 +176,8 @@ type Org struct {
 	EnterpriseAICredits    int
 	APIKeysDisabled        bool
 	LaunchesDisabled       bool
+	SelfHost               bool
+	SelfHostEnterprise     bool
 }
 
 // EffectiveDefaultVisibility returns the org's default visibility for new runs.
@@ -289,8 +291,42 @@ type DB struct {
 	keyCache         *apiKeyCache
 	orgWriteSeq      atomic.Uint64
 	pluginWriteSeq   atomic.Uint64
-	pgVectorState    atomic.Int32
+	pgVectorState       atomic.Int32
 	lastlookShareSecret atomic.Value
+	selfHost            bool
+	selfHostEnterprise  bool
+	selfHostMaxSeats    int
+}
+
+// SetSelfHost configures self-hosted plan behavior on this DB instance.
+// When enabled is true (AGPL-3.0 OSS or Enterprise self-hosted), Cloud Free
+// tier caps (1 seat, 300 runs/month, fixed 30-day retention) do not apply.
+// When enterprise is also true (active Enterprise license), orgs resolve as
+// Enterprise (honoring maxSeats > 0 from the signed license; 0 = unlimited).
+func (d *DB) SetSelfHost(enabled, enterprise bool, maxSeats int) {
+	if d == nil {
+		return
+	}
+	d.selfHost = enabled
+	d.selfHostEnterprise = enabled && enterprise
+	if maxSeats > 0 {
+		d.selfHostMaxSeats = maxSeats
+	} else {
+		d.selfHostMaxSeats = 0
+	}
+}
+
+func (d *DB) applySelfHost(o *Org) {
+	if d == nil || !d.selfHost || o == nil {
+		return
+	}
+	o.SelfHost = true
+	if d.selfHostEnterprise {
+		o.SelfHostEnterprise = true
+		if d.selfHostMaxSeats > 0 && o.EnterpriseSeats == 0 {
+			o.EnterpriseSeats = d.selfHostMaxSeats
+		}
+	}
 }
 
 // IsPostgres reports whether this DB is backed by PostgreSQL.
@@ -1018,7 +1054,13 @@ func (d *DB) migrate(ctx context.Context) error {
 		v = 66
 	}
 	if v < 67 {
-		return d.applyV67(ctx, conn)
+		if err := d.applyV67(ctx, conn); err != nil {
+			return err
+		}
+		v = 67
+	}
+	if v < 68 {
+		return d.applyV68(ctx, conn)
 	}
 	return nil
 }
@@ -3681,6 +3723,35 @@ func (d *DB) applyV67(ctx context.Context, conn *sql.Conn) error {
 	return tx.Commit()
 }
 
+// applyV68 adds linked session_id and run_id columns to session_launch_requests.
+func (d *DB) applyV68(ctx context.Context, conn *sql.Conn) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(230230)`); err != nil {
+		return err
+	}
+	v, err := appliedVersion(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if v >= 68 {
+		return tx.Commit()
+	}
+	if v < 67 {
+		return fmt.Errorf("schema version %d is below 67", v)
+	}
+	if _, err := tx.ExecContext(ctx, postgresV68); err != nil {
+		return err
+	}
+	if err := recordVersion(ctx, tx, 68); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func sqliteTableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
 	var name string
 	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name)
@@ -3873,6 +3944,8 @@ func (d *DB) ensureSQLiteColumns(ctx context.Context) error {
 		{"user_host_daemons", "machine_id", `ALTER TABLE user_host_daemons ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`},
 		{"session_launch_requests", "target_machine_id", `ALTER TABLE session_launch_requests ADD COLUMN target_machine_id TEXT NOT NULL DEFAULT ''`},
 		{"session_launch_requests", "claimed_by_machine_id", `ALTER TABLE session_launch_requests ADD COLUMN claimed_by_machine_id TEXT NOT NULL DEFAULT ''`},
+		{"session_launch_requests", "session_id", `ALTER TABLE session_launch_requests ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`},
+		{"session_launch_requests", "run_id", `ALTER TABLE session_launch_requests ADD COLUMN run_id TEXT NOT NULL DEFAULT ''`},
 		{"oauth_codes", "label", `ALTER TABLE oauth_codes ADD COLUMN label TEXT NOT NULL DEFAULT ''`},
 		{"oauth_tokens", "label", `ALTER TABLE oauth_tokens ADD COLUMN label TEXT NOT NULL DEFAULT ''`},
 		{"runs", "media_purged_at", `ALTER TABLE runs ADD COLUMN media_purged_at TEXT NOT NULL DEFAULT ''`},
@@ -6414,6 +6487,7 @@ func (d *DB) Org(ctx context.Context, id string) (Org, error) {
 		o.RedactPIISet = true
 		o.APIKeysDisabled = apiKeysDisabled != 0
 		o.LaunchesDisabled = launchesDisabled != 0
+		d.applySelfHost(&o)
 		return nil
 	})
 	return o, err

@@ -4304,11 +4304,11 @@
     "session": "Session"
   };
   var isPublicDemoRun = trimStr(doc.owner || "").toLowerCase() === "demo@23step.com";
-  var defaultExcludedEventFilters = isPublicDemoRun ? [] : ["tool_call", "tool_result"];
-  var eventFilterMode = defaultExcludedEventFilters.length ? "exclude" : "all";
+  var defaultExcludedEventFilters = [];
+  var eventFilterMode = "all";
   var eventFilters = [];
-  var excludedEventFilters = defaultExcludedEventFilters.slice();
-  var eventFilter = defaultExcludedEventFilters.length ? "-tool_call,-tool_result" : "all";
+  var excludedEventFilters = [];
+  var eventFilter = "all";
   function normalizeEventFilterKeys(raw) {
     var list = [];
     if (Array.isArray(raw)) {
@@ -4362,7 +4362,7 @@
       var tok = trimStr(list[i]);
       if (!tok || tok === "frame") continue;
       if (tok === "all") return {mode: "all", keys: []};
-      if (tok === "default") return defaultExcludedEventFilters.length ? {mode: "exclude", keys: defaultExcludedEventFilters.slice()} : {mode: "all", keys: []};
+      if (tok === "default") return {mode: "all", keys: []};
       if (tok.charAt(0) === "-" || tok.charAt(0) === "!") {
         var stripped = trimStr(tok.slice(1));
         if (stripped && stripped !== "frame" && stripped !== "all") neg.push(stripped);
@@ -4421,9 +4421,7 @@
     }
   }
   function isDefaultEventFilterState() {
-    return eventFilterMode === "exclude" &&
-      excludedEventFilters.length === defaultExcludedEventFilters.length &&
-      excludedEventFilters.join(",") === defaultExcludedEventFilters.join(",");
+    return eventFilterMode === "all";
   }
   function hasActiveEventFilter() {
     return eventFilterMode !== "all";
@@ -4436,7 +4434,7 @@
     return eventFilters.indexOf(key) >= 0;
   }
   function bypassDefaultEventExclusions() {
-    return (errorsOnly || (activeTerms && activeTerms.length > 0)) && isDefaultEventFilterState();
+    return false;
   }
   function frameMatchesEventFilter(f) {
     if (eventFilterMode === "all") return true;
@@ -4457,34 +4455,6 @@
   }
   function eventFilterAllowsStepComments() {
     return eventFilterMode !== "include";
-  }
-  var STORAGE_STEP_EVENT_FILTERS = "step23_step_event_filters_v2";
-  function loadStoredEventFilterState() {
-    try {
-      var raw = localStorage.getItem(STORAGE_STEP_EVENT_FILTERS);
-      if (raw == null || raw === "") return null;
-      var parsed = JSON.parse(raw);
-      return parseEventFilterSpec(parsed);
-    } catch (e) {
-      try {
-        var fallback = localStorage.getItem(STORAGE_STEP_EVENT_FILTERS);
-        if (fallback) return parseEventFilterSpec(fallback);
-      } catch (e2) {}
-      return null;
-    }
-  }
-  function saveStoredEventFilters() {
-    try {
-      if (isDefaultEventFilterState()) {
-        localStorage.removeItem(STORAGE_STEP_EVENT_FILTERS);
-      } else {
-        var payload = {
-          mode: eventFilterMode,
-          keys: eventFilterMode === "exclude" ? excludedEventFilters : eventFilters
-        };
-        localStorage.setItem(STORAGE_STEP_EVENT_FILTERS, JSON.stringify(payload));
-      }
-    } catch (e) {}
   }
   function findFrameIndexByEventID(evID) {
     var want = trimStr(evID || "");
@@ -4591,15 +4561,47 @@
   function syncEventFilterParam(sp) {
     sp.delete("event");
     if (isDefaultEventFilterState()) return;
-    if (eventFilterMode === "all") {
-      sp.set("event", "all");
-    } else if (eventFilterMode === "exclude") {
+    if (eventFilterMode === "exclude") {
       if (excludedEventFilters.length) {
         sp.set("event", excludedEventFilters.map(function (k) { return "-" + k; }).join(","));
       }
     } else if (eventFilters.length) {
       sp.set("event", eventFilters.join(","));
     }
+  }
+  function stripReplayFilterParams(sp, keepEventID) {
+    if (!sp) return false;
+    var changed = false;
+    ["screenshots", "interaction", "errors", "has_errors", "with_errors"].forEach(function (k) {
+      if (sp.has(k)) {
+        sp.delete(k);
+        changed = true;
+      }
+    });
+    if (keepEventID) {
+      var parsed = extractQueryEventParams(sp);
+      if (parsed.filterValues.length) {
+        sp.delete("event");
+        if (parsed.eventID && !sp.get("event_id")) {
+          sp.set("event", parsed.eventID);
+        }
+        changed = true;
+      }
+    } else {
+      if (sp.has("event")) {
+        sp.delete("event");
+        changed = true;
+      }
+      if (sp.has("event_id")) {
+        sp.delete("event_id");
+        changed = true;
+      }
+      if (sp.has("focus")) {
+        sp.delete("focus");
+        changed = true;
+      }
+    }
+    return changed;
   }
   var textQuery = "";
   var stepPinnedInURL = false;
@@ -4619,16 +4621,6 @@
     }
     var rawView = normalizeViewMode(initParams.get("view"));
     if (rawView) viewMode = rawView;
-    if (initParams.get("screenshots") === "1") {
-      screenshotsOnly = true;
-    }
-    if (initParams.get("interaction") === "1") {
-      interactionOnly = true;
-    }
-    if (initParams.get("errors") === "1" || initParams.get("has_errors") === "1" || initParams.get("with_errors") === "1") {
-      errorsOnly = true;
-      screenshotsOnly = false;
-    }
     var initFocusMode = trimStr(initParams.get("focus") || "").toLowerCase();
     var parsedInitEv = extractQueryEventParams(initParams);
     if (parsedInitEv.eventID) {
@@ -4639,28 +4631,31 @@
       hasExplicitEventTarget = true;
       pendingFocusQuestion = true;
     }
-    if (parsedInitEv.filterValues.length) {
-      var parsedInit = parseEventFilterSpec(parsedInitEv.filterValues);
-      setEventFilterState(parsedInit.mode, parsedInit.keys);
-    } else if (!isPublicDemoRun) {
-      var storedState = loadStoredEventFilterState();
-      if (storedState) {
-        if (!screenshotsOnly || storedState.mode !== "include" || (storedState.keys.length === 1 && storedState.keys[0] === "artifact")) {
-          setEventFilterState(storedState.mode, storedState.keys);
-          if (!parsedInitEv.eventID && initFocusMode !== "question") {
-            syncEventFilterParam(initParams);
-            var initQS = initParams.toString();
-            history.replaceState(null, "", location.pathname + (initQS ? ("?" + initQS) : ""));
-          }
-        }
+    var hasDirectStepTarget = initParams.has("step") || initParams.has("index") || initParams.has("frame") || !!parsedInitEv.eventID || initFocusMode === "question";
+    if (hasDirectStepTarget) {
+      if (stripReplayFilterParams(initParams, true)) {
+        var cleanInitQS = initParams.toString();
+        history.replaceState(null, "", location.pathname + (cleanInitQS ? ("?" + cleanInitQS) : "") + (location.hash || ""));
+      }
+    } else {
+      if (initParams.get("screenshots") === "1") {
+        screenshotsOnly = true;
+      }
+      if (initParams.get("interaction") === "1") {
+        interactionOnly = true;
+      }
+      if (initParams.get("errors") === "1" || initParams.get("has_errors") === "1" || initParams.get("with_errors") === "1") {
+        errorsOnly = true;
+        screenshotsOnly = false;
+      }
+      if (parsedInitEv.filterValues.length) {
+        var parsedInit = parseEventFilterSpec(parsedInitEv.filterValues);
+        setEventFilterState(parsedInit.mode, parsedInit.keys);
       }
     }
     if (parsedInitEv.eventID) {
       var initEvIdx = findFrameIndexByEventID(parsedInitEv.eventID);
       if (initEvIdx >= 0) {
-        if (!parsedInitEv.filterValues.length) {
-          ensureFrameVisibleInEventFilter(initEvIdx);
-        }
         pendingTargetEventID = "";
         pendingFocusQuestion = false;
       }
@@ -4823,7 +4818,7 @@
     var sp = new URLSearchParams(o.preserveQuery ? location.search : "");
     sp.delete("index");
     sp.delete("frame");
-    stripEventIDFromQueryParams(sp);
+    stripReplayFilterParams(sp, false);
     sp.set("step", String(stepNum));
     var qs = sp.toString();
     return location.origin + "/s/" + doc.share_id + (qs ? ("?" + qs) : "");
@@ -10149,7 +10144,6 @@
     }
     if (screenshotsOnly && eventFilterMode === "include" && !(eventFilters.length === 1 && eventFilters[0] === "artifact")) {
       setEventFilterState("all", []);
-      saveStoredEventFilters();
     }
     try {
       var sp = new URLSearchParams(location.search);
@@ -10196,7 +10190,6 @@
     }
     if (errorsOnly && eventFilterMode === "include" && eventFilters.length === 1 && eventFilters[0] === "artifact") {
       setEventFilterState("all", []);
-      saveStoredEventFilters();
     }
     try {
       var sp = new URLSearchParams(location.search);
@@ -10429,11 +10422,8 @@
     if (defs.length <= 1) return [];
     return defs;
   }
-  function applyEventFilterState(mode, nextKeys, forceAll, opts) {
+  function applyEventFilterState(mode, nextKeys, forceAll) {
     setEventFilterState(mode, nextKeys);
-    if (!(opts && opts.skipStorage)) {
-      saveStoredEventFilters();
-    }
     var onlyArtifactIncluded = eventFilterMode === "include" && eventFilters.length === 1 && eventFilters[0] === "artifact";
     var clearedShots = false;
     if (screenshotsOnly && (forceAll || !onlyArtifactIncluded)) {
@@ -10458,13 +10448,6 @@
     if (eventFilterMode === "exclude") return "exclude:" + excludedEventFilters.join(",");
     return "include:" + eventFilters.join(",");
   }
-  listenGlobal(window, "storage", function (ev) {
-    if (!ev || ev.key !== STORAGE_STEP_EVENT_FILTERS) return;
-    var incoming = loadStoredEventFilterState() || (defaultExcludedEventFilters.length ? {mode: "exclude", keys: defaultExcludedEventFilters.slice()} : {mode: "all", keys: []});
-    var nextSig = incoming.mode === "all" ? "all" : (incoming.mode + ":" + incoming.keys.join(","));
-    if (nextSig === currentEventFilterSignature()) return;
-    applyEventFilterState(incoming.mode, incoming.keys, incoming.mode === "all", {skipStorage: true});
-  });
   function toggleEventFilter(nextKey) {
     var resolved = trimStr(nextKey || "all");
     if (!resolved || resolved === "all" || resolved === "frame") {
@@ -10527,7 +10510,7 @@
       return;
     }
     if (raw === "default") {
-      applyEventFilterState(defaultExcludedEventFilters.length ? "exclude" : "all", defaultExcludedEventFilters.slice(), !defaultExcludedEventFilters.length);
+      applyEventFilterState("all", [], true);
       return;
     }
     if (raw.indexOf(",") >= 0 || raw.charAt(0) === "-" || raw.charAt(0) === "!") {
@@ -14023,12 +14006,12 @@
     if (eventBlocked && ek) {
       if (eventFilterMode === "exclude") {
         var nextEx = excludedEventFilters.filter(function (k) { return k !== ek; });
-        applyEventFilterState(nextEx.length ? "exclude" : "all", nextEx, nextEx.length === 0, {skipStorage: true});
+        applyEventFilterState(nextEx.length ? "exclude" : "all", nextEx, nextEx.length === 0);
         return;
       } else if (eventFilterMode === "include") {
         var nextIn = eventFilters.slice();
         if (nextIn.indexOf(ek) < 0) nextIn.push(ek);
-        applyEventFilterState("include", nextIn, false, {skipStorage: true});
+        applyEventFilterState("include", nextIn, false);
         return;
       }
     }
@@ -16096,15 +16079,38 @@
         var hasStep = sp.has("step");
         var focusMode = trimStr(sp.get("focus") || "").toLowerCase();
         var parsedEv = extractQueryEventParams(sp);
+        var hasDirectTarget = hasStep || sp.has("index") || sp.has("frame") || !!parsedEv.eventID || focusMode === "question";
         stepPinnedInURL = false;
         hasExplicitEventTarget = !!(parsedEv.eventID || focusMode === "question");
         pendingTargetEventID = parsedEv.eventID || "";
         pendingFocusQuestion = focusMode === "question";
         var rv = normalizeViewMode(sp.get("view")) || defaultViewMode;
         if (rv !== viewMode) setView(rv);
-        if (parsedEv.filterValues.length) {
-          var parsedSpec = parseEventFilterSpec(parsedEv.filterValues);
-          setEventFilterState(parsedSpec.mode, parsedSpec.keys);
+        var nextShots = !hasDirectTarget && sp.get("screenshots") === "1";
+        var nextInt = !hasDirectTarget && sp.get("interaction") === "1";
+        var nextErr = !hasDirectTarget && (sp.get("errors") === "1" || sp.get("has_errors") === "1" || sp.get("with_errors") === "1");
+        if (nextErr) nextShots = false;
+        var topChanged = (nextShots !== screenshotsOnly) || (nextInt !== interactionOnly) || (nextErr !== errorsOnly);
+        if (topChanged) {
+          screenshotsOnly = nextShots;
+          interactionOnly = nextInt;
+          errorsOnly = nextErr;
+          api.screenshotsOnly = screenshotsOnly;
+          api.interactionOnly = interactionOnly;
+          api.errorsOnly = errorsOnly;
+        }
+        var nextSpec = (!hasDirectTarget && parsedEv.filterValues.length)
+          ? parseEventFilterSpec(parsedEv.filterValues)
+          : {mode: "all", keys: []};
+        var prevEvSig = currentEventFilterSignature();
+        setEventFilterState(nextSpec.mode, nextSpec.keys);
+        var evChanged = prevEvSig !== currentEventFilterSignature();
+        if (hasDirectTarget && stripReplayFilterParams(sp, true)) {
+          replaceViewerSearch(sp);
+        }
+        if (topChanged || evChanged) {
+          syncTopFiltersUI();
+          updateModeSummary();
           renderEventFilters();
           refreshActiveModeViews();
         }
@@ -16114,10 +16120,6 @@
           if (parsedEv.eventID) {
             var evIdx = findFrameIndexByEventID(parsedEv.eventID);
             if (evIdx >= 0) {
-              if (!parsedEv.filterValues.length && ensureFrameVisibleInEventFilter(evIdx)) {
-                renderEventFilters();
-                refreshActiveModeViews();
-              }
               pendingTargetEventID = "";
               pendingFocusQuestion = false;
             }

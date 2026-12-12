@@ -215,6 +215,7 @@ func (s *Server) buildLocalLaunchData(ctx context.Context, opts localLaunchQuery
 	if err != nil {
 		return nil, err
 	}
+	s.enrichLocalLaunchLinks(ctx, launches, runs, rootByRunID)
 	return map[string]any{
 		"ok":                true,
 		"local_mode":        true,
@@ -411,6 +412,105 @@ func buildContextItemsFromLocalRunsWithRoots(runs []RunRecord, rootByRunID map[s
 	return sessions, runItems
 }
 
+func (s *Server) enrichLocalLaunchLinks(ctx context.Context, launches []contract.SessionLaunchJob, runs []RunRecord, rootByRunID map[string]string) {
+	if len(launches) == 0 {
+		return
+	}
+	candidates := make([]contract.LaunchRunCandidate, 0, len(runs))
+	seenRun := make(map[string]bool, len(runs))
+	liveSessions := make(map[string]bool)
+	addCandidate := func(r RunRecord, canonSID string) {
+		if r.ID == "" || seenRun[r.ID] {
+			return
+		}
+		seenRun[r.ID] = true
+		sid := contract.CleanLaunchSessionID(firstNonEmpty(canonSID, r.SessionID))
+		if sid != "" {
+			liveSessions[sid] = true
+		}
+		if rawSID := contract.CleanLaunchSessionID(r.SessionID); rawSID != "" {
+			liveSessions[rawSID] = true
+		}
+		candidates = append(candidates, contract.LaunchRunCandidate{
+			ID:             r.ID,
+			SessionID:      sid,
+			ShareID:        r.ID,
+			ConversationID: strings.TrimSpace(r.ConversationID),
+			Hostname:       strings.TrimSpace(r.Hostname),
+			Harness:        strings.TrimSpace(r.Harness),
+			Workspace:      strings.TrimSpace(r.Workspace),
+			Prompt:         r.Prompt,
+			CreatedUnix:    r.CreatedUnix,
+			LastUnix:       r.UpdatedUnix,
+			IsBackground:   r.IsBackground,
+		})
+	}
+	for _, r := range runs {
+		addCandidate(r, rootByRunID[r.ID])
+	}
+
+	// Verify explicit persisted RunIDs / SessionIDs outside the top-2000 window (and drop deleted ones).
+	checkedSess := make(map[string]bool)
+	for i := range launches {
+		j := &launches[i]
+		if rid := contract.CleanLaunchLinkID(j.RunID); rid != "" && !seenRun[rid] {
+			if r, err := s.store.GetRun(ctx, rid); err == nil {
+				addCandidate(r, "")
+			} else {
+				j.RunID = ""
+			}
+		}
+		sid := contract.CleanLaunchSessionID(firstNonEmpty(j.SessionID, j.ResumeSessionID))
+		if sid != "" && !liveSessions[sid] && !checkedSess[sid] {
+			checkedSess[sid] = true
+			if sRuns, err := s.store.ListRunsBySession(ctx, sid); err == nil && len(sRuns) > 0 {
+				liveSessions[sid] = true
+				for _, r := range sRuns {
+					addCandidate(r, sid)
+				}
+			}
+		}
+	}
+
+	refs := make([]contract.LaunchJobLinkRef, len(launches))
+	for i, j := range launches {
+		refs[i] = contract.LaunchJobLinkRef{
+			ID:                   j.ID,
+			Status:               j.Status,
+			Mode:                 j.Mode,
+			HostKey:              j.HostKey,
+			Harness:              j.Harness,
+			Workspace:            j.Workspace,
+			Prompt:               j.Prompt,
+			EffectivePrompt:      j.EffectivePrompt,
+			ResumeSessionID:      j.ResumeSessionID,
+			ResumeConversationID: j.ResumeConversationID,
+			SessionID:            j.SessionID,
+			RunID:                j.RunID,
+			ShareID:              j.ShareID,
+			CreatedAt:            j.CreatedAt,
+			ClaimedAt:            j.ClaimedAt,
+			StartedAt:            j.StartedAt,
+			FinishedAt:           j.FinishedAt,
+		}
+	}
+	contract.ResolveLaunchJobLinks(refs, candidates)
+	for i := range launches {
+		if refs[i].RunID != "" && seenRun[refs[i].RunID] {
+			launches[i].RunID = refs[i].RunID
+			launches[i].ShareID = firstNonEmpty(refs[i].ShareID, refs[i].RunID)
+		} else {
+			launches[i].RunID = ""
+			launches[i].ShareID = ""
+		}
+		if refs[i].SessionID != "" && liveSessions[refs[i].SessionID] {
+			launches[i].SessionID = refs[i].SessionID
+		} else {
+			launches[i].SessionID = ""
+		}
+	}
+}
+
 func (s *Server) checkLocalLaunchCSRF(w http.ResponseWriter, r *http.Request) bool {
 	if strings.TrimSpace(s.cfg.Token) != "" {
 		// Caller already presented a valid Authorization: Bearer token via checkAuth.
@@ -473,6 +573,18 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prompt := strings.TrimSpace(req.Prompt)
+	preset := ""
+	if strings.TrimSpace(req.Preset) != "" {
+		normPreset, ok := contract.NormalizeCommitAction(req.Preset)
+		if !ok {
+			writeJSONErr(w, http.StatusBadRequest, "invalid preset")
+			return
+		}
+		preset = normPreset
+	}
+	if prompt == "" && preset != "" {
+		prompt = contract.CommitActionPrompt(preset, req.Branch)
+	}
 	if prompt == "" {
 		writeJSONErr(w, http.StatusBadRequest, "prompt is required")
 		return
@@ -490,9 +602,13 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusBadRequest, "invalid model identifier")
 		return
 	}
-	targetHostKey := contract.NormalizeHostname(req.Hostname)
-	if targetHostKey == "" {
-		writeJSONErr(w, http.StatusBadRequest, "hostname is required")
+	ctxItems, err := s.resolveLocalContextItems(r.Context(), req.ContextSessions, req.ContextRuns, req.ContextSteps)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			writeJSONErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSONErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	localHost := s.currentLocalHostname()
@@ -502,49 +618,94 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	var matchedHost *contract.UserHostSummary
-	for i := range hosts {
-		if hosts[i].HostKey == targetHostKey {
-			matchedHost = &hosts[i]
-			break
+	var (
+		matchedHost    *contract.UserHostSummary
+		matchedHarness *contract.HostHarnessRecord
+		targetInfo     contract.LaunchHarnessInfo
+		targetHostKey  string
+	)
+	if req.AutoResolveTarget {
+		if localHostKey != "" {
+			for i := range hosts {
+				if hosts[i].HostKey != localHostKey {
+					continue
+				}
+				for j := range hosts[i].Harnesses {
+					har := &hosts[i].Harnesses[j]
+					if !har.CLILaunchable || har.Binary == "" {
+						continue
+					}
+					_, berr := launcher.ResolveBinary(har.Binary, s.launchHomeDir, s.launchLookPath)
+					avail := berr == nil
+					har.CLIAvailable = &avail
+				}
+			}
 		}
-	}
-	if matchedHost == nil {
-		writeJSONErr(w, http.StatusForbidden, "you can only launch sessions on hosts you have run from")
-		return
-	}
+		prefHost := strings.TrimSpace(req.Hostname)
+		prefHarness := strings.TrimSpace(req.Harness)
+		if prefHost == "" && len(ctxItems) > 0 {
+			prefHost = ctxItems[0].Hostname
+		}
+		if prefHost == "" {
+			prefHost = localHost
+		}
+		if prefHarness == "" && len(ctxItems) > 0 {
+			prefHarness = ctxItems[0].Harness
+		}
+		matchedHost, matchedHarness, targetInfo = contract.ResolveAutoLaunchTarget(hosts, prefHost, prefHarness)
+		if matchedHost == nil || matchedHarness == nil || targetInfo.ID == "" {
+			writeJSONErr(w, http.StatusBadRequest, "no CLI-launchable harness is available for auto-launch; open the Launch tab to choose a harness")
+			return
+		}
+		targetHostKey = matchedHost.HostKey
+	} else {
+		targetHostKey = contract.NormalizeHostname(req.Hostname)
+		if targetHostKey == "" {
+			writeJSONErr(w, http.StatusBadRequest, "hostname is required")
+			return
+		}
+		for i := range hosts {
+			if hosts[i].HostKey == targetHostKey {
+				matchedHost = &hosts[i]
+				break
+			}
+		}
+		if matchedHost == nil {
+			writeJSONErr(w, http.StatusForbidden, "you can only launch sessions on hosts you have run from")
+			return
+		}
 
-	targetInfo := contract.CanonicalLaunchHarness(req.Harness)
-	if targetInfo.ID == "" {
-		writeJSONErr(w, http.StatusBadRequest, "harness is required")
-		return
-	}
-	if !targetInfo.CLILaunchable {
-		msg := targetInfo.Hint
-		if msg == "" {
-			msg = fmt.Sprintf("harness %q cannot be launched via CLI", targetInfo.Label)
+		targetInfo = contract.CanonicalLaunchHarness(req.Harness)
+		if targetInfo.ID == "" {
+			writeJSONErr(w, http.StatusBadRequest, "harness is required")
+			return
 		}
-		writeJSONErr(w, http.StatusBadRequest, msg)
-		return
-	}
-	var matchedHarness *contract.HostHarnessRecord
-	for i := range matchedHost.Harnesses {
-		if matchedHost.Harnesses[i].Harness == targetInfo.ID {
-			matchedHarness = &matchedHost.Harnesses[i]
-			break
+		if !targetInfo.CLILaunchable {
+			msg := targetInfo.Hint
+			if msg == "" {
+				msg = fmt.Sprintf("harness %q cannot be launched via CLI", targetInfo.Label)
+			}
+			writeJSONErr(w, http.StatusBadRequest, msg)
+			return
 		}
-	}
-	if matchedHarness == nil {
 		for i := range matchedHost.Harnesses {
-			if contract.IsCompanionHostHarness(targetInfo.ID, matchedHost.Harnesses[i].Harness) {
+			if matchedHost.Harnesses[i].Harness == targetInfo.ID {
 				matchedHarness = &matchedHost.Harnesses[i]
 				break
 			}
 		}
-	}
-	if matchedHarness == nil {
-		writeJSONErr(w, http.StatusBadRequest, fmt.Sprintf("%s has not been recorded on host %s yet; select a harness used on this host", targetInfo.Label, matchedHost.Hostname))
-		return
+		if matchedHarness == nil {
+			for i := range matchedHost.Harnesses {
+				if contract.IsCompanionHostHarness(targetInfo.ID, matchedHost.Harnesses[i].Harness) {
+					matchedHarness = &matchedHost.Harnesses[i]
+					break
+				}
+			}
+		}
+		if matchedHarness == nil {
+			writeJSONErr(w, http.StatusBadRequest, fmt.Sprintf("%s has not been recorded on host %s yet; select a harness used on this host", targetInfo.Label, matchedHost.Hostname))
+			return
+		}
 	}
 
 	reqMachineID := strings.TrimSpace(req.MachineID)
@@ -570,15 +731,6 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		ws = cleanWS
 	}
 
-	ctxItems, err := s.resolveLocalContextItems(r.Context(), req.ContextSessions, req.ContextRuns, req.ContextSteps)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeJSONErr(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeJSONErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	if ws == "" && len(ctxItems) == 1 && ctxItems[0].Workspace != "" && contract.NormalizeHostname(ctxItems[0].Hostname) == targetHostKey {
 		ws = ctxItems[0].Workspace
 	}

@@ -1391,6 +1391,8 @@ func TestWatchtowerBlockedStepEventDeepLinkUpvoteAndAdminApprovalBrowserE2E(t *t
 		var activeCard = document.querySelector('#contextlist .ctx-card.is-active');
 		return JSON.stringify({
 			idx: window.__step.index,
+			eventFilterMode: window.__step.eventFilterMode,
+			ctxCardCount: document.querySelectorAll('#contextlist .ctx-card').length,
 			stageHidden: document.getElementById('tracecard').hidden,
 			stageEmptyHidden: document.getElementById('stageemptyshots').hidden,
 			stageText: document.getElementById('tracecard').innerText,
@@ -1402,6 +1404,8 @@ func TestWatchtowerBlockedStepEventDeepLinkUpvoteAndAdminApprovalBrowserE2E(t *t
 	})()`)
 	var initState struct {
 		Idx               int    `json:"idx"`
+		EventFilterMode   string `json:"eventFilterMode"`
+		CtxCardCount      int    `json:"ctxCardCount"`
 		StageHidden       bool   `json:"stageHidden"`
 		StageEmptyHidden  bool   `json:"stageEmptyHidden"`
 		StageText         string `json:"stageText"`
@@ -1422,6 +1426,20 @@ func TestWatchtowerBlockedStepEventDeepLinkUpvoteAndAdminApprovalBrowserE2E(t *t
 	}
 	if initState.Idx != 3 {
 		t.Fatalf("expected blocked step index 3 (not trailing index 4), got %d", initState.Idx)
+	}
+	if initState.EventFilterMode != "all" || initState.CtxCardCount < 5 {
+		t.Fatalf("expected Watchtower ?event=<id> deep link to open unfiltered with all filter (all steps visible), got mode=%q cards=%d pills=%+v", initState.EventFilterMode, initState.CtxCardCount, initState.Pills)
+	}
+	for _, p := range initState.Pills {
+		if p.Key == denyAlert.TraceEventID {
+			t.Fatalf("bogus event-ID filter pill created: %+v", initState.Pills)
+		}
+		if p.Key == "all" && !p.On {
+			t.Fatalf("expected 'all' filter pill active on Watchtower step deep link, got %+v", initState.Pills)
+		}
+		if p.Key != "all" && p.On {
+			t.Fatalf("expected no restrictive filter pill active on Watchtower step deep link, got %+v", initState.Pills)
+		}
 	}
 	if !strings.Contains(initState.StageText, "Cloud metadata SSRF endpoint") || !strings.Contains(initState.StageText, "wt-exfil-cloud-metadata") {
 		t.Fatalf("expected blocked step details on stage, got:\n%s", initState.StageText)

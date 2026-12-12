@@ -1319,3 +1319,127 @@ PY
 		}
 	})
 }
+
+func TestLocalLaunchSessionAndRunLinks(t *testing.T) {
+	dir := t.TempDir()
+	ws := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{DataDir: filepath.Join(dir, "data"), RedactPII: true, Version: "v0.4.22-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.localHostname = "link-mac.local"
+	srv.launchHomeDir = dir
+
+	ctx := context.Background()
+	rSeed, _, err := srv.store.CreateOrJoinRun(ctx, contract.CreateRunRequest{
+		SessionID:      "claude-agent-seed-link",
+		ConversationID: "seed-link",
+		Hostname:       "remote-box",
+		Workspace:      ws,
+		Prompt:         "Seed remote host",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = srv.store.db.ExecContext(ctx, `UPDATE runs SET harness = 'claude' WHERE id = ?`, rSeed.ID)
+
+	postLaunch := func(reqBody contract.CreateSessionLaunchRequest) contract.SessionLaunchJob {
+		t.Helper()
+		raw, _ := json.Marshal(reqBody)
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/app/launch", bytes.NewReader(raw))
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("Origin", "http://127.0.0.1:8787")
+		req.Header.Set("X-Step23-CSRF", srv.LaunchCSRFToken())
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST /app/launch got %d: %s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Launch contract.SessionLaunchJob `json:"launch"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Launch
+	}
+	getLaunches := func() map[string]contract.SessionLaunchJob {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8787/app/launch/data", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /app/launch/data got %d: %s", rec.Code, rec.Body.String())
+		}
+		var data struct {
+			Launches []contract.SessionLaunchJob `json:"launches"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]contract.SessionLaunchJob{}
+		for _, j := range data.Launches {
+			out[j.ID] = j
+		}
+		return out
+	}
+
+	// 1. New remote launch linked explicitly via OTLP step23.launch_id!
+	jobNew := postLaunch(contract.CreateSessionLaunchRequest{
+		Hostname: "remote-box", Harness: "claude", Workspace: ws, Prompt: "Audit billing webhooks",
+	})
+	otlpBody := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[
+		{"key":"step23.session_id","value":{"stringValue":"claude-agent-launched-1"}},
+		{"key":"step23.launch_id","value":{"stringValue":%q}},
+		{"key":"gen_ai.client.name","value":{"stringValue":"claude"}},
+		{"key":"step23.hostname","value":{"stringValue":"remote-box"}}
+	]},"scopeSpans":[{"spans":[{
+		"traceId":"aa11223344556677889900aabbccdd01",
+		"spanId":"1122334455667701",
+		"name":"gen_ai.client.hook.UserPromptSubmit",
+		"startTimeUnixNano":"%d",
+		"endTimeUnixNano":"%d",
+		"attributes":[
+			{"key":"gen_ai.client.hook.event","value":{"stringValue":"UserPromptSubmit"}},
+			{"key":"gen_ai.input.messages","value":{"stringValue":"Audit billing webhooks"}}
+		]
+	}]}]}]}`, jobNew.ID, time.Now().UnixNano(), time.Now().Add(time.Second).UnixNano())
+	otlpReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8787/v1/traces", strings.NewReader(otlpBody))
+	otlpReq.Header.Set("Content-Type", "application/json")
+	otlpRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(otlpRec, otlpReq)
+	if otlpRec.Code != http.StatusOK {
+		t.Fatalf("POST /v1/traces got %d: %s", otlpRec.Code, otlpRec.Body.String())
+	}
+	linkedRunID := strings.TrimSpace(otlpRec.Header().Get("X-Step23-Run-Id"))
+	if linkedRunID == "" {
+		t.Fatalf("expected X-Step23-Run-Id from /v1/traces")
+	}
+
+	// 2. Native resume launch immediately exposes session_id (even while pending!).
+	jobRes := postLaunch(contract.CreateSessionLaunchRequest{
+		Hostname: "remote-box", Harness: "claude", Workspace: ws,
+		Prompt: "Resume seed session", ContextSessions: []string{"claude-agent-seed-link"},
+	})
+
+	byID := getLaunches()
+	if got := byID[jobNew.ID]; got.SessionID != "claude-agent-launched-1" || got.RunID != linkedRunID || got.ShareID != linkedRunID {
+		t.Fatalf("expected OTLP-linked launch job to expose session/run/share, got %+v", got)
+	}
+	if got := byID[jobRes.ID]; got.SessionID != "claude-agent-seed-link" || got.RunID != "" {
+		t.Fatalf("expected pending resume launch to expose existing session_id only, got %+v", got)
+	}
+
+	// 3. Deleting the linked run removes the stale run link on subsequent /app/launch/data reads.
+	if err := srv.store.DeleteRun(ctx, linkedRunID); err != nil {
+		t.Fatal(err)
+	}
+	byIDAfterDel := getLaunches()
+	if got := byIDAfterDel[jobNew.ID]; got.RunID != "" || got.ShareID != "" || got.SessionID != "" {
+		t.Fatalf("expected deleted run+session to drop stale links on /app/launch/data, got %+v", got)
+	}
+}

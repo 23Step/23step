@@ -12053,3 +12053,134 @@ button.ask-upsell-enable-btn:disabled {
 
 
 
+
+/* Commit Ready dropdown menu across Sessions, Runs, Replay, and Web Live Widget */
+details.commit-ready-menu {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+details.commit-ready-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+details.commit-ready-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.commit-ready-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+  font-weight: 600;
+}
+.commit-ready-trigger:hover {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.18);
+}
+details.commit-ready-menu[open] > .commit-ready-trigger {
+  border-color: #10b981;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35);
+}
+details.commit-ready-menu.is-launching > .commit-ready-trigger {
+  opacity: 0.78;
+}
+details.commit-ready-menu.is-launched > .commit-ready-trigger {
+  color: #34d399;
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.2);
+}
+.commit-ready-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.commit-ready-caret {
+  font-size: 0.72em;
+  opacity: 0.85;
+}
+.viewer-topbar .commit-ready-trigger {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 0.79rem;
+}
+.commit-ready-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  min-width: 224px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--surface-raised, var(--bg-2, #16181f));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+a.commit-ready-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 9px;
+  border-radius: 7px;
+  color: var(--ink, #f3f4f6);
+  text-decoration: none;
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+a.commit-ready-opt:hover {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+.commit-ready-sep {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--border, rgba(255, 255, 255, 0.1));
+}
+label.commit-ready-auto {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  color: var(--ink-soft, #9ca3af);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+label.commit-ready-auto:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink, #f3f4f6);
+}
+label.commit-ready-auto input[type="checkbox"] {
+  margin: 0;
+  accent-color: #10b981;
+  cursor: pointer;
+}
+details.commit-ready-menu.is-compact > summary.agent-commit-btn {
+  min-height: 29px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  font-size: 0.73rem;
+}
+details.commit-ready-menu.is-compact .commit-ready-pop {
+  min-width: 214px;
+}
+.agent-pop-actions {
+  flex-wrap: wrap;
+}
+.steps-list-wrap:has(.commit-ready-menu[open]),
+.steps-table-scroll:has(.commit-ready-menu[open]),
+.agent-session:has(.commit-ready-menu[open]) {
+  overflow: visible;
+}

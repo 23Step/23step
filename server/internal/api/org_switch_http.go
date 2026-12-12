@@ -478,8 +478,9 @@ func (s *Server) invitePage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderInvitePage(w http.ResponseWriter, r *http.Request, token string, statusOverride int, errBanner string) {
+	rp := defaultReferrerPolicy(r)
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", rp)
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 
 	now := time.Now().UTC()
@@ -579,8 +580,9 @@ func (s *Server) renderInvitePage(w http.ResponseWriter, r *http.Request, token 
 	w.Header().Set("Content-Security-Policy", loginCSP())
 	w.WriteHeader(statusCode)
 	_ = invitePageTmpl.Execute(w, map[string]any{
-		"Header":        s.pageHeader(r, ""),
-		"State":         inviteState,
+		"Header":         s.pageHeader(r, ""),
+		"ReferrerPolicy": rp,
+		"State":          inviteState,
 		"StateTitle":    stateTitle,
 		"StateDesc":     stateDesc,
 		"ErrorBanner":   errBanner,
@@ -618,7 +620,7 @@ func (s *Server) renderInvitePage(w http.ResponseWriter, r *http.Request, token 
 
 func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", defaultReferrerPolicy(r))
 	token := strings.TrimSpace(r.PathValue("token"))
 	if _, _, impOK := s.activePerspective(r); impOK {
 		writeErr(w, http.StatusForbidden, "cannot accept invites while in perspective mode")
@@ -705,7 +707,7 @@ var invitePageTmpl = template.Must(template.New("invite-page").Parse(insertSmart
 __SMARTLOOK__
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="{{.ReferrerPolicy}}">
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">
 <title>{{if eq .State "valid"}}Join {{.Org.Name}}{{else}}Organization Invite{{end}} · 23step</title>
 __APP_HEAD__
@@ -733,7 +735,31 @@ __APP_HEAD__
       <div class="settings-alert" role="alert">{{.ErrorBanner}}</div>
       {{end}}
       {{if not .SignedIn}}
+        {{if and .HasLocal (not .SeatFull)}}
+        <p class="muted" style="font-size:0.875rem">Create a local account to accept this invitation and join <strong>{{.Org.Name}}</strong>.</p>
+        <form class="stack-sm" method="POST" action="/invite/{{.Token}}/register" style="text-align:left;width:100%">
+          <div>
+            <label for="invite-name" style="display:block;font-size:0.8125rem;font-weight:500;margin-bottom:4px">Name</label>
+            <input type="text" id="invite-name" name="display_name" placeholder="Your name" autocomplete="name" style="width:100%;min-height:42px;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink)">
+          </div>
+          <div>
+            <label for="invite-email" style="display:block;font-size:0.8125rem;font-weight:500;margin-bottom:4px">Email</label>
+            <input type="email" id="invite-email" name="email" placeholder="you@company.com" autocomplete="email" required style="width:100%;min-height:42px;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink)">
+          </div>
+          <div>
+            <label for="invite-password" style="display:block;font-size:0.8125rem;font-weight:500;margin-bottom:4px">Password (min 8 characters)</label>
+            <input type="password" id="invite-password" name="password" minlength="8" autocomplete="new-password" required style="width:100%;min-height:42px;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink)">
+          </div>
+          <div>
+            <label for="invite-confirm" style="display:block;font-size:0.8125rem;font-weight:500;margin-bottom:4px">Confirm password</label>
+            <input type="password" id="invite-confirm" name="confirm_password" minlength="8" autocomplete="new-password" required style="width:100%;min-height:42px;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink)">
+          </div>
+          <button type="submit" class="btn" style="width:100%;margin-top:4px">Create account &amp; join {{.Org.Name}}</button>
+        </form>
+        <p class="muted" style="font-size:0.8125rem;margin-top:12px">Already have an account?</p>
+        {{else}}
         <p class="muted" style="font-size:0.875rem">Sign in to accept this invitation and join <strong>{{.Org.Name}}</strong>.</p>
+        {{end}}
         <div class="gate-actions">
           {{if .HasGoogle}}<div id="signin"><a class="btn-google" href="{{.GoogleHref}}">{{.GoogleLogo}}<span>Continue with Google</span></a></div>{{end}}
           {{if .HasGitHub}}<p class="gate-primary gate-provider-secondary"><a class="btn-github" href="{{.GitHubHref}}">{{.GitHubLogo}}<span>Continue with GitHub</span></a></p>{{end}}

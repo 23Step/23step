@@ -49,6 +49,8 @@ type RunRecord struct {
 	GitRepo         string  `json:"git_repo,omitempty"`
 	GitBranch       string  `json:"git_branch,omitempty"`
 	Workspace       string  `json:"workspace,omitempty"`
+	CommitReady     bool    `json:"commit_ready,omitempty"`
+	CommitBranch    string  `json:"commit_branch,omitempty"`
 	Source          string  `json:"source,omitempty"`
 	ScreenW         int     `json:"screen_w"`
 	ScreenH         int     `json:"screen_h"`
@@ -273,6 +275,8 @@ CREATE TABLE IF NOT EXISTS runs (
 	git_repo TEXT NOT NULL DEFAULT '',
 	git_branch TEXT NOT NULL DEFAULT '',
 	workspace TEXT NOT NULL DEFAULT '',
+	commit_ready INTEGER NOT NULL DEFAULT 0,
+	commit_branch TEXT NOT NULL DEFAULT '',
 	source TEXT NOT NULL DEFAULT '',
 	screen_w INTEGER NOT NULL DEFAULT 0,
 	screen_h INTEGER NOT NULL DEFAULT 0,
@@ -427,6 +431,8 @@ CREATE TABLE IF NOT EXISTS session_launch_requests (
 	mode_reason TEXT NOT NULL DEFAULT '',
 	resume_session_id TEXT NOT NULL DEFAULT '',
 	resume_conversation_id TEXT NOT NULL DEFAULT '',
+	session_id TEXT NOT NULL DEFAULT '',
+	run_id TEXT NOT NULL DEFAULT '',
 	context_items_json TEXT NOT NULL DEFAULT '[]',
 	command_preview TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'pending',
@@ -461,6 +467,10 @@ CREATE INDEX IF NOT EXISTS idx_launch_req_created ON session_launch_requests(cre
 		`ALTER TABLE host_daemons ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_launch_requests ADD COLUMN target_machine_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_launch_requests ADD COLUMN claimed_by_machine_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_launch_requests ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_launch_requests ADD COLUMN run_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE runs ADD COLUMN commit_ready INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE runs ADD COLUMN commit_branch TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
@@ -728,7 +738,7 @@ func (s *Store) writeRunJSON(rec RunRecord) {
 
 const runSelectCols = `
 	id, session_id, previous_run_id, correlation_id, run_name, prompt, harness, model, hostname,
-	git_repo, git_branch, workspace, source, screen_w, screen_h, scale,
+	git_repo, git_branch, workspace, commit_ready, commit_branch, source, screen_w, screen_h, scale,
 	is_background, background_kind, agent_name, agent_role, conversation_id, session_title,
 	finalized, finalized_at, outcome, status, outcome_detail, killed,
 	input_tokens, output_tokens, cache_read_tokens, total_tokens,
@@ -737,10 +747,10 @@ const runSelectCols = `
 
 func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
 	var r RunRecord
-	var isBg, fin, killed int
+	var isBg, fin, killed, commitReady int
 	err := row.Scan(
 		&r.ID, &r.SessionID, &r.PreviousRunID, &r.CorrelationID, &r.RunName, &r.Prompt, &r.Harness, &r.Model, &r.Hostname,
-		&r.GitRepo, &r.GitBranch, &r.Workspace, &r.Source, &r.ScreenW, &r.ScreenH, &r.Scale,
+		&r.GitRepo, &r.GitBranch, &r.Workspace, &commitReady, &r.CommitBranch, &r.Source, &r.ScreenW, &r.ScreenH, &r.Scale,
 		&isBg, &r.BackgroundKind, &r.AgentName, &r.AgentRole, &r.ConversationID, &r.SessionTitle,
 		&fin, &r.FinalizedAt, &r.Outcome, &r.Status, &r.OutcomeDetail, &killed,
 		&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.TotalTokens,
@@ -756,6 +766,7 @@ func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
 	r.IsBackground = isBg != 0
 	r.Finalized = fin != 0
 	r.Killed = killed != 0
+	r.CommitReady = commitReady != 0
 	return r, nil
 }
 
@@ -913,6 +924,9 @@ func (s *Store) StoreTraceEvents(ctx context.Context, events []otelmap.Event, re
 		if run.Hostname != "" && run.Harness != "" {
 			s.upsertHostHarnessLocked(ctx, run.Hostname, run.Harness, run.Workspace, run.Model, run.CreatedAt, run.UpdatedUnix, 0)
 		}
+		if ev.LaunchID != "" {
+			s.linkSessionLaunchRunLocked(ctx, ev.LaunchID, run.SessionID, run.ID, ev.IsBackground || run.IsBackground)
+		}
 	}
 
 	for rid := range touched {
@@ -1057,12 +1071,61 @@ func (s *Store) recomputeRunCountersLocked(ctx context.Context, runID string) {
 	var commentCount int
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM comments WHERE run_id = ?`, runID).Scan(&commentCount)
 
+	commitReady := false
+	commitBranch := ""
+	if rows, err := s.db.QueryContext(ctx, `
+		SELECT text FROM trace_events
+		WHERE run_id = ? AND kind IN ('thought', 'assistant_response', 'response')
+		  AND (LOWER(text) LIKE '%[commit%' OR LOWER(text) LIKE '%[ready%')
+		ORDER BY ts_unix ASC, id ASC`, runID); err == nil {
+		for rows.Next() {
+			var txt string
+			if rows.Scan(&txt) == nil {
+				if sig, ok := contract.ParseCommitReadyText(txt); ok {
+					commitReady = sig.Ready
+					if sig.Ready {
+						if sig.Branch != "" {
+							commitBranch = sig.Branch
+						}
+					} else {
+						commitBranch = ""
+					}
+				}
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := s.db.QueryContext(ctx, `
+		SELECT text FROM comments
+		WHERE run_id = ? AND seq = 0 AND LOWER(author) = 'agent'
+		  AND (LOWER(text) LIKE '%[commit%' OR LOWER(text) LIKE '%[ready%')
+		ORDER BY created_unix ASC, id ASC`, runID); err == nil {
+		for rows.Next() {
+			var txt string
+			if rows.Scan(&txt) == nil {
+				if sig, ok := contract.ParseCommitReadyText(txt); ok {
+					commitReady = sig.Ready
+					if sig.Ready {
+						if sig.Branch != "" {
+							commitBranch = sig.Branch
+						}
+					} else {
+						commitBranch = ""
+					}
+				}
+			}
+		}
+		rows.Close()
+	}
+
 	_, _ = s.db.ExecContext(ctx, `
 		UPDATE runs SET
 			event_count = ?, thought_count = ?, frame_count = ?, comment_count = ?,
-			input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, total_tokens = ?
+			input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, total_tokens = ?,
+			commit_ready = ?, commit_branch = ?
 		WHERE id = ?`,
-		evCount, thCount, frameCount, commentCount, inTok, outTok, cacheTok, totalTok, runID,
+		evCount, thCount, frameCount, commentCount, inTok, outTok, cacheTok, totalTok,
+		boolInt(commitReady), commitBranch, runID,
 	)
 }
 
@@ -2664,4 +2727,70 @@ func (s *Store) LatestAgentNote(ctx context.Context, runID string) string {
 		return ""
 	}
 	return strings.TrimSpace(text)
+}
+
+// LatestForegroundRunIDs returns, for each non-empty session ID in sessionIDs,
+// the ID of the newest non-background run in that session.
+func (s *Store) LatestForegroundRunIDs(ctx context.Context, sessionIDs []string) map[string]string {
+	out := make(map[string]string)
+	if s == nil || len(sessionIDs) == 0 {
+		return out
+	}
+	seen := make(map[string]struct{}, len(sessionIDs))
+	args := make([]any, 0, len(sessionIDs))
+	placeholders := make([]string, 0, len(sessionIDs))
+	for _, raw := range sessionIDs {
+		sid := strings.TrimSpace(raw)
+		if sid == "" || strings.HasPrefix(sid, "run:") {
+			continue
+		}
+		if _, dup := seen[sid]; dup {
+			continue
+		}
+		seen[sid] = struct{}{}
+		placeholders = append(placeholders, "?")
+		args = append(args, sid)
+	}
+	if len(args) == 0 {
+		return out
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT session_id, id
+		FROM runs
+		WHERE is_background = 0 AND session_id IN (`+strings.Join(placeholders, ",")+`)
+		ORDER BY created_unix DESC, id DESC`, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sid, rid string
+		if rows.Scan(&sid, &rid) == nil && sid != "" && rid != "" {
+			if _, exists := out[sid]; !exists {
+				out[sid] = rid
+			}
+		}
+	}
+	return out
+}
+
+func runStatusAllowsCommitReady(status string, killed bool) bool {
+	if killed {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case contract.StepStatusError, contract.StepStatusStoppedByUser, contract.StepStatusQuotaExceeded:
+		return false
+	default:
+		return true
+	}
+}
+
+func effectiveCommitBranch(r RunRecord) string {
+	if b := contract.CleanCommitBranch(r.CommitBranch); b != "" {
+		return b
+	}
+	return contract.CleanCommitBranch(r.GitBranch)
 }

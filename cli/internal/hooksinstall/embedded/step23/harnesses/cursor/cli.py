@@ -38,6 +38,7 @@ def _handle_live_pretool(
     want_link: bool,
     want_prog: bool,
     want_ask: bool,
+    want_commit_ready: bool,
     script_path: str,
     process_fn,
 ) -> int:
@@ -106,7 +107,7 @@ def _handle_live_pretool(
                 helper.save_last_run_id(state_dir, cur_rid, api_base=api_base)
                 helper.save_active_run_id(state_dir, cur_rid, api_base=api_base)
 
-        if cur_rid and (want_link or want_prog or want_ask):
+        if cur_rid and (want_link or want_prog or want_ask or want_commit_ready):
             step_url = helper.ensure_step_url(api_base, key, cur_rid, state_dir=state_dir, timeout=1.0) if want_link else ""
             if (not want_link or step_url) and helper.claim_step_link_injection(state_dir, cur_rid, "cursor-tool"):
                 step_msg = helper.format_step_link_for_agent(
@@ -114,6 +115,7 @@ def _handle_live_pretool(
                     include_progress_bar=want_prog,
                     include_step_link=want_link,
                     include_ask_in_23step=want_ask,
+                    include_commit_ready=want_commit_ready,
                     run_id=cur_rid,
                     argv=argv,
                 )
@@ -198,7 +200,8 @@ def run_cursor_main(argv: list = None, script_path: str = "", preloaded_helper=N
         want_link = helper.step_link_injection_enabled(args) if helper is not None else False
         want_prog = helper.progress_bar_enabled(args) if helper is not None else False
         want_ask = helper.ask_in_23step_enabled(args) if (helper is not None and hasattr(helper, "ask_in_23step_enabled")) else False
-        need_sync_prompt = event_name in ("beforesubmitprompt", "userpromptsubmit") and (want_link or want_prog or want_ask)
+        want_commit_ready = helper.commit_ready_enabled(args) if (helper is not None and hasattr(helper, "commit_ready_enabled")) else False
+        need_sync_prompt = event_name in ("beforesubmitprompt", "userpromptsubmit") and (want_link or want_prog or want_ask or want_commit_ready)
         need_sync_pretool = event_name == "pretooluse" and helper is not None
 
         if not need_sync_prompt and not need_sync_pretool:
@@ -261,6 +264,7 @@ def run_cursor_main(argv: list = None, script_path: str = "", preloaded_helper=N
                 want_link=want_link,
                 want_prog=want_prog,
                 want_ask=want_ask,
+                want_commit_ready=want_commit_ready,
                 script_path=script_path,
                 process_fn=process_hook_event,
             )

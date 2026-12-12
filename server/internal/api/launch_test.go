@@ -1898,3 +1898,251 @@ func absInt(x int) int {
 	}
 	return x
 }
+
+func TestCloudLaunchSessionAndRunLinksBrowser(t *testing.T) {
+	requireChrome(t)
+
+	dir := t.TempDir()
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   dir,
+		OwnerEmail: testOwner,
+		Team:       testMember,
+		ServeMCP:   "1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+	ctx := context.Background()
+
+	aliceP, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceKey, _, err := srv.accounts.CreateKey(ctx, aliceP, "alice-launch-links", []string{tenant.ScopeRead, tenant.ScopeWrite, tenant.ScopeLaunch})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postBearer := func(path string, payload any) (int, string, http.Header) {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+aliceKey)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw), resp.Header
+	}
+
+	// 1. Seed a resumable session on alice-mbp and a context run.
+	code, body, _ := postBearer("/runs/reconcile", contract.ReconcileRequest{
+		Hostname: "alice-mbp",
+		Sessions: []contract.ReconcileSession{{
+			Harness: "claude", SessionID: "claude-agent-link-res-1", ConversationID: "link-res-1",
+			SessionTitle: "Auth middleware cleanup", Workspace: "/Users/alice/app", Hostname: "alice-mbp",
+			CreateMissingRuns: true,
+			Runs: []contract.ReconcileRun{{
+				Prompt: "Clean up auth middleware", Model: "claude-sonnet-4-6", CreateIfMissing: true, Finalized: true,
+				Steps: []contract.ReconcileStep{{Key: "s1", Kind: "thought", Text: "cleaned", Status: "ok"}},
+			}},
+		}},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("seed reconcile got %d: %s", code, body)
+	}
+
+	// 2. Create a fresh launch job with MCP context and link it via OTLP step23.launch_id.
+	code, body, _ = postBearer("/app/launch", createLaunchBody{
+		Hostname:        "alice-mbp",
+		Harness:         "claude",
+		Workspace:       "/Users/alice/app",
+		Prompt:          "Verify checkout retries",
+		ContextSessions: []string{"claude-agent-link-res-1"},
+		ForceNewWithMCP: true,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create mcp launch got %d: %s", code, body)
+	}
+	var mcpOut struct {
+		Launch tenant.SessionLaunchJob `json:"launch"`
+	}
+	if err := json.Unmarshal([]byte(body), &mcpOut); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate the launched CLI hook sending OTLP trace carrying step23.launch_id!
+	otlpBody := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[
+		{"key":"step23.session_id","value":{"stringValue":"claude-agent-launched-live-1"}},
+		{"key":"step23.launch_id","value":{"stringValue":%q}},
+		{"key":"gen_ai.client.name","value":{"stringValue":"claude"}},
+		{"key":"step23.hostname","value":{"stringValue":"alice-mbp"}},
+		{"key":"step23.workspace","value":{"stringValue":"/Users/alice/app"}}
+	]},"scopeSpans":[{"spans":[{
+		"traceId":"0102030405060708090a0b0c0d0e0f21",
+		"spanId":"0102030405060721",
+		"name":"gen_ai.client.hook.UserPromptSubmit",
+		"startTimeUnixNano":"%d",
+		"endTimeUnixNano":"%d",
+		"attributes":[
+			{"key":"gen_ai.client.hook.event","value":{"stringValue":"UserPromptSubmit"}},
+			{"key":"gen_ai.input.messages","value":{"stringValue":"Verify checkout retries"}}
+		]
+	}]}]}]}`, mcpOut.Launch.ID, time.Now().UnixNano(), time.Now().Add(time.Second).UnixNano())
+	otlpReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/traces", strings.NewReader(otlpBody))
+	otlpReq.Header.Set("Authorization", "Bearer "+aliceKey)
+	otlpReq.Header.Set("Content-Type", "application/json")
+	otlpResp, err := http.DefaultClient.Do(otlpReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otlpRaw, _ := io.ReadAll(otlpResp.Body)
+	otlpResp.Body.Close()
+	if otlpResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/traces got %d: %s", otlpResp.StatusCode, string(otlpRaw))
+	}
+	launchedRunID := strings.TrimSpace(otlpResp.Header.Get("X-Step23-Run-Id"))
+	stepURL := strings.TrimSpace(otlpResp.Header.Get("X-Step23-Step-Url"))
+	if launchedRunID == "" || !strings.Contains(stepURL, "/s/") {
+		t.Fatalf("expected run id & /s/ share URL from OTLP, got run=%q stepURL=%q", launchedRunID, stepURL)
+	}
+	shareID := stepURL[strings.LastIndex(stepURL, "/s/")+3:]
+
+	// 3. Also create a native resume job (pending) to verify Session link appears immediately.
+	code, body, _ = postBearer("/app/launch", createLaunchBody{
+		Hostname:        "alice-mbp",
+		Harness:         "claude",
+		Workspace:       "/Users/alice/app",
+		Prompt:          "Follow up on auth middleware",
+		ContextSessions: []string{"claude-agent-link-res-1"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create resume launch got %d: %s", code, body)
+	}
+
+	// Verify /app/launch/data JSON contains resolved session_id, run_id, and share_id.
+	dataReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/launch/data", nil)
+	dataReq.Header.Set("Authorization", "Bearer "+aliceKey)
+	dataResp, err := http.DefaultClient.Do(dataReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataRaw, _ := io.ReadAll(dataResp.Body)
+	dataResp.Body.Close()
+	if dataResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /app/launch/data got %d: %s", dataResp.StatusCode, string(dataRaw))
+	}
+	var payload struct {
+		Launches []tenant.SessionLaunchJob `json:"launches"`
+	}
+	if err := json.Unmarshal(dataRaw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	byPrompt := map[string]tenant.SessionLaunchJob{}
+	for _, j := range payload.Launches {
+		byPrompt[j.Prompt] = j
+	}
+	if got := byPrompt["Verify checkout retries"]; got.SessionID != "claude-agent-launched-live-1" || got.RunID != launchedRunID || got.ShareID != shareID {
+		t.Fatalf("OTLP-linked cloud launch mismatch: %+v (want run=%s share=%s)", got, launchedRunID, shareID)
+	}
+	if got := byPrompt["Follow up on auth middleware"]; got.SessionID != "claude-agent-link-res-1" {
+		t.Fatalf("resume cloud launch missing session_id: %+v", got)
+	}
+
+	// 4. Verify in real headless Chrome: collapsed row links, expanded links + context links,
+	//    composer chip link, + Context drawer link (without toggling checkbox), and click-through!
+	port, ws, logBuf := launchChrome(t, append([]string{"--force-device-scale-factor=1"}, devToolsLoopbackArgs()...)...)
+	setChromeWindow(t, port, ws, 1366, 900)
+	cdpCall(t, ws, "Network.setCookie", map[string]any{
+		"name": sessionCookie, "value": stepCookie(testOwner).Value, "url": ts.URL,
+	})
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/launch?session=claude-agent-link-res-1"})
+	time.Sleep(250 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `document.querySelectorAll("#launch-history .launch-job").length === 2`)
+
+	// Check composer attached context chip has link to /app/sessions/claude-agent-link-res-1.
+	chipHref := evalJS(t, ws, `(() => {
+		const a = document.querySelector("#launch-selected-tray a.launch-sel-chip-link");
+		return a ? a.getAttribute("href") : "";
+	})()`)
+	if chipHref != "/app/sessions/claude-agent-link-res-1" {
+		t.Fatalf("expected composer context chip link /app/sessions/claude-agent-link-res-1, got %q", chipHref)
+	}
+
+	// Check + Context drawer has ↗ link that does not toggle checkbox when inspected.
+	evalJS(t, ws, `document.getElementById("launch-ctx-trigger").click()`)
+	waitJS(t, ws, `!document.getElementById("launch-drawer-bg").hidden && document.querySelectorAll("#launch-picker-list a.launch-ctx-open").length >= 1`)
+	drawerHref := evalJS(t, ws, `(() => {
+		const a = document.querySelector("#launch-picker-list a.launch-ctx-open");
+		return a ? a.getAttribute("href") : "";
+	})()`)
+	if !strings.HasPrefix(drawerHref, "/app/sessions/") {
+		t.Fatalf("expected drawer open link to /app/sessions/..., got %q", drawerHref)
+	}
+	evalJS(t, ws, `document.getElementById("launch-drawer-close").click()`)
+
+	// Check collapsed launch row shows BOTH Session -> and Run -> links for the OTLP-linked job,
+	// and expanded details show Open session ->, Open run ->, and Context links.
+	linksJSON := evalJS(t, ws, `JSON.stringify((() => {
+		const findRow = () => Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Verify checkout retries"));
+		const rowBefore = findRow();
+		const sA = rowBefore.querySelector('.launch-job-right a[data-launch-link="session"]');
+		const rA = rowBefore.querySelector('.launch-job-right a[data-launch-link="run"]');
+		rowBefore.querySelector(".launch-job-toggle").click();
+		const rowAfter = findRow();
+		const exp = rowAfter && rowAfter.querySelector(".launch-job-exp");
+		const expS = exp && exp.querySelector('a[data-launch-link="session"]');
+		const expR = exp && exp.querySelector('a[data-launch-link="run"]');
+		const ctxA = exp && exp.querySelector('a[data-launch-context-link]');
+		return {
+			rowSession: sA ? sA.getAttribute("href") : "",
+			rowRun: rA ? rA.getAttribute("href") : "",
+			expSession: expS ? expS.getAttribute("href") : "",
+			expRun: expR ? expR.getAttribute("href") : "",
+			ctxHref: ctxA ? ctxA.getAttribute("href") : "",
+			overflowX: document.documentElement.scrollWidth > window.innerWidth,
+		};
+	})())`)
+	var gotLinks struct {
+		RowSession string `json:"rowSession"`
+		RowRun     string `json:"rowRun"`
+		ExpSession string `json:"expSession"`
+		ExpRun     string `json:"expRun"`
+		CtxHref    string `json:"ctxHref"`
+		OverflowX  bool   `json:"overflowX"`
+	}
+	if err := json.Unmarshal([]byte(linksJSON), &gotLinks); err != nil {
+		t.Fatal(err)
+	}
+	wantSess := "/app/sessions/claude-agent-launched-live-1"
+	wantRun := "/s/" + shareID
+	if gotLinks.RowSession != wantSess || gotLinks.ExpSession != wantSess {
+		t.Fatalf("session link mismatch: %+v (want %s)", gotLinks, wantSess)
+	}
+	if gotLinks.RowRun != wantRun || gotLinks.ExpRun != wantRun {
+		t.Fatalf("run link mismatch: %+v (want %s)", gotLinks, wantRun)
+	}
+	if gotLinks.CtxHref != "/app/sessions/claude-agent-link-res-1" {
+		t.Fatalf("expanded context link mismatch: %+v", gotLinks)
+	}
+	if gotLinks.OverflowX {
+		t.Fatalf("unexpected horizontal overflow on /app/launch with session/run links")
+	}
+
+	// Click the Run -> link and verify real navigation lands on the step replay page!
+	evalJS(t, ws, `(() => {
+		const row = Array.from(document.querySelectorAll("#launch-history .launch-job")).find((j) => j.textContent.includes("Verify checkout retries"));
+		row.querySelector('.launch-job-right a[data-launch-link="run"]').click();
+	})()`)
+	waitJS(t, ws, `location.pathname === `+fmt.Sprintf("%q", wantRun))
+}

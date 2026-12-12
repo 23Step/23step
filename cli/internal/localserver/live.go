@@ -60,9 +60,12 @@ type LiveAgent struct {
 	Harness         string    `json:"harness,omitempty"`
 	ConversationID  string    `json:"conversation_id,omitempty"`
 	Workspace       string    `json:"workspace,omitempty"`
-	GitRepo         string    `json:"git_repo,omitempty"`
-	GitBranch       string    `json:"git_branch,omitempty"`
-	HarnessID       string    `json:"harness_id,omitempty"`
+	GitRepo         string                      `json:"git_repo,omitempty"`
+	GitBranch       string                      `json:"git_branch,omitempty"`
+	CommitReady     bool                        `json:"commit_ready,omitempty"`
+	CommitBranch    string                      `json:"commit_branch,omitempty"`
+	CommitActions   *contract.CommitActionLinks `json:"commit_actions,omitempty"`
+	HarnessID       string                      `json:"harness_id,omitempty"`
 	HarnessLabel    string    `json:"harness_label,omitempty"`
 	HarnessURL      string    `json:"harness_url,omitempty"`
 	HarnessWebURL   string    `json:"harness_web_url,omitempty"`
@@ -119,10 +122,13 @@ type LiveSnapshot struct {
 	Ts               string         `json:"ts,omitempty"`
 	GeneratedAt      string         `json:"generated_at"`
 	ServerTimeMS     int64          `json:"server_time_ms"`
-	NotifyBackground *bool                         `json:"notify_background,omitempty"`
-	ShowProgressBar  *bool                         `json:"show_progress_bar,omitempty"`
-	AskIn23step      *bool                         `json:"ask_in_23step,omitempty"`
-	UIPrefs          map[string]any                `json:"ui_prefs,omitempty"`
+	NotifyBackground        *bool                         `json:"notify_background,omitempty"`
+	ShowProgressBar         *bool                         `json:"show_progress_bar,omitempty"`
+	AskIn23step             *bool                         `json:"ask_in_23step,omitempty"`
+	CommitReady             *bool                         `json:"commit_ready,omitempty"`
+	AutoLaunchCommitActions *bool                         `json:"auto_launch_commit_actions,omitempty"`
+	LaunchCSRF              string                        `json:"launch_csrf,omitempty"`
+	UIPrefs                 map[string]any                `json:"ui_prefs,omitempty"`
 	Agents           []LiveAgent                   `json:"agents"`
 	WatchtowerAlerts []watchtower.AlertRecord      `json:"watchtower_alerts,omitempty"`
 	UserQuestions    []contract.UserQuestionRecord `json:"user_questions,omitempty"`
@@ -380,6 +386,14 @@ func readSharedAskIn23step(path string) (val bool, found bool, mtimeUnix int64) 
 	return readSharedBoolPref(path, []string{"askIn23step", "ask_in_23step"})
 }
 
+func readSharedCommitReady(path string) (val bool, found bool, mtimeUnix int64) {
+	return readSharedBoolPref(path, []string{"commitReady", "commit_ready", "detectCommitReady", "detect_commit_ready"})
+}
+
+func readSharedAutoLaunchCommitActions(path string) (val bool, found bool, mtimeUnix int64) {
+	return readSharedBoolPref(path, []string{"autoLaunchCommitActions", "auto_launch_commit_actions"})
+}
+
 func writeSharedBoolPrefs(path string, updates map[string]bool) (int64, error) {
 	path = strings.TrimSpace(path)
 	if path == "" || len(updates) == 0 {
@@ -492,6 +506,30 @@ func (s *Server) loadLocalLivePrefs(ctx context.Context) map[string]any {
 				m["askIn23step"] = fileVal
 			}
 		}
+		if fileVal, found, fileMtime := readSharedCommitReady(s.cfg.PrefsFile); found {
+			hasDBCR := false
+			if m != nil {
+				_, hasDBCR = m["commitReady"].(bool)
+			}
+			if !hasDBCR || (fileMtime > 0 && fileMtime > dbUpdated) {
+				if m == nil {
+					m = map[string]any{}
+				}
+				m["commitReady"] = fileVal
+			}
+		}
+		if fileVal, found, fileMtime := readSharedAutoLaunchCommitActions(s.cfg.PrefsFile); found {
+			hasDBAuto := false
+			if m != nil {
+				_, hasDBAuto = m["autoLaunchCommitActions"].(bool)
+			}
+			if !hasDBAuto || (fileMtime > 0 && fileMtime > dbUpdated) {
+				if m == nil {
+					m = map[string]any{}
+				}
+				m["autoLaunchCommitActions"] = fileVal
+			}
+		}
 	}
 	if len(m) == 0 {
 		return nil
@@ -529,15 +567,19 @@ func (s *Server) localAskIn23stepEnabled(ctx context.Context) bool {
 	return v
 }
 
-func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any, showProgressBar *bool, askIn23step *bool) (map[string]any, error) {
+func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any, showProgressBar *bool, askIn23step *bool, commitReady *bool, autoLaunchCommit *bool) (map[string]any, error) {
 	merged := s.loadLocalLivePrefs(ctx)
 	if merged == nil {
 		merged = map[string]any{}
 	}
 	prevProg, _ := merged["showProgressBar"].(bool)
 	prevAsk, _ := merged["askIn23step"].(bool)
+	prevCR, _ := merged["commitReady"].(bool)
+	prevAuto, _ := merged["autoLaunchCommitActions"].(bool)
 	explicitProg := false
 	explicitAsk := false
+	explicitCR := false
+	explicitAuto := false
 	for k, v := range patch {
 		if len(k) > 64 {
 			continue
@@ -552,6 +594,16 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 				explicitAsk = true
 			}
 		}
+		if k == "commitReady" {
+			if b, ok := v.(bool); ok && b != prevCR {
+				explicitCR = true
+			}
+		}
+		if k == "autoLaunchCommitActions" {
+			if b, ok := v.(bool); ok && b != prevAuto {
+				explicitAuto = true
+			}
+		}
 		merged[k] = v
 	}
 	if showProgressBar != nil {
@@ -562,6 +614,14 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 		merged["askIn23step"] = *askIn23step
 		explicitAsk = true
 	}
+	if commitReady != nil {
+		merged["commitReady"] = *commitReady
+		explicitCR = true
+	}
+	if autoLaunchCommit != nil {
+		merged["autoLaunchCommitActions"] = *autoLaunchCommit
+		explicitAuto = true
+	}
 	encoded, err := json.Marshal(merged)
 	if err != nil {
 		return nil, err
@@ -570,7 +630,7 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 		return nil, err
 	}
 	updatedUnix := time.Now().UTC().UnixNano()
-	if s.cfg.PrefsFile != "" && (explicitProg || explicitAsk) {
+	if s.cfg.PrefsFile != "" && (explicitProg || explicitAsk || explicitCR || explicitAuto) {
 		fileUpdates := map[string]bool{}
 		if explicitProg {
 			if spb, ok := merged["showProgressBar"].(bool); ok {
@@ -580,6 +640,16 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 		if explicitAsk {
 			if ask, ok := merged["askIn23step"].(bool); ok {
 				fileUpdates["askIn23step"] = ask
+			}
+		}
+		if explicitCR {
+			if cr, ok := merged["commitReady"].(bool); ok {
+				fileUpdates["commitReady"] = cr
+			}
+		}
+		if explicitAuto {
+			if al, ok := merged["autoLaunchCommitActions"].(bool); ok {
+				fileUpdates["autoLaunchCommitActions"] = al
 			}
 		}
 		if len(fileUpdates) > 0 {
@@ -602,14 +672,18 @@ func (s *Server) handleGetLivePreferences(w http.ResponseWriter, r *http.Request
 	}
 	spb, _ := prefs["showProgressBar"].(bool)
 	askUI, _ := prefs["askIn23step"].(bool)
+	crOn, _ := prefs["commitReady"].(bool)
+	autoLaunch, _ := prefs["autoLaunchCommitActions"].(bool)
 	notifyBg := s.loadLocalNotifyBackground(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":                true,
-		"notify_background": notifyBg,
-		"show_progress_bar": spb,
-		"ask_in_23step":     askUI,
-		"ui_prefs":          prefs,
+		"ok":                         true,
+		"notify_background":          notifyBg,
+		"show_progress_bar":          spb,
+		"ask_in_23step":              askUI,
+		"commit_ready":               crOn,
+		"auto_launch_commit_actions": autoLaunch,
+		"ui_prefs":                   prefs,
 	})
 }
 
@@ -618,12 +692,16 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body struct {
-		NotifyBackground     *bool           `json:"notify_background"`
-		ShowProgressBar      *bool           `json:"show_progress_bar"`
-		ShowProgressBarCamel *bool           `json:"showProgressBar"`
-		AskIn23step          *bool           `json:"ask_in_23step"`
-		AskIn23stepCamel     *bool           `json:"askIn23step"`
-		UIPrefs              json.RawMessage `json:"ui_prefs"`
+		NotifyBackground             *bool           `json:"notify_background"`
+		ShowProgressBar              *bool           `json:"show_progress_bar"`
+		ShowProgressBarCamel         *bool           `json:"showProgressBar"`
+		AskIn23step                  *bool           `json:"ask_in_23step"`
+		AskIn23stepCamel             *bool           `json:"askIn23step"`
+		CommitReady                  *bool           `json:"commit_ready"`
+		CommitReadyCamel             *bool           `json:"commitReady"`
+		AutoLaunchCommitActions      *bool           `json:"auto_launch_commit_actions"`
+		AutoLaunchCommitActionsCamel *bool           `json:"autoLaunchCommitActions"`
+		UIPrefs                      json.RawMessage `json:"ui_prefs"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&body); err != nil {
 		writeJSONErr(w, http.StatusBadRequest, "invalid json")
@@ -637,10 +715,18 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 	if askPtr == nil {
 		askPtr = body.AskIn23stepCamel
 	}
+	crPtr := body.CommitReady
+	if crPtr == nil {
+		crPtr = body.CommitReadyCamel
+	}
+	autoPtr := body.AutoLaunchCommitActions
+	if autoPtr == nil {
+		autoPtr = body.AutoLaunchCommitActionsCamel
+	}
 	trimmedPrefs := strings.TrimSpace(string(body.UIPrefs))
 	hasUIPrefs := trimmedPrefs != "" && trimmedPrefs != "null"
-	if valPtr == nil && askPtr == nil && !hasUIPrefs && body.NotifyBackground == nil {
-		writeJSONErr(w, http.StatusBadRequest, "notify_background, show_progress_bar, ask_in_23step, or ui_prefs is required")
+	if valPtr == nil && askPtr == nil && crPtr == nil && autoPtr == nil && !hasUIPrefs && body.NotifyBackground == nil {
+		writeJSONErr(w, http.StatusBadRequest, "notify_background, show_progress_bar, ask_in_23step, commit_ready, auto_launch_commit_actions, or ui_prefs is required")
 		return
 	}
 	var patch map[string]any
@@ -652,8 +738,8 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 	}
 	var merged map[string]any
 	var err error
-	if hasUIPrefs || valPtr != nil || askPtr != nil {
-		merged, err = s.saveLocalUIPrefsPatch(r.Context(), patch, valPtr, askPtr)
+	if hasUIPrefs || valPtr != nil || askPtr != nil || crPtr != nil || autoPtr != nil {
+		merged, err = s.saveLocalUIPrefsPatch(r.Context(), patch, valPtr, askPtr, crPtr, autoPtr)
 		if err != nil {
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -673,13 +759,17 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 	s.hub.notifyReason("settings_changed")
 	spb, _ := merged["showProgressBar"].(bool)
 	askUI, _ := merged["askIn23step"].(bool)
+	crOn, _ := merged["commitReady"].(bool)
+	autoLaunch, _ := merged["autoLaunchCommitActions"].(bool)
 	notifyBg := s.loadLocalNotifyBackground(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":                true,
-		"notify_background": notifyBg,
-		"show_progress_bar": spb,
-		"ask_in_23step":     askUI,
-		"ui_prefs":          merged,
+		"ok":                         true,
+		"notify_background":          notifyBg,
+		"show_progress_bar":          spb,
+		"ask_in_23step":              askUI,
+		"commit_ready":               crOn,
+		"auto_launch_commit_actions": autoLaunch,
+		"ui_prefs":                   merged,
 	})
 }
 
@@ -792,6 +882,8 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 	prefs := s.loadLocalLivePrefs(ctx)
 	var spbPtr *bool
 	var askPtr *bool
+	var crPtr *bool
+	var autoLaunchPtr *bool
 	useAccurateProgress := false
 	if prefs != nil {
 		if v, ok := prefs["showProgressBar"].(bool); ok {
@@ -803,7 +895,22 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			ask := v
 			askPtr = &ask
 		}
+		if v, ok := prefs["commitReady"].(bool); ok {
+			cr := v
+			crPtr = &cr
+		}
+		if v, ok := prefs["autoLaunchCommitActions"].(bool); ok {
+			al := v
+			autoLaunchPtr = &al
+		}
 	}
+	sessIDsForLatest := make([]string, 0, len(runs))
+	for _, r := range runs {
+		if r.SessionID != "" {
+			sessIDsForLatest = append(sessIDsForLatest, r.SessionID)
+		}
+	}
+	latestFgBySess := s.store.LatestForegroundRunIDs(ctx, sessIDsForLatest)
 	pendingQuestions := s.store.ListLiveUserQuestions(ctx, now.Unix())
 	pendingQByRun := make(map[string]contract.UserQuestionRecord, len(pendingQuestions))
 	for _, q := range pendingQuestions {
@@ -983,6 +1090,19 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		harnessConvID := contract.ExtractHarnessConversationID(r.ConversationID, r.SessionID)
 		harnessLink := refineLocalHarnessLink(contract.ResolveLiveHarnessLink(harness, r.SessionID, r.ConversationID, r.Workspace, true), harnessConvID, r.Workspace)
 		wsOut := contract.CleanLocalWorkspacePath(r.Workspace)
+		commitReadyVisible := r.CommitReady && !r.IsBackground && !running && runStatusAllowsCommitReady(st.StepStatus, r.Killed) &&
+			(strings.TrimSpace(r.SessionID) == "" || latestFgBySess[strings.TrimSpace(r.SessionID)] == r.ID)
+		commitBranch := ""
+		var commitActions *contract.CommitActionLinks
+		if commitReadyVisible {
+			commitBranch = effectiveCommitBranch(r)
+			links := contract.BuildCommitActionLinks(true, r.SessionID, r.ID, harness, firstNonEmpty(r.Hostname, st.Hostname), wsOut, commitBranch, true)
+			if links.Ready {
+				commitActions = &links
+			} else {
+				commitReadyVisible = false
+			}
+		}
 		agents = append(agents, LiveAgent{
 			RunID:           r.ID,
 			ShareID:         r.ID,
@@ -1012,6 +1132,9 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			Workspace:       wsOut,
 			GitRepo:         r.GitRepo,
 			GitBranch:       r.GitBranch,
+			CommitReady:     commitReadyVisible,
+			CommitBranch:    commitBranch,
+			CommitActions:   commitActions,
 			HarnessID:       harnessLink.ID,
 			HarnessLabel:    harnessLink.Label,
 			HarnessURL:      harnessLink.URL,
@@ -1080,20 +1203,27 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 
 	notifyBg := s.loadLocalNotifyBackground(ctx)
 	tsNow := now.Format(time.RFC3339Nano)
+	launchCSRF := ""
+	if strings.TrimSpace(s.cfg.Token) == "" {
+		launchCSRF = s.launchCSRF
+	}
 	return LiveSnapshot{
-		Reason:           reason,
-		Mode:             "local",
-		LocalHostname:    resolveServerLocalHostname(),
-		Ts:               tsNow,
-		GeneratedAt:      tsNow,
-		ServerTimeMS:     now.UnixMilli(),
-		NotifyBackground: &notifyBg,
-		ShowProgressBar:  spbPtr,
-		AskIn23step:      askPtr,
-		UIPrefs:          prefs,
-		Agents:           agents,
-		WatchtowerAlerts: s.store.ListLiveWatchtowerAlerts(ctx, now.Add(-15*time.Minute).Unix()),
-		UserQuestions:    pendingQuestions,
+		Reason:                  reason,
+		Mode:                    "local",
+		LocalHostname:           resolveServerLocalHostname(),
+		Ts:                      tsNow,
+		GeneratedAt:             tsNow,
+		ServerTimeMS:            now.UnixMilli(),
+		NotifyBackground:        &notifyBg,
+		ShowProgressBar:         spbPtr,
+		AskIn23step:             askPtr,
+		CommitReady:             crPtr,
+		AutoLaunchCommitActions: autoLaunchPtr,
+		LaunchCSRF:              launchCSRF,
+		UIPrefs:                 prefs,
+		Agents:                  agents,
+		WatchtowerAlerts:        s.store.ListLiveWatchtowerAlerts(ctx, now.Add(-15*time.Minute).Unix()),
+		UserQuestions:           pendingQuestions,
 	}, nil
 }
 

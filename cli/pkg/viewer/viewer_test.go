@@ -80,10 +80,14 @@ func TestSharedViewerAssetsEmbeddedAndClean(t *testing.T) {
 		"resolveOpeningTarget",
 		"computeSearchMatches",
 		"reconcileActiveIndexAfterFilterChange",
+		"stripReplayFilterParams",
 	} {
 		if !strings.Contains(string(StepJS), needle) {
 			t.Errorf("step.js missing expected filtered-playback helper %q", needle)
 		}
+	}
+	if strings.Contains(string(StepJS), "step23_step_event_filters_v2") {
+		t.Errorf("step.js must not persist replay filter state to localStorage")
 	}
 
 	// Strict Cloud-only leakage guard: paid plugins, billing, Team Brain, and

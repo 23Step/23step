@@ -9,6 +9,8 @@
     showLogo: true,
     showProgressBar: false,
     askIn23step: false,
+    commitReady: false,
+    autoLaunchCommitActions: false,
     panelWidthPx: 400,
     dockEdge: "right",
     dockOffsetPct: 50,
@@ -354,7 +356,176 @@
     );
     applyDockPositionToDom();
     syncNotifDrawerUi();
+    syncDesktopCommitAutoLaunchCheckboxes();
     reconcileOpenShotPopWithPrefs();
+  }
+
+  function syncDesktopCommitAutoLaunchCheckboxes() {
+    const on = prefs.autoLaunchCommitActions === true;
+    document.querySelectorAll("input[data-commit-auto-launch]").forEach((cb) => {
+      cb.checked = on;
+    });
+  }
+
+  function createDesktopCommitReadyMenu(actions) {
+    if (
+      !actions ||
+      !actions.ready ||
+      !Array.isArray(actions.options) ||
+      !actions.options.length
+    ) {
+      return null;
+    }
+    const menu = document.createElement("details");
+    menu.className = "agent-commit-ready-menu";
+    menu.setAttribute("data-commit-ready-menu", "");
+    menu.addEventListener("click", (ev) => ev.stopPropagation());
+    menu.addEventListener("toggle", () => {
+      if (!menu.open) return;
+      document
+        .querySelectorAll("details.agent-commit-ready-menu[open]")
+        .forEach((other) => {
+          if (other !== menu) other.open = false;
+        });
+    });
+
+    const summary = document.createElement("summary");
+    summary.className = "agent-commit-ready-trigger";
+    const branch = String(actions.branch || "").trim();
+    summary.title = branch
+      ? "Commit ready on " + branch + " — Push commit, Create PR, or Push and Merge"
+      : "Commit ready — Push commit, Create PR, or Push and Merge";
+
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("class", "agent-commit-ready-icon");
+    icon.setAttribute("viewBox", "0 0 16 16");
+    icon.setAttribute("aria-hidden", "true");
+    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    circle.setAttribute("cx", "8");
+    circle.setAttribute("cy", "8");
+    circle.setAttribute("r", "3");
+    circle.setAttribute("fill", "none");
+    circle.setAttribute("stroke", "currentColor");
+    circle.setAttribute("stroke-width", "1.6");
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    line.setAttribute("d", "M1.5 8h3.5M11 8h3.5");
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", "currentColor");
+    line.setAttribute("stroke-width", "1.6");
+    line.setAttribute("stroke-linecap", "round");
+    icon.appendChild(circle);
+    icon.appendChild(line);
+
+    const labelSpan = document.createElement("span");
+    labelSpan.setAttribute("data-commit-ready-label", "");
+    labelSpan.textContent = "Commit ready";
+
+    const caret = document.createElement("span");
+    caret.className = "agent-commit-ready-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.textContent = "\u25BE";
+
+    summary.appendChild(icon);
+    summary.appendChild(labelSpan);
+    summary.appendChild(caret);
+    menu.appendChild(summary);
+
+    const panel = document.createElement("div");
+    panel.className = "agent-commit-ready-panel";
+    panel.setAttribute("role", "menu");
+
+    for (const opt of actions.options) {
+      if (!opt || !opt.id || !opt.label || !opt.open_url) continue;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "agent-commit-ready-opt";
+      btn.setAttribute("role", "menuitem");
+      btn.setAttribute("data-commit-preset", opt.id);
+      btn.textContent = opt.label;
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        menu.open = false;
+        const autoLaunch = prefs.autoLaunchCommitActions === true;
+        if (
+          autoLaunch &&
+          bridge &&
+          typeof bridge.quickLaunchCommitAction === "function"
+        ) {
+          menu.classList.add("is-launching");
+          const prevText = labelSpan.textContent;
+          labelSpan.textContent = "Launching\u2026";
+          bridge
+            .quickLaunchCommitAction({
+              preset: opt.id,
+              session_id: actions.session_id || "",
+              run_id: actions.run_id || "",
+              hostname: actions.hostname || "",
+              harness: actions.harness || "",
+              workspace: actions.workspace || "",
+              branch: actions.branch || "",
+            })
+            .then((res) => {
+              menu.classList.remove("is-launching");
+              if (res && res.ok) {
+                menu.classList.add("is-launched");
+                labelSpan.textContent = "Launched \u2713";
+                setTimeout(() => {
+                  menu.classList.remove("is-launched");
+                  labelSpan.textContent = prevText || "Commit ready";
+                }, 2200);
+                return;
+              }
+              labelSpan.textContent = prevText || "Commit ready";
+              if (bridge && typeof bridge.openExternal === "function") {
+                bridge.openExternal(opt.open_url);
+              }
+            })
+            .catch(() => {
+              menu.classList.remove("is-launching");
+              labelSpan.textContent = prevText || "Commit ready";
+              if (bridge && typeof bridge.openExternal === "function") {
+                bridge.openExternal(opt.open_url);
+              }
+            });
+          return;
+        }
+        if (bridge && typeof bridge.openExternal === "function") {
+          bridge.openExternal(opt.open_url);
+        }
+      });
+      panel.appendChild(btn);
+    }
+
+    const sep = document.createElement("div");
+    sep.className = "agent-commit-ready-sep";
+    panel.appendChild(sep);
+
+    const autoLabel = document.createElement("label");
+    autoLabel.className = "agent-commit-ready-auto";
+    autoLabel.title = "Immediately launch the commit action without opening the Launch tab";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.setAttribute("data-commit-auto-launch", "");
+    cb.checked = prefs.autoLaunchCommitActions === true;
+    cb.addEventListener("click", (ev) => ev.stopPropagation());
+    cb.addEventListener("change", (ev) => {
+      ev.stopPropagation();
+      const nextVal = !!cb.checked;
+      prefs.autoLaunchCommitActions = nextVal;
+      syncDesktopCommitAutoLaunchCheckboxes();
+      if (bridge && typeof bridge.updateSettings === "function") {
+        bridge.updateSettings({ autoLaunchCommitActions: nextVal });
+      }
+    });
+    const autoText = document.createElement("span");
+    autoText.textContent = "Auto-launch without opening UI";
+    autoLabel.appendChild(cb);
+    autoLabel.appendChild(autoText);
+    panel.appendChild(autoLabel);
+
+    menu.appendChild(panel);
+    return menu;
   }
 
   function pad2(n) {
@@ -1551,8 +1722,24 @@
     renderAll();
   });
 
+  document.addEventListener("click", (e) => {
+    const inside = e.target && e.target.closest ? e.target.closest("details.agent-commit-ready-menu") : null;
+    if (!inside) {
+      document.querySelectorAll("details.agent-commit-ready-menu[open]").forEach((m) => {
+        m.open = false;
+      });
+    }
+  });
+
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    const openCommitMenus = document.querySelectorAll("details.agent-commit-ready-menu[open]");
+    if (openCommitMenus.length > 0) {
+      openCommitMenus.forEach((m) => {
+        m.open = false;
+      });
+      return;
+    }
     if (!promptTooltip.hidden) {
       hidePromptTooltip(true);
       return;
@@ -1580,7 +1767,8 @@
       el.closest("[data-dock-panel]:not([hidden])") ||
       el.closest("[data-dot-popover]:not([hidden])") ||
       el.closest("[data-shot-pop]:not([hidden])") ||
-      el.closest("[data-prompt-tooltip]:not([hidden])")
+      el.closest("[data-prompt-tooltip]:not([hidden])") ||
+      el.closest(".agent-commit-ready-panel")
     );
   }
 
@@ -5837,6 +6025,13 @@
         prefs.askIn23step = serverAskIn23step;
       }
     }
+    if (typeof payload.commit_ready === "boolean") {
+      prefs.commitReady = payload.commit_ready;
+    }
+    if (typeof payload.auto_launch_commit_actions === "boolean") {
+      prefs.autoLaunchCommitActions = payload.auto_launch_commit_actions;
+      syncDesktopCommitAutoLaunchCheckboxes();
+    }
     if (payload.quota && typeof payload.quota === "object") {
       currentQuota = payload.quota;
     }
@@ -7543,6 +7738,11 @@
       stepBtn.addEventListener("click", () => openAgentStep(agent));
       rowActions.appendChild(stepBtn);
 
+      if (!isRunning && !(opts && opts.sessionRunning) && agent.commit_actions && agent.commit_actions.ready) {
+        const commitMenu = createDesktopCommitReadyMenu(agent.commit_actions);
+        if (commitMenu) rowActions.appendChild(commitMenu);
+      }
+
       const rowHarness = resolveAgentHarnessAction(agent);
       if (rowHarness && harnessActionSignature(rowHarness) !== (sessionHarnessSig || "")) {
         const hBtn = document.createElement("button");
@@ -7629,7 +7829,9 @@
     const sessAlerts = getActiveWatchtowerAlertsForSession(group);
     const hasSecuritySess = sessAlerts.length > 0;
     const renderedAlertIDs = {};
-    const rowOpts = opts ? { ...opts, renderedAlertIDs } : { renderedAlertIDs };
+    const rowOpts = opts
+      ? { ...opts, renderedAlertIDs, sessionRunning: isRunningSess }
+      : { renderedAlertIDs, sessionRunning: isRunningSess };
 
     let flashYellow = false;
     let flashRed = hasSecuritySess && prefs.questionSurfaceFlashEnabled === true;
@@ -7882,6 +8084,15 @@
       sessBtn.textContent = "Session \u2192";
       sessBtn.addEventListener("click", () => openAgentSession(group));
       sessActions.appendChild(sessBtn);
+      if (!isRunningSess && group.doneRuns && group.doneRuns.length > 0) {
+        const readyRun = group.doneRuns.find(
+          (r) => r && !r.is_background && r.commit_actions && r.commit_actions.ready
+        );
+        if (readyRun) {
+          const sessCommitMenu = createDesktopCommitReadyMenu(readyRun.commit_actions);
+          if (sessCommitMenu) sessActions.appendChild(sessCommitMenu);
+        }
+      }
       if (sessHarness) {
         const hBtn = document.createElement("button");
         hBtn.type = "button";

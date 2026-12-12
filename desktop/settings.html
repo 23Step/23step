@@ -17,6 +17,7 @@
 
   <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
     <button type="button" class="settings-tab is-active" role="tab" id="tab-general" aria-selected="true" aria-controls="panel-general" data-settings-tab="general">General</button>
+    <button type="button" class="settings-tab" role="tab" id="tab-agents" aria-selected="false" aria-controls="panel-agents" data-settings-tab="agents">Agents</button>
     <button type="button" class="settings-tab" role="tab" id="tab-notifications" aria-selected="false" aria-controls="panel-notifications" data-settings-tab="notifications">Notifications</button>
     <button type="button" class="settings-tab" role="tab" id="tab-animations" aria-selected="false" aria-controls="panel-animations" data-settings-tab="animations">Animations</button>
     <button type="button" class="settings-tab" role="tab" id="tab-connection" aria-selected="false" aria-controls="panel-connection" data-settings-tab="connection">Connection</button>
@@ -60,19 +61,6 @@
 
         <div class="divider"></div>
 
-        <div class="setting-row" id="row-enable-remote-launches">
-          <div class="setting-info">
-            <span class="setting-title">Allow remote session launches (opt-in)</span>
-            <span class="setting-desc">Off by default. Lets background reconcile poll and spawn queued jobs from <code>/app/launch</code> (requires a token with <code>sessions:launch</code>). Only <code>agy</code>, <code>claude</code>, <code>codex</code>, <code>cursor-agent</code>, <code>gemini</code>, and <code>opencode</code> can run (direct exec, never a shell); org admins can also disable Launch org-wide.</span>
-          </div>
-          <label class="switch">
-            <input id="pref-enable-remote-launches" type="checkbox">
-            <span class="switch-track"></span>
-          </label>
-        </div>
-
-        <div class="divider"></div>
-
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-title">Show logo on overlay</span>
@@ -80,32 +68,6 @@
           </div>
           <label class="switch">
             <input id="pref-show-logo" type="checkbox" checked>
-            <span class="switch-track"></span>
-          </label>
-        </div>
-
-        <div class="divider"></div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-title">Use accurate progress bar</span>
-            <span class="setting-desc">Use agent-provided progress estimates (plan checklists and scope tags) instead of a rough estimate based on steps, time, and run history. Off by default because agent estimates use extra tokens and can slow down turns.</span>
-          </div>
-          <label class="switch">
-            <input id="pref-show-progress" type="checkbox">
-            <span class="switch-track"></span>
-          </label>
-        </div>
-
-        <div class="divider"></div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-title">Answer agent questions in 23step UI (opt-in)</span>
-            <span class="setting-desc">Off by default. Exposes the <code>ask_user_in_23step</code> MCP tool so agents send clickable choices to the 23step Overlay and Web UI instead of your IDE&rsquo;s native prompt. Requires <code>23step mcp install --ask-in-23step</code>.</span>
-          </div>
-          <label class="switch">
-            <input id="pref-ask-in-23step" type="checkbox">
             <span class="switch-track"></span>
           </label>
         </div>
@@ -172,7 +134,80 @@
       </section>
     </div>
 
-    <!-- Tab 2: Notifications (Events, Sources & Pop-up Timing) -->
+    <!-- Tab 2: Agents (Opt-in Agent Hooks, Remote Launch, Questions & Commit Actions) -->
+    <div class="settings-tab-panel" id="panel-agents" role="tabpanel" aria-labelledby="tab-agents" data-settings-panel="agents" hidden>
+      <section class="settings-card" aria-labelledby="sec-agents">
+        <div class="card-head">
+          <h2 id="sec-agents">Coding Agents &amp; Opt-ins</h2>
+        </div>
+        <p class="card-sub">Opt-in behaviors injected into coding agent hooks, MCP tools, and session launches.</p>
+
+        <div class="setting-row" id="row-enable-remote-launches">
+          <div class="setting-info">
+            <span class="setting-title">Allow remote session launches (opt-in)</span>
+            <span class="setting-desc">Off by default. Lets background reconcile poll and spawn queued jobs from <code>/app/launch</code> (requires a token with <code>sessions:launch</code>). Only <code>agy</code>, <code>claude</code>, <code>codex</code>, <code>cursor-agent</code>, <code>gemini</code>, and <code>opencode</code> can run (direct exec, never a shell); org admins can also disable Launch org-wide.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-enable-remote-launches" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Use accurate progress bar</span>
+            <span class="setting-desc">Use agent-provided progress estimates (plan checklists and scope tags) instead of a rough estimate based on steps, time, and run history. Off by default because agent estimates use extra tokens and can slow down turns.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-show-progress" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Answer agent questions in 23step UI (opt-in)</span>
+            <span class="setting-desc">Off by default. Exposes the <code>ask_user_in_23step</code> MCP tool so agents send clickable choices to the 23step Overlay and Web UI instead of your IDE&rsquo;s native prompt. Requires <code>23step mcp install --ask-in-23step</code>.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-ask-in-23step" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Report ready-to-merge commits (opt-in)</span>
+            <span class="setting-desc">Off by default. Instructs coding agents to emit <code>[commit-ready]</code> when they finish a clean local commit ready to push, open a PR, or merge, revealing the commit actions menu on Sessions, Runs, Replay, and the Live Widget.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-commit-ready" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Auto-launch commit actions without opening Launch UI</span>
+            <span class="setting-desc">Off by default. When checked, clicking <strong>Push commit</strong>, <strong>Create PR</strong>, or <strong>Push and Merge</strong> immediately queues and launches the agent session instead of opening <code>/app/launch</code> first. Synced with the checkbox inside the Commit Ready menu.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-auto-launch-commit-actions" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+      </section>
+    </div>
+
+    <!-- Tab 3: Notifications (Events, Sources & Pop-up Timing) -->
     <div class="settings-tab-panel" id="panel-notifications" role="tabpanel" aria-labelledby="tab-notifications" data-settings-panel="notifications" hidden>
       <!-- 1. What triggers notifications -->
       <section class="settings-card" aria-labelledby="sec-notif-events">

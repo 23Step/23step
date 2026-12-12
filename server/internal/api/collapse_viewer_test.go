@@ -129,9 +129,7 @@ func TestCollapseEventsAndSectionsInContextAndTextViews(t *testing.T) {
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share.ShareID})
 	time.Sleep(400 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `!!(window.__step && window.__step.view === "context" && document.querySelectorAll("#contextlist .ctx-card").length === 3)`)
-	evalJS(t, ws, `document.querySelector('#contextkinds [data-kind-filter="all"]').click()`)
-	waitJS(t, ws, `document.querySelectorAll("#contextlist .ctx-card").length === 5`)
+	waitJS(t, ws, `!!(window.__step && window.__step.view === "context" && window.__step.eventFilterMode === "all" && document.querySelectorAll("#contextlist .ctx-card").length === 5)`)
 
 	// 1. Test collapsing and expanding individual sections within events in Context view:
 	//    - Markdown headings & fenced code blocks inside thought card (index 0)

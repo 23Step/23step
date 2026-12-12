@@ -44,6 +44,7 @@ type Event struct {
 	SpanID          string
 	SessionID       string
 	RunID           string
+	LaunchID        string
 	PreviousRunID   string
 	IsBackground    bool
 	BackgroundKind  string
@@ -158,6 +159,7 @@ func fromSpanEvents(resource map[string]string, sp *tracepb.Span, redactPII bool
 	model := modelOf(a)
 	hostname := hostnameOf(a)
 	thinkingLvl := thinkingLevelOf(a)
+	launchID := launchIDOf(a)
 	spanHex := hex.EncodeToString(sp.GetSpanId())
 
 	base := Event{
@@ -170,7 +172,7 @@ func fromSpanEvents(resource map[string]string, sp *tracepb.Span, redactPII bool
 		EstimatedSteps: estSteps,
 		ETASeconds:     etaSecs,
 		Status:         status,
-		SpanID:         spanHex, SessionID: session, RunID: run,
+		SpanID:         spanHex, SessionID: session, RunID: run, LaunchID: launchID,
 		PreviousRunID: prevRun, IsBackground: isBg, BackgroundKind: bgKind,
 		ConversationID: convID, SessionTitle: sessTitle, AgentName: agName, AgentRole: agRole,
 		Killed: killed, GitRepo: gitRepo, GitBranch: gitBranch, Workspace: workspace,
@@ -328,11 +330,19 @@ func fromLog(resource map[string]string, rec *logspb.LogRecord, redactPII bool) 
 		CacheReadTokens: cacheTok,
 		TotalTokens:     totalTok,
 		Truncated:       trunc || truncA || truncR, Redacted: red || redA || redR,
-		SpanID: hex.EncodeToString(rec.GetSpanId()), SessionID: session, RunID: run,
+		SpanID: hex.EncodeToString(rec.GetSpanId()), SessionID: session, RunID: run, LaunchID: launchIDOf(a),
 		PreviousRunID: prevRun, IsBackground: isBg, BackgroundKind: bgKind,
 		ConversationID: convID, SessionTitle: sessTitle, AgentName: agName, AgentRole: agRole,
 		Killed: killed, GitRepo: gitRepo, GitBranch: gitBranch, Workspace: workspace,
 	}, true
+}
+
+func launchIDOf(a map[string]string) string {
+	id := strings.TrimSpace(first(a, "step23.launch_id"))
+	if !contract.IsSafeLaunchID(id) {
+		return ""
+	}
+	return id
 }
 
 func sessionMeta(a map[string]string, redactPII bool) (convID, sessTitle, agName, agRole string, killed bool, gitRepo, gitBranch, workspace string) {

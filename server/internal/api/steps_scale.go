@@ -1357,6 +1357,8 @@ func runListSummaryFromRunMeta(run tenant.RunMeta, sample *tenant.RunPreviewSamp
 			sum.LogicalToolCount = us.ToolCallCount
 			sum.ToolCount = us.ToolCallCount * 2
 			sum.StatusEvents = us.StatusEvents
+			sum.CommitReady = us.CommitReady
+			sum.CommitBranch = us.CommitBranch
 			if us.LatestCmdNS > 0 {
 				sum.LatestCmdNS = us.LatestCmdNS
 				sum.HasLatestCmd = true
@@ -2098,6 +2100,42 @@ func (s *Server) collectLiveAgentsUncached(ctx context.Context, p tenant.Princip
 		}()
 	}
 	wg.Wait()
+	if s.accounts != nil && len(out) > 0 && !s.accounts.OrgLaunchesDisabled(ctx, p.OrgID) {
+		sids := make([]string, 0, len(out))
+		for _, ag := range out {
+			if ag.SessionID != "" {
+				sids = append(sids, ag.SessionID)
+			}
+		}
+		latestFgBySess := s.accounts.LatestForegroundRunIDs(ctx, p.OrgID, sids)
+		for i := range out {
+			ag := &out[i]
+			if !ag.CommitReady {
+				continue
+			}
+			sid := strings.TrimSpace(ag.SessionID)
+			if sid != "" && latestFgBySess[sid] != ag.RunID {
+				ag.CommitReady = false
+				ag.CommitBranch = ""
+				ag.CommitActions = nil
+				continue
+			}
+			links := contract.BuildCommitActionLinks(true, ag.SessionID, ag.RunID, ag.Harness, ag.Hostname, ag.Workspace, ag.CommitBranch, ag.IsMine)
+			if links.Ready {
+				ag.CommitActions = &links
+			} else {
+				ag.CommitReady = false
+				ag.CommitBranch = ""
+				ag.CommitActions = nil
+			}
+		}
+	} else {
+		for i := range out {
+			out[i].CommitReady = false
+			out[i].CommitBranch = ""
+			out[i].CommitActions = nil
+		}
+	}
 	return out, nil
 }
 
@@ -2352,6 +2390,24 @@ func (s *Server) buildLiveAgentFromSummary(ctx context.Context, p tenant.Princip
 		sessWebURL = appBase + sessURL
 	}
 
+	commitReady := false
+	commitBranch := ""
+	if sum != nil && sum.CommitReady {
+		commitReady = true
+		commitBranch = contract.CleanCommitBranch(sum.CommitBranch)
+	} else if cr, cb := run.CommitReadyState(); cr {
+		commitReady = true
+		commitBranch = cb
+	}
+	if commitBranch == "" {
+		commitBranch = contract.CleanCommitBranch(run.GitBranch)
+	}
+	if !commitReady || run.IsBackground || !run.Finalized || !isMine || run.Killed || man.Killed ||
+		stepStatus == contract.StepStatusError || stepStatus == contract.StepStatusStoppedByUser || stepStatus == contract.StepStatusQuotaExceeded {
+		commitReady = false
+		commitBranch = ""
+	}
+
 	return LiveAgent{
 		RunID:           run.ID,
 		ShareID:         run.ShareID,
@@ -2381,6 +2437,8 @@ func (s *Server) buildLiveAgentFromSummary(ctx context.Context, p tenant.Princip
 		Workspace:       wsOut,
 		GitRepo:         run.GitRepo,
 		GitBranch:       run.GitBranch,
+		CommitReady:     commitReady,
+		CommitBranch:    commitBranch,
 		HarnessID:       harnessLink.ID,
 		HarnessLabel:    harnessLink.Label,
 		HarnessURL:      harnessLink.URL,

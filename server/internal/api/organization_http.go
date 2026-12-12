@@ -191,6 +191,7 @@ func (s *Server) renderOrganization(w http.ResponseWriter, r *http.Request, p te
 		"OrgAccessHTML":      renderOrgAccessHTML(buildOrgAccessData(org, members, p.Email, "/app/organization", csrfTok, orgInvites, func(tok string) string { return s.inviteShareURL(r, tok) }, inviteHighlight, orgIdentities...)),
 		"MyTeams":            myTeams,
 		"MySquads":           mySquads,
+		"HasLocalAuth":       s.hasLocalAuth(),
 		"Error":              errMsg,
 		"CSRF":               csrfTok,
 		"Header":             s.pageHeader(r, "organization"),
@@ -298,6 +299,27 @@ __APP_HEAD__</head><body>
     <div class="group-grid">
       <div class="group-block">
         {{.OrgAccessHTML}}
+        {{if .HasLocalAuth}}
+        <div class="org-invites-box" id="local-users" style="margin-top:16px">
+          <div class="subgroup-head">
+            <div>
+              <h4>Local password accounts</h4>
+              <p class="muted" style="margin:3px 0 0;font-size:0.8rem">Create a local email/password user directly or reset a teammate's password. Teammates can also register themselves via any shareable invite link above.</p>
+            </div>
+          </div>
+          <form class="row" method="POST" action="/app/organization/local-users" style="flex-wrap:wrap;gap:8px">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input name="display_name" type="text" placeholder="Name" aria-label="Local user display name">
+            <input name="email" type="email" placeholder="teammate@company.com" required aria-label="Local user email">
+            <input name="password" type="password" minlength="8" placeholder="Password (min 8 chars)" required aria-label="Local user password">
+            <select name="role" aria-label="Local user role">
+              <option value="member" selected>Member</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button type="submit" class="btn-sm">Save local user</button>
+          </form>
+        </div>
+        {{end}}
       </div>
 
       <div class="group-block">

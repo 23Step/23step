@@ -317,7 +317,7 @@ func TestViewerModesScreenshotsOnlyAndTextImageAnnotationsInChrome(t *testing.T)
 	if err := json.Unmarshal([]byte(initJSON), &initState); err != nil {
 		t.Fatal(err)
 	}
-	if initState.View != "context" || initState.ModeOrder != "mode-context,mode-text,mode-preview" || initState.FirstActive != "mode-context:true" || initState.ScreenshotsLabel != "Screenshots (2)" || initState.InteractionLabel != "Interaction (0)" || initState.ErrorsLabel != "Errors (0)" || initState.TextScreenshotsLabel != "Screenshots (2)" || initState.TextInteractionLabel != "Interaction (0)" || initState.TextErrorsLabel != "Errors (0)" || !initState.InContextAndText || initState.HasButtonTitles || initState.HasContextImg || initState.StageHidden || initState.TransportHidden || !initState.CtxVisible || !initState.TextHidden || !initState.PvHidden || initState.SlExclude != "" || initState.Entries != 9 || initState.ActiveKinds != "thought,command" || !initState.HasBanner || !initState.HasText {
+	if initState.View != "context" || initState.ModeOrder != "mode-context,mode-text,mode-preview" || initState.FirstActive != "mode-context:true" || initState.ScreenshotsLabel != "Screenshots (2)" || initState.InteractionLabel != "Interaction (0)" || initState.ErrorsLabel != "Errors (0)" || initState.TextScreenshotsLabel != "Screenshots (2)" || initState.TextInteractionLabel != "Interaction (0)" || initState.TextErrorsLabel != "Errors (0)" || !initState.InContextAndText || initState.HasButtonTitles || initState.HasContextImg || initState.StageHidden || initState.TransportHidden || !initState.CtxVisible || !initState.TextHidden || !initState.PvHidden || initState.SlExclude != "" || initState.Entries != 10 || initState.ActiveKinds != "all" || !initState.HasBanner || !initState.HasText {
 		t.Fatalf("unexpected default context view state: %+v", initState)
 	}
 
@@ -368,9 +368,9 @@ func TestViewerModesScreenshotsOnlyAndTextImageAnnotationsInChrome(t *testing.T)
 	evalJS(t, ws, `document.querySelector('#contextlist .ctx-card[data-index="0"]').click()`)
 	waitJS(t, ws, `window.__step.index === 0 && document.querySelector("#contextlist .ctx-card.is-active").getAttribute("data-index") === "0"`)
 
-	// 3. Switch to Raw view: keeps selected ?step=1 and sets view=raw (default excludes tool_result -> 9 entries) and advancing player scrolls #textlist to moment 9.
+	// 3. Switch to Raw view: keeps selected ?step=1 and sets view=raw (default "all" includes all 10 entries) and advancing player scrolls #textlist to moment 9.
 	evalJS(t, ws, `document.getElementById("mode-text").click()`)
-	waitJS(t, ws, `window.__step.view === "raw" && location.search === "?step=1&view=raw" && !document.getElementById("textview").hidden && document.querySelectorAll("#textlist .text-entry").length === 9`)
+	waitJS(t, ws, `window.__step.view === "raw" && location.search === "?step=1&view=raw" && !document.getElementById("textview").hidden && document.querySelectorAll("#textlist .text-entry").length === 10`)
 	evalJS(t, ws, `window.__step.show(9)`)
 	waitJS(t, ws, `(function(){ var im = document.querySelector("#textlist .text-entry.is-active img"); return !!(im && im.complete && im.naturalWidth > 0); })()`)
 	scrollJSON := evalJS(t, ws, `(function(){
@@ -434,7 +434,7 @@ func TestViewerModesScreenshotsOnlyAndTextImageAnnotationsInChrome(t *testing.T)
 	if err := json.Unmarshal([]byte(shotsAcrossModes), &shotsCheck); err != nil {
 		t.Fatal(err)
 	}
-	if shotsCheck.PvCount != 4 || !shotsCheck.TxtBtnOn || shotsCheck.CtxCount != 2 || shotsCheck.CtxBanner || shotsCheck.TxtCount != 2 || shotsCheck.TxtDefault != 9 {
+	if shotsCheck.PvCount != 4 || !shotsCheck.TxtBtnOn || shotsCheck.CtxCount != 2 || shotsCheck.CtxBanner || shotsCheck.TxtCount != 2 || shotsCheck.TxtDefault != 10 {
 		t.Fatalf("screenshots-only across modes mismatch: %+v", shotsCheck)
 	}
 
@@ -590,7 +590,7 @@ func TestViewerModesScreenshotsOnlyAndTextImageAnnotationsInChrome(t *testing.T)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `window.__step && document.querySelectorAll('#pinlist li[data-ann-kind]').length === 4 && !!document.getElementById('ctx-interaction-only') && !!document.getElementById('text-interaction-only')`)
 
-	// Verify event filters in Context & Text views (no screenshots filter pill, default turns on everything except tool_call & tool_result) AND top-bar Interaction filter across all views.
+	// Verify event filters in Context & Text views (no screenshots filter pill, default is "all") AND top-bar Interaction filter across all views.
 	filtersCheckJSON := evalJS(t, ws, `(function(){
 		var ctxKinds = Array.prototype.map.call(document.querySelectorAll('#contextkinds [data-kind-filter]'), function(b){ return b.getAttribute('data-kind-filter'); }).join(',');
 		var txtKinds = Array.prototype.map.call(document.querySelectorAll('#textkinds [data-kind-filter]'), function(b){ return b.getAttribute('data-kind-filter'); }).join(',');
@@ -599,14 +599,14 @@ func TestViewerModesScreenshotsOnlyAndTextImageAnnotationsInChrome(t *testing.T)
 		var defaultActiveTxt = Array.prototype.map.call(document.querySelectorAll('#textkinds .kind-pill.is-on'), function(b){ return b.getAttribute('data-kind-filter'); }).join(',');
 
 		document.getElementById('mode-context').click();
-		// Toggling tool_result ON in exclude mode enables all 10 entries; toggling it back OFF returns to the clean default (9 entries, no ?event= param).
+		// Clicking tool_result from default "all" isolates tool_result (1 entry); toggling it back OFF returns to clean default "all" (10 entries, no ?event= param).
 		document.querySelector('#contextkinds [data-kind-filter="tool_result"]').click();
 		var ctxAfterEnableRes = document.querySelectorAll('#contextlist .ctx-card').length;
 		document.querySelector('#contextkinds [data-kind-filter="tool_result"]').click();
 		var ctxBackToDefault = document.querySelectorAll('#contextlist .ctx-card').length;
 		var defaultEventParam = new URLSearchParams(location.search).get('event') || '';
 
-		// Click "all" first, then filter to "thought" in Context view and verify Text view shares the contained event filter and selecting "command" is additive.
+		// Click "all", then filter to "thought" in Context view and verify Text view shares the contained event filter and selecting "command" is additive.
 		document.querySelector('#contextkinds [data-kind-filter="all"]').click();
 		var ctxAllCount = document.querySelectorAll('#contextlist .ctx-card').length;
 		document.querySelector('#contextkinds [data-kind-filter="thought"]').click();
@@ -729,10 +729,10 @@ func TestViewerModesScreenshotsOnlyAndTextImageAnnotationsInChrome(t *testing.T)
 	if filtersCheck.CtxKinds != "all,thought,command,tool_result" ||
 		filtersCheck.TxtKinds != "all,thought,command,tool_result" ||
 		filtersCheck.HasFramePill ||
-		filtersCheck.DefaultActiveCtx != "thought,command" ||
-		filtersCheck.DefaultActiveTxt != "thought,command" ||
-		filtersCheck.CtxAfterEnableRes != 10 ||
-		filtersCheck.CtxBackToDefault != 9 ||
+		filtersCheck.DefaultActiveCtx != "all" ||
+		filtersCheck.DefaultActiveTxt != "all" ||
+		filtersCheck.CtxAfterEnableRes != 1 ||
+		filtersCheck.CtxBackToDefault != 10 ||
 		filtersCheck.DefaultEventParam != "" ||
 		filtersCheck.CtxAllCount != 10 ||
 		filtersCheck.CtxThoughtCount != 1 ||
@@ -946,13 +946,13 @@ func TestAllContainedEventKindsAndAgentNoteExclusionInChrome(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantKinds := "all,user_prompt,thought,command,tool_call,tool_result,assistant_response,subagent,artifact,session,status_update"
-	wantDefaultActive := "user_prompt,thought,command,assistant_response,subagent,artifact,session,status_update"
+	wantDefaultActive := "all"
 	if state.CtxKinds != wantKinds ||
 		state.TxtKinds != wantKinds ||
 		state.DefaultCtxActive != wantDefaultActive ||
 		state.DefaultTxtActive != wantDefaultActive ||
-		state.DefaultCtxCards != 9 ||
-		state.DefaultTxtEntries != 9 ||
+		state.DefaultCtxCards != 11 ||
+		state.DefaultTxtEntries != 11 ||
 		state.HasScreenshotsInEventBar ||
 		state.EmptyCtxCards != 0 ||
 		state.EmptyTxtEntries != 0 ||
@@ -1155,7 +1155,7 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__step && document.getElementById("play") && !document.getElementById("play").disabled && document.querySelectorAll('#contextkinds [data-kind-filter]').length > 0)`)
 
-	// 1. Default load skips tool_call (index 4) while keeping screenshots/thoughts/commands (7 moments), then clicking "All" -> "Thought" isolates thoughts!
+	// 1. Default load opens with "all" filter (all 8 moments including tool_call index 4), then clicking "Thought" isolates thoughts without saving to localStorage!
 	step1FilterJSON := evalJS(t, ws, `(function(){
 		var initialIdx = window.__step.index;
 		var defaultActive = Array.prototype.map.call(document.querySelectorAll('#contextkinds .kind-pill.is-on'), function(b){ return b.getAttribute('data-kind-filter'); }).join(',');
@@ -1164,7 +1164,6 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 		Array.prototype.forEach.call(document.querySelectorAll('#markers .marker-bar'), function(b, idx){
 			if (!b.classList.contains('is-filtered-out')) defaultMarkers.push(idx);
 		});
-		document.querySelector('#contextkinds [data-kind-filter="all"]').click();
 		document.querySelector('#contextkinds [data-kind-filter="thought"]').click();
 		var afterThoughtIdx = window.__step.index;
 		var traceVisible = !document.getElementById('tracecard').hidden;
@@ -1187,6 +1186,7 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 		// Switch to Text view and add "command" filter -> allowed indices [1, 2, 5, 6].
 		document.getElementById('mode-text').click();
 		document.querySelector('#textkinds [data-kind-filter="command"]').click();
+		var savedInLocalStorage = localStorage.getItem('step23_step_event_filters_v2');
 		var scrub = document.getElementById('scrub');
 		scrub.value = '0';
 		scrub.dispatchEvent(new Event('input', {bubbles: true}));
@@ -1226,34 +1226,36 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 			afterRightAtEnd: afterRightAtEnd,
 			afterLeft1: afterLeft1,
 			scrubFromZero: scrubFromZero,
-			scrubFromFour: scrubFromFour
+			scrubFromFour: scrubFromFour,
+			savedInLocalStorage: savedInLocalStorage
 		});
 	})()`)
 	var s1 struct {
-		InitialIdx         int    `json:"initialIdx"`
-		DefaultActive      string `json:"defaultActive"`
-		DefaultFC          string `json:"defaultFC"`
-		DefaultMarkers     string `json:"defaultMarkers"`
-		AfterThoughtIdx    int    `json:"afterThoughtIdx"`
-		TraceVisible       bool   `json:"traceVisible"`
-		ImgHidden          bool   `json:"imgHidden"`
-		CmdHidden          bool   `json:"cmdHidden"`
-		FrameCountThought1 string `json:"frameCountThought1"`
-		ActiveMarkers      string `json:"activeMarkers"`
-		AfterRight1        int    `json:"afterRight1"`
-		FrameCountThought2 string `json:"frameCountThought2"`
-		AfterRightAtEnd    int    `json:"afterRightAtEnd"`
-		AfterLeft1         int    `json:"afterLeft1"`
-		ScrubFromZero      int    `json:"scrubFromZero"`
-		ScrubFromFour      int    `json:"scrubFromFour"`
+		InitialIdx          int     `json:"initialIdx"`
+		DefaultActive       string  `json:"defaultActive"`
+		DefaultFC           string  `json:"defaultFC"`
+		DefaultMarkers      string  `json:"defaultMarkers"`
+		AfterThoughtIdx     int     `json:"afterThoughtIdx"`
+		TraceVisible        bool    `json:"traceVisible"`
+		ImgHidden           bool    `json:"imgHidden"`
+		CmdHidden           bool    `json:"cmdHidden"`
+		FrameCountThought1  string  `json:"frameCountThought1"`
+		ActiveMarkers       string  `json:"activeMarkers"`
+		AfterRight1         int     `json:"afterRight1"`
+		FrameCountThought2  string  `json:"frameCountThought2"`
+		AfterRightAtEnd     int     `json:"afterRightAtEnd"`
+		AfterLeft1          int     `json:"afterLeft1"`
+		ScrubFromZero       int     `json:"scrubFromZero"`
+		ScrubFromFour       int     `json:"scrubFromFour"`
+		SavedInLocalStorage *string `json:"savedInLocalStorage"`
 	}
 	if err := json.Unmarshal([]byte(step1FilterJSON), &s1); err != nil {
 		t.Fatal(err)
 	}
 	if s1.InitialIdx != 7 ||
-		s1.DefaultActive != "thought,command" ||
-		s1.DefaultFC != "07 / 07" ||
-		s1.DefaultMarkers != "0,1,2,3,5,6,7" ||
+		s1.DefaultActive != "all" ||
+		s1.DefaultFC != "08 / 08" ||
+		s1.DefaultMarkers != "0,1,2,3,4,5,6,7" ||
 		s1.AfterThoughtIdx != 6 ||
 		!s1.TraceVisible ||
 		!s1.ImgHidden ||
@@ -1265,7 +1267,8 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 		s1.AfterRightAtEnd != 6 ||
 		s1.AfterLeft1 != 2 ||
 		s1.ScrubFromZero != 1 ||
-		(s1.ScrubFromFour != 5 && s1.ScrubFromFour != 2) {
+		(s1.ScrubFromFour != 5 && s1.ScrubFromFour != 2) ||
+		s1.SavedInLocalStorage != nil {
 		t.Fatalf("step 1 main player filter/skip mismatch: %+v", s1)
 	}
 
@@ -1276,11 +1279,11 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 		t.Fatalf("expected playback to visit only filtered moments 1,2,5,6; got %q", visitedPlay)
 	}
 
-	// 2. Navigate to Step 2 via bare URL (no ?event=): global selection "thought,command" persists even though Step 2 has 0 thoughts!
+	// 2. Navigate to Step 2 via bare URL (no ?event=): previous filter is NOT persisted; opens with "all" filter!
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share2.ShareID})
 	time.Sleep(400 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `!!(window.__step && document.querySelectorAll('#contextkinds .kind-pill.is-on').length === 2)`)
+	waitJS(t, ws, `!!(window.__step && document.querySelectorAll('#contextkinds .kind-pill.is-on').length === 1)`)
 	step2State := evalJS(t, ws, `(function(){
 		var active = Array.prototype.map.call(document.querySelectorAll('#contextkinds .kind-pill.is-on'), function(b){ return b.getAttribute('data-kind-filter'); }).join(',');
 		return JSON.stringify({
@@ -1288,7 +1291,8 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 			idx: window.__step.index,
 			cmdVisible: !document.getElementById('command').hidden,
 			frameCount: document.getElementById('framecount').textContent,
-			ctxCards: document.querySelectorAll('#contextlist .ctx-card').length
+			ctxCards: document.querySelectorAll('#contextlist .ctx-card').length,
+			search: location.search
 		});
 	})()`)
 	var s2 struct {
@@ -1297,32 +1301,33 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 		CmdVisible bool   `json:"cmdVisible"`
 		FrameCount string `json:"frameCount"`
 		CtxCards   int    `json:"ctxCards"`
+		Search     string `json:"search"`
 	}
 	if err := json.Unmarshal([]byte(step2State), &s2); err != nil {
 		t.Fatal(err)
 	}
-	if s2.Active != "thought,command" || s2.Idx != 2 || !s2.CmdVisible || s2.FrameCount != "01 / 01" || s2.CtxCards != 1 {
-		t.Fatalf("step 2 global filter persistence mismatch: %+v", s2)
+	if s2.Active != "all" || s2.Idx != 2 || !s2.CmdVisible || s2.FrameCount != "03 / 03" || s2.CtxCards != 3 || s2.Search != "" {
+		t.Fatalf("step 2 default all filter mismatch: %+v", s2)
 	}
 
-	// 3. Navigate to Step 3 (screenshot-only step): global filter stays applied, stage shows empty filter state and disables Play.
+	// 3. Even if stale localStorage filter exists from an older client, opening Step 3 (screenshot-only) ignores it and opens unfiltered!
+	evalJS(t, ws, `localStorage.setItem("step23_step_event_filters_v2", JSON.stringify({mode:"include",keys:["thought"]}))`)
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share3.ShareID})
 	time.Sleep(400 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `!!(window.__step && document.querySelectorAll('#contextkinds .kind-pill.is-on').length === 2)`)
+	waitJS(t, ws, `!!window.__step && !document.getElementById("frame").hidden`)
 	step3State := evalJS(t, ws, `(function(){
-		var active = Array.prototype.map.call(document.querySelectorAll('#contextkinds .kind-pill.is-on'), function(b){ return b.getAttribute('data-kind-filter'); }).join(',');
 		return JSON.stringify({
-			active: active,
-			emptyVisible: !document.getElementById('stageemptyshots').hidden,
+			mode: window.__step.eventFilterMode,
+			emptyHidden: document.getElementById('stageemptyshots').hidden,
 			imgHidden: document.getElementById('frame').hidden,
 			playDisabled: document.getElementById('play').disabled,
 			frameCount: document.getElementById('framecount').textContent
 		});
 	})()`)
 	var s3 struct {
-		Active       string `json:"active"`
-		EmptyVisible bool   `json:"emptyVisible"`
+		Mode         string `json:"mode"`
+		EmptyHidden  bool   `json:"emptyHidden"`
 		ImgHidden    bool   `json:"imgHidden"`
 		PlayDisabled bool   `json:"playDisabled"`
 		FrameCount   string `json:"frameCount"`
@@ -1330,43 +1335,47 @@ func TestMainPlayerEventFilterSkippingAndGlobalPersistenceInChrome(t *testing.T)
 	if err := json.Unmarshal([]byte(step3State), &s3); err != nil {
 		t.Fatal(err)
 	}
-	if s3.Active != "thought,command" || !s3.EmptyVisible || !s3.ImgHidden || !s3.PlayDisabled || s3.FrameCount != "0 / 0" {
-		t.Fatalf("step 3 empty filtered stage mismatch: %+v", s3)
+	if s3.Mode != "all" || !s3.EmptyHidden || s3.ImgHidden || s3.PlayDisabled || s3.FrameCount != "01 / 01" {
+		t.Fatalf("step 3 stale localStorage ignore mismatch: %+v", s3)
 	}
 
-	// 4. Navigate to Step 4: both "thought" and "command" are still active, opening on the last allowed frame (index 2, skipping screenshot 0), then clear via "All" and verify Step 1 opens unfiltered at the last frame!
-	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share4.ShareID})
+	// 4. Direct step link (?step=2) still jumps directly to step 2 without applying any filter (even if ?event=thought or ?errors=1 was present).
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share4.ShareID + "?step=2&event=thought&errors=1"})
 	time.Sleep(400 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `!!(window.__step && document.querySelectorAll('#contextkinds .kind-pill.is-on').length === 2)`)
+	waitJS(t, ws, `!!(window.__step && document.querySelectorAll('#contextkinds .kind-pill.is-on').length === 1)`)
 	step4State := evalJS(t, ws, `(function(){
 		var active = Array.prototype.map.call(document.querySelectorAll('#contextkinds .kind-pill.is-on'), function(b){ return b.getAttribute('data-kind-filter'); }).join(',');
-		var openIdx = window.__step.index;
-		var fc = document.getElementById('framecount').textContent;
-		document.querySelector('#contextkinds [data-kind-filter="all"]').click();
-		var afterAll = Array.prototype.map.call(document.querySelectorAll('#contextkinds .kind-pill.is-on'), function(b){ return b.getAttribute('data-kind-filter'); }).join(',');
-		return JSON.stringify({active: active, openIdx: openIdx, fc: fc, afterAll: afterAll});
+		return JSON.stringify({
+			active: active,
+			openIdx: window.__step.index,
+			fc: document.getElementById('framecount').textContent,
+			errorsOnly: !!window.__step.errorsOnly,
+			search: location.search
+		});
 	})()`)
 	var s4 struct {
-		Active   string `json:"active"`
-		OpenIdx  int    `json:"openIdx"`
-		FC       string `json:"fc"`
-		AfterAll string `json:"afterAll"`
+		Active     string `json:"active"`
+		OpenIdx    int    `json:"openIdx"`
+		FC         string `json:"fc"`
+		ErrorsOnly bool   `json:"errorsOnly"`
+		Search     string `json:"search"`
 	}
 	if err := json.Unmarshal([]byte(step4State), &s4); err != nil {
 		t.Fatal(err)
 	}
-	if s4.Active != "thought,command" || s4.OpenIdx != 2 || s4.FC != "02 / 02" || s4.AfterAll != "all" {
-		t.Fatalf("step 4 global persistence / reset mismatch: %+v", s4)
+	if s4.Active != "all" || s4.OpenIdx != 1 || s4.FC != "02 / 03" || s4.ErrorsOnly || s4.Search != "?step=2" {
+		t.Fatalf("step 4 direct step link without filter mismatch: %+v", s4)
 	}
 
-	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + share1.ShareID})
-	time.Sleep(400 * time.Millisecond)
-	ws = waitPage(t, port, logBuf)
-	waitJS(t, ws, `!!(window.__step && document.querySelectorAll('#contextkinds .kind-pill.is-on').length === 1)`)
-	resetState := evalJS(t, ws, `JSON.stringify({active: document.querySelector('#contextkinds .kind-pill.is-on').getAttribute('data-kind-filter'), idx: window.__step.index, fc: document.getElementById('framecount').textContent})`)
-	if resetState != `{"active":"all","idx":7,"fc":"08 / 08"}` {
-		t.Fatalf("expected reset global filter on step 1, got %s", resetState)
+	// 5. Filtering Step 4 and then soft-navigating to Step 1 (as Live Widget "Open run ->" does) resets cleanly to "all".
+	evalJS(t, ws, `document.querySelector('#contextkinds [data-kind-filter="thought"]').click();`)
+	waitJS(t, ws, `window.__step.eventFilterMode === "include"`)
+	evalJS(t, ws, `window.__step23SoftNav ? window.__step23SoftNav.navigate("/s/`+share1.ShareID+`") : (location.href = "/s/`+share1.ShareID+`")`)
+	waitJS(t, ws, `location.pathname === "/s/`+share1.ShareID+`" && window.__step && window.__step.shareID === "`+share1.ShareID+`" && document.querySelectorAll('#contextkinds .kind-pill.is-on').length === 1`)
+	resetState := evalJS(t, ws, `JSON.stringify({active: document.querySelector('#contextkinds .kind-pill.is-on').getAttribute('data-kind-filter'), idx: window.__step.index, fc: document.getElementById('framecount').textContent, search: location.search})`)
+	if resetState != `{"active":"all","idx":7,"fc":"08 / 08","search":""}` {
+		t.Fatalf("expected reset all filter after soft-nav opening step 1, got %s", resetState)
 	}
 	time.Sleep(1000 * time.Millisecond)
 }
@@ -1472,7 +1481,7 @@ func TestStepViewerErrorsFilterInChrome(t *testing.T) {
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__step && document.getElementById("ctx-errors-only") && document.getElementById("text-errors-only"))`)
 
-	// 1. Default view shows 5 entries (7 total minus 2 tool_results excluded by default) and Errors (3) badge with has-errors class.
+	// 1. Default "all" view shows all 7 entries (including the 2 tool_results) and Errors (3) badge with has-errors class.
 	errCheckJSON := evalJS(t, ws, `(function(){
 		var ctxErrBtn = document.getElementById("ctx-errors-only");
 		var txtErrBtn = document.getElementById("text-errors-only");
@@ -1578,7 +1587,7 @@ func TestStepViewerErrorsFilterInChrome(t *testing.T) {
 	if errCheck.InitLabel != "Errors (3)" ||
 		errCheck.TxtInitLabel != "Errors (3)" ||
 		!errCheck.HasErrClass ||
-		errCheck.DefaultCtxCount != 5 ||
+		errCheck.DefaultCtxCount != 7 ||
 		errCheck.ErrParam != "1" ||
 		errCheck.EventParamWhileErr != "" ||
 		errCheck.CtxErrCount != 3 ||
@@ -1594,7 +1603,7 @@ func TestStepViewerErrorsFilterInChrome(t *testing.T) {
 		errCheck.TxtMeta != "3 errors" ||
 		!errCheck.TxtHasToolErr ||
 		errCheck.PvCount != 4 ||
-		errCheck.RestoredTxtCount != 5 ||
+		errCheck.RestoredTxtCount != 7 ||
 		errCheck.RestoredSearch != "?view=raw" ||
 		errCheck.NarrowedCmdErrCount != 1 ||
 		errCheck.ResetAllErrCount != 3 ||

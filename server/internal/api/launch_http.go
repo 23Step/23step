@@ -26,17 +26,20 @@ type launchContextItemView struct {
 }
 
 type createLaunchBody struct {
-	Hostname        string   `json:"hostname"`
-	MachineID       string   `json:"machine_id,omitempty"`
-	Harness         string   `json:"harness"`
-	Workspace       string   `json:"workspace,omitempty"`
-	Model           string   `json:"model,omitempty"`
-	PermissionMode  string   `json:"permission_mode,omitempty"`
-	Prompt          string   `json:"prompt"`
-	ContextSessions []string `json:"context_sessions,omitempty"`
-	ContextRuns     []string `json:"context_runs,omitempty"`
-	ContextSteps    []string `json:"context_steps,omitempty"`
-	ForceNewWithMCP bool     `json:"force_new_with_mcp,omitempty"`
+	Hostname          string   `json:"hostname"`
+	MachineID         string   `json:"machine_id,omitempty"`
+	Harness           string   `json:"harness"`
+	Workspace         string   `json:"workspace,omitempty"`
+	Model             string   `json:"model,omitempty"`
+	PermissionMode    string   `json:"permission_mode,omitempty"`
+	Prompt            string   `json:"prompt"`
+	Preset            string   `json:"preset,omitempty"`
+	Branch            string   `json:"branch,omitempty"`
+	AutoResolveTarget bool     `json:"auto_resolve_target,omitempty"`
+	ContextSessions   []string `json:"context_sessions,omitempty"`
+	ContextRuns       []string `json:"context_runs,omitempty"`
+	ContextSteps      []string `json:"context_steps,omitempty"`
+	ForceNewWithMCP   bool     `json:"force_new_with_mcp,omitempty"`
 }
 
 type claimLaunchesBody struct {
@@ -444,6 +447,108 @@ func (s *Server) hydrateCloudLaunchContext(ctx context.Context, p tenant.Princip
 	return sessions, runItems
 }
 
+func (s *Server) enrichCloudLaunchLinks(ctx context.Context, p tenant.Principal, ownerEmail string, launches []tenant.SessionLaunchJob, runs []tenant.RunMeta) {
+	if len(launches) == 0 {
+		return
+	}
+	ownerLow := strings.ToLower(strings.TrimSpace(ownerEmail))
+	if ownerLow == "" {
+		return
+	}
+	candidates := make([]contract.LaunchRunCandidate, 0, len(runs))
+	seenRun := make(map[string]bool, len(runs))
+	liveSessions := make(map[string]bool)
+	addCandidate := func(r tenant.RunMeta) {
+		if r.ID == "" || seenRun[r.ID] {
+			return
+		}
+		if !strings.EqualFold(strings.TrimSpace(r.OwnerEmail), ownerLow) {
+			return
+		}
+		seenRun[r.ID] = true
+		sid := contract.CleanLaunchSessionID(r.SessionID)
+		if sid != "" {
+			liveSessions[sid] = true
+		}
+		candidates = append(candidates, contract.LaunchRunCandidate{
+			ID:             r.ID,
+			SessionID:      sid,
+			ShareID:        strings.TrimSpace(r.ShareID),
+			ConversationID: strings.TrimSpace(r.ConversationID),
+			Hostname:       strings.TrimSpace(r.Hostname),
+			Harness:        strings.TrimSpace(r.Harness),
+			Workspace:      strings.TrimSpace(r.Workspace),
+			Prompt:         r.Prompt,
+			CreatedUnix:    r.CreatedUnix,
+			LastUnix:       r.LastActivityUnix,
+			IsBackground:   r.IsBackground,
+		})
+	}
+	for _, r := range runs {
+		addCandidate(r)
+	}
+
+	// Verify explicit persisted RunIDs / SessionIDs outside the top-1500 window (and drop deleted ones).
+	checkedSess := make(map[string]bool)
+	for i := range launches {
+		j := &launches[i]
+		if rid := contract.CleanLaunchLinkID(j.RunID); rid != "" && !seenRun[rid] {
+			if r, err := s.accounts.GetRun(ctx, p, rid); err == nil && strings.EqualFold(strings.TrimSpace(r.OwnerEmail), ownerLow) {
+				addCandidate(r)
+			} else {
+				j.RunID = ""
+			}
+		}
+		sid := contract.CleanLaunchSessionID(firstNonEmptyLaunch(j.SessionID, j.ResumeSessionID))
+		if sid != "" && !liveSessions[sid] && !checkedSess[sid] {
+			checkedSess[sid] = true
+			if sRuns, err := s.accounts.SessionRuns(ctx, p, sid); err == nil && len(sRuns) > 0 {
+				for _, r := range sRuns {
+					addCandidate(r)
+				}
+			}
+		}
+	}
+
+	refs := make([]contract.LaunchJobLinkRef, len(launches))
+	for i, j := range launches {
+		refs[i] = contract.LaunchJobLinkRef{
+			ID:                   j.ID,
+			Status:               j.Status,
+			Mode:                 j.Mode,
+			HostKey:              j.HostKey,
+			Harness:              j.Harness,
+			Workspace:            j.Workspace,
+			Prompt:               j.Prompt,
+			EffectivePrompt:      j.EffectivePrompt,
+			ResumeSessionID:      j.ResumeSessionID,
+			ResumeConversationID: j.ResumeConversationID,
+			SessionID:            j.SessionID,
+			RunID:                j.RunID,
+			ShareID:              j.ShareID,
+			CreatedAt:            j.CreatedAt,
+			ClaimedAt:            j.ClaimedAt,
+			StartedAt:            j.StartedAt,
+			FinishedAt:           j.FinishedAt,
+		}
+	}
+	contract.ResolveLaunchJobLinks(refs, candidates)
+	for i := range launches {
+		if refs[i].RunID != "" && seenRun[refs[i].RunID] {
+			launches[i].RunID = refs[i].RunID
+			launches[i].ShareID = refs[i].ShareID
+		} else {
+			launches[i].RunID = ""
+			launches[i].ShareID = ""
+		}
+		if refs[i].SessionID != "" && liveSessions[refs[i].SessionID] {
+			launches[i].SessionID = refs[i].SessionID
+		} else {
+			launches[i].SessionID = ""
+		}
+	}
+}
+
 func (s *Server) launchPage(w http.ResponseWriter, r *http.Request) {
 	if s.checkDisabledSession(w, r) {
 		return
@@ -547,6 +652,7 @@ func (s *Server) getLaunchData(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.enrichCloudLaunchLinks(r.Context(), p, ownerEmail, launches, runs)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                    true,
@@ -721,6 +827,73 @@ func promoteCloudLaunchViews(items []launchContextItemView, wantIDs []string) []
 	return promoted
 }
 
+func resolveCloudAutoLaunchTarget(hosts []tenant.UserHostSummary, preferredHost, preferredHarness string) (*tenant.UserHostSummary, *tenant.HostHarnessRecord, tenant.LaunchHarnessInfo) {
+	if len(hosts) == 0 {
+		return nil, nil, tenant.LaunchHarnessInfo{}
+	}
+	pickHarnessOnHost := func(h *tenant.UserHostSummary, pref string) (*tenant.HostHarnessRecord, tenant.LaunchHarnessInfo) {
+		if h == nil || len(h.Harnesses) == 0 {
+			return nil, tenant.LaunchHarnessInfo{}
+		}
+		if strings.TrimSpace(pref) != "" {
+			want := tenant.ExecutionLaunchHarness(pref)
+			if want.ID == "" {
+				want = tenant.CanonicalLaunchHarness(pref)
+			}
+			if want.CLILaunchable {
+				for i := range h.Harnesses {
+					if h.Harnesses[i].Harness == want.ID {
+						return &h.Harnesses[i], want
+					}
+				}
+				for i := range h.Harnesses {
+					if tenant.IsCompanionHostHarness(want.ID, h.Harnesses[i].Harness) {
+						return &h.Harnesses[i], want
+					}
+				}
+			}
+		}
+		for i := range h.Harnesses {
+			info := tenant.CanonicalLaunchHarness(h.Harnesses[i].Harness)
+			if info.CLILaunchable {
+				return &h.Harnesses[i], info
+			}
+		}
+		for i := range h.Harnesses {
+			info := tenant.ExecutionLaunchHarness(h.Harnesses[i].Harness)
+			if info.CLILaunchable {
+				return &h.Harnesses[i], info
+			}
+		}
+		return nil, tenant.LaunchHarnessInfo{}
+	}
+
+	prefHostKey := tenant.NormalizeLaunchHostname(preferredHost)
+	if prefHostKey != "" {
+		for i := range hosts {
+			if hosts[i].HostKey == prefHostKey {
+				if rec, info := pickHarnessOnHost(&hosts[i], preferredHarness); rec != nil {
+					return &hosts[i], rec, info
+				}
+			}
+		}
+	}
+	for i := range hosts {
+		if !hosts[i].DaemonOnline {
+			continue
+		}
+		if rec, info := pickHarnessOnHost(&hosts[i], preferredHarness); rec != nil {
+			return &hosts[i], rec, info
+		}
+	}
+	for i := range hosts {
+		if rec, info := pickHarnessOnHost(&hosts[i], preferredHarness); rec != nil {
+			return &hosts[i], rec, info
+		}
+	}
+	return nil, nil, tenant.LaunchHarnessInfo{}
+}
+
 func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 	p, ownerEmail, ok := s.launchMutatePrincipal(w, r)
 	if !ok {
@@ -736,6 +909,18 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prompt := strings.TrimSpace(req.Prompt)
+	preset := ""
+	if strings.TrimSpace(req.Preset) != "" {
+		normPreset, ok := contract.NormalizeCommitAction(req.Preset)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid preset")
+			return
+		}
+		preset = normPreset
+	}
+	if prompt == "" && preset != "" {
+		prompt = contract.CommitActionPrompt(preset, req.Branch)
+	}
 	if prompt == "" {
 		writeErr(w, http.StatusBadRequest, "prompt is required")
 		return
@@ -753,9 +938,17 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid model identifier")
 		return
 	}
-	targetHostKey := tenant.NormalizeLaunchHostname(req.Hostname)
-	if targetHostKey == "" {
-		writeErr(w, http.StatusBadRequest, "hostname is required")
+
+	ctxItems, singleSessionOwned, err := s.resolveCloudLaunchContextItems(r.Context(), p, ownerEmail, req.ContextSessions, req.ContextRuns, req.ContextSteps)
+	if err != nil {
+		switch {
+		case errors.Is(err, tenant.ErrNotFound):
+			writeErr(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, tenant.ErrForbidden):
+			writeErr(w, http.StatusForbidden, err.Error())
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
 		return
 	}
 
@@ -764,49 +957,75 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	var matchedHost *tenant.UserHostSummary
-	for i := range hosts {
-		if hosts[i].HostKey == targetHostKey {
-			matchedHost = &hosts[i]
-			break
+	var (
+		matchedHost    *tenant.UserHostSummary
+		matchedHarness *tenant.HostHarnessRecord
+		targetInfo     tenant.LaunchHarnessInfo
+		targetHostKey  string
+	)
+	if req.AutoResolveTarget {
+		prefHost := strings.TrimSpace(req.Hostname)
+		prefHarness := strings.TrimSpace(req.Harness)
+		if prefHost == "" && len(ctxItems) > 0 && singleSessionOwned {
+			prefHost = ctxItems[0].Hostname
 		}
-	}
-	if matchedHost == nil {
-		writeErr(w, http.StatusForbidden, "you can only launch sessions on hosts you have run from")
-		return
-	}
+		if prefHarness == "" && len(ctxItems) > 0 {
+			prefHarness = ctxItems[0].Harness
+		}
+		matchedHost, matchedHarness, targetInfo = resolveCloudAutoLaunchTarget(hosts, prefHost, prefHarness)
+		if matchedHost == nil || matchedHarness == nil || targetInfo.ID == "" {
+			writeErr(w, http.StatusBadRequest, "no CLI-launchable harness is available for auto-launch; open the Launch tab to choose a harness")
+			return
+		}
+		targetHostKey = matchedHost.HostKey
+	} else {
+		targetHostKey = tenant.NormalizeLaunchHostname(req.Hostname)
+		if targetHostKey == "" {
+			writeErr(w, http.StatusBadRequest, "hostname is required")
+			return
+		}
+		for i := range hosts {
+			if hosts[i].HostKey == targetHostKey {
+				matchedHost = &hosts[i]
+				break
+			}
+		}
+		if matchedHost == nil {
+			writeErr(w, http.StatusForbidden, "you can only launch sessions on hosts you have run from")
+			return
+		}
 
-	targetInfo := tenant.CanonicalLaunchHarness(req.Harness)
-	if targetInfo.ID == "" {
-		writeErr(w, http.StatusBadRequest, "harness is required")
-		return
-	}
-	if !targetInfo.CLILaunchable {
-		msg := targetInfo.Hint
-		if msg == "" {
-			msg = fmt.Sprintf("harness %q cannot be launched via CLI", targetInfo.Label)
+		targetInfo = tenant.CanonicalLaunchHarness(req.Harness)
+		if targetInfo.ID == "" {
+			writeErr(w, http.StatusBadRequest, "harness is required")
+			return
 		}
-		writeErr(w, http.StatusBadRequest, msg)
-		return
-	}
-	var matchedHarness *tenant.HostHarnessRecord
-	for i := range matchedHost.Harnesses {
-		if matchedHost.Harnesses[i].Harness == targetInfo.ID {
-			matchedHarness = &matchedHost.Harnesses[i]
-			break
+		if !targetInfo.CLILaunchable {
+			msg := targetInfo.Hint
+			if msg == "" {
+				msg = fmt.Sprintf("harness %q cannot be launched via CLI", targetInfo.Label)
+			}
+			writeErr(w, http.StatusBadRequest, msg)
+			return
 		}
-	}
-	if matchedHarness == nil {
 		for i := range matchedHost.Harnesses {
-			if tenant.IsCompanionHostHarness(targetInfo.ID, matchedHost.Harnesses[i].Harness) {
+			if matchedHost.Harnesses[i].Harness == targetInfo.ID {
 				matchedHarness = &matchedHost.Harnesses[i]
 				break
 			}
 		}
-	}
-	if matchedHarness == nil {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("%s has not been recorded on host %s yet; select a harness used on this host", targetInfo.Label, matchedHost.Hostname))
-		return
+		if matchedHarness == nil {
+			for i := range matchedHost.Harnesses {
+				if tenant.IsCompanionHostHarness(targetInfo.ID, matchedHost.Harnesses[i].Harness) {
+					matchedHarness = &matchedHost.Harnesses[i]
+					break
+				}
+			}
+		}
+		if matchedHarness == nil {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("%s has not been recorded on host %s yet; select a harness used on this host", targetInfo.Label, matchedHost.Hostname))
+			return
+		}
 	}
 
 	reqMachineID := strings.TrimSpace(req.MachineID)
@@ -830,19 +1049,6 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ws = cleanWS
-	}
-
-	ctxItems, singleSessionOwned, err := s.resolveCloudLaunchContextItems(r.Context(), p, ownerEmail, req.ContextSessions, req.ContextRuns, req.ContextSteps)
-	if err != nil {
-		switch {
-		case errors.Is(err, tenant.ErrNotFound):
-			writeErr(w, http.StatusNotFound, err.Error())
-		case errors.Is(err, tenant.ErrForbidden):
-			writeErr(w, http.StatusForbidden, err.Error())
-		default:
-			writeErr(w, http.StatusBadRequest, err.Error())
-		}
-		return
 	}
 
 	if ws == "" && len(ctxItems) == 1 && singleSessionOwned && ctxItems[0].Workspace != "" && tenant.NormalizeLaunchHostname(ctxItems[0].Hostname) == targetHostKey {

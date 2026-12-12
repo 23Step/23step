@@ -56,6 +56,82 @@ type RunUsageSummary struct {
 	IdModelTokens        map[string]int64             `json:"id_model_tok,omitempty"`
 	TopHarnessTok        int64                        `json:"top_harness_tok,omitempty"`
 	TopModelTok          int64                        `json:"top_model_tok,omitempty"`
+	CommitReady          bool                         `json:"commit_ready,omitempty"`
+	CommitBranch         string                       `json:"commit_branch,omitempty"`
+}
+
+// CommitReadyState extracts the persisted agent-reported commit-ready flag and
+// effective branch name from RunMeta without extra DB queries.
+func (r RunMeta) CommitReadyState() (bool, string) {
+	ready := false
+	branch := ""
+	if strings.Contains(r.UsageSummaryJSON, `"commit_ready":true`) {
+		var us RunUsageSummary
+		if json.Unmarshal([]byte(r.UsageSummaryJSON), &us) == nil && us.CommitReady {
+			ready = true
+			branch = contract.CleanCommitBranch(us.CommitBranch)
+		}
+	}
+	if !ready && strings.TrimSpace(r.Description) != "" {
+		if sig, ok := contract.ParseCommitReadyText(r.Description); ok && sig.Ready {
+			ready = true
+			branch = sig.Branch
+		}
+	}
+	if !ready {
+		return false, ""
+	}
+	if branch == "" {
+		branch = contract.CleanCommitBranch(r.GitBranch)
+	}
+	return true, branch
+}
+
+// LatestForegroundRunIDs returns, for each non-empty session ID in sessionIDs,
+// the ID of the newest non-background run in that session within orgID.
+func (d *DB) LatestForegroundRunIDs(ctx context.Context, orgID string, sessionIDs []string) map[string]string {
+	out := make(map[string]string)
+	if d == nil || orgID == "" || len(sessionIDs) == 0 {
+		return out
+	}
+	seen := make(map[string]struct{}, len(sessionIDs))
+	uniq := make([]string, 0, len(sessionIDs))
+	for _, raw := range sessionIDs {
+		sid := strings.TrimSpace(raw)
+		if sid == "" || strings.HasPrefix(sid, "run:") {
+			continue
+		}
+		if _, dup := seen[sid]; dup {
+			continue
+		}
+		seen[sid] = struct{}{}
+		uniq = append(uniq, sid)
+	}
+	if len(uniq) == 0 {
+		return out
+	}
+	inClause, inArgs := buildInClause(orgID, uniq)
+	_ = d.queryOrg(ctx, orgID, func(qx sqlExec) error {
+		rows, err := qx.QueryContext(ctx, d.rebind(`
+			SELECT session_id, id
+			FROM runs
+			WHERE org_id = ? AND is_background = 0 AND session_id IN (`+inClause+`)
+			ORDER BY created_unix DESC, id DESC`), inArgs...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var sid, rid string
+			if rows.Scan(&sid, &rid) == nil && sid != "" && rid != "" {
+				if _, exists := out[sid]; !exists {
+					out[sid] = rid
+				}
+			}
+		}
+		return rows.Err()
+	})
+	return out
 }
 
 // RunManifestMeta stores finalized manifest outcome, timing, and chosen preview
@@ -389,12 +465,14 @@ func (d *DB) recomputeRunSummaryChunkTx(ctx context.Context, qx sqlExec, orgID s
 	// 3. Trace events scan without decompressing TOASTed text/args/result on normal events.
 	statusNeedsText := `te.kind = 'session' OR LOWER(TRIM(te.status)) NOT IN ('', 'ok', 'status_code_ok', 'status_code_unset')`
 	askToolArgsExpr := `CASE WHEN (te.kind = 'tool_call' AND (LOWER(te.tool_name) LIKE '%question%' OR LOWER(te.tool_name) LIKE '%ask%' OR LOWER(te.tool_name) LIKE '%input%')) OR LOWER(TRIM(te.status)) IN (` + waitingStatusSQLSet + `) THEN SUBSTR(te.args, 1, 4096) ELSE '' END`
+	commitTagExpr := `CASE WHEN te.kind IN ('thought', 'assistant_response', 'response') AND (LOWER(te.text) LIKE '%[commit%' OR LOWER(te.text) LIKE '%[ready%') THEN SUBSTR(te.text, 1, 8192) ELSE '' END`
 	tRows, err := qx.QueryContext(ctx, d.rebind(`
 		SELECT te.run_id, te.id, te.kind, te.ts, te.ts_unix, te.duration_ms,
 		       te.tool_name, te.harness, te.model, te.hostname, te.status,
 		       CASE WHEN `+statusNeedsText+` THEN SUBSTR(te.text, 1, 200) ELSE '' END,
 		       `+askToolArgsExpr+`,
 		       CASE WHEN `+statusNeedsText+` THEN SUBSTR(te.result, 1, 200) ELSE '' END,
+		       `+commitTagExpr+`,
 		       CASE WHEN te.kind = 'session' THEN (`+d.nonEmptySessionFlagExpr()+`) ELSE 1 END,
 		       te.input_tokens, te.output_tokens, te.cache_read_tokens, te.total_tokens
 		FROM trace_events te
@@ -404,14 +482,14 @@ func (d *DB) recomputeRunSummaryChunkTx(ctx context.Context, qx sqlExec, orgID s
 		return err
 	}
 	for tRows.Next() {
-		var runID, evID, kind, ts, toolName, harness, model, teHost, status, statusText, askArgs, statusResult string
+		var runID, evID, kind, ts, toolName, harness, model, teHost, status, statusText, askArgs, statusResult, commitText string
 		var tsUnix, durMS int64
 		var nonEmptySession int
 		var inTok, outTok, cacheTok, totTok int64
 		if err := tRows.Scan(
 			&runID, &evID, &kind, &ts, &tsUnix, &durMS,
 			&toolName, &harness, &model, &teHost, &status,
-			&statusText, &askArgs, &statusResult, &nonEmptySession,
+			&statusText, &askArgs, &statusResult, &commitText, &nonEmptySession,
 			&inTok, &outTok, &cacheTok, &totTok,
 		); err != nil {
 			tRows.Close()
@@ -420,6 +498,18 @@ func (d *DB) recomputeRunSummaryChunkTx(ctx context.Context, qx sqlExec, orgID s
 		ac := accByID[runID]
 		if ac == nil {
 			continue
+		}
+		if commitText != "" {
+			if sig, ok := contract.ParseCommitReadyText(commitText); ok {
+				ac.usage.CommitReady = sig.Ready
+				if sig.Ready {
+					if sig.Branch != "" {
+						ac.usage.CommitBranch = sig.Branch
+					}
+				} else {
+					ac.usage.CommitBranch = ""
+				}
+			}
 		}
 		ac.maxTraceTsUnix = tsUnix
 		ac.maxTraceID = evID
@@ -962,6 +1052,18 @@ func (d *DB) syncFrameSummaryTx(ctx context.Context, qx sqlExec, orgID, runID st
 	} else {
 		us.Apps = nil
 	}
+	if latestDesc != "" {
+		if sig, ok := contract.ParseCommitReadyText(latestDesc); ok {
+			us.CommitReady = sig.Ready
+			if sig.Ready {
+				if sig.Branch != "" {
+					us.CommitBranch = sig.Branch
+				}
+			} else {
+				us.CommitBranch = ""
+			}
+		}
+	}
 	us.FrameBranches = sortedSetKeys(frameBranches)
 	us.SubagentBranchCount = countDistinctBranches(us.FrameBranches, us.CmdBranches)
 	usageBytes, _ := json.Marshal(us)
@@ -1106,6 +1208,18 @@ func (d *DB) appendTraceEventsSummaryTx(ctx context.Context, qx sqlExec, orgID, 
 			us.ResponseCount++
 		case "subagent":
 			us.SubagentEventCount++
+		}
+		if contract.IsCommitReadyTraceKind(ev.Kind) {
+			if sig, ok := contract.ParseCommitReadyText(ev.Text); ok {
+				us.CommitReady = sig.Ready
+				if sig.Ready {
+					if sig.Branch != "" {
+						us.CommitBranch = sig.Branch
+					}
+				} else {
+					us.CommitBranch = ""
+				}
+			}
 		}
 
 		cleanTool := strings.TrimSpace(ev.ToolName)

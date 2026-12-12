@@ -6,6 +6,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -148,6 +149,9 @@ type SessionLaunchJob struct {
 	ModeReason           string                     `json:"mode_reason,omitempty"`
 	ResumeSessionID      string                     `json:"resume_session_id,omitempty"`
 	ResumeConversationID string                     `json:"resume_conversation_id,omitempty"`
+	SessionID            string                     `json:"session_id,omitempty"`
+	RunID                string                     `json:"run_id,omitempty"`
+	ShareID              string                     `json:"share_id,omitempty"`
 	ContextItems         []SessionLaunchContextItem `json:"context_items,omitempty"`
 	CommandPreview       string                     `json:"command_preview,omitempty"`
 	Status               string                     `json:"status"`
@@ -167,17 +171,20 @@ type SessionLaunchJob struct {
 
 // CreateSessionLaunchRequest is posted by the Launch UI to enqueue a new session.
 type CreateSessionLaunchRequest struct {
-	Hostname        string   `json:"hostname"`
-	MachineID       string   `json:"machine_id,omitempty"`
-	Harness         string   `json:"harness"`
-	Workspace       string   `json:"workspace,omitempty"`
-	Model           string   `json:"model,omitempty"`
-	PermissionMode  string   `json:"permission_mode,omitempty"`
-	Prompt          string   `json:"prompt"`
-	ContextSessions []string `json:"context_sessions,omitempty"`
-	ContextRuns     []string `json:"context_runs,omitempty"`
-	ContextSteps    []string `json:"context_steps,omitempty"`
-	ForceNewWithMCP bool     `json:"force_new_with_mcp,omitempty"`
+	Hostname          string   `json:"hostname"`
+	MachineID         string   `json:"machine_id,omitempty"`
+	Harness           string   `json:"harness"`
+	Workspace         string   `json:"workspace,omitempty"`
+	Model             string   `json:"model,omitempty"`
+	PermissionMode    string   `json:"permission_mode,omitempty"`
+	Prompt            string   `json:"prompt"`
+	Preset            string   `json:"preset,omitempty"`
+	Branch            string   `json:"branch,omitempty"`
+	AutoResolveTarget bool     `json:"auto_resolve_target,omitempty"`
+	ContextSessions   []string `json:"context_sessions,omitempty"`
+	ContextRuns       []string `json:"context_runs,omitempty"`
+	ContextSteps      []string `json:"context_steps,omitempty"`
+	ForceNewWithMCP   bool     `json:"force_new_with_mcp,omitempty"`
 }
 
 // ClaimSessionLaunchesRequest is posted by the local 23step reconcile daemon.
@@ -203,6 +210,8 @@ type UpdateSessionLaunchStatusRequest struct {
 	OutputTail     string `json:"output_tail,omitempty"`
 	Error          string `json:"error,omitempty"`
 	ExitCode       *int   `json:"exit_code,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+	RunID          string `json:"run_id,omitempty"`
 }
 
 // CanonicalLaunchHarness maps a raw harness name (e.g. from runs.harness or OTel telemetry)
@@ -1132,5 +1141,372 @@ func BuildLaunchResumeLink(sessionID, conversationID, runID, harness, hostname s
 		CompactLabel: "Launch",
 		Title:        title,
 		NativeResume: false,
+	}
+}
+
+// CleanLaunchLinkID validates a session or run identifier stored on a SessionLaunchJob.
+func CleanLaunchLinkID(raw string) string {
+	s := cleanLaunchRef(raw)
+	if s == "" || strings.HasPrefix(s, "/") || strings.Contains(s, "..") || strings.ContainsAny(s, " \t\r\n?#\\") {
+		return ""
+	}
+	return s
+}
+
+// CleanLaunchSessionID validates a real 23step session ID (rejecting synthetic "run:<id>" placeholders).
+func CleanLaunchSessionID(raw string) string {
+	s := CleanLaunchLinkID(raw)
+	if s == "" || strings.HasPrefix(s, "run:") {
+		return ""
+	}
+	return s
+}
+
+// LaunchJobLinkRef holds the subset of a SessionLaunchJob used to resolve its linked session and run.
+type LaunchJobLinkRef struct {
+	ID                   string
+	Status               string
+	Mode                 string
+	HostKey              string
+	Harness              string
+	Workspace            string
+	Prompt               string
+	EffectivePrompt      string
+	ResumeSessionID      string
+	ResumeConversationID string
+	SessionID            string
+	RunID                string
+	ShareID              string
+	CreatedAt            string
+	ClaimedAt            string
+	StartedAt            string
+	FinishedAt           string
+}
+
+// LaunchRunCandidate describes one caller-owned recorded run available for launch correlation.
+type LaunchRunCandidate struct {
+	ID             string
+	SessionID      string
+	ShareID        string
+	ConversationID string
+	Hostname       string
+	Harness        string
+	Workspace      string
+	Prompt         string
+	CreatedUnix    int64
+	LastUnix       int64
+	IsBackground   bool
+}
+
+func launchUnixSeconds(v int64) int64 {
+	if v > 1_000_000_000_000_000 {
+		return v / 1_000_000_000
+	}
+	if v > 1_000_000_000_000 {
+		return v / 1_000
+	}
+	return v
+}
+
+func parseLaunchISOUnix(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.Unix()
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Unix()
+	}
+	return 0
+}
+
+func launchJobStartUnix(j LaunchJobLinkRef) int64 {
+	for _, raw := range []string{j.StartedAt, j.ClaimedAt, j.CreatedAt} {
+		if ts := parseLaunchISOUnix(raw); ts > 0 {
+			return ts
+		}
+	}
+	return 0
+}
+
+func launchCandidateUnix(r LaunchRunCandidate) int64 {
+	if ts := launchUnixSeconds(r.CreatedUnix); ts > 0 {
+		return ts
+	}
+	return launchUnixSeconds(r.LastUnix)
+}
+
+func launchHarnessMatchesRun(jobHarness, runHarness string) bool {
+	jh := ExecutionLaunchHarness(jobHarness).ID
+	rh := CanonicalLaunchHarness(runHarness).ID
+	if jh == "" || rh == "" {
+		return false
+	}
+	if jh == rh {
+		return true
+	}
+	// Legacy Antigravity hooks may emit generic "antigravity" or "gemini" for CLI sessions.
+	if jh == "antigravity-cli" && (rh == "antigravity" || rh == "antigravity-app" || rh == "gemini") {
+		return true
+	}
+	return false
+}
+
+func normalizeLaunchPrompt(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return ""
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func launchPromptsMatch(runPrompt, jobPrompt, jobEffectivePrompt string) bool {
+	rp := normalizeLaunchPrompt(runPrompt)
+	if rp == "" {
+		return false
+	}
+	jp := normalizeLaunchPrompt(jobPrompt)
+	ep := normalizeLaunchPrompt(jobEffectivePrompt)
+	if jp != "" && rp == jp {
+		return true
+	}
+	if ep != "" && rp == ep {
+		return true
+	}
+	for _, target := range []string{jp, ep} {
+		if len(target) >= 24 && len(rp) >= 24 {
+			n := len(target)
+			if len(rp) < n {
+				n = len(rp)
+			}
+			if n > 120 {
+				n = 120
+			}
+			if strings.HasPrefix(rp, target[:n]) || strings.HasPrefix(target, rp[:n]) {
+				return true
+			}
+		}
+	}
+	if jp != "" && ep != "" && ep != jp && len(jp) >= 12 {
+		if strings.Contains(rp, "user task: "+jp) || strings.HasSuffix(rp, jp) {
+			return true
+		}
+	}
+	return false
+}
+
+func absInt64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// ResolveLaunchJobLinks populates SessionID, RunID, and ShareID across launch jobs using:
+//  1. Explicit persisted RunID / SessionID / ResumeSessionID links (always taking precedence).
+//  2. Exact session-to-run resolution for resumed or log-identified sessions.
+//  3. Conservative host + harness + time-window + prompt/workspace correlation for
+//     reconcile-only harnesses (such as Codex) and older hooks without STEP23_LAUNCH_ID.
+//
+// Callers must pass only runs owned by the launch job owner.
+func ResolveLaunchJobLinks(jobs []LaunchJobLinkRef, runs []LaunchRunCandidate) {
+	if len(jobs) == 0 {
+		return
+	}
+	runByID := make(map[string]LaunchRunCandidate, len(runs))
+	runsBySession := make(map[string][]LaunchRunCandidate)
+	for _, r := range runs {
+		rid := CleanLaunchLinkID(r.ID)
+		if rid == "" {
+			continue
+		}
+		r.ID = rid
+		r.SessionID = CleanLaunchSessionID(r.SessionID)
+		r.ShareID = CleanLaunchLinkID(r.ShareID)
+		r.Hostname = NormalizeHostname(r.Hostname)
+		r.Workspace = CleanLocalWorkspacePath(r.Workspace)
+		runByID[rid] = r
+		if r.SessionID != "" {
+			runsBySession[r.SessionID] = append(runsBySession[r.SessionID], r)
+		}
+	}
+
+	usedRuns := make(map[string]bool)
+
+	// Pass 1: hydrate explicit persisted links first and reserve their run IDs.
+	for i := range jobs {
+		j := &jobs[i]
+		j.RunID = CleanLaunchLinkID(j.RunID)
+		j.SessionID = CleanLaunchSessionID(j.SessionID)
+		j.ShareID = CleanLaunchLinkID(j.ShareID)
+		if j.RunID != "" {
+			usedRuns[j.RunID] = true
+			if r, ok := runByID[j.RunID]; ok {
+				if j.ShareID == "" && r.ShareID != "" {
+					j.ShareID = r.ShareID
+				}
+				if j.SessionID == "" && r.SessionID != "" {
+					j.SessionID = r.SessionID
+				}
+			}
+		}
+		if j.SessionID == "" {
+			if rs := CleanLaunchSessionID(j.ResumeSessionID); rs != "" {
+				j.SessionID = rs
+			}
+		}
+	}
+
+	canCorrelate := func(status string) bool {
+		switch strings.ToLower(strings.TrimSpace(status)) {
+		case LaunchStatusClaimed, LaunchStatusRunning, LaunchStatusCompleted, LaunchStatusFailed:
+			return true
+		default:
+			return false
+		}
+	}
+
+	// Pass 2: exact session -> run resolution (resumed sessions & log-extracted session IDs).
+	for i := range jobs {
+		j := &jobs[i]
+		if j.RunID != "" || j.SessionID == "" || !canCorrelate(j.Status) {
+			continue
+		}
+		startRef := launchJobStartUnix(*j)
+		if startRef <= 0 {
+			continue
+		}
+		upper := startRef + 1800
+		if fin := parseLaunchISOUnix(j.FinishedAt); fin > 0 {
+			upper = fin + 180
+		}
+		cands := runsBySession[j.SessionID]
+		if len(cands) == 0 && j.ResumeConversationID != "" {
+			wantConv := strings.TrimSpace(j.ResumeConversationID)
+			hostKey := NormalizeHostname(j.HostKey)
+			for _, r := range runs {
+				if r.IsBackground || usedRuns[r.ID] {
+					continue
+				}
+				if hostKey != "" && NormalizeHostname(r.Hostname) != hostKey {
+					continue
+				}
+				if ExtractHarnessConversationID(r.ConversationID, r.SessionID) == wantConv {
+					cands = append(cands, r)
+				}
+			}
+		}
+		var best LaunchRunCandidate
+		bestScore := -1
+		bestDelta := int64(1<<62 - 1)
+		for _, r := range cands {
+			if r.IsBackground || usedRuns[r.ID] {
+				continue
+			}
+			rts := launchCandidateUnix(r)
+			if rts <= 0 || rts < startRef-15 || rts > upper {
+				continue
+			}
+			score := 1
+			if launchPromptsMatch(r.Prompt, j.Prompt, j.EffectivePrompt) {
+				score = 3
+			} else if j.Mode != LaunchModeResume {
+				score = 2
+			}
+			delta := absInt64(rts - startRef)
+			if score > bestScore || (score == bestScore && delta < bestDelta) {
+				best = r
+				bestScore = score
+				bestDelta = delta
+			}
+		}
+		if bestScore > 0 {
+			j.RunID = best.ID
+			if best.ShareID != "" {
+				j.ShareID = best.ShareID
+			}
+			if j.SessionID == "" && best.SessionID != "" {
+				j.SessionID = best.SessionID
+			}
+			usedRuns[best.ID] = true
+		}
+	}
+
+	// Pass 3: conservative host + harness + time-window + prompt/workspace correlation.
+	for i := range jobs {
+		j := &jobs[i]
+		if j.RunID != "" || !canCorrelate(j.Status) {
+			continue
+		}
+		hostKey := NormalizeHostname(j.HostKey)
+		if hostKey == "" {
+			continue
+		}
+		startRef := launchJobStartUnix(*j)
+		if startRef <= 0 {
+			continue
+		}
+		upper := startRef + 1800
+		if fin := parseLaunchISOUnix(j.FinishedAt); fin > 0 {
+			upper = fin + 180
+		}
+		jobWS := CleanLocalWorkspacePath(j.Workspace)
+
+		var bestPrompt LaunchRunCandidate
+		bestPromptScore := 0
+		bestPromptDelta := int64(1<<62 - 1)
+
+		var wsOnly []LaunchRunCandidate
+		for _, r := range runs {
+			if r.IsBackground || usedRuns[r.ID] {
+				continue
+			}
+			if NormalizeHostname(r.Hostname) != hostKey {
+				continue
+			}
+			if !launchHarnessMatchesRun(j.Harness, r.Harness) {
+				continue
+			}
+			rts := launchCandidateUnix(r)
+			if rts <= 0 || rts < startRef-15 || rts > upper {
+				continue
+			}
+			wsMatch := jobWS != "" && CleanLocalWorkspacePath(r.Workspace) == jobWS
+			if launchPromptsMatch(r.Prompt, j.Prompt, j.EffectivePrompt) {
+				score := 2
+				if wsMatch {
+					score = 3
+				}
+				delta := absInt64(rts - startRef)
+				if score > bestPromptScore || (score == bestPromptScore && delta < bestPromptDelta) {
+					bestPrompt = r
+					bestPromptScore = score
+					bestPromptDelta = delta
+				}
+				continue
+			}
+			if strings.TrimSpace(r.Prompt) == "" && wsMatch && rts >= startRef-5 && rts <= startRef+60 {
+				wsOnly = append(wsOnly, r)
+			}
+		}
+
+		var chosen LaunchRunCandidate
+		if bestPromptScore > 0 {
+			chosen = bestPrompt
+		} else if len(wsOnly) == 1 {
+			chosen = wsOnly[0]
+		}
+		if chosen.ID != "" {
+			j.RunID = chosen.ID
+			if chosen.ShareID != "" {
+				j.ShareID = chosen.ShareID
+			}
+			if j.SessionID == "" && chosen.SessionID != "" {
+				j.SessionID = chosen.SessionID
+			}
+			usedRuns[chosen.ID] = true
+		}
 	}
 }

@@ -65,8 +65,12 @@ const (
 )
 
 // Paid is true when the Stripe plan is not Free and the subscription is still
-// in force. Canceled, unpaid, and incomplete subscriptions are Free.
+// in force, or when running in self-hosted mode (no Cloud Free tier limits).
+// Canceled, unpaid, and incomplete Cloud subscriptions are Free.
 func (o Org) Paid() bool {
+	if o.SelfHost {
+		return true
+	}
 	if NormalizePlanID(o.Plan) == "free" {
 		return false
 	}
@@ -549,6 +553,7 @@ func (d *DB) ListRetentionOrgs(ctx context.Context) ([]Org, error) {
 				org.RetentionDays = &n
 			}
 			org.RetentionConfirmed = confirmed != 0
+			d.applySelfHost(&org)
 			out = append(out, org)
 		}
 		return rows.Err()

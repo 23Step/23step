@@ -1385,7 +1385,7 @@ func TestDesktopLiveWidgetNotificationsTabBrowser(t *testing.T) {
 		var allOneRow = tabs.every(function(b){ return Math.abs(b.getBoundingClientRect().top - top0) < 2; });
 		return JSON.stringify({ count: tabs.length, oneRow: allOneRow, overflows: nav.scrollWidth > nav.clientWidth + 1 });
 	})()`)
-	if tabLayout != `{"count":5,"oneRow":true,"overflows":false}` {
+	if tabLayout != `{"count":6,"oneRow":true,"overflows":false}` {
 		t.Fatalf("unexpected settings tab layout: %s", tabLayout)
 	}
 

@@ -149,7 +149,7 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
     <div class="overlay-preset-box">
       <div class="overlay-preset-head">
         <span class="overlay-preset-label">Quick notification presets</span>
-        <span class="overlay-preset-summary" id="notif-preset-summary">All</span>
+        <span class="overlay-preset-summary" id="notif-preset-summary">Default</span>
       </div>
       <div class="overlay-preset-chips" role="group" aria-label="Notification event presets">
         <button type="button" class="overlay-preset-chip" data-notif-preset="all">All</button>
@@ -171,12 +171,12 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
           <div class="overlay-notif-matrix-row">
             <div class="overlay-setting-info">
-              <span class="overlay-setting-title overlay-notif-title-row"><span class="overlay-notif-dot is-start" aria-hidden="true"></span>Run started <span class="overlay-notif-mode-badge" id="mode-notify-start">Popups &amp; blinks</span></span>
+              <span class="overlay-setting-title overlay-notif-title-row"><span class="overlay-notif-dot is-start" aria-hidden="true"></span>Run started <span class="overlay-notif-mode-badge is-partial" id="mode-notify-start">Blinks only</span></span>
               <span class="overlay-setting-desc">When an agent{{if .IncludePluginsNote}} or plugin{{end}} run starts.</span>
             </div>
             <div class="overlay-notif-matrix-cell" data-popup-dependent>
               <label class="overlay-switch" title="Run started preview pop-up card">
-                <input id="pref-start-popups" type="checkbox" checked aria-label="Run started preview popups">
+                <input id="pref-start-popups" type="checkbox" aria-label="Run started preview popups">
                 <span class="overlay-switch-track"></span>
               </label>
             </div>
@@ -197,12 +197,12 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
 
           <div class="overlay-notif-matrix-row">
             <div class="overlay-setting-info">
-              <span class="overlay-setting-title overlay-notif-title-row"><span class="overlay-notif-dot is-done" aria-hidden="true"></span>Completed <span class="overlay-notif-mode-badge" id="mode-notify-done">Popups &amp; blinks</span></span>
+              <span class="overlay-setting-title overlay-notif-title-row"><span class="overlay-notif-dot is-done" aria-hidden="true"></span>Completed <span class="overlay-notif-mode-badge is-partial" id="mode-notify-done">Blinks only</span></span>
               <span class="overlay-setting-desc">When an agent{{if .IncludePluginsNote}} or plugin{{end}} run finishes.</span>
             </div>
             <div class="overlay-notif-matrix-cell" data-popup-dependent>
               <label class="overlay-switch" title="Completion preview pop-up card">
-                <input id="pref-done-popups" type="checkbox" checked aria-label="Completion preview pop-up card">
+                <input id="pref-done-popups" type="checkbox" aria-label="Completion preview pop-up card">
                 <span class="overlay-switch-track"></span>
               </label>
             </div>

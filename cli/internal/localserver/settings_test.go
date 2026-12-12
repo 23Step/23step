@@ -241,7 +241,7 @@ func TestLocalSettingsNotificationsTabBrowser(t *testing.T) {
 
 	waitTourJS(t, ws, `!!document.getElementById("overlay-tab-notifications") && !!window.__step23Live`)
 	evalTourJS(t, ws, `localStorage.removeItem("step23_web_ui_prefs_v1"); document.getElementById("overlay-tab-notifications").click(); "ok"`)
-	waitTourJS(t, ws, `document.getElementById("overlay-panel-notifications").hidden === false && document.getElementById("pref-notify-done") === null && document.getElementById("pref-notify-private").checked === true && document.getElementById("pref-done-popups").checked === true && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("pref-notify-background").checked === false && document.getElementById("notif-preset-summary").textContent === "All"`)
+	waitTourJS(t, ws, `document.getElementById("overlay-panel-notifications").hidden === false && document.getElementById("pref-notify-done") === null && document.getElementById("pref-notify-private").checked === true && document.getElementById("pref-start-popups").checked === false && document.getElementById("pref-question-popups").checked === true && document.getElementById("pref-done-popups").checked === false && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("mode-notify-start").textContent === "Blinks only" && document.getElementById("mode-notify-question").textContent === "Popups & blinks" && document.getElementById("mode-notify-done").textContent === "Blinks only" && document.getElementById("mode-notify-screenshots").textContent === "Popups & blinks" && document.getElementById("pref-notify-background").checked === false && document.getElementById("notif-preset-summary").textContent === "Default"`)
 
 	if shotDir := strings.TrimSpace(os.Getenv("STEP23_TOUR_SHOT_DIR")); shotDir != "" {
 		time.Sleep(200 * time.Millisecond)
@@ -275,12 +275,12 @@ func TestLocalSettingsNotificationsTabBrowser(t *testing.T) {
 		t.Fatalf("expected private run popup to stay hidden when notifyPrivate=false, got hidden=%s", got)
 	}
 
-	// Disable Completed and Screenshots pop-ups independently (leaving blinks intact) and verify #bg-shot-subrow dims when screenshot pop-ups are off.
+	// Toggle Completed and Screenshots pop-ups independently (leaving blinks intact) and verify #bg-shot-subrow dims when screenshot pop-ups are off.
 	evalTourJS(t, ws, `document.getElementById("pref-done-popups").click(); "ok"`)
-	waitTourJS(t, ws, `document.getElementById("pref-done-popups").checked === false && document.getElementById("pref-done-flash").checked === true && document.getElementById("mode-notify-done").textContent === "Blinks only" && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("pref-shot-blink").checked === true && !document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted")`)
+	waitTourJS(t, ws, `document.getElementById("pref-done-popups").checked === true && document.getElementById("pref-done-flash").checked === true && document.getElementById("mode-notify-done").textContent === "Popups & blinks" && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("pref-shot-blink").checked === true && !document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted")`)
 
 	evalTourJS(t, ws, `document.getElementById("pref-screenshot-popups").click(); document.getElementById("pref-done-popups").click(); "ok"`)
-	waitTourJS(t, ws, `document.getElementById("pref-screenshot-popups").checked === false && document.getElementById("pref-shot-blink").checked === true && document.getElementById("mode-notify-screenshots").textContent === "Blinks only" && document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted") && document.getElementById("pref-done-popups").checked === true && document.getElementById("mode-notify-done").textContent === "Popups & blinks"`)
+	waitTourJS(t, ws, `document.getElementById("pref-screenshot-popups").checked === false && document.getElementById("pref-shot-blink").checked === true && document.getElementById("mode-notify-screenshots").textContent === "Blinks only" && document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted") && document.getElementById("pref-done-popups").checked === false && document.getElementById("mode-notify-done").textContent === "Blinks only"`)
 
 	// Quick presets only contain All, Questions & Screenshots, and Quiet; turning a single pop-up back on after Quiet auto-re-enables master pop-ups.
 	evalTourJS(t, ws, `document.querySelector('#live-overlay-settings [data-notif-preset="question_shot"]').click(); "ok"`)

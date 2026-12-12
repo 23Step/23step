@@ -85,9 +85,9 @@ test("desktop overlay JS files parse cleanly and default background notification
   assert.match(mainSrc, /notifyTeams:\s*true/, "DEFAULT_PREFERENCES must have notifyTeams: true");
   assert.match(mainSrc, /questionFlashEnabled:\s*true/, "DEFAULT_PREFERENCES must have questionFlashEnabled: true");
   assert.match(mainSrc, /questionSurfaceFlashEnabled:\s*false/, "DEFAULT_PREFERENCES must have questionSurfaceFlashEnabled: false (opt-in)");
-  assert.match(mainSrc, /startPopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have startPopupsEnabled: true");
+  assert.match(mainSrc, /startPopupsEnabled:\s*false/, "DEFAULT_PREFERENCES must have startPopupsEnabled: false");
   assert.match(mainSrc, /questionPopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have questionPopupsEnabled: true");
-  assert.match(mainSrc, /donePopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have donePopupsEnabled: true");
+  assert.match(mainSrc, /donePopupsEnabled:\s*false/, "DEFAULT_PREFERENCES must have donePopupsEnabled: false");
   assert.match(mainSrc, /screenshotPopupsEnabled:\s*true/, "DEFAULT_PREFERENCES must have screenshotPopupsEnabled: true");
   assert.match(mainSrc, /backgroundShotPopupEnabled:\s*true/, "DEFAULT_PREFERENCES must have backgroundShotPopupEnabled: true");
 
@@ -320,6 +320,12 @@ test("desktop overlay JS files parse cleanly and default background notification
   ]) {
     assert.ok(notifPanelHtml.includes(`id="${id}"`), `panel-notifications must contain #${id}`);
   }
+  assert.ok(notifPanelHtml.includes('id="notif-preset-summary">Default<'), "settings.html default preset summary must be Default");
+  assert.doesNotMatch(notifPanelHtml, /id="pref-start-popups"[^>]*\bchecked\b/, "settings.html must leave #pref-start-popups unchecked by default");
+  assert.match(notifPanelHtml, /id="pref-question-popups"[^>]*\bchecked\b/, "settings.html must check #pref-question-popups by default");
+  assert.doesNotMatch(notifPanelHtml, /id="pref-done-popups"[^>]*\bchecked\b/, "settings.html must leave #pref-done-popups unchecked by default");
+  assert.match(notifPanelHtml, /id="pref-screenshot-popups"[^>]*\bchecked\b/, "settings.html must check #pref-screenshot-popups by default");
+  assert.ok(indexHtml.includes('data-notif-summary>Default<'), "index.html default notification summary must be Default");
   for (const removedId of [
     "pref-notify-start",
     "pref-notify-question",
@@ -1164,6 +1170,75 @@ test("session status stays unified across Live/Background tabs, header counts, a
       Array.from(ctx.api.buildRailItemIDs(now)),
       ["r-cut"],
       `${name}: completed session emits at most one lingering rail dot`
+    );
+  }
+});
+
+test("default live widget popups disable start and completion while keeping questions, screenshots, and blinks enabled in renderer.js and nav.js", () => {
+  const files = [
+    { name: "desktop/renderer.js", file: path.join(DESKTOP_DIR, "renderer.js"), prefsVar: "prefs" },
+    { name: "cli/pkg/viewer/assets/nav.js", file: path.join(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "nav.js"), prefsVar: "DEFAULT_UI_PREFS" },
+  ];
+
+  for (const { name, file, prefsVar } of files) {
+    const src = fs.readFileSync(file, "utf8");
+    const prefsMatch = src.match(new RegExp(`(?:let|var)\\s+${prefsVar}\\s*=\\s*\\{[\\s\\S]*?\\n  \\};`));
+    assert.ok(prefsMatch, `${name}: could not find ${prefsVar} block`);
+    const canShowMatch = src.match(
+      /function canShowStartPopup\(\)[\s\S]*?function canShowDonePopup\(\)\s*\{[\s\S]*?\n  \}/
+    );
+    assert.ok(canShowMatch, `${name}: could not find canShow*Popup block`);
+    const presetMatch = src.match(
+      /function detectNotificationPreset\(p\)[\s\S]*?function formatNotificationSummary\(p\)\s*\{[\s\S]*?\n  \}/
+    );
+    assert.ok(presetMatch, `${name}: could not find notification preset helper block`);
+
+    const snippet = `
+      ${prefsMatch[0]}
+      ${prefsVar === "prefs" ? "" : `var prefs = ${prefsVar};`}
+      ${canShowMatch[0]}
+      ${presetMatch[0]}
+      ({
+        prefs: prefs,
+        canShowStartPopup: canShowStartPopup,
+        canShowQuestionPopup: canShowQuestionPopup,
+        canShowDonePopup: canShowDonePopup,
+        detectNotificationPreset: detectNotificationPreset,
+        formatNotificationSummary: formatNotificationSummary
+      })
+    `;
+    const api = vm.runInNewContext(snippet, { DEFAULT_PANEL_WIDTH: 400 });
+    assert.equal(api.prefs.shotPopupEnabled, true, `${name}: shotPopupEnabled default`);
+    assert.equal(api.prefs.startPopupsEnabled, false, `${name}: startPopupsEnabled default`);
+    assert.equal(api.prefs.questionPopupsEnabled, true, `${name}: questionPopupsEnabled default`);
+    assert.equal(api.prefs.donePopupsEnabled, false, `${name}: donePopupsEnabled default`);
+    assert.equal(api.prefs.screenshotPopupsEnabled, true, `${name}: screenshotPopupsEnabled default`);
+    assert.equal(api.prefs.startFlashEnabled, true, `${name}: startFlashEnabled default`);
+    assert.equal(api.prefs.questionFlashEnabled, true, `${name}: questionFlashEnabled default`);
+    assert.equal(api.prefs.doneFlashEnabled, true, `${name}: doneFlashEnabled default`);
+    assert.equal(api.prefs.shotBlinkEnabled, true, `${name}: shotBlinkEnabled default`);
+
+    assert.equal(api.canShowStartPopup(), false, `${name}: start popup suppressed by default`);
+    assert.equal(api.canShowQuestionPopup(), true, `${name}: question popup enabled by default`);
+    assert.equal(api.canShowDonePopup(), false, `${name}: done popup suppressed by default`);
+    assert.equal(api.detectNotificationPreset(api.prefs), "custom", `${name}: default is distinct from all/question_shot/quiet`);
+    assert.equal(api.formatNotificationSummary(api.prefs), "Default", `${name}: default summary reads Default`);
+    // Missing startPopupsEnabled / donePopupsEnabled keys in partial objects must stay off by default.
+    assert.equal(api.formatNotificationSummary({}), "Default", `${name}: empty partial prefs resolve to Default`);
+    assert.equal(
+      api.detectNotificationPreset({
+        shotPopupEnabled: true,
+        startPopupsEnabled: true,
+        questionPopupsEnabled: true,
+        donePopupsEnabled: true,
+        screenshotPopupsEnabled: true,
+        startFlashEnabled: true,
+        questionFlashEnabled: true,
+        doneFlashEnabled: true,
+        shotBlinkEnabled: true,
+      }),
+      "all",
+      `${name}: explicit all flags detect all preset`
     );
   }
 });

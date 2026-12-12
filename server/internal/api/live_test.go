@@ -291,6 +291,9 @@ func TestLiveAgentOverlayInChrome(t *testing.T) {
 	readBody(t, cmdRes)
 
 	waitJS(t, ws, `!!document.querySelector('[data-rail-dots] [data-run-id="`+created.RunID+`"] .agent-dot.is-flash-yellow')`)
+	if got := evalJS(t, ws, `String(document.querySelector("[data-shot-pop]").hidden)`); got != "true" {
+		t.Fatalf("expected run-started pop-up to stay hidden by default, got hidden=%s", got)
+	}
 	time.Sleep(250 * time.Millisecond)
 	saveShot(t, ws, "live-dock-1-start-yellow.png")
 
@@ -397,8 +400,10 @@ func TestLiveAgentOverlayInChrome(t *testing.T) {
 	})()`)
 	saveShot(t, ws, "live-dock-4-expanded-running.png")
 
-	// 5. Finalize the run -> session card flashes blue in Completed (collapsed by default),
+	// 5. Finalize the run -> session card flashes blue in Completed (collapsed by default) without opening a done pop-up,
 	//    and expanding the session reveals the completed prompt row with a link to the step.
+	evalJS(t, ws, `var b = document.querySelector("[data-shot-close]"); if (b && !document.querySelector("[data-shot-pop]").hidden) b.click(); "ok"`)
+	waitJS(t, ws, `document.querySelector("[data-shot-pop]").hidden === true`)
 	finRes := authed(t, ts, http.MethodPost, "/runs/"+created.RunID+"/finalize", "{}")
 	readBody(t, finRes)
 
@@ -410,6 +415,9 @@ func TestLiveAgentOverlayInChrome(t *testing.T) {
 			sessCard.textContent.indexOf("Deploy Billing UI") >= 0 &&
 			sessCard.textContent.indexOf("18.4k tokens") >= 0;
 	})()`)
+	if got := evalJS(t, ws, `String(document.querySelector("[data-shot-pop]").hidden)`); got != "true" {
+		t.Fatalf("expected completion pop-up to stay hidden by default, got hidden=%s", got)
+	}
 	evalJS(t, ws, `document.querySelector('[data-done-list] [data-session-toggle="`+sessKey+`"]').click()`)
 	waitJS(t, ws, `(function(){
 		var doneRow = document.querySelector('[data-done-list] [data-agent-row="`+created.RunID+`"]');
@@ -799,6 +807,8 @@ func TestLiveStartNotificationWaitsForContextAndSyncsLive(t *testing.T) {
 	ws = waitPage(t, port, logBuf)
 	// Wait for the initial /app/live/snapshot bootstrap to complete before creating runs.
 	waitJS(t, ws, `!!(window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized() && document.querySelector("[data-agent-dock]"))`)
+	// Opt in to start pop-ups for this test, which verifies start popup prompt/thought live sync.
+	evalJS(t, ws, `window.__agentDock.updatePrefs({startPopupsEnabled: true}); "ok"`)
 
 	bareRunRes := authed(t, ts, http.MethodPost, "/runs", `{"screen_w":1280,"screen_h":720,"scale":1,"session_id":"bare-daemon-session"}`)
 	var bareCreated contract.CreateRunResponse
@@ -1142,6 +1152,9 @@ func TestLiveWidgetBackgroundTabDefaultOffNotifsAndWebUITuningInChrome(t *testin
 		teamNotif: document.getElementById("pref-notify-teams").checked,
 		showLogo: document.getElementById("pref-show-logo").checked,
 		stagePulse: document.getElementById("pref-stage-pulse").checked,
+		startPopups: document.getElementById("pref-start-popups").checked,
+		questionPopups: document.getElementById("pref-question-popups").checked,
+		donePopups: document.getElementById("pref-done-popups").checked,
 		screenshotPopups: document.getElementById("pref-screenshot-popups").checked,
 		bgShotPopup: document.getElementById("pref-bg-shot-popup").checked,
 		blurRadius: document.getElementById("pref-blur-radius").value,
@@ -1149,7 +1162,7 @@ func TestLiveWidgetBackgroundTabDefaultOffNotifsAndWebUITuningInChrome(t *testin
 		flashSpeed: document.getElementById("pref-flash-speed").value,
 		shotSec: document.getElementById("pref-shot-sec").value
 	})`)
-	if initSettingsState != `{"bgNotif":false,"pluginsNotif":false,"squadNotif":true,"teamNotif":true,"showLogo":true,"stagePulse":true,"screenshotPopups":true,"bgShotPopup":true,"blurRadius":"6","flashCount":"3","flashSpeed":"560","shotSec":"4.8"}` {
+	if initSettingsState != `{"bgNotif":false,"pluginsNotif":false,"squadNotif":true,"teamNotif":true,"showLogo":true,"stagePulse":true,"startPopups":false,"questionPopups":true,"donePopups":false,"screenshotPopups":true,"bgShotPopup":true,"blurRadius":"6","flashCount":"3","flashSpeed":"560","shotSec":"4.8"}` {
 		t.Fatalf("unexpected initial web settings state: %s", initSettingsState)
 	}
 	evalJS(t, ws, `document.getElementById("live-notif-form").scrollIntoView({block:"center"})`)
@@ -1274,8 +1287,8 @@ func TestLiveWidgetPromptTooltipInChrome(t *testing.T) {
 	// Wait for the initial /app/live/snapshot bootstrap to complete so the newly created run
 	// transitions after initialized=true and reliably opens the start flash popup.
 	waitJS(t, ws, `!!(window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized() && document.querySelector("[data-agent-dock]"))`)
-	// Give the start flash popup comfortable headroom under parallel CI load; this test explicitly closes it via [data-shot-close].
-	evalJS(t, ws, `window.__agentDock.updatePrefs({shotPopupSec: 12}); "ok"`)
+	// Give the start flash popup comfortable headroom under parallel CI load; this test explicitly opts into start pop-ups and closes it via [data-shot-close].
+	evalJS(t, ws, `window.__agentDock.updatePrefs({shotPopupSec: 12, startPopupsEnabled: true}); "ok"`)
 
 	fullPrompt := "Refactor the payment reconciliation worker so duplicate Stripe webhooks are idempotent across retries and dead-letter queues.\nAlso add metrics for retry backoff latency and verify zero dropped events."
 	bodyBytes, err := json.Marshal(map[string]any{

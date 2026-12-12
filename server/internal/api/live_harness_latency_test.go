@@ -104,6 +104,8 @@ func TestLiveWidgetShowsRunQuicklyAfterPromptAllHarnesses(t *testing.T) {
 	time.Sleep(450 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized() && document.querySelector("[data-agent-dock]"))`)
+	// Opt in to start pop-ups so each harness latency case verifies both yellow rail dot and start popup title rendering.
+	evalJS(t, ws, `window.__agentDock.updatePrefs({startPopupsEnabled: true}); "ok"`)
 
 	repoDir := t.TempDir()
 	stateRoot := t.TempDir()

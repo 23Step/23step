@@ -788,6 +788,16 @@ jobs:
           name: server-archives
           path: release-assets
 
+      - name: Create unversioned Linux tarball aliases
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            cp "release-assets/23step_${VERSION}_linux_${arch}.tar.gz" "release-assets/23step-linux-${arch}.tar.gz"
+            cp "release-assets/23step-overlay_${VERSION}_linux_${arch}.tar.gz" "release-assets/23step-overlay-linux-${arch}.tar.gz"
+          done
+
       - name: Generate SHA256SUMS (and optional GPG signature)
         env:
           STEP23_GPG_PRIVATE_KEY_BASE64: ${{ secrets.STEP23_GPG_PRIVATE_KEY_BASE64 }}
@@ -796,7 +806,7 @@ jobs:
           set -euo pipefail
           (
             cd release-assets
-            LC_ALL=C sha256sum 23step_* 23step-overlay_* 23step-server_* 23step-server-ee_* 23step-*.whl > SHA256SUMS
+            LC_ALL=C sha256sum 23step_* 23step-linux-*.tar.gz 23step-overlay_* 23step-overlay-linux-*.tar.gz 23step-server_* 23step-server-ee_* 23step-*.whl > SHA256SUMS
           )
           cat release-assets/SHA256SUMS
 
@@ -886,7 +896,7 @@ jobs:
           ### Install 23step Overlay (Electron Desktop App)
           - **Homebrew Cask (macOS 13+):** \`brew install --cask 23step/tap/23step-overlay\`
           - **macOS direct download:** \`23step-overlay_${VERSION}_darwin_arm64.zip\` (Apple Silicon) or \`23step-overlay_${VERSION}_darwin_amd64.zip\` (Intel)
-          - **Linux:** download \`23step-overlay_${VERSION}_linux_amd64.deb\` / \`arm64.deb\`, \`.rpm\`, or standalone \`.tar.gz\` below
+          - **Linux (rootless user-space):** unpack \`23step-overlay-linux-amd64.tar.gz\` / \`arm64.tar.gz\` into \`~/.local/opt\` (or download \`.deb\` / \`.rpm\` below)
 
           ### Self-Hosted Team Server (Docker & Static Binaries)
           - **Pure AGPL-3.0 OSS (unlimited local users, SQLite or Postgres 16 RLS, BYOK LastLook, Cloud Badge Relay):**
@@ -936,6 +946,7 @@ jobs:
         with:
           subject-path: |
             release-assets/23step_*.tar.gz
+            release-assets/23step-linux-*.tar.gz
             release-assets/23step_*.zip
             release-assets/23step_*.deb
             release-assets/23step_*.rpm
@@ -943,6 +954,7 @@ jobs:
             release-assets/23step_*.pkg.tar.zst
             release-assets/23step-overlay_*.zip
             release-assets/23step-overlay_*.tar.gz
+            release-assets/23step-overlay-linux-*.tar.gz
             release-assets/23step-overlay_*.deb
             release-assets/23step-overlay_*.rpm
             release-assets/23step-server_*.tar.gz

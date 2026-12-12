@@ -234,13 +234,18 @@ func TestStepQueryParamAndShareUIInChrome(t *testing.T) {
 		t.Fatalf("prompt-copy-url copied %q", got)
 	}
 
-	// 3. Per-step Copy URL in Raw view and Preview mode.
+	// 3. Per-step Copy URL in Raw view and Preview mode (and verify active filters are never baked into copied step URLs).
 	evalJS(t, ws, `document.getElementById("mode-text").click()`)
 	waitJS(t, ws, `window.__step.view === "raw" && location.search === "?step=2&view=raw"`)
 	evalJS(t, ws, `document.querySelector('#textlist .text-entry[data-index="3"] .copy-url-btn').click()`)
 	if got := evalJS(t, ws, `window.__lastCopied`); got != ts.URL+"/s/"+share1.ShareID+"?step=4&view=raw" {
 		t.Fatalf("raw entry 4 copy-url copied %q", got)
 	}
+	evalJS(t, ws, `window.__step.setEventFilter("thought"); document.getElementById("transport-copy-step").click();`)
+	if got := evalJS(t, ws, `window.__lastCopied`); strings.Contains(got, "event=") || !strings.Contains(got, "?step=") {
+		t.Fatalf("copied step URL should omit active event filter, got %q", got)
+	}
+	evalJS(t, ws, `window.__step.setEventFilter("all")`)
 	evalJS(t, ws, `document.getElementById("mode-preview").click()`)
 	waitJS(t, ws, `window.__step.view === "preview" && document.querySelectorAll("#previewlist .pv-mode-card[data-index] .copy-url-btn").length > 0`)
 	evalJS(t, ws, `document.querySelector('#previewlist .pv-mode-card[data-index] .copy-url-btn').click()`)

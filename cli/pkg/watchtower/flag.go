@@ -589,11 +589,7 @@ func ExtractStepFlagFromDocument(doc contract.StepDocument, sel StepFlagSelector
 	}
 
 	if doc.ShareID != "" {
-		if cur.eventKind == "tool_call" || cur.eventKind == "tool_result" {
-			rec.StepURL = fmt.Sprintf("/s/%s?step=%d&event=all", doc.ShareID, rec.StepIndex)
-		} else {
-			rec.StepURL = fmt.Sprintf("/s/%s?step=%d", doc.ShareID, rec.StepIndex)
-		}
+		rec.StepURL = fmt.Sprintf("/s/%s?step=%d", doc.ShareID, rec.StepIndex)
 	}
 
 	rec.ToolName = trimCap(cur.toolName, 180)

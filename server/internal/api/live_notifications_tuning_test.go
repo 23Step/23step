@@ -630,7 +630,7 @@ func TestWebLiveWidgetNotificationTuningBrowser(t *testing.T) {
 	waitJS(t, ws, `document.getElementById("notif-preset-summary").textContent === "Quiet" && document.getElementById("pref-shot-popup").checked === false && document.getElementById("pref-done-popups").checked === false && document.getElementById("pref-question-popups").checked === false && document.getElementById("pref-screenshot-popups").checked === false && document.getElementById("pref-question-surface-flash").checked === true`)
 
 	evalJS(t, ws, `document.getElementById("btn-reset-blink").click()`)
-	waitJS(t, ws, `document.getElementById("notif-preset-summary").textContent === "All" && document.getElementById("pref-start-popups").checked === true && document.getElementById("pref-question-popups").checked === true && document.getElementById("pref-question-surface-flash").checked === false && document.getElementById("pref-done-popups").checked === true && document.getElementById("pref-screenshot-popups").checked === true`)
+	waitJS(t, ws, `document.getElementById("notif-preset-summary").textContent === "Default" && document.getElementById("pref-start-popups").checked === false && document.getElementById("pref-question-popups").checked === true && document.getElementById("pref-question-surface-flash").checked === false && document.getElementById("pref-done-popups").checked === false && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("pref-start-flash").checked === true && document.getElementById("pref-question-flash").checked === true && document.getElementById("pref-done-flash").checked === true && document.getElementById("pref-shot-blink").checked === true`)
 	time.Sleep(500 * time.Millisecond)
 }
 
@@ -647,6 +647,12 @@ func TestSanitizeWebUIPrefsWidthAndDoneTiming(t *testing.T) {
 	}
 	if !def.NotifyPrivate {
 		t.Fatalf("default NotifyPrivate = %v, want true", def.NotifyPrivate)
+	}
+	if !def.ShotPopupEnabled || def.StartPopupsEnabled || !def.QuestionPopupsEnabled || def.DonePopupsEnabled || !def.ScreenshotPopupsEnabled || !def.BackgroundShotPopupEnabled {
+		t.Fatalf("unexpected default popup flags: %+v", def)
+	}
+	if !def.StartFlashEnabled || !def.QuestionFlashEnabled || !def.DoneFlashEnabled || !def.ShotBlinkEnabled {
+		t.Fatalf("unexpected default blink flags: %+v", def)
 	}
 
 	low, _ := sanitizeWebUIPrefs(json.RawMessage(`{"panelWidthPx":120,"donePopupSec":0.2,"dockEdge":"invalid","dockOffsetPct":-20}`))
@@ -666,8 +672,8 @@ func TestSanitizeWebUIPrefsWidthAndDoneTiming(t *testing.T) {
 	if !strings.Contains(raw, `"panelWidthPx":528`) || !strings.Contains(raw, `"donePopupSec":22.5`) || !strings.Contains(raw, `"dockEdge":"bottom"`) || !strings.Contains(raw, `"dockOffsetPct":37.5`) || !strings.Contains(raw, `"dockLocked":false`) || !strings.Contains(raw, `"notifyPrivate":false`) {
 		t.Fatalf("encoded prefs missing new fields: %s", raw)
 	}
-	merged, _ := mergeRawUIPrefs(raw, json.RawMessage(`{"donePopupsEnabled":false}`))
-	if merged.NotifyPrivate || merged.DonePopupsEnabled || !merged.ScreenshotPopupsEnabled {
+	merged, _ := mergeRawUIPrefs(raw, json.RawMessage(`{"donePopupsEnabled":true}`))
+	if merged.NotifyPrivate || !merged.DonePopupsEnabled || !merged.ScreenshotPopupsEnabled || merged.StartPopupsEnabled {
 		t.Fatalf("partial merge failed to preserve notifyPrivate=false or update donePopupsEnabled: %+v", merged)
 	}
 }
@@ -1281,7 +1287,7 @@ func TestDesktopLiveWidgetNotificationsTabBrowser(t *testing.T) {
 			stagePulseEnabled: true, stagePulseDurationSec: 2.3, blurRadiusPx: 6,
 			startFlashEnabled: true, questionFlashEnabled: true, questionSurfaceFlashEnabled: false, doneFlashEnabled: true, flashCount: 3, flashSpeedMs: 560,
 			shotBlinkEnabled: true, shotPopupEnabled: true,
-			startPopupsEnabled: true, questionPopupsEnabled: true, donePopupsEnabled: true,
+			startPopupsEnabled: false, questionPopupsEnabled: true, donePopupsEnabled: false,
 			screenshotPopupsEnabled: true, backgroundShotPopupEnabled: true, shotPopupSec: 4.8, donePopupSec: 12.0,
 			autoUpdate: true, skippedUpdateVersion: ""
 		};
@@ -1311,7 +1317,7 @@ func TestDesktopLiveWidgetNotificationsTabBrowser(t *testing.T) {
 					stagePulseEnabled: true, stagePulseDurationSec: 2.3, blurRadiusPx: 6,
 					startFlashEnabled: true, questionFlashEnabled: true, questionSurfaceFlashEnabled: false, doneFlashEnabled: true, flashCount: 3, flashSpeedMs: 560,
 					shotBlinkEnabled: true, shotPopupEnabled: true,
-					startPopupsEnabled: true, questionPopupsEnabled: true, donePopupsEnabled: true,
+					startPopupsEnabled: false, questionPopupsEnabled: true, donePopupsEnabled: false,
 					screenshotPopupsEnabled: true, backgroundShotPopupEnabled: true, shotPopupSec: 4.8, donePopupSec: 12.0
 				});
 				var snap = window.__buildSnap();
@@ -1384,7 +1390,7 @@ func TestDesktopLiveWidgetNotificationsTabBrowser(t *testing.T) {
 	}
 
 	evalJS(t, ws, `document.querySelector('[data-settings-tab="notifications"]').click(); "ok"`)
-	waitJS(t, ws, `document.getElementById("panel-notifications").hidden === false && document.getElementById("panel-general").hidden === true && document.getElementById("tab-popups") === null && document.getElementById("pref-notify-start") === null && document.getElementById("pref-notify-question") === null && document.getElementById("pref-notify-done") === null && document.getElementById("pref-notify-screenshots") === null && document.querySelectorAll("#panel-notifications [data-notif-preset]").length === 3 && document.getElementById("notif-preset-summary").textContent === "All" && document.getElementById("pref-notify-private").checked === true && document.getElementById("pref-done-popups").checked === true && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("pref-shot-popup").checked === true`)
+	waitJS(t, ws, `document.getElementById("panel-notifications").hidden === false && document.getElementById("panel-general").hidden === true && document.getElementById("tab-popups") === null && document.getElementById("pref-notify-start") === null && document.getElementById("pref-notify-question") === null && document.getElementById("pref-notify-done") === null && document.getElementById("pref-notify-screenshots") === null && document.querySelectorAll("#panel-notifications [data-notif-preset]").length === 3 && document.getElementById("notif-preset-summary").textContent === "Default" && document.getElementById("pref-notify-private").checked === true && document.getElementById("pref-start-popups").checked === false && document.getElementById("pref-question-popups").checked === true && document.getElementById("pref-done-popups").checked === false && document.getElementById("pref-screenshot-popups").checked === true && document.getElementById("mode-notify-start").textContent === "Blinks only" && document.getElementById("mode-notify-question").textContent === "Popups & blinks" && document.getElementById("mode-notify-done").textContent === "Blinks only" && document.getElementById("mode-notify-screenshots").textContent === "Popups & blinks" && document.getElementById("pref-shot-popup").checked === true`)
 	time.Sleep(180 * time.Millisecond)
 	saveShot(t, ws, "desktop-settings-notifications-tab-top.png")
 	evalJS(t, ws, `var m = document.querySelector(".settings-main"); m.scrollTop = m.scrollHeight; "ok"`)
@@ -1394,14 +1400,14 @@ func TestDesktopLiveWidgetNotificationsTabBrowser(t *testing.T) {
 
 	// Disable Private notifications separately.
 	evalJS(t, ws, `document.getElementById("pref-notify-private").click(); "ok"`)
-	waitJS(t, ws, `window.__mockPrefs.notifyPrivate === false && window.__mockPrefs.donePopupsEnabled === true && window.__mockPrefs.screenshotPopupsEnabled === true && window.__mockPrefs.notifySquads === true`)
+	waitJS(t, ws, `window.__mockPrefs.notifyPrivate === false && window.__mockPrefs.donePopupsEnabled === false && window.__mockPrefs.screenshotPopupsEnabled === true && window.__mockPrefs.notifySquads === true`)
 
-	// Disable Completed pop-up separately (leaves green blink active -> "Blinks only", without affecting Screenshots).
+	// Enable Completed pop-up separately (transitions from "Blinks only" to "Popups & blinks", without affecting Screenshots).
 	evalJS(t, ws, `document.getElementById("pref-done-popups").click(); "ok"`)
-	waitJS(t, ws, `window.__mockPrefs.donePopupsEnabled === false && window.__mockPrefs.doneFlashEnabled === true && document.getElementById("mode-notify-done").textContent === "Blinks only" && window.__mockPrefs.screenshotPopupsEnabled === true && window.__mockPrefs.shotBlinkEnabled === true && !document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted")`)
+	waitJS(t, ws, `window.__mockPrefs.donePopupsEnabled === true && window.__mockPrefs.doneFlashEnabled === true && document.getElementById("mode-notify-done").textContent === "Popups & blinks" && window.__mockPrefs.screenshotPopupsEnabled === true && window.__mockPrefs.shotBlinkEnabled === true && !document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted")`)
 
-	// Disable Screenshots pop-up separately and re-enable Completed pop-up -> #bg-shot-subrow dims accurately.
-	evalJS(t, ws, `document.getElementById("pref-screenshot-popups").click(); document.getElementById("pref-done-popups").click(); "ok"`)
+	// Disable Screenshots pop-up separately while Completed pop-up stays enabled -> #bg-shot-subrow dims accurately.
+	evalJS(t, ws, `document.getElementById("pref-screenshot-popups").click(); "ok"`)
 	waitJS(t, ws, `window.__mockPrefs.screenshotPopupsEnabled === false && window.__mockPrefs.shotBlinkEnabled === true && document.getElementById("mode-notify-screenshots").textContent === "Blinks only" && document.getElementById("bg-shot-subrow").classList.contains("is-popups-muted") && window.__mockPrefs.donePopupsEnabled === true && document.getElementById("mode-notify-done").textContent === "Popups & blinks"`)
 
 	// Quiet preset mutes pop-ups & blinks; toggling one Pop-up switch ON automatically re-enables master pop-ups.
@@ -1419,9 +1425,9 @@ func TestDesktopLiveWidgetNotificationsTabBrowser(t *testing.T) {
 	waitJS(t, ws, `document.getElementById("panel-animations").hidden === false && document.getElementById("panel-notifications").hidden === true`)
 	evalJS(t, ws, `document.querySelector('[data-settings-tab="notifications"]').click(); "ok"`)
 
-	// Reset defaults restores event toggles while preserving notifyPrivate=false.
+	// Reset defaults restores default event toggles (start/done pop-ups off, questions/screenshots on) while preserving notifyPrivate=false.
 	evalJS(t, ws, `document.getElementById("btn-reset-notifs").click(); "ok"`)
-	waitJS(t, ws, `window.__mockPrefs.notifyPrivate === false && window.__mockPrefs.shotPopupEnabled === true && window.__mockPrefs.donePopupsEnabled === true && window.__mockPrefs.screenshotPopupsEnabled === true && document.getElementById("mode-notify-done").textContent === "Popups & blinks" && document.getElementById("mode-notify-screenshots").textContent === "Popups & blinks" && !document.querySelector("#panel-notifications [data-popup-dependent]").classList.contains("is-popups-muted")`)
+	waitJS(t, ws, `window.__mockPrefs.notifyPrivate === false && window.__mockPrefs.shotPopupEnabled === true && window.__mockPrefs.startPopupsEnabled === false && window.__mockPrefs.questionPopupsEnabled === true && window.__mockPrefs.donePopupsEnabled === false && window.__mockPrefs.screenshotPopupsEnabled === true && document.getElementById("notif-preset-summary").textContent === "Default" && document.getElementById("mode-notify-done").textContent === "Blinks only" && document.getElementById("mode-notify-screenshots").textContent === "Popups & blinks" && !document.querySelector("#panel-notifications [data-popup-dependent]").classList.contains("is-popups-muted")`)
 
 	// Hash deep-link #notifications and legacy #popups both activate the Notifications tab on load.
 	cdpCall(t, ws, "Page.navigate", map[string]any{"url": fileServer.URL + "/settings.html#popups"})
@@ -1480,20 +1486,24 @@ func TestDesktopLiveWidgetNotificationsTabBrowser(t *testing.T) {
 	emit(`{ reason: "run_completed", run_id: "priv1", agents: [{ run_id: "priv1", label: "Private Refactor", prompt: "Private Refactor", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", stage_color: "#38bdf8", token_summary: "2.0k tokens", duration_label: "9s" }] }`)
 	waitJS(t, ws, `document.querySelector('[data-rail-dots] [data-run-id="priv1"] .agent-dot').classList.contains("is-flash-blue") && document.querySelector('[data-dock-tab="muted"]').hidden === true && document.querySelector("[data-shot-pop]").hidden === true`)
 
-	// Shared squad run STILL shows pop-ups while notifyPrivate=false.
+	// Shared squad screenshot STILL shows pop-ups while notifyPrivate=false (start/done pop-ups stay off by default).
 	emit(`{ reason: "run_started", run_id: "sq1", agents: [{ run_id: "sq1", label: "Squad Deploy", prompt: "Squad Deploy", visibility: "squad", is_mine: false, running: true, finalized: false, stage: "thinking", stage_label: "Thinking", stage_color: "#34d399", activity: "Deploying", token_summary: "900 tokens", duration_label: "1s" }] }`)
+	waitJS(t, ws, `document.querySelector('[data-rail-dots] [data-run-id="sq1"] .agent-dot').classList.contains("is-flash-yellow") && document.querySelector("[data-shot-pop]").hidden === true`)
+	emit(`{ reason: "screenshot", run_id: "sq1", agents: [{ run_id: "sq1", label: "Squad Deploy", prompt: "Squad Deploy", visibility: "squad", is_mine: false, running: true, finalized: false, stage: "capturing", stage_label: "Capturing screen", stage_color: "#34d399", activity: "Deploying", token_summary: "900 tokens", duration_label: "2s", latest_shot: { seq: 1, thumb_url: "` + svgThumb + `", caption: "Squad Shot" } }] }`)
 	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-title]").textContent.indexOf("Squad Deploy") >= 0`)
 
-	// Re-enable notifyPrivate -> private popup opens; turning notifyPrivate off closes open private popup immediately.
+	// Re-enable notifyPrivate -> private start/done still do NOT pop up by default, while private screenshot DOES pop up; turning notifyPrivate off closes open private popup immediately.
 	updatePrefs(`{ notifyPrivate: true }`)
 	emit(`{ reason: "run_started", run_id: "priv2", agents: [{ run_id: "priv2", label: "Private Live", prompt: "Private Live", visibility: "private", is_mine: true, running: true, finalized: false, stage: "thinking", stage_label: "Thinking", stage_color: "#34d399", activity: "Booting", token_summary: "500 tokens", duration_label: "1s" }] }`)
+	evalJS(t, ws, `document.querySelector("[data-shot-close]").click(); "ok"`)
+	emit(`{ reason: "screenshot", run_id: "priv2", agents: [{ run_id: "priv2", label: "Private Live", prompt: "Private Live", visibility: "private", is_mine: true, running: true, finalized: false, stage: "capturing", stage_label: "Capturing screen", stage_color: "#34d399", activity: "Viewing", token_summary: "600 tokens", duration_label: "2s", latest_shot: { seq: 1, thumb_url: "` + svgThumb + `", caption: "Private Live Shot" } }] }`)
 	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-title]").textContent.indexOf("Private Live") >= 0`)
 	updatePrefs(`{ notifyPrivate: false }`)
 	waitJS(t, ws, `document.querySelector("[data-shot-pop]").hidden === true`)
 
 	// Disable Completed only -> screenshot pops up & blinks, completion neither pops up nor blinks blue.
 	updatePrefs(`{ notifyPrivate: true, donePopupsEnabled: false, doneFlashEnabled: false, screenshotPopupsEnabled: true, shotBlinkEnabled: true }`)
-	emit(`{ reason: "screenshot", run_id: "priv2", agents: [{ run_id: "priv2", label: "Private Live", prompt: "Private Live", visibility: "private", is_mine: true, running: true, finalized: false, stage: "capturing", stage_label: "Capturing screen", stage_color: "#34d399", token_summary: "700 tokens", duration_label: "3s", latest_shot: { seq: 1, thumb_url: "` + svgThumb + `", caption: "Live Shot" } }] }`)
+	emit(`{ reason: "screenshot", run_id: "priv2", agents: [{ run_id: "priv2", label: "Private Live", prompt: "Private Live", visibility: "private", is_mine: true, running: true, finalized: false, stage: "capturing", stage_label: "Capturing screen", stage_color: "#34d399", token_summary: "700 tokens", duration_label: "3s", latest_shot: { seq: 2, thumb_url: "` + svgThumb + `", caption: "Live Shot" } }] }`)
 	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-flash-kind") === "shot" && document.querySelector('[data-rail-dots] [data-run-id="priv2"] .agent-dot').classList.contains("is-shot-blink")`)
 	evalJS(t, ws, `document.querySelector("[data-shot-close]").click(); "ok"`)
 	emit(`{ reason: "run_completed", run_id: "priv2", agents: [{ run_id: "priv2", label: "Private Live", prompt: "Private Live", visibility: "private", is_mine: true, running: false, finalized: true, status: "completed", status_label: "Completed", stage: "completed", stage_label: "Completed", stage_color: "#38bdf8", token_summary: "1.0k tokens", duration_label: "5s" }] }`)
@@ -1502,8 +1512,8 @@ func TestDesktopLiveWidgetNotificationsTabBrowser(t *testing.T) {
 		t.Fatalf("expected Completed disabled to block both popup and blue blink, got %s", got)
 	}
 
-	// Disable Screenshots only -> screenshot neither pops up nor blinks, completion still pops up (without thumbnail) and blinks blue.
-	updatePrefs(`{ notifyPrivate: true, donePopupsEnabled: true, doneFlashEnabled: true, screenshotPopupsEnabled: false, shotBlinkEnabled: false }`)
+	// Disable Screenshots only while enabling Start & Completed -> screenshot neither pops up nor blinks, completion still pops up (without thumbnail) and blinks blue.
+	updatePrefs(`{ notifyPrivate: true, startPopupsEnabled: true, donePopupsEnabled: true, doneFlashEnabled: true, screenshotPopupsEnabled: false, shotBlinkEnabled: false }`)
 	emit(`{ reason: "run_started", run_id: "priv3", agents: [{ run_id: "priv3", label: "Private Done Only", prompt: "Private Done Only", visibility: "private", is_mine: true, running: true, finalized: false, stage: "thinking", stage_label: "Thinking", stage_color: "#34d399", activity: "Working", token_summary: "300 tokens", duration_label: "1s" }] }`)
 	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden`)
 	evalJS(t, ws, `document.querySelector("[data-shot-close]").click(); "ok"`)
@@ -1943,6 +1953,7 @@ func TestLiveWidgetBlueStartRailSectionsAndDoneLingerBrowser(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized())`)
+	evalJS(t, ws, `window.__agentDock.updatePrefs({ startPopupsEnabled: true, donePopupsEnabled: true }); "ok"`)
 
 	evalJS(t, ws, `(function(){
 		var realNow = Date.now.bind(Date);
@@ -2370,6 +2381,7 @@ func TestLiveWidgetOpenPopupDotSyncAndTransitionBrowser(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)
 	waitJS(t, ws, `!!(window.__agentDock && window.__agentDock.isInitialized && window.__agentDock.isInitialized())`)
+	evalJS(t, ws, `window.__agentDock.updatePrefs({ startPopupsEnabled: true, donePopupsEnabled: true }); "ok"`)
 
 	evalJS(t, ws, `(function(){
 		var realNow = Date.now.bind(Date);

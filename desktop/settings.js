@@ -420,9 +420,9 @@
 
   function detectNotificationPreset(p) {
     const popMaster = p.shotPopupEnabled !== false;
-    const sp = popMaster && p.startPopupsEnabled !== false;
+    const sp = popMaster && p.startPopupsEnabled === true;
     const qp = popMaster && p.questionPopupsEnabled !== false;
-    const dp = popMaster && p.donePopupsEnabled !== false;
+    const dp = popMaster && p.donePopupsEnabled === true;
     const shp = popMaster && p.screenshotPopupsEnabled !== false;
     const sf = p.startFlashEnabled !== false;
     const qf = p.questionFlashEnabled !== false;
@@ -440,24 +440,24 @@
     if (preset === "question_shot") return "Questions & Screenshots";
     if (preset === "quiet") return "Quiet";
     const popMaster = p.shotPopupEnabled !== false;
-    const anyPop =
-      popMaster &&
-      (p.startPopupsEnabled !== false ||
-        p.questionPopupsEnabled !== false ||
-        p.donePopupsEnabled !== false ||
-        p.screenshotPopupsEnabled !== false);
-    const anyFlash =
-      p.startFlashEnabled !== false ||
-      p.questionFlashEnabled !== false ||
-      p.doneFlashEnabled !== false ||
-      p.shotBlinkEnabled !== false;
+    const sp = popMaster && p.startPopupsEnabled === true;
+    const qp = popMaster && p.questionPopupsEnabled !== false;
+    const dp = popMaster && p.donePopupsEnabled === true;
+    const shp = popMaster && p.screenshotPopupsEnabled !== false;
+    const sf = p.startFlashEnabled !== false;
+    const qf = p.questionFlashEnabled !== false;
+    const df = p.doneFlashEnabled !== false;
+    const shf = p.shotBlinkEnabled !== false;
+    if (!sp && qp && !dp && shp && sf && qf && df && shf) return "Default";
+    const anyPop = sp || qp || dp || shp;
+    const anyFlash = sf || qf || df || shf;
     if (!anyPop && anyFlash) return "Custom · Blinks only";
     if (anyPop && !anyFlash) return "Custom · Popups only";
     const active = [];
-    if ((popMaster && p.startPopupsEnabled !== false) || p.startFlashEnabled !== false) active.push("Start");
-    if ((popMaster && p.questionPopupsEnabled !== false) || p.questionFlashEnabled !== false) active.push("Questions");
-    if ((popMaster && p.donePopupsEnabled !== false) || p.doneFlashEnabled !== false) active.push("Done");
-    if ((popMaster && p.screenshotPopupsEnabled !== false) || p.shotBlinkEnabled !== false) active.push("Shots");
+    if (sp || sf) active.push("Start");
+    if (qp || qf) active.push("Questions");
+    if (dp || df) active.push("Done");
+    if (shp || shf) active.push("Shots");
     return active.length > 0 ? "Custom · " + active.join(", ") : "Quiet";
   }
 
@@ -483,7 +483,7 @@
 
   function syncEventNotifToggles(p) {
     const popMaster = p.shotPopupEnabled !== false;
-    const sp = popMaster && p.startPopupsEnabled !== false;
+    const sp = popMaster && p.startPopupsEnabled === true;
     const sf = p.startFlashEnabled !== false;
     updateEventModeBadge(modeNotifyStartEl, sp, sf);
 
@@ -491,7 +491,7 @@
     const qf = p.questionFlashEnabled !== false;
     updateEventModeBadge(modeNotifyQuestionEl, qp, qf);
 
-    const dp = popMaster && p.donePopupsEnabled !== false;
+    const dp = popMaster && p.donePopupsEnabled === true;
     const df = p.doneFlashEnabled !== false;
     updateEventModeBadge(modeNotifyDoneEl, dp, df);
 
@@ -615,9 +615,9 @@
 
     shotBlinkEl.checked = p.shotBlinkEnabled !== false;
     shotPopupEl.checked = p.shotPopupEnabled !== false;
-    if (startPopupsEl) startPopupsEl.checked = p.startPopupsEnabled !== false;
+    if (startPopupsEl) startPopupsEl.checked = p.startPopupsEnabled === true;
     if (questionPopupsEl) questionPopupsEl.checked = p.questionPopupsEnabled !== false;
-    if (donePopupsEl) donePopupsEl.checked = p.donePopupsEnabled !== false;
+    if (donePopupsEl) donePopupsEl.checked = p.donePopupsEnabled === true;
     if (screenshotPopupsEl) screenshotPopupsEl.checked = p.screenshotPopupsEnabled !== false;
     if (bgShotPopupEl) bgShotPopupEl.checked = p.backgroundShotPopupEnabled !== false;
     shotSecEl.value = String(p.shotPopupSec ?? 4.8);
@@ -803,9 +803,9 @@
       flashSpeedMs: Number(flashSpeedEl.value),
       shotBlinkEnabled: !!shotBlinkEl.checked,
       shotPopupEnabled: !!shotPopupEl.checked,
-      startPopupsEnabled: startPopupsEl ? !!startPopupsEl.checked : true,
+      startPopupsEnabled: startPopupsEl ? !!startPopupsEl.checked : false,
       questionPopupsEnabled: questionPopupsEl ? !!questionPopupsEl.checked : true,
-      donePopupsEnabled: donePopupsEl ? !!donePopupsEl.checked : true,
+      donePopupsEnabled: donePopupsEl ? !!donePopupsEl.checked : false,
       screenshotPopupsEnabled: screenshotPopupsEl ? !!screenshotPopupsEl.checked : true,
       backgroundShotPopupEnabled: bgShotPopupEl ? !!bgShotPopupEl.checked : true,
       shotPopupSec: Number(shotSecEl.value),

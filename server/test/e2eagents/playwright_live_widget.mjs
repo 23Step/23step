@@ -1362,7 +1362,11 @@ async function main() {
 
     report.phases.push("7_owner_self_runs_always_unmuted");
 
-    // 9. Phase 8: Finalize ownerSquad & ownerTeam -> real-time run_completed moves them to Completed with green flash!
+    // 9. Phase 8: Finalize ownerSquad & ownerTeam -> real-time run_completed moves them to Completed without opening a done pop-up by default!
+    await Promise.all([
+      instances.squadmate.dismissShotPop(),
+      instances.teammate.dismissShotPop(),
+    ]);
     await instances.squadmate.clickTab("live");
     await instances.teammate.clickTab("live");
     await Promise.all([
@@ -1387,6 +1391,11 @@ async function main() {
         return doneKeys.has(ownerTeam.sessionID) && !doneKeys.has(ownerSquad.sessionID);
       },
       20000,
+    );
+    assert(
+      (await instances.squadmate.state()).shotPop.hidden === true &&
+        (await instances.teammate.state()).shotPop.hidden === true,
+      "completion pop-ups must stay off by default when runs finalize",
     );
 
     report.phases.push("8_live_completion_transition_across_members");
@@ -1576,7 +1585,8 @@ async function main() {
     // 12. Phase 11: Real per-harness prompt hooks -> real Electron Live Widget GUI latency check.
     // Verifies that Claude Code, OpenAI Codex, Cursor (live async FIFO queue), Gemini CLI,
     // Antigravity (Turn 1 & Turn 2), and Cline each surface a live foreground run with the real
-    // prompt title & start popup quickly after submitting a prompt (before any Stop hook fires).
+    // prompt title quickly after submitting a prompt (before any Stop hook fires), while keeping
+    // run-started pop-ups suppressed under the default preferences.
     const repoRoot = path.resolve(opts.desktopDir, "..");
     const agentsHook = path.join(repoRoot, ".agents", "hooks", "step23_otel.py");
     const cursorHook = path.join(repoRoot, ".cursor", "hooks", "step23_otel.py");
@@ -1714,8 +1724,7 @@ async function main() {
           const row = st.runningRows.find((r) => r.text.includes(promptTitle));
           if (!row || !row.runID) return false;
           const onRail = st.railIDs.some((d) => d.runID === row.runID);
-          const popReady = !st.shotPop.hidden && st.shotPop.kind === "start" && st.shotPop.title.includes(promptTitle);
-          return onRail && popReady ? row.runID : false;
+          return onRail ? row.runID : false;
         },
         maxPromptLatencyMs,
         100,
@@ -1724,6 +1733,10 @@ async function main() {
       assert(
         elapsedMs <= maxPromptLatencyMs,
         `[${hc.id}] Electron live widget took ${elapsedMs}ms (> ${maxPromptLatencyMs}ms) to show run after prompt`,
+      );
+      assert(
+        (await instances.owner.state()).shotPop.hidden === true,
+        `[${hc.id}] default settings must not open a run-started pop-up`,
       );
       report.harness_prompt_latency_ms[hc.id] = elapsedMs;
       const runRec = { runID: foundRunID, role: "owner", finalized: false };

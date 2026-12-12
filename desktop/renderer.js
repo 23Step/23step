@@ -29,9 +29,9 @@
     flashSpeedMs: 560,
     shotBlinkEnabled: true,
     shotPopupEnabled: true,
-    startPopupsEnabled: true,
+    startPopupsEnabled: false,
     questionPopupsEnabled: true,
-    donePopupsEnabled: true,
+    donePopupsEnabled: false,
     screenshotPopupsEnabled: true,
     backgroundShotPopupEnabled: true,
     shotPopupSec: 4.8,
@@ -164,13 +164,13 @@
     return shotPopMs();
   }
   function canShowStartPopup() {
-    return !!prefs.shotPopupEnabled && prefs.startPopupsEnabled !== false;
+    return !!prefs.shotPopupEnabled && prefs.startPopupsEnabled === true;
   }
   function canShowQuestionPopup() {
     return !!prefs.shotPopupEnabled && prefs.questionPopupsEnabled !== false;
   }
   function canShowDonePopup() {
-    return !!prefs.shotPopupEnabled && prefs.donePopupsEnabled !== false;
+    return !!prefs.shotPopupEnabled && prefs.donePopupsEnabled === true;
   }
   function isPrivateNotifEnabled() {
     return prefs.notifyPrivate !== false;
@@ -196,9 +196,9 @@
   function detectNotificationPreset(p) {
     const src = p || prefs;
     const popMaster = src.shotPopupEnabled !== false;
-    const sp = popMaster && src.startPopupsEnabled !== false;
+    const sp = popMaster && src.startPopupsEnabled === true;
     const qp = popMaster && src.questionPopupsEnabled !== false;
-    const dp = popMaster && src.donePopupsEnabled !== false;
+    const dp = popMaster && src.donePopupsEnabled === true;
     const shp = popMaster && src.screenshotPopupsEnabled !== false;
     const sf = src.startFlashEnabled !== false;
     const qf = src.questionFlashEnabled !== false;
@@ -217,24 +217,24 @@
     if (preset === "question_shot") return "Questions & Screenshots";
     if (preset === "quiet") return "Quiet";
     const popMaster = src.shotPopupEnabled !== false;
-    const anyPop =
-      popMaster &&
-      (src.startPopupsEnabled !== false ||
-        src.questionPopupsEnabled !== false ||
-        src.donePopupsEnabled !== false ||
-        src.screenshotPopupsEnabled !== false);
-    const anyFlash =
-      src.startFlashEnabled !== false ||
-      src.questionFlashEnabled !== false ||
-      src.doneFlashEnabled !== false ||
-      src.shotBlinkEnabled !== false;
+    const sp = popMaster && src.startPopupsEnabled === true;
+    const qp = popMaster && src.questionPopupsEnabled !== false;
+    const dp = popMaster && src.donePopupsEnabled === true;
+    const shp = popMaster && src.screenshotPopupsEnabled !== false;
+    const sf = src.startFlashEnabled !== false;
+    const qf = src.questionFlashEnabled !== false;
+    const df = src.doneFlashEnabled !== false;
+    const shf = src.shotBlinkEnabled !== false;
+    if (!sp && qp && !dp && shp && sf && qf && df && shf) return "Default";
+    const anyPop = sp || qp || dp || shp;
+    const anyFlash = sf || qf || df || shf;
     if (!anyPop && anyFlash) return "Blinks only";
     if (anyPop && !anyFlash) return "Popups only";
     const active = [];
-    if ((popMaster && src.startPopupsEnabled !== false) || src.startFlashEnabled !== false) active.push("Start");
-    if ((popMaster && src.questionPopupsEnabled !== false) || src.questionFlashEnabled !== false) active.push("Questions");
-    if ((popMaster && src.donePopupsEnabled !== false) || src.doneFlashEnabled !== false) active.push("Done");
-    if ((popMaster && src.screenshotPopupsEnabled !== false) || src.shotBlinkEnabled !== false) active.push("Shots");
+    if (sp || sf) active.push("Start");
+    if (qp || qf) active.push("Questions");
+    if (dp || df) active.push("Done");
+    if (shp || shf) active.push("Shots");
     return active.length > 0 ? active.join(", ") : "Quiet";
   }
 
@@ -1067,7 +1067,7 @@
   function syncNotifDrawerUi() {
     const preset = detectNotificationPreset(prefs);
     const summary = formatNotificationSummary(prefs);
-    const filtered = preset !== "all";
+    const filtered = preset !== "all" && summary !== "Default";
     if (notifSummaryEl) notifSummaryEl.textContent = summary;
     if (notifToggleBtn) {
       notifToggleBtn.title = filtered
@@ -1082,9 +1082,9 @@
     }
     const popMaster = prefs.shotPopupEnabled !== false;
     const stageState = {
-      start: (popMaster && prefs.startPopupsEnabled !== false) || prefs.startFlashEnabled !== false,
+      start: (popMaster && prefs.startPopupsEnabled === true) || prefs.startFlashEnabled !== false,
       question: (popMaster && prefs.questionPopupsEnabled !== false) || prefs.questionFlashEnabled !== false,
-      done: (popMaster && prefs.donePopupsEnabled !== false) || prefs.doneFlashEnabled !== false,
+      done: (popMaster && prefs.donePopupsEnabled === true) || prefs.doneFlashEnabled !== false,
       shot: (popMaster && prefs.screenshotPopupsEnabled !== false) || prefs.shotBlinkEnabled !== false,
     };
     for (const inp of notifStageInputs) {

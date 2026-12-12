@@ -185,7 +185,7 @@
         <div class="preset-box">
           <div class="preset-head">
             <span class="preset-label">Quick presets</span>
-            <span class="preset-active-label" id="notif-preset-summary">All</span>
+            <span class="preset-active-label" id="notif-preset-summary">Default</span>
           </div>
           <div class="preset-chips" role="group" aria-label="Notification event presets">
             <button type="button" class="preset-chip" data-notif-preset="all">All</button>
@@ -202,12 +202,12 @@
 
           <div class="notif-matrix-row">
             <div class="setting-info">
-              <span class="setting-title notif-title-row"><span class="notif-event-dot is-start" aria-hidden="true"></span>Run started <span class="notif-mode-badge" id="mode-notify-start">Popups &amp; blinks</span></span>
+              <span class="setting-title notif-title-row"><span class="notif-event-dot is-start" aria-hidden="true"></span>Run started <span class="notif-mode-badge is-partial" id="mode-notify-start">Blinks only</span></span>
               <span class="setting-desc">When an agent or plugin run starts.</span>
             </div>
             <div class="notif-matrix-cell" data-popup-dependent>
               <label class="switch" title="Run started preview pop-up card">
-                <input id="pref-start-popups" type="checkbox" checked aria-label="Run started preview popups">
+                <input id="pref-start-popups" type="checkbox" aria-label="Run started preview popups">
                 <span class="switch-track"></span>
               </label>
             </div>
@@ -228,12 +228,12 @@
 
           <div class="notif-matrix-row">
             <div class="setting-info">
-              <span class="setting-title notif-title-row"><span class="notif-event-dot is-done" aria-hidden="true"></span>Completed <span class="notif-mode-badge" id="mode-notify-done">Popups &amp; blinks</span></span>
+              <span class="setting-title notif-title-row"><span class="notif-event-dot is-done" aria-hidden="true"></span>Completed <span class="notif-mode-badge is-partial" id="mode-notify-done">Blinks only</span></span>
               <span class="setting-desc">When an agent or plugin run finishes.</span>
             </div>
             <div class="notif-matrix-cell" data-popup-dependent>
               <label class="switch" title="Completion preview pop-up card">
-                <input id="pref-done-popups" type="checkbox" checked aria-label="Completion preview popups">
+                <input id="pref-done-popups" type="checkbox" aria-label="Completion preview popups">
                 <span class="switch-track"></span>
               </label>
             </div>

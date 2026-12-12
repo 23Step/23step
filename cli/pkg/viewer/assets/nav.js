@@ -288,9 +288,9 @@
     flashSpeedMs: 560,
     shotBlinkEnabled: true,
     shotPopupEnabled: true,
-    startPopupsEnabled: true,
+    startPopupsEnabled: false,
     questionPopupsEnabled: true,
-    donePopupsEnabled: true,
+    donePopupsEnabled: false,
     screenshotPopupsEnabled: true,
     backgroundShotPopupEnabled: true,
     shotPopupSec: 4.8,
@@ -336,9 +336,9 @@
   function detectNotificationPreset(p) {
     var src = p || DEFAULT_UI_PREFS;
     var popMaster = src.shotPopupEnabled !== false;
-    var sp = popMaster && src.startPopupsEnabled !== false;
+    var sp = popMaster && src.startPopupsEnabled === true;
     var qp = popMaster && src.questionPopupsEnabled !== false;
-    var dp = popMaster && src.donePopupsEnabled !== false;
+    var dp = popMaster && src.donePopupsEnabled === true;
     var shp = popMaster && src.screenshotPopupsEnabled !== false;
     var sf = src.startFlashEnabled !== false;
     var qf = src.questionFlashEnabled !== false;
@@ -357,15 +357,24 @@
     if (preset === "question_shot") return "Questions & Screenshots";
     if (preset === "quiet") return "Quiet";
     var popMaster = src.shotPopupEnabled !== false;
-    var anyPop = popMaster && (src.startPopupsEnabled !== false || src.questionPopupsEnabled !== false || src.donePopupsEnabled !== false || src.screenshotPopupsEnabled !== false);
-    var anyFlash = src.startFlashEnabled !== false || src.questionFlashEnabled !== false || src.doneFlashEnabled !== false || src.shotBlinkEnabled !== false;
+    var sp = popMaster && src.startPopupsEnabled === true;
+    var qp = popMaster && src.questionPopupsEnabled !== false;
+    var dp = popMaster && src.donePopupsEnabled === true;
+    var shp = popMaster && src.screenshotPopupsEnabled !== false;
+    var sf = src.startFlashEnabled !== false;
+    var qf = src.questionFlashEnabled !== false;
+    var df = src.doneFlashEnabled !== false;
+    var shf = src.shotBlinkEnabled !== false;
+    if (!sp && qp && !dp && shp && sf && qf && df && shf) return "Default";
+    var anyPop = sp || qp || dp || shp;
+    var anyFlash = sf || qf || df || shf;
     if (!anyPop && anyFlash) return "Blinks only";
     if (anyPop && !anyFlash) return "Popups only";
     var active = [];
-    if ((popMaster && src.startPopupsEnabled !== false) || src.startFlashEnabled !== false) active.push("Start");
-    if ((popMaster && src.questionPopupsEnabled !== false) || src.questionFlashEnabled !== false) active.push("Questions");
-    if ((popMaster && src.donePopupsEnabled !== false) || src.doneFlashEnabled !== false) active.push("Done");
-    if ((popMaster && src.screenshotPopupsEnabled !== false) || src.shotBlinkEnabled !== false) active.push("Shots");
+    if (sp || sf) active.push("Start");
+    if (qp || qf) active.push("Questions");
+    if (dp || df) active.push("Done");
+    if (shp || shf) active.push("Shots");
     return active.length > 0 ? active.join(", ") : "Quiet";
   }
 
@@ -800,13 +809,13 @@
     return kind === "done" ? donePopMs() : shotPopMs();
   }
   function canShowStartPopup() {
-    return !!prefs.shotPopupEnabled && prefs.startPopupsEnabled !== false;
+    return !!prefs.shotPopupEnabled && prefs.startPopupsEnabled === true;
   }
   function canShowQuestionPopup() {
     return !!prefs.shotPopupEnabled && prefs.questionPopupsEnabled !== false;
   }
   function canShowDonePopup() {
-    return !!prefs.shotPopupEnabled && prefs.donePopupsEnabled !== false;
+    return !!prefs.shotPopupEnabled && prefs.donePopupsEnabled === true;
   }
   function isPrivateNotifEnabled() {
     return prefs.notifyPrivate !== false;
@@ -1336,7 +1345,7 @@
         '<div class="agent-notif-drawer" id="agent-notif-drawer" data-notif-drawer hidden>' +
           '<div class="agent-notif-head">' +
             '<span class="agent-notif-heading">Notify on</span>' +
-            '<span class="agent-notif-summary" data-notif-summary>All</span>' +
+            '<span class="agent-notif-summary" data-notif-summary>Default</span>' +
           '</div>' +
           '<div class="agent-notif-presets" role="group" aria-label="Notification presets">' +
             '<button type="button" class="agent-notif-preset" data-notif-preset="all">All</button>' +
@@ -1603,7 +1612,7 @@
   function syncNotifDrawerUi() {
     var preset = detectNotificationPreset(prefs);
     var summary = formatNotificationSummary(prefs);
-    var filtered = preset !== "all";
+    var filtered = preset !== "all" && summary !== "Default";
     if (notifSummaryEl) notifSummaryEl.textContent = summary;
     if (notifToggleBtn) {
       notifToggleBtn.title = filtered ? ("Tune live notifications (" + summary + ")") : "Tune live notifications";
@@ -1616,9 +1625,9 @@
     }
     var popMaster = prefs.shotPopupEnabled !== false;
     var stageState = {
-      start: (popMaster && prefs.startPopupsEnabled !== false) || prefs.startFlashEnabled !== false,
+      start: (popMaster && prefs.startPopupsEnabled === true) || prefs.startFlashEnabled !== false,
       question: (popMaster && prefs.questionPopupsEnabled !== false) || prefs.questionFlashEnabled !== false,
-      done: (popMaster && prefs.donePopupsEnabled !== false) || prefs.doneFlashEnabled !== false,
+      done: (popMaster && prefs.donePopupsEnabled === true) || prefs.doneFlashEnabled !== false,
       shot: (popMaster && prefs.screenshotPopupsEnabled !== false) || prefs.shotBlinkEnabled !== false
     };
     for (var si = 0; si < notifStageInputs.length; si++) {
@@ -8234,13 +8243,13 @@
       }
     };
     var ovPopMaster = prefs.shotPopupEnabled !== false;
-    var ovSp = ovPopMaster && prefs.startPopupsEnabled !== false;
+    var ovSp = ovPopMaster && prefs.startPopupsEnabled === true;
     var ovSf = prefs.startFlashEnabled !== false;
     updateOverlayModeBadge(dom.modeNotifyStartEl, ovSp, ovSf);
     var ovQp = ovPopMaster && prefs.questionPopupsEnabled !== false;
     var ovQf = prefs.questionFlashEnabled !== false;
     updateOverlayModeBadge(dom.modeNotifyQuestionEl, ovQp, ovQf);
-    var ovDp = ovPopMaster && prefs.donePopupsEnabled !== false;
+    var ovDp = ovPopMaster && prefs.donePopupsEnabled === true;
     var ovDf = prefs.doneFlashEnabled !== false;
     updateOverlayModeBadge(dom.modeNotifyDoneEl, ovDp, ovDf);
     var ovShp = ovPopMaster && prefs.screenshotPopupsEnabled !== false;
@@ -8278,9 +8287,9 @@
     if (dom.valFlashSpeed) dom.valFlashSpeed.textContent = String(prefs.flashSpeedMs) + "ms";
     if (dom.shotBlinkEl) dom.shotBlinkEl.checked = prefs.shotBlinkEnabled !== false;
     if (dom.shotPopupEl) dom.shotPopupEl.checked = prefs.shotPopupEnabled !== false;
-    if (dom.startPopupsEl) dom.startPopupsEl.checked = prefs.startPopupsEnabled !== false;
+    if (dom.startPopupsEl) dom.startPopupsEl.checked = prefs.startPopupsEnabled === true;
     if (dom.questionPopupsEl) dom.questionPopupsEl.checked = prefs.questionPopupsEnabled !== false;
-    if (dom.donePopupsEl) dom.donePopupsEl.checked = prefs.donePopupsEnabled !== false;
+    if (dom.donePopupsEl) dom.donePopupsEl.checked = prefs.donePopupsEnabled === true;
     if (dom.screenshotPopupsEl) dom.screenshotPopupsEl.checked = prefs.screenshotPopupsEnabled !== false;
     if (dom.bgShotPopupEl) dom.bgShotPopupEl.checked = prefs.backgroundShotPopupEnabled !== false;
     if (dom.shotSecEl) dom.shotSecEl.value = String(prefs.shotPopupSec);
@@ -8498,9 +8507,9 @@
             flashSpeedMs: d.flashSpeedEl ? Number(d.flashSpeedEl.value) : 560,
             shotBlinkEnabled: d.shotBlinkEl ? !!d.shotBlinkEl.checked : true,
             shotPopupEnabled: d.shotPopupEl ? !!d.shotPopupEl.checked : true,
-            startPopupsEnabled: d.startPopupsEl ? !!d.startPopupsEl.checked : true,
+            startPopupsEnabled: d.startPopupsEl ? !!d.startPopupsEl.checked : false,
             questionPopupsEnabled: d.questionPopupsEl ? !!d.questionPopupsEl.checked : true,
-            donePopupsEnabled: d.donePopupsEl ? !!d.donePopupsEl.checked : true,
+            donePopupsEnabled: d.donePopupsEl ? !!d.donePopupsEl.checked : false,
             screenshotPopupsEnabled: d.screenshotPopupsEl ? !!d.screenshotPopupsEl.checked : true,
             backgroundShotPopupEnabled: d.bgShotPopupEl ? !!d.bgShotPopupEl.checked : true,
             shotPopupSec: d.shotSecEl ? Number(d.shotSecEl.value) : 4.8,

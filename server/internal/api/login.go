@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/23Step/23step/cli/pkg/viewer"
 	"github.com/23Step/23step/server/internal/tenant"
 )
 
@@ -556,6 +557,28 @@ func (s *Server) humanSignInRequired(action string) string {
 	}
 }
 
+func (s *Server) agentMCPEndpoint(r *http.Request) string {
+	if s.statusMCPURL != "" {
+		return strings.TrimRight(s.statusMCPURL, "/") + "/mcp"
+	}
+	for _, cand := range []string{s.appURL, s.publicBase} {
+		low := strings.ToLower(strings.TrimSpace(cand))
+		if strings.Contains(low, "app.23step.com") || strings.Contains(low, "api.23step.com") || strings.Contains(low, "mcp.23step.com") {
+			return "https://mcp.23step.com/mcp"
+		}
+	}
+	if r != nil {
+		lowHost := strings.ToLower(strings.TrimSpace(r.Host))
+		if strings.Contains(lowHost, "app.23step.com") || strings.Contains(lowHost, "api.23step.com") || strings.Contains(lowHost, "mcp.23step.com") {
+			return "https://mcp.23step.com/mcp"
+		}
+	}
+	if res := strings.TrimRight(s.defaultMCPResource(r), "/"); res != "" {
+		return res + "/mcp"
+	}
+	return "https://mcp.23step.com/mcp"
+}
+
 func (s *Server) writeOAuthBootstrap(w http.ResponseWriter, r *http.Request, next string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -564,6 +587,9 @@ func (s *Server) writeOAuthBootstrap(w http.ResponseWriter, r *http.Request, nex
 	view := s.oauthView(next, "")
 	if r != nil {
 		view["Header"] = s.pageHeader(r, "")
+		instr := viewer.CloudLoginAgentInstructions(s.agentMCPEndpoint(r))
+		view["AgentMeta"] = template.HTML(viewer.AgentMCPMetaTag(instr))
+		view["AgentHint"] = template.HTML(viewer.AgentMCPHiddenBlock(instr))
 	}
 	_ = oauthBootstrapTmpl.Execute(w, view)
 }
@@ -578,6 +604,11 @@ func (s *Server) writeAuthChooser(w http.ResponseWriter, r *http.Request, next s
 	w.WriteHeader(http.StatusOK)
 	view := s.oauthView(next, "")
 	view["Header"] = s.pageHeader(r, "")
+	if r != nil {
+		instr := viewer.CloudLoginAgentInstructions(s.agentMCPEndpoint(r))
+		view["AgentMeta"] = template.HTML(viewer.AgentMCPMetaTag(instr))
+		view["AgentHint"] = template.HTML(viewer.AgentMCPHiddenBlock(instr))
+	}
 	_ = authChooserTmpl.Execute(w, view)
 }
 
@@ -633,6 +664,7 @@ func (s *Server) oauthView(next, message string) map[string]any {
 	if hasGoogle && multiAuth > 1 {
 		googleHref = "/auth/google/start?next=" + url.QueryEscape(next)
 	}
+	loginAgentInstr := viewer.CloudLoginAgentInstructions(s.agentMCPEndpoint(nil))
 	return map[string]any{
 		"Next":          next,
 		"NextJSON":      template.JS(encoded),
@@ -654,6 +686,8 @@ func (s *Server) oauthView(next, message string) map[string]any {
 		"GoogleLogo":    template.HTML(googleLogoSVG),
 		"MicrosoftLogo": template.HTML(microsoftLogoSVG),
 		"GitHubLogo":    template.HTML(githubLogoSVG),
+		"AgentMeta":     template.HTML(viewer.AgentMCPMetaTag(loginAgentInstr)),
+		"AgentHint":     template.HTML(viewer.AgentMCPHiddenBlock(loginAgentInstr)),
 	}
 }
 
@@ -670,12 +704,14 @@ __SMARTLOOK__
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">
+{{.AgentMeta}}
 <title>Sign in · 23step</title>
 __APP_HEAD__
 </head>
 <body class="gate-page">
 {{.Header}}
 <main class="gate">
+  {{.AgentHint}}
   {{if .HasMultiAuth}}
   <section class="card" id="chooser">
     <div class="gate-mark" aria-hidden="true"><img src="/app/mark.png" width="28" height="28" alt=""></div>
@@ -780,12 +816,14 @@ __SMARTLOOK__
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">
+{{.AgentMeta}}
 <title>Sign in · 23step</title>
 __APP_HEAD__
 </head>
 <body class="gate-page">
 {{.Header}}
 <main class="gate">
+  {{.AgentHint}}
   <section class="card">
     <div class="gate-mark" aria-hidden="true"><img src="/app/mark.png" width="28" height="28" alt=""></div>
     <h1>Sign in</h1>
@@ -810,12 +848,14 @@ __SMARTLOOK__
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">
+{{.AgentMeta}}
 <title>Sign in · 23step</title>
 __APP_HEAD__
 </head>
 <body class="gate-page">
 {{.Header}}
 <main class="gate">
+  {{.AgentHint}}
   <section class="card">
     <div class="gate-mark" aria-hidden="true"><img src="/app/mark.png" width="28" height="28" alt=""></div>
     <h1>Sign-in did not finish</h1>

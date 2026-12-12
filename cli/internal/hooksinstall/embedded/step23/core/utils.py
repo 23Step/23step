@@ -17,6 +17,8 @@ import urllib.request
 _ASK_USER_TOOL_NAMES = {
     "askuserquestion",
     "ask_user_question",
+    "ask_user_in_23step",
+    "askuserin23step",
     "ask_question",
     "askquestion",
     "ask_user",

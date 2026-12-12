@@ -67,7 +67,7 @@ func (s *Server) handleMCPPreflight(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Vary", "Origin")
 	}
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, X-23step-Ask")
 	w.Header().Set("Access-Control-Max-Age", "600")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -124,9 +124,6 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-	defer cancel()
-
 	var req localMCPRPCRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
@@ -137,7 +134,17 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, rpcErr := s.dispatchLocalMCP(ctx, s.baseURL(r), req)
+	askOptIn := localMCPRequestHasAskOptIn(r) || s.localAskIn23stepEnabled(r.Context())
+	reqTimeout := 45 * time.Second
+	if req.Method == "tools/call" {
+		if waitDur, ok := parseLocalMCPAskWait(req.Params); ok {
+			reqTimeout = waitDur + 10*time.Second
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), reqTimeout)
+	defer cancel()
+
+	result, rpcErr := s.dispatchLocalMCP(ctx, s.baseURL(r), req, askOptIn)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
@@ -164,10 +171,14 @@ func negotiateLocalMCPProtocol(raw json.RawMessage) string {
 	return localMCPProtocolVersion
 }
 
-func (s *Server) dispatchLocalMCP(ctx context.Context, baseURL string, req localMCPRPCRequest) (any, any) {
+func (s *Server) dispatchLocalMCP(ctx context.Context, baseURL string, req localMCPRPCRequest, askOptIn bool) (any, any) {
 	switch req.Method {
 	case "initialize":
 		ver := firstNonEmpty(s.cfg.Version, "dev")
+		instr := localMCPInstructions
+		if askOptIn {
+			instr += " Interactive questions (opted in): call ask_user_in_23step(questions=[...], run_id=...) when you need clarifying input from the user so they can answer directly in the 23step Web UI or Desktop Overlay."
+		}
 		return map[string]any{
 			"protocolVersion": negotiateLocalMCPProtocol(req.Params),
 			"capabilities": map[string]any{
@@ -178,14 +189,14 @@ func (s *Server) dispatchLocalMCP(ctx context.Context, baseURL string, req local
 				"name":    "23step-local",
 				"version": ver,
 			},
-			"instructions": localMCPInstructions,
+			"instructions": instr,
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": localMCPToolDefs()}, nil
+		return map[string]any{"tools": localMCPToolDefs(askOptIn)}, nil
 	case "tools/call":
-		return s.callLocalMCPTool(ctx, baseURL, req.Params)
+		return s.callLocalMCPTool(ctx, baseURL, req.Params, askOptIn)
 	case "resources/templates/list":
 		return map[string]any{"resourceTemplates": localMCPResourceTemplates()}, nil
 	case "resources/list":
@@ -197,14 +208,14 @@ func (s *Server) dispatchLocalMCP(ctx context.Context, baseURL string, req local
 	}
 }
 
-func localMCPToolDefs() []map[string]any {
+func localMCPToolDefs(includeAskUser bool) []map[string]any {
 	ro := map[string]any{"readOnlyHint": true}
 	rw := map[string]any{"readOnlyHint": false, "destructiveHint": false}
 	runID := map[string]any{
 		"type":        "string",
 		"description": "Run ID, /s/<id> URL, /app/runs/<id> URL, or /app/sessions/<id> URL.",
 	}
-	return []map[string]any{
+	defs := []map[string]any{
 		{
 			"name":        "get_run_summary",
 			"description": "Compact <400-token run manifest (status, session/agent/repo/harness/model metadata, failed steps, modified files, annotations, 1-line steps). Accepts a run ID, /s/<id> URL, or /app/sessions/<id> URL; omit run_id to list recent runs or pass view=\"sessions\" to list sessions.",
@@ -359,9 +370,13 @@ func localMCPToolDefs() []map[string]any {
 			},
 		},
 	}
+	if includeAskUser {
+		defs = append(defs, localMCPAskUserToolDef())
+	}
+	return defs
 }
 
-func (s *Server) callLocalMCPTool(ctx context.Context, baseURL string, raw json.RawMessage) (any, any) {
+func (s *Server) callLocalMCPTool(ctx context.Context, baseURL string, raw json.RawMessage, askOptIn bool) (any, any) {
 	var in struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -396,6 +411,11 @@ func (s *Server) callLocalMCPTool(ctx context.Context, baseURL string, raw json.
 		out, err = s.mcpRecordCommand(ctx, in.Arguments)
 	case "annotate_run", "annotate_step":
 		out, err = s.mcpAnnotateRun(ctx, in.Arguments)
+	case "ask_user_in_23step":
+		if !askOptIn {
+			return localMCPToolError("ask_user_in_23step is opt-in and currently disabled; enable 'Answer agent questions in 23step UI (opt-in)' in Settings or reinstall MCP with --ask-in-23step"), nil
+		}
+		out, err = s.mcpAskUserIn23step(ctx, baseURL, in.Arguments)
 	default:
 		return nil, map[string]any{"code": -32602, "message": "unknown tool"}
 	}

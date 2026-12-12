@@ -1,0 +1,301 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const DESKTOP_DIR = path.resolve(__dirname, "..");
+const { serializeConfig } = require("../token-store");
+
+function extractFn(src, name) {
+  const asyncIdx = src.indexOf(`async function ${name}(`);
+  const syncIdx = src.indexOf(`function ${name}(`);
+  const start = asyncIdx >= 0 && (syncIdx < 0 || asyncIdx < syncIdx) ? asyncIdx : syncIdx;
+  assert.ok(start >= 0, `missing function ${name}`);
+  const braceStart = src.indexOf("{", start);
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let escaped = false;
+  for (let i = braceStart; i < src.length; i++) {
+    const ch = src[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inSingle) {
+      if (ch === "\\") escaped = true;
+      else if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\") escaped = true;
+      else if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (inTemplate) {
+      if (ch === "\\") escaped = true;
+      else if (ch === "`") inTemplate = false;
+      continue;
+    }
+    if (ch === "'") inSingle = true;
+    else if (ch === '"') inDouble = true;
+    else if (ch === "`") inTemplate = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  throw new Error(`unterminated function ${name}`);
+}
+
+function createFakeDOM() {
+  class FakeElement {
+    constructor(tagName) {
+      this.tagName = String(tagName || "").toUpperCase();
+      this.attrs = Object.create(null);
+      this.children = [];
+      this.listeners = Object.create(null);
+      this._textContent = "";
+      this._innerHTMLWrites = 0;
+      this.className = "";
+      this.title = "";
+      this.type = "";
+      this.value = "";
+      this.placeholder = "";
+      this.disabled = false;
+      this.hidden = false;
+      this.classList = {
+        contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+        add: (...cs) => {
+          const set = new Set(this.className.split(/\s+/).filter(Boolean));
+          for (const c of cs) if (c) set.add(c);
+          this.className = Array.from(set).join(" ");
+        },
+        remove: (...cs) => {
+          const drop = new Set(cs);
+          this.className = this.className.split(/\s+/).filter((x) => x && !drop.has(x)).join(" ");
+        },
+        toggle: (c, force) => {
+          const has = this.classList.contains(c);
+          const next = typeof force === "boolean" ? force : !has;
+          if (next) this.classList.add(c);
+          else this.classList.remove(c);
+          return next;
+        },
+      };
+    }
+    get childNodes() {
+      return this.children;
+    }
+    set textContent(v) {
+      this._textContent = String(v ?? "");
+      this.children = [];
+    }
+    get textContent() {
+      return this._textContent + this.children.map((c) => c.textContent).join("");
+    }
+    set innerHTML(_v) {
+      this._innerHTMLWrites++;
+      throw new Error("innerHTML must not be used in interactive question cards");
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+    }
+    getAttribute(k) {
+      return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null;
+    }
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners[type]) this.listeners[type] = [];
+      this.listeners[type].push(fn);
+    }
+    dispatch(type, ev = {}) {
+      const e = { preventDefault() {}, stopPropagation() {}, ...ev };
+      for (const fn of this.listeners[type] || []) fn(e);
+    }
+    focus() {
+      doc.activeElement = this;
+      this.dispatch("focus");
+    }
+    blur() {
+      if (doc.activeElement === this) doc.activeElement = null;
+      this.dispatch("blur");
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (node) => {
+        for (const c of node.children) {
+          if (sel.startsWith(".") && c.classList.contains(sel.slice(1))) out.push(c);
+          else if (sel.startsWith("[") && sel.endsWith("]")) {
+            const attr = sel.slice(1, -1);
+            if (c.getAttribute(attr) !== null) out.push(c);
+          } else if (c.tagName === sel.toUpperCase()) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    contains(target) {
+      if (target === this) return true;
+      for (const c of this.children) {
+        if (c.contains(target)) return true;
+      }
+      return false;
+    }
+  }
+  const doc = {
+    activeElement: null,
+    createElement: (tag) => new FakeElement(tag),
+  };
+  return doc;
+}
+
+test("preload.js, main.js, settings.html, and index.html wire ask_user_in_23step IPC and opt-in UI", () => {
+  const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
+  const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
+  const indexHtml = fs.readFileSync(path.join(DESKTOP_DIR, "index.html"), "utf8");
+  const settingsHtml = fs.readFileSync(path.join(DESKTOP_DIR, "settings.html"), "utf8");
+  const settingsJs = fs.readFileSync(path.join(DESKTOP_DIR, "settings.js"), "utf8");
+
+  assert.match(preloadSrc, /answerUserQuestion:\s*\(payload\)\s*=>\s*ipcRenderer\.invoke\("answer-user-question",\s*payload\)/);
+  assert.match(preloadSrc, /setFocusable:\s*\(focusable\)\s*=>\s*ipcRenderer\.send\("set-focusable",\s*!!focusable\)/);
+  assert.match(mainSrc, /askIn23step:\s*false,/);
+  assert.match(mainSrc, /ipcMain\.handle\("answer-user-question"/);
+  assert.match(mainSrc, /ipcMain\.on\("set-focusable"/);
+  assert.match(indexHtml, /data-shot-question/);
+  assert.match(indexHtml, /data-questions-section/);
+  assert.match(settingsHtml, /id="pref-ask-in-23step"/);
+  assert.match(settingsJs, /pref-ask-in-23step/);
+
+  const serialized = serializeConfig(
+    {
+      apiUrl: "https://api.23step.com",
+      appUrl: "https://app.23step.com",
+      token: "",
+      preferences: { askIn23step: true },
+      askIn23stepExplicit: true,
+    },
+    null
+  );
+  assert.equal(serialized.askIn23stepExplicit, true);
+  assert.equal(serialized.preferences.askIn23step, true);
+});
+
+test("validateUserQuestionAnswerPayload rejects invalid IDs and empty answers, accepts valid answers and cancel", () => {
+  const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
+  const ctx = vm.createContext({});
+  vm.runInContext(extractFn(mainSrc, "validateUserQuestionAnswerPayload"), ctx);
+  const validate = ctx.validateUserQuestionAnswerPayload;
+
+  assert.equal(validate({ id: "../bad", cancel: true }).ok, false);
+  assert.equal(validate({ id: "uq_12345", answers: [] }).ok, false);
+  assert.equal(validate({ id: "uq_12345", answers: [{ question_id: "q1", selected: [], other: "   " }] }).ok, false);
+
+  const okAns = validate({
+    id: "uq_abc12345",
+    answers: [{ question_id: "q1", selected: ["Option 2"], other: "custom" }],
+  });
+  assert.equal(okAns.ok, true);
+  assert.equal(okAns.cancel, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(okAns.answers)), [
+    { question_id: "q1", selected: ["Option 2"], other: "custom" },
+  ]);
+
+  const okCancel = validate({ id: "uq_abc12345", cancel: true });
+  assert.equal(okCancel.ok, true);
+  assert.equal(okCancel.cancel, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(okCancel.answers)), []);
+});
+
+test("renderUserQuestionCard supports 1-click single select, custom text focus toggle, and safe DOM construction", async () => {
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+  const doc = createFakeDOM();
+  const submitted = [];
+  const focusEvents = [];
+  const interactiveEvents = [];
+
+  const ctx = vm.createContext({
+    document: doc,
+    setTimeout: (fn) => fn(),
+    Date,
+    bridge: {
+      answerUserQuestion: async (payload) => {
+        submitted.push(payload);
+        return { ok: true };
+      },
+      setFocusable: (v) => focusEvents.push(v),
+      setInteractive: (v) => interactiveEvents.push(v),
+      openExternal: () => {},
+    },
+    userQuestions: [],
+    userQuestionsByID: {},
+    pendingUserQuestionSubmits: {},
+    userQuestionErrors: {},
+    optimisticResolvedQuestions: {},
+    userQuestionDrafts: {},
+    flashQuestionID: "",
+    renderAll: () => {},
+    syncOpenUserQuestionShotPop: () => {},
+    hideShotPop: () => {},
+  });
+
+  vm.runInContext(
+    [
+      extractFn(rendererSrc, "getUserQuestionDraft"),
+      extractFn(rendererSrc, "setOverlayInputFocusable"),
+      extractFn(rendererSrc, "submitUserQuestionAnswer"),
+      extractFn(rendererSrc, "renderUserQuestionCard"),
+    ].join("\n"),
+    ctx
+  );
+
+  const q = {
+    id: "uq_test_01",
+    title: "Choose approach",
+    harness: "claude-code",
+    repo: "23Step/23step",
+    open_url: "http://127.0.0.1:8787/s/share1",
+    questions: [
+      {
+        id: "q1",
+        question: "Which option should we implement?",
+        options: ["Option 1", "Option 2"],
+        multi_select: false,
+        allow_other: true,
+      },
+    ],
+  };
+
+  const card = ctx.renderUserQuestionCard(q, { context: "shot-pop" });
+  const optionBtns = card.querySelectorAll(".uq-opt-btn");
+  assert.equal(optionBtns.length, 2);
+  assert.equal(optionBtns[1].textContent, "Option 2");
+
+  // Focusing the custom-answer input temporarily enables overlay focusability; blur restores it.
+  const inputs = card.querySelectorAll(".uq-other-input");
+  assert.equal(inputs.length, 1);
+  inputs[0].focus();
+  assert.equal(focusEvents[focusEvents.length - 1], true);
+  assert.equal(interactiveEvents[interactiveEvents.length - 1], true);
+  inputs[0].blur();
+  assert.equal(focusEvents[focusEvents.length - 1], false);
+
+  // Clicking Option 2 immediately submits in single-question single-select mode.
+  optionBtns[1].dispatch("click");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(submitted.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted[0])), {
+    id: "uq_test_01",
+    cancel: false,
+    answers: [{ question_id: "q1", selected: ["Option 2"], other: "" }],
+  });
+});

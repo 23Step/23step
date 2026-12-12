@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/viewer"
 )
 
 const (
@@ -1293,6 +1294,7 @@ func (s *Server) handleSessionDetailPage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	localAgentInstr := viewer.LocalReplayAgentInstructions(strings.TrimRight(s.baseURL(r), "/")+"/mcp", "session", session.SessionID)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = localSessionDetailTmpl.Execute(w, map[string]any{
@@ -1302,6 +1304,8 @@ func (s *Server) handleSessionDetailPage(w http.ResponseWriter, r *http.Request)
 		"SessionsFilter": localSessionsFilter{},
 		"RunsFilter":     localRunsFilter{},
 		"Header":         s.localPageHeader(r.Context(), "sessions"),
+		"AgentMeta":      template.HTML(viewer.AgentMCPMetaTag(localAgentInstr)),
+		"AgentHint":      template.HTML(viewer.AgentMCPHiddenBlock(localAgentInstr)),
 	})
 }
 
@@ -1968,10 +1972,11 @@ __LOCAL_HEAD__</head><body>
 __LOCAL_RUNS_SCRIPT__</body></html>`, "__LOCAL_HEAD__", localHeadLinks, 1), "__LOCAL_RUNS_SCRIPT__", localRunsScript, 1)))
 
 var localSessionDetailTmpl = template.Must(template.New("local_session_detail").Funcs(localPageFuncs).Parse(
-	strings.Replace(strings.Replace(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png"><title>{{.Session.Title}} · Session · 23step</title>
+	strings.Replace(strings.Replace(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">{{.AgentMeta}}<title>{{.Session.Title}} · Session · 23step</title>
 __LOCAL_HEAD__</head><body>
 {{.Header}}
 <main class="wrap wide stack">
+{{.AgentHint}}
 <section class="card stack-sm" data-session-detail-hero>
 <div class="session-head">
 <div class="session-title-group">

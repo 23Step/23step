@@ -19,6 +19,7 @@ type mcpRouteCtxKey struct{}
 type mcpRouteMeta struct {
 	pluginsOnly  bool
 	pinnedPlugin string
+	askOptIn     bool
 }
 
 func withMCPRouteMeta(ctx context.Context, m mcpRouteMeta) context.Context {
@@ -160,7 +161,9 @@ func pluginTaskToolDef(isEnterpriseAdmin bool) map[string]any {
 }
 
 func (s *Server) toolsForPrincipal(ctx context.Context, p tenant.Principal, pluginsOnly bool) json.RawMessage {
-	if !pluginsOnly && !hasAnyPluginScope(p) {
+	rm := getMCPRouteMeta(ctx)
+	askEnabled := s.askUserEnabledForPrincipal(ctx, p, rm)
+	if !pluginsOnly && !hasAnyPluginScope(p) && !askEnabled {
 		if p.Has(tenant.ScopeWrite) {
 			return premarshaledReadWriteTools
 		}
@@ -189,6 +192,9 @@ func (s *Server) toolsForPrincipal(ctx context.Context, p tenant.Principal, plug
 	if isEntAdmin {
 		mask |= 1 << 6
 	}
+	if askEnabled {
+		mask |= 1 << 7
+	}
 	if cached, ok := s.toolListCache.Load(mask); ok {
 		return cached.(json.RawMessage)
 	}
@@ -198,6 +204,9 @@ func (s *Server) toolsForPrincipal(ctx context.Context, p tenant.Principal, plug
 		if p.Has(tenant.ScopeWrite) {
 			tools = append(tools, writeToolDefs()...)
 		}
+	}
+	if askEnabled {
+		tools = append(tools, askUserIn23stepToolDef())
 	}
 	if p.Has(tenant.ScopePluginsRead) {
 		tools = append(tools, pluginReadToolDefs(isEntAdmin)...)

@@ -37,6 +37,7 @@ def _handle_live_pretool(
     key: str,
     want_link: bool,
     want_prog: bool,
+    want_ask: bool,
     script_path: str,
     process_fn,
 ) -> int:
@@ -105,13 +106,15 @@ def _handle_live_pretool(
                 helper.save_last_run_id(state_dir, cur_rid, api_base=api_base)
                 helper.save_active_run_id(state_dir, cur_rid, api_base=api_base)
 
-        if cur_rid and (want_link or want_prog):
+        if cur_rid and (want_link or want_prog or want_ask):
             step_url = helper.ensure_step_url(api_base, key, cur_rid, state_dir=state_dir, timeout=1.0) if want_link else ""
             if (not want_link or step_url) and helper.claim_step_link_injection(state_dir, cur_rid, "cursor-tool"):
                 step_msg = helper.format_step_link_for_agent(
                     step_url,
                     include_progress_bar=want_prog,
                     include_step_link=want_link,
+                    include_ask_in_23step=want_ask,
+                    run_id=cur_rid,
                     argv=argv,
                 )
                 if step_msg:
@@ -194,7 +197,8 @@ def run_cursor_main(argv: list = None, script_path: str = "", preloaded_helper=N
 
         want_link = helper.step_link_injection_enabled(args) if helper is not None else False
         want_prog = helper.progress_bar_enabled(args) if helper is not None else False
-        need_sync_prompt = event_name in ("beforesubmitprompt", "userpromptsubmit") and (want_link or want_prog)
+        want_ask = helper.ask_in_23step_enabled(args) if (helper is not None and hasattr(helper, "ask_in_23step_enabled")) else False
+        need_sync_prompt = event_name in ("beforesubmitprompt", "userpromptsubmit") and (want_link or want_prog or want_ask)
         need_sync_pretool = event_name == "pretooluse" and helper is not None
 
         if not need_sync_prompt and not need_sync_pretool:
@@ -256,6 +260,7 @@ def run_cursor_main(argv: list = None, script_path: str = "", preloaded_helper=N
                 key=key,
                 want_link=want_link,
                 want_prog=want_prog,
+                want_ask=want_ask,
                 script_path=script_path,
                 process_fn=process_hook_event,
             )

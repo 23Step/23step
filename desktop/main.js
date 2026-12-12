@@ -74,6 +74,7 @@ const DEFAULT_PREFERENCES = Object.freeze({
   enableRemoteLaunches: false,
   showLogo: true,
   showProgressBar: false,
+  askIn23step: false,
   panelWidthPx: DEFAULT_PANEL_WIDTH,
   dockEdge: "right",
   dockOffsetPct: 50,
@@ -211,6 +212,10 @@ function sanitizePreferences(raw) {
       typeof src.showProgressBar === "boolean"
         ? src.showProgressBar
         : DEFAULT_PREFERENCES.showProgressBar,
+    askIn23step:
+      typeof src.askIn23step === "boolean"
+        ? src.askIn23step
+        : DEFAULT_PREFERENCES.askIn23step,
     panelWidthPx: Math.round(
       clampNum(
         src.panelWidthPx,
@@ -383,6 +388,14 @@ function extractSharedShowProgressBar(doc) {
   return undefined;
 }
 
+function extractSharedAskIn23step(doc) {
+  if (!doc || typeof doc !== "object") return undefined;
+  for (const k of ["askIn23step", "ask_in_23step", "askUserIn23step", "ask_user_in_23step"]) {
+    if (typeof doc[k] === "boolean") return doc[k];
+  }
+  return undefined;
+}
+
 function readSharedPreferencesWithMetaSafe() {
   const filePath = sharedPreferencesFilePath();
   if (!filePath) return { prefs: {}, mtimeMs: 0 };
@@ -412,6 +425,28 @@ function writeSharedShowProgressBarSafe(enabled) {
       } catch (_e) {}
     }
     doc.showProgressBar = !!enabled;
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, `.preferences-${process.pid}-${Date.now()}.tmp`);
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + "\n", { mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch (_e) {}
+}
+
+function writeSharedAskIn23stepSafe(enabled) {
+  const filePath = sharedPreferencesFilePath();
+  if (!filePath) return;
+  try {
+    let doc = {};
+    if (fs.existsSync(filePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          doc = parsed;
+        }
+      } catch (_e) {}
+    }
+    doc.askIn23step = !!enabled;
     const dir = path.dirname(filePath);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = path.join(dir, `.preferences-${process.pid}-${Date.now()}.tmp`);
@@ -475,6 +510,7 @@ function loadConfig() {
 
   const { prefs: sharedPrefs, mtimeMs: sharedMtimeMs } = readSharedPreferencesWithMetaSafe();
   const sharedShowProg = extractSharedShowProgressBar(sharedPrefs);
+  const sharedAskIn23step = extractSharedAskIn23step(sharedPrefs);
   const rawPrefs =
     stored.preferences && typeof stored.preferences === "object"
       ? { ...stored.preferences }
@@ -488,6 +524,18 @@ function loadConfig() {
       rawPrefs.showProgressBar = sharedShowProg;
       if (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs) {
         hasLocalShowProgressBar = false;
+      }
+    }
+  }
+  let hasLocalAskIn23step =
+    typeof stored.askIn23stepExplicit === "boolean"
+      ? stored.askIn23stepExplicit
+      : rawPrefs.askIn23step === true;
+  if (typeof sharedAskIn23step === "boolean") {
+    if (!hasLocalAskIn23step || (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs)) {
+      rawPrefs.askIn23step = sharedAskIn23step;
+      if (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs) {
+        hasLocalAskIn23step = false;
       }
     }
   }
@@ -535,6 +583,7 @@ function loadConfig() {
     authEmail,
     preferences,
     hasLocalShowProgressBar,
+    hasLocalAskIn23step,
     hasExplicitOpenAtLogin,
     loginItemAppliedPath,
   };
@@ -559,6 +608,10 @@ function saveConfigToDisk(next) {
     typeof next.hasLocalShowProgressBar === "boolean"
       ? next.hasLocalShowProgressBar
       : false;
+  const hasLocalAskIn23step =
+    typeof next.hasLocalAskIn23step === "boolean"
+      ? next.hasLocalAskIn23step
+      : !!(currentConfig && currentConfig.hasLocalAskIn23step);
   const loginItemAppliedPath =
     typeof next.loginItemAppliedPath === "string"
       ? next.loginItemAppliedPath.trim()
@@ -574,6 +627,7 @@ function saveConfigToDisk(next) {
       token: staticTokenToPersist,
       preferences,
       showProgressBarExplicit: hasLocalShowProgressBar,
+      askIn23stepExplicit: hasLocalAskIn23step,
       loginItemAppliedPath,
     },
     safeStorage
@@ -588,6 +642,7 @@ function saveConfigToDisk(next) {
     authEmail,
     preferences,
     hasLocalShowProgressBar,
+    hasLocalAskIn23step,
     hasExplicitOpenAtLogin: true,
     loginItemAppliedPath,
   };
@@ -719,6 +774,7 @@ function createTrayImage() {
 
 let currentConfig = null;
 let mainWindow = null;
+let overlayTempFocusable = false;
 let settingsWindow = null;
 let updatePromptWindow = null;
 let dismissedUpdatePromptKey = "";
@@ -1051,6 +1107,61 @@ function validateWatchtowerResolvePayload(payload) {
   return { ok: true, id, decision };
 }
 
+function validateUserQuestionAnswerPayload(payload) {
+  const src = payload && typeof payload === "object" ? payload : {};
+  const id = typeof src.id === "string" ? src.id.trim() : "";
+  if (!id || id.length > 64 || !/^[a-zA-Z0-9_-]{4,64}$/.test(id)) {
+    return { ok: false, error: "invalid question id" };
+  }
+  const cancel = src.cancel === true;
+  if (cancel) {
+    return { ok: true, id, cancel: true, answers: [] };
+  }
+  const rawAnswers = Array.isArray(src.answers) ? src.answers : [];
+  if (rawAnswers.length === 0 || rawAnswers.length > 16) {
+    return { ok: false, error: "answers must contain 1 to 16 entries" };
+  }
+  const answers = [];
+  for (let i = 0; i < rawAnswers.length; i++) {
+    const a = rawAnswers[i];
+    if (!a || typeof a !== "object") {
+      return { ok: false, error: "invalid answer entry" };
+    }
+    const qid = typeof a.question_id === "string" ? a.question_id.trim() : "";
+    if (!qid || qid.length > 64) {
+      return { ok: false, error: "invalid answer question_id" };
+    }
+    const selected = [];
+    if (Array.isArray(a.selected)) {
+      for (let j = 0; j < Math.min(a.selected.length, 32); j++) {
+        const s = typeof a.selected[j] === "string" ? a.selected[j].trim() : "";
+        if (s) selected.push(s.slice(0, 200));
+      }
+    }
+    const other = typeof a.other === "string" ? a.other.trim().slice(0, 4000) : "";
+    if (selected.length === 0 && !other) {
+      return { ok: false, error: "answer requires selected option or text" };
+    }
+    answers.push({ question_id: qid, selected, other });
+  }
+  return { ok: true, id, cancel: false, answers };
+}
+
+function resolveExternalUserQuestionUrl(q) {
+  if (!q || typeof q !== "object") return "";
+  const raw = typeof q.open_url === "string" ? q.open_url.trim() : "";
+  const base =
+    ((currentConfig && currentConfig.appUrl) || "https://app.23step.com").replace(/\/+$/, "");
+  if (raw) {
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.startsWith("/")) return base + raw;
+  }
+  if (typeof q.share_id === "string" && q.share_id.trim()) {
+    return base + "/s/" + encodeURIComponent(q.share_id.trim());
+  }
+  return base + "/app/runs";
+}
+
 function isActiveWatchtowerAlert(alert) {
   if (!alert || typeof alert !== "object") return false;
   const action = String(alert.action || "").trim().toLowerCase();
@@ -1306,6 +1417,14 @@ function transformPayload(payload) {
           open_url: resolveExternalWatchtowerAlertUrl(a),
         }))
     : [];
+  const userQuestions = Array.isArray(payload.user_questions)
+    ? payload.user_questions
+        .filter((q) => q && typeof q === "object" && q.id)
+        .map((q) => ({
+          ...q,
+          open_url: resolveExternalUserQuestionUrl(q),
+        }))
+    : [];
   securityAlertCount = watchtowerAlerts.filter(isActiveWatchtowerAlert).length;
   const out = {
     ...payload,
@@ -1313,6 +1432,7 @@ function transformPayload(payload) {
     lastlooks,
     plugins,
     watchtower_alerts: watchtowerAlerts,
+    user_questions: userQuestions,
   };
   const isLocalPayload =
     typeof payload.mode === "string" &&
@@ -1364,6 +1484,33 @@ function transformPayload(payload) {
             showProgressBar: serverProg,
           },
           hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+          hasLocalAskIn23step: !!currentConfig.hasLocalAskIn23step,
+        });
+        broadcastSettings();
+      }
+    }
+  }
+  if (typeof payload.ask_in_23step === "boolean" && currentConfig) {
+    const serverAsk = payload.ask_in_23step;
+    const serverAskChanged =
+      lastServerAskIn23step !== null &&
+      serverAsk !== lastServerAskIn23step;
+    lastServerAskIn23step = serverAsk;
+    if (
+      Date.now() >= localAskIn23stepMutatedUntil &&
+      (payload.reason === "settings_changed" ||
+        serverAskChanged ||
+        !currentConfig.hasLocalAskIn23step)
+    ) {
+      if (currentConfig.preferences.askIn23step !== serverAsk) {
+        currentConfig = saveConfigToDisk({
+          ...currentConfig,
+          preferences: {
+            ...currentConfig.preferences,
+            askIn23step: serverAsk,
+          },
+          hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+          hasLocalAskIn23step: !!currentConfig.hasLocalAskIn23step,
         });
         broadcastSettings();
       }
@@ -1379,6 +1526,54 @@ function transformPayload(payload) {
 
 let lastServerShowProgressBar = null;
 let localShowProgressMutatedUntil = 0;
+let lastServerAskIn23step = null;
+let localAskIn23stepMutatedUntil = 0;
+
+async function syncAskIn23stepToServer(enabled) {
+  if (!currentConfig || !currentConfig.apiUrl) return;
+  const allowLocalNoAuth = isLoopbackApiUrl(currentConfig.apiUrl);
+  const bearer = await ensureFreshOverlayToken(false);
+  if (!bearer && !allowLocalNoAuth) return;
+  let target;
+  try {
+    target = new URL(
+      "/app/live/preferences",
+      currentConfig.apiUrl.replace(/\/+$/, "") + "/"
+    );
+  } catch (_e) {
+    return;
+  }
+  const bodyBuf = Buffer.from(
+    JSON.stringify({ ask_in_23step: !!enabled }),
+    "utf8"
+  );
+  const mod = target.protocol === "https:" ? https : http;
+  const headers = {
+    "Content-Type": "application/json",
+    "Content-Length": String(bodyBuf.length),
+    Accept: "application/json",
+  };
+  if (bearer) {
+    headers.Authorization = "Bearer " + bearer;
+  }
+  await new Promise((resolve) => {
+    const req = mod.request(
+      target,
+      { method: "POST", headers, timeout: 5000 },
+      (res) => {
+        res.resume();
+        res.on("end", resolve);
+      }
+    );
+    req.on("error", resolve);
+    req.on("timeout", () => {
+      req.destroy();
+      resolve();
+    });
+    req.write(bodyBuf);
+    req.end();
+  });
+}
 
 async function syncShowProgressBarToServer(enabled) {
   if (!currentConfig || !currentConfig.apiUrl) return;
@@ -2480,6 +2675,17 @@ function createOverlayWindow() {
   mainWindow = new BrowserWindow(winOpts);
   hardenWebContents(mainWindow.webContents);
 
+  mainWindow.on("blur", () => {
+    if (overlayTempFocusable) {
+      overlayTempFocusable = false;
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setFocusable(false);
+        }
+      } catch (_e) {}
+    }
+  });
+
   if (IS_MAC) {
     mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     mainWindow.setAlwaysOnTop(true, "floating", 1);
@@ -2699,6 +2905,16 @@ app.whenReady().then(async () => {
       typeof patch.showProgressBar === "boolean" &&
       patch.showProgressBar !== prevShowProg
     );
+    const prevAskIn23step = !!(
+      currentConfig &&
+      currentConfig.preferences &&
+      currentConfig.preferences.askIn23step
+    );
+    const askIn23stepChanged = !!(
+      patch &&
+      typeof patch.askIn23step === "boolean" &&
+      patch.askIn23step !== prevAskIn23step
+    );
     const prevAutoUpdate = !(
       currentConfig &&
       currentConfig.preferences &&
@@ -2727,6 +2943,8 @@ app.whenReady().then(async () => {
     );
     const nextHasLocalProg =
       progressBarChanged || !!currentConfig.hasLocalShowProgressBar;
+    const nextHasLocalAsk =
+      askIn23stepChanged || !!currentConfig.hasLocalAskIn23step;
     const mergedPrefs = sanitizePreferences({
       ...currentConfig.preferences,
       ...(patch || {}),
@@ -2745,6 +2963,7 @@ app.whenReady().then(async () => {
       ...currentConfig,
       preferences: mergedPrefs,
       hasLocalShowProgressBar: nextHasLocalProg,
+      hasLocalAskIn23step: nextHasLocalAsk,
       loginItemAppliedPath: nextLoginItemAppliedPath,
     });
     if (progressBarChanged) {
@@ -2752,6 +2971,14 @@ app.whenReady().then(async () => {
       lastServerShowProgressBar = mergedPrefs.showProgressBar;
       writeSharedShowProgressBarSafe(mergedPrefs.showProgressBar);
       syncShowProgressBarToServer(mergedPrefs.showProgressBar)
+        .then(() => pollSnapshotOnce())
+        .catch(() => {});
+    }
+    if (askIn23stepChanged) {
+      localAskIn23stepMutatedUntil = Date.now() + 3000;
+      lastServerAskIn23step = mergedPrefs.askIn23step;
+      writeSharedAskIn23stepSafe(mergedPrefs.askIn23step);
+      syncAskIn23stepToServer(mergedPrefs.askIn23step)
         .then(() => pollSnapshotOnce())
         .catch(() => {});
     }
@@ -2779,6 +3006,7 @@ app.whenReady().then(async () => {
       openAtLogin: currentConfig.preferences.openAtLogin,
       showLogo: currentConfig.preferences.showLogo,
       showProgressBar: currentConfig.preferences.showProgressBar,
+      askIn23step: currentConfig.preferences.askIn23step,
       panelWidthPx: currentConfig.preferences.panelWidthPx,
       dockEdge: currentConfig.preferences.dockEdge,
       dockOffsetPct: currentConfig.preferences.dockOffsetPct,
@@ -3142,6 +3370,21 @@ app.whenReady().then(async () => {
     return res;
   });
 
+  ipcMain.handle("answer-user-question", async (_ev, payload) => {
+    const validated = validateUserQuestionAnswerPayload(payload);
+    if (!validated.ok) {
+      return { ok: false, status: 400, error: validated.error };
+    }
+    const res = await postApiJson(
+      `/api/questions/${encodeURIComponent(validated.id)}/answer`,
+      { answers: validated.answers, cancel: validated.cancel }
+    );
+    if (res.ok) {
+      pollSnapshotOnce().catch(() => {});
+    }
+    return res;
+  });
+
   ipcMain.on("set-interactive", (_ev, interactive) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (IS_MAC) {
@@ -3151,6 +3394,19 @@ app.whenReady().then(async () => {
         mainWindow.setIgnoreMouseEvents(true, { forward: true });
       }
     }
+  });
+
+  ipcMain.on("set-focusable", (_ev, focusable) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const next = !!focusable;
+    if (next === overlayTempFocusable) return;
+    overlayTempFocusable = next;
+    try {
+      mainWindow.setFocusable(next);
+      if (next) {
+        mainWindow.focus();
+      }
+    } catch (_e) {}
   });
 
   ipcMain.on("set-layout-state", (_ev, layout) => {

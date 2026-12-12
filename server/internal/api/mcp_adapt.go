@@ -107,6 +107,34 @@ func (s *Server) mcpHandler() http.Handler {
 		NotifyPluginUpdated: func(orgID, pluginID, targetID string) {
 			s.notifyLive(orgID, pluginID+"_updated", targetID)
 		},
+		NotifyUserQuestion: func(orgID, kind, runID string) {
+			s.notifyLive(orgID, kind, runID)
+		},
+		SubscribeLive: func(orgID string) (<-chan string, func()) {
+			if s.live == nil {
+				return nil, func() {}
+			}
+			rawCh, unsub := s.live.subscribe(orgID)
+			out := make(chan string, 16)
+			done := make(chan struct{})
+			go func() {
+				for {
+					select {
+					case <-done:
+						return
+					case sig := <-rawCh:
+						select {
+						case out <- sig.Kind:
+						default:
+						}
+					}
+				}
+			}()
+			return out, func() {
+				unsub()
+				close(done)
+			}
+		},
 		RecordRunEstimate: func(orgID, runID string, pct, estSteps, estSecs int) {
 			if s.live == nil {
 				return

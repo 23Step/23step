@@ -247,6 +247,7 @@ func (s *Server) buildStepDocument(ctx context.Context, baseURL, runID string) (
 		Session:         sessionSteps,
 		SessionRunCount: len(chain),
 		Comments:        docComments,
+		UserQuestions:   s.store.ListRunUserQuestions(ctx, run.ID),
 		Frames:          make([]contract.StepFrame, 0, len(detail.Frames)),
 		Commands:        make([]contract.CommandEntry, 0),
 		Events:          make([]contract.TraceEvent, 0, len(detail.Events)),
@@ -598,8 +599,11 @@ func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
 		`<button id="copy" class="ghost btn-sm" type="button">Copy link</button>` +
 		`</div></div>`
 
+	localAgentInstr := viewer.LocalReplayAgentInstructions(strings.TrimRight(base, "/")+"/mcp", "run", doc.ShareID)
 	page := viewer.StepPageTemplate
 	page = strings.ReplaceAll(page, "__HEAD_PRE__", "")
+	page = strings.ReplaceAll(page, "__AGENT_META__", viewer.AgentMCPMetaTag(localAgentInstr))
+	page = strings.ReplaceAll(page, "__AGENT_HINT__", viewer.AgentMCPHiddenBlock(localAgentInstr))
 	page = strings.ReplaceAll(page, "__PAGE_TITLE__", html.EscapeString(title))
 	page = strings.ReplaceAll(page, "__SEO_HEAD__", "")
 	page = strings.ReplaceAll(page, "__HEAD_LINKS__", localHeadLinks+localStepPreload)

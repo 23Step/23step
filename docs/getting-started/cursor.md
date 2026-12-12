@@ -11,7 +11,7 @@ Human site: https://open.23step.com/ · All agents: https://open.23step.com/gett
   1. **Scope:** Install hooks **globally** in `~/.cursor/hooks.json` (`--global`, recommended) or **in this repository only** in `.cursor/hooks.json` (`--repo`)?
   2. **Local MCP server (optional):** Also register `23step-local` (`http://127.0.0.1:8787/mcp`) in `~/.cursor/mcp.json` (or `.cursor/mcp.json`) so Cursor can inspect local replay links?
   3. **23step Overlay desktop HUD (optional, macOS & Linux):** Also install `23step Overlay` (`brew install --cask 23step/tap/23step-overlay` on macOS, or `.deb`/`.rpm`/`.tar.gz` from GitHub Releases on Linux)?
-  4. **Optional turn flags:** Rough live progress bars (from step telemetry, zero extra tokens) are **on by default**. Opt in to `--progress-bar` (calibrated AI plan checklists & estimates; same as `"Use accurate progress bar"` in Settings) or `--step-link`? Both opt-in flags are off by default so turns stay token-lean.
+  4. **Optional turn flags:** Rough live progress bars (from step telemetry, zero extra tokens) are **on by default**. Ask whether to opt in to `--progress-bar` (calibrated AI plan checklists & estimates; same as `"Use accurate progress bar"` in Settings), `--step-link`, or `--ask-in-23step` (interactive clarifying questions inside the 23step Web UI & Desktop Overlay via the opt-in `ask_user_in_23step` MCP tool — requires local MCP + hooks). All three opt-in flags are **off by default** so turns stay token-lean and native IDE prompts stay unchanged unless opted in.
 - **No `curl | sh`:** Prefer Homebrew, PyPI (`pip` / `uv`), signed APT/RPM repos, or building from source.
 - **Verify before finishing:** Complete **Check that it worked** and report the result plus `http://127.0.0.1:8787`.
 
@@ -68,7 +68,7 @@ Data is stored locally in `~/.local/share/23step/local/` (`0700`/`0600`).
 
 ## 3. Install Cursor local hooks
 
-Run from anywhere for a global install, or from the repository root for a repo-only install (add `--step-link` and/or `--progress-bar` only if the user opted in):
+Run from anywhere for a global install, or from the repository root for a repo-only install (add `--step-link`, `--progress-bar`, and/or `--ask-in-23step` only if the user opted in):
 
 ```sh
 # Global (writes ~/.cursor/hooks.json + ~/.cursor/hooks/step23_otel.py):
@@ -82,7 +82,7 @@ Confirm `python3 --version` works in PATH (the embedded hook scripts use Python 
 
 ## 4. Connect the local MCP server (optional)
 
-If the user opted in to inspecting local replay links from Cursor:
+If the user opted in to inspecting local replay links from Cursor (add `--ask-in-23step` only if the user opted in to answering clarifying questions in the 23step UI):
 
 ```sh
 # Global (~/.cursor/mcp.json):

@@ -57,10 +57,29 @@ def progress_bar_enabled(argv: list = None) -> bool:
     return False
 
 
+def ask_in_23step_enabled(argv: list = None) -> bool:
+    env_val = os.environ.get("STEP23_ASK_IN_23STEP", "").strip().lower()
+    if env_val in ("1", "true", "yes", "on"):
+        return True
+    if env_val in ("0", "false", "no", "off"):
+        return False
+    flags = {a.strip().lower().lstrip("-") for a in (argv or []) if isinstance(a, str) and a.startswith("-")}
+    if "no-ask-in-23step" in flags or "no_ask_in_23step" in flags:
+        return False
+    if "ask-in-23step" in flags or "ask_in_23step" in flags:
+        return True
+    found, pref_val = _read_bool_pref(("askIn23step", "ask_in_23step", "askUserIn23step", "ask_user_in_23step"))
+    if found:
+        return pref_val
+    return False
+
+
 def format_step_link_for_agent(
     step_url: str = "",
     include_progress_bar: bool = None,
     include_step_link: bool = None,
+    include_ask_in_23step: bool = None,
+    run_id: str = "",
     argv: list = None,
 ) -> str:
     eff_argv = argv if argv is not None else sys.argv[1:]
@@ -68,7 +87,11 @@ def format_step_link_for_agent(
         include_progress_bar = progress_bar_enabled(eff_argv)
     if include_step_link is None:
         include_step_link = step_link_injection_enabled(eff_argv)
+    if include_ask_in_23step is None:
+        include_ask_in_23step = ask_in_23step_enabled(eff_argv)
     url = (step_url or "").strip()
+    rid = (run_id or "").strip()
+    blocks = []
     if include_step_link and url:
         lines = [
             "[23step Active Step]",
@@ -81,13 +104,27 @@ def format_step_link_for_agent(
         lines.append(
             f"Include this step link at the end of your final response to the user (for example: [23step]({url}))."
         )
-        return "\n".join(lines)
-    if include_progress_bar:
-        return (
+        blocks.append("\n".join(lines))
+    elif include_progress_bar:
+        blocks.append(
             "[23step Live Progress]\n"
             "On multi-step tasks, calibrate the live progress bar via your plan/checklist tool or a brief thought tag like [est: ~8 steps, ~60s] and [progress: 60%]."
         )
-    return ""
+    if include_ask_in_23step:
+        ask_lines = [
+            "[23step Interactive Questions]",
+            "The user opted in to answering clarifying questions in the 23step Web UI and Desktop Overlay.",
+        ]
+        if rid:
+            ask_lines.append(
+                f"When you need clarifying input or an option choice from the user, call the 23step MCP tool ask_user_in_23step(questions=[...], run_id=\"{rid}\") instead of only asking in plain chat."
+            )
+        else:
+            ask_lines.append(
+                "When you need clarifying input or an option choice from the user, call the 23step MCP tool ask_user_in_23step(questions=[...]) instead of only asking in plain chat."
+            )
+        blocks.append("\n".join(ask_lines))
+    return "\n\n".join(blocks)
 
 
 def _candidate_hook_dirs(payload: dict) -> list:

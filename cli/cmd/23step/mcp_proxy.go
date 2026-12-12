@@ -37,6 +37,7 @@ func mcpProxyCmd(args []string) int {
 	devFlag := fs.Bool("dev", false, "target https://dev.23step.com/mcp")
 	tokenFile := fs.String("token-file", "", "optional file containing a bearer token")
 	timeoutFlag := fs.Duration("timeout", 60*time.Second, "per-request HTTP timeout")
+	askIn23stepFlag := fs.Bool("ask-in-23step", false, "opt in to advertising the ask_user_in_23step interactive question MCP tool")
 	guardFlag := fs.Bool("guard", false, "enable Watchtower MCP JSON-RPC guard (RBAC, schema pinning, and DLP)")
 	serverNameFlag := fs.String("server-name", "", "logical MCP server name for Watchtower rules and inventory")
 	stateDirFlag := fs.String("state-dir", "", "optional state directory for Watchtower cache and schema pins")
@@ -56,7 +57,8 @@ func mcpProxyCmd(args []string) int {
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
-	httpClient := &http.Client{Timeout: timeout}
+	httpClient := &http.Client{Timeout: 0} // per-request context timeout allows long-waiting ask_user_in_23step calls
+	askOptIn := *askIn23stepFlag || envBoolTrue(os.Getenv("STEP23_ASK_IN_23STEP"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -109,6 +111,8 @@ func mcpProxyCmd(args []string) int {
 		mcpURL:      mcpURL,
 		tokenFile:   strings.TrimSpace(*tokenFile),
 		client:      httpClient,
+		reqTimeout:  timeout,
+		askOptIn:    askOptIn,
 		guard:       wtGuard,
 		serverName:  strings.TrimSpace(*serverNameFlag),
 		wtSessionID: strings.TrimSpace(os.Getenv("STEP23_SESSION")),
@@ -313,12 +317,63 @@ type mcpStdioProxy struct {
 	mcpURL      string
 	tokenFile   string
 	client      *http.Client
+	reqTimeout  time.Duration
+	askOptIn    bool
 	sessionID   string
 	guard       *wtinternal.MCPGuard
 	serverName  string
 	wtSessionID string
 	wtRunID     string
 	resolveAuth func() (authstore.ResolvedAuth, error)
+}
+
+func envBoolTrue(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func mcpProxyRequestTimeout(rawLine []byte, baseTimeout time.Duration) time.Duration {
+	if baseTimeout <= 0 {
+		baseTimeout = 60 * time.Second
+	}
+	var rpc struct {
+		Method string `json:"method"`
+		Params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(rawLine, &rpc) == nil && rpc.Method == "tools/call" && rpc.Params.Name == "ask_user_in_23step" {
+		waitSec := 240
+		if rpc.Params.Arguments != nil {
+			for _, k := range []string{"timeout_seconds", "wait_seconds"} {
+				if raw, ok := rpc.Params.Arguments[k]; ok {
+					switch v := raw.(type) {
+					case float64:
+						waitSec = int(v)
+					case int:
+						waitSec = v
+					}
+					break
+				}
+			}
+		}
+		if waitSec < 5 {
+			waitSec = 5
+		}
+		if waitSec > 600 {
+			waitSec = 600
+		}
+		need := time.Duration(waitSec+30) * time.Second
+		if need > baseTimeout {
+			return need
+		}
+	}
+	return baseTimeout
 }
 
 func (p *mcpStdioProxy) effectiveServerName() string {
@@ -496,7 +551,10 @@ func (p *mcpStdioProxy) forwardLine(ctx context.Context, rawLine []byte) [][]byt
 }
 
 func (p *mcpStdioProxy) postOnce(ctx context.Context, rawLine []byte, bearer string) (status int, contentType string, body []byte, sessionID string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.mcpURL, bytes.NewReader(rawLine))
+	reqTimeout := mcpProxyRequestTimeout(rawLine, p.reqTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, reqTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, p.mcpURL, bytes.NewReader(rawLine))
 	if err != nil {
 		return 0, "", nil, "", err
 	}
@@ -504,6 +562,9 @@ func (p *mcpStdioProxy) postOnce(ctx context.Context, rawLine []byte, bearer str
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if strings.TrimSpace(bearer) != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if p.askOptIn {
+		req.Header.Set("X-23step-Ask", "1")
 	}
 	req.Header.Set("User-Agent", "23step-mcp-proxy/"+selfupdate.Version)
 	if p.sessionID != "" {

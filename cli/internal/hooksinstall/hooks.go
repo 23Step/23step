@@ -84,10 +84,11 @@ type InstallOptions struct {
 	Global        bool
 	RootDir       string // target repo root (when !Global) or HOME dir (when Global)
 	HomeDir       string // user's HOME for ~/.config/23step/preferences.json & grokbot
-	APIEndpoint   string // optional custom API URL (e.g. https://dev.23step.com)
-	StepLinkMode  string // "", "on", "off"
-	ProgressMode  string // "", "on", "off"
-	CodexHome     string // optional CODEX_HOME override
+	APIEndpoint     string // optional custom API URL (e.g. https://dev.23step.com)
+	StepLinkMode    string // "", "on", "off"
+	ProgressMode    string // "", "on", "off"
+	AskIn23stepMode string // "", "on", "off"
+	CodexHome       string // optional CODEX_HOME override
 	ClineHooksDir string // optional CLINE_HOOKS_DIR override
 }
 
@@ -181,7 +182,7 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 		res.WrittenFiles = append(res.WrittenFiles, dest)
 	}
 
-	extraArgs := buildHookExtraArgs(opts.APIEndpoint, opts.StepLinkMode, opts.ProgressMode)
+	extraArgs := buildHookExtraArgs(opts.APIEndpoint, opts.StepLinkMode, opts.ProgressMode, opts.AskIn23stepMode)
 
 	for _, a := range agents {
 		switch a {
@@ -273,9 +274,9 @@ func Install(opts InstallOptions) (*InstallResult, error) {
 		}
 	}
 
-	if opts.Global && home != "" && (opts.ProgressMode == "on" || opts.ProgressMode == "off" || opts.StepLinkMode == "on" || opts.StepLinkMode == "off" || strings.TrimSpace(opts.APIEndpoint) != "") {
+	if opts.Global && home != "" && (opts.ProgressMode == "on" || opts.ProgressMode == "off" || opts.StepLinkMode == "on" || opts.StepLinkMode == "off" || opts.AskIn23stepMode == "on" || opts.AskIn23stepMode == "off" || strings.TrimSpace(opts.APIEndpoint) != "") {
 		prefsPath := filepath.Join(home, ".config", "23step", "preferences.json")
-		if err := updatePreferences(prefsPath, opts.StepLinkMode, opts.ProgressMode, opts.APIEndpoint); err != nil {
+		if err := updatePreferences(prefsPath, opts.StepLinkMode, opts.ProgressMode, opts.AskIn23stepMode, opts.APIEndpoint); err != nil {
 			return nil, err
 		}
 		res.UpdatedFiles = append(res.UpdatedFiles, prefsPath)
@@ -598,7 +599,7 @@ func CheckSuppression(cwd, home string) (suppressed bool, reason string, sourceP
 	return false, "", ""
 }
 
-func buildHookExtraArgs(apiEndpoint, stepLinkMode, progressMode string) string {
+func buildHookExtraArgs(apiEndpoint, stepLinkMode, progressMode, askMode string) string {
 	var b strings.Builder
 	ep := strings.TrimRight(strings.TrimSpace(apiEndpoint), "/")
 	if ep == "https://dev.23step.com" {
@@ -618,6 +619,12 @@ func buildHookExtraArgs(apiEndpoint, stepLinkMode, progressMode string) string {
 		b.WriteString(" --progress-bar")
 	case "off":
 		b.WriteString(" --no-progress-bar")
+	}
+	switch askMode {
+	case "on":
+		b.WriteString(" --ask-in-23step")
+	case "off":
+		b.WriteString(" --no-ask-in-23step")
 	}
 	return b.String()
 }
@@ -1061,7 +1068,7 @@ exec python3 "$HOME/.local/share/23step/23step-grokbot-turn" "$@"
 	return written, nil
 }
 
-func updatePreferences(prefsPath, stepLinkMode, progressMode, apiEndpoint string) error {
+func updatePreferences(prefsPath, stepLinkMode, progressMode, askMode, apiEndpoint string) error {
 	if err := os.MkdirAll(filepath.Dir(prefsPath), 0o700); err != nil {
 		return err
 	}
@@ -1074,6 +1081,9 @@ func updatePreferences(prefsPath, stepLinkMode, progressMode, apiEndpoint string
 	}
 	if stepLinkMode == "on" || stepLinkMode == "off" {
 		doc["postStepLink"] = stepLinkMode == "on"
+	}
+	if askMode == "on" || askMode == "off" {
+		doc["askIn23step"] = askMode == "on"
 	}
 	if ep := strings.TrimRight(strings.TrimSpace(apiEndpoint), "/"); ep != "" {
 		doc["apiEndpoint"] = ep

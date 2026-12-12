@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld("step23Desktop", {
   completeLiveSession: (payload) => ipcRenderer.invoke("complete-live-session", payload),
   setLiveSessionBackground: (payload) => ipcRenderer.invoke("set-live-session-background", payload),
   resolveWatchtowerAlert: (payload) => ipcRenderer.invoke("resolve-watchtower-alert", payload),
+  answerUserQuestion: (payload) => ipcRenderer.invoke("answer-user-question", payload),
   setInteractive: (interactive) => ipcRenderer.send("set-interactive", !!interactive),
+  setFocusable: (focusable) => ipcRenderer.send("set-focusable", !!focusable),
   setLayoutState: (layout) => ipcRenderer.send("set-layout-state", layout),
 });

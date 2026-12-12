@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/viewer"
 	"github.com/23Step/23step/server/internal/preview"
 	"github.com/23Step/23step/server/internal/tenant"
 )
@@ -308,7 +309,10 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		replayAgentInstr := viewer.CloudReplayAgentInstructions(s.agentMCPEndpoint(r), "run", doc.ShareID)
 		page := insertSmartlook(stepHTML)
+		page = strings.ReplaceAll(page, "__AGENT_META__", viewer.AgentMCPMetaTag(replayAgentInstr))
+		page = strings.ReplaceAll(page, "__AGENT_HINT__", viewer.AgentMCPHiddenBlock(replayAgentInstr))
 		page = strings.ReplaceAll(page, "__LAUNCH_CONTROL__", launchControl)
 		page = strings.ReplaceAll(page, "__PAGE_TITLE__", html.EscapeString(pageTitle))
 		page = strings.ReplaceAll(page, "__SEO_HEAD__", string(seoHead))
@@ -977,6 +981,20 @@ func (s *Server) stepDocumentResolvedWithOptions(r *http.Request, share contract
 		doc.Workspace = run.Workspace
 		doc.IsBackground = run.IsBackground
 		doc.BackgroundKind = run.BackgroundKind
+		if s.accounts != nil && run.OrgID != "" && email != "" && s.accounts.IsMember(ctx, run.OrgID, email) {
+			if qs, qerr := s.accounts.ListRunUserQuestions(ctx, run.OrgID, run.ID); qerr == nil && len(qs) > 0 {
+				viewerP := tenant.Principal{OrgID: run.OrgID, Email: email, Session: true}
+				visQs := make([]contract.UserQuestionRecord, 0, len(qs))
+				for _, q := range qs {
+					if s.canViewUserQuestion(ctx, viewerP, q) {
+						visQs = append(visQs, q)
+					}
+				}
+				if len(visQs) > 0 {
+					doc.UserQuestions = visQs
+				}
+			}
+		}
 		if hasChain {
 			doc.Session, doc.PreviousStepID, doc.NextStepID, doc.PreviousURL, doc.NextURL = sessionViewFromVisible(base, run.ID, visible, chainStats)
 			doc.PreviousRunID = doc.PreviousStepID

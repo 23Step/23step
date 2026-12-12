@@ -12,6 +12,7 @@ install_overlay="${STEP23_INSTALL_OVERLAY:-0}"
 install_cli="${STEP23_INSTALL_CLI:-1}"
 step_link="${STEP23_STEP_LINK:-}"
 progress_bar="${STEP23_PROGRESS_BAR:-}"
+ask_in_23step="${STEP23_ASK_IN_23STEP:-}"
 install_grokbot=0
 grok_dev=0
 
@@ -35,6 +36,12 @@ for arg in "$@"; do
     --no-progress-bar)
       progress_bar="0"
       ;;
+    --ask-in-23step)
+      ask_in_23step="1"
+      ;;
+    --no-ask-in-23step)
+      ask_in_23step="0"
+      ;;
     --mcp)
       install_mcp="1"
       ;;
@@ -51,12 +58,14 @@ for arg in "$@"; do
       grok_dev=1
       ;;
     -h|--help)
-      echo "Usage: install.sh [--overlay] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--mcp|--no-mcp] [--grokbot] [--no-cli] [--dev]"
+      echo "Usage: install.sh [--overlay] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--ask-in-23step|--no-ask-in-23step] [--mcp|--no-mcp] [--grokbot] [--no-cli] [--dev]"
       echo "  --overlay          also install the 23step Overlay Electron app (macOS & Linux)"
       echo "  --step-link        opt in to posting the active step link at the end of agent responses (off by default)"
       echo "  --no-step-link     keep posting the step link at the end of responses off (default)"
       echo "  --progress-bar     opt in to accurate agent-estimated progress bars (uses extra tokens & slows turns)"
       echo "  --no-progress-bar  use rough progress bar estimates (default)"
+      echo "  --ask-in-23step    opt in to answering agent questions in the 23step UI / Overlay via MCP (off by default)"
+      echo "  --no-ask-in-23step keep native IDE/CLI question prompts (default)"
       echo "  --grokbot          also install the Grok Bot turn adapter and save ~/.config/23step/otel-key"
       echo "  --no-cli           with --grokbot, install only the turn adapter without 23step binaries"
       echo "  --dev              with --grokbot, point traces and CLI downloads at https://dev.23step.com"
@@ -72,6 +81,7 @@ done
 save_progress_bar_pref() {
   pref_prog_bool=""
   pref_link_bool=""
+  pref_ask_bool=""
   case "${progress_bar}" in
     1|true|yes|on) pref_prog_bool="true" ;;
     0|false|no|off) pref_prog_bool="false" ;;
@@ -80,7 +90,11 @@ save_progress_bar_pref() {
     1|true|yes|on) pref_link_bool="true" ;;
     0|false|no|off) pref_link_bool="false" ;;
   esac
-  if [ -z "${pref_prog_bool}" ] && [ -z "${pref_link_bool}" ]; then
+  case "${ask_in_23step}" in
+    1|true|yes|on) pref_ask_bool="true" ;;
+    0|false|no|off) pref_ask_bool="false" ;;
+  esac
+  if [ -z "${pref_prog_bool}" ] && [ -z "${pref_link_bool}" ] && [ -z "${pref_ask_bool}" ]; then
     return 0
   fi
   if [ -z "${HOME:-}" ]; then
@@ -91,11 +105,12 @@ save_progress_bar_pref() {
   mkdir -p "${cfg_dir}" 2>/dev/null || return 0
   chmod 700 "${cfg_dir}" 2>/dev/null || true
   if command -v python3 >/dev/null 2>&1; then
-    STEP23_PREF_BOOL="${pref_prog_bool}" STEP23_LINK_BOOL="${pref_link_bool}" STEP23_PREFS_PATH="${prefs_file}" python3 - <<'PY' 2>/dev/null || true
+    STEP23_PREF_BOOL="${pref_prog_bool}" STEP23_LINK_BOOL="${pref_link_bool}" STEP23_ASK_BOOL="${pref_ask_bool}" STEP23_PREFS_PATH="${prefs_file}" python3 - <<'PY' 2>/dev/null || true
 import json, os
 path = os.environ["STEP23_PREFS_PATH"]
 prog_raw = os.environ.get("STEP23_PREF_BOOL", "")
 link_raw = os.environ.get("STEP23_LINK_BOOL", "")
+ask_raw = os.environ.get("STEP23_ASK_BOOL", "")
 data = {}
 if os.path.isfile(path):
     try:
@@ -109,6 +124,8 @@ if prog_raw in ("true", "false"):
     data["showProgressBar"] = prog_raw == "true"
 if link_raw in ("true", "false"):
     data["postStepLink"] = link_raw == "true"
+if ask_raw in ("true", "false"):
+    data["askIn23step"] = ask_raw == "true"
 tmp = f"{path}.tmp.{os.getpid()}"
 with open(tmp, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)

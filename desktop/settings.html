@@ -99,6 +99,19 @@
 
         <div class="divider"></div>
 
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-title">Answer agent questions in 23step UI (opt-in)</span>
+            <span class="setting-desc">Off by default. Exposes the <code>ask_user_in_23step</code> MCP tool so agents send clickable choices to the 23step Overlay and Web UI instead of your IDE&rsquo;s native prompt. Requires <code>23step mcp install --ask-in-23step</code>.</span>
+          </div>
+          <label class="switch">
+            <input id="pref-ask-in-23step" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
         <div class="slider-row">
           <div class="slider-head">
             <label class="slider-label" for="pref-panel-width">Expanded view &amp; card width</label>

@@ -313,9 +313,10 @@ type StepDocument struct {
 	Discoverability string         `json:"discoverability,omitempty"`
 	Owner           string         `json:"owner,omitempty"`
 	Viewer          string         `json:"viewer,omitempty"`
-	CanWrite        bool           `json:"can_write"`
-	CanManage       bool           `json:"can_manage"`
-	Comments        []Comment      `json:"comments"`
+	CanWrite        bool                 `json:"can_write"`
+	CanManage       bool                 `json:"can_manage"`
+	Comments        []Comment            `json:"comments"`
+	UserQuestions   []UserQuestionRecord `json:"user_questions,omitempty"`
 	AgentNote       string         `json:"agent_note,omitempty"`
 	Frames          []StepFrame    `json:"frames"`
 	Commands        []CommandEntry `json:"commands,omitempty"`

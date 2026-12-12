@@ -118,11 +118,13 @@ type LiveSnapshot struct {
 	Ts               string         `json:"ts,omitempty"`
 	GeneratedAt      string         `json:"generated_at"`
 	ServerTimeMS     int64          `json:"server_time_ms"`
-	NotifyBackground *bool          `json:"notify_background,omitempty"`
-	ShowProgressBar  *bool          `json:"show_progress_bar,omitempty"`
-	UIPrefs          map[string]any `json:"ui_prefs,omitempty"`
-	Agents           []LiveAgent              `json:"agents"`
-	WatchtowerAlerts []watchtower.AlertRecord `json:"watchtower_alerts,omitempty"`
+	NotifyBackground *bool                         `json:"notify_background,omitempty"`
+	ShowProgressBar  *bool                         `json:"show_progress_bar,omitempty"`
+	AskIn23step      *bool                         `json:"ask_in_23step,omitempty"`
+	UIPrefs          map[string]any                `json:"ui_prefs,omitempty"`
+	Agents           []LiveAgent                   `json:"agents"`
+	WatchtowerAlerts []watchtower.AlertRecord      `json:"watchtower_alerts,omitempty"`
+	UserQuestions    []contract.UserQuestionRecord `json:"user_questions,omitempty"`
 }
 
 type liveHub struct {
@@ -171,7 +173,7 @@ func (h *liveHub) notifyReason(reason string) {
 		case ch <- reason:
 		default:
 			// Preserve high-priority notifications if a routine update was buffered.
-			if reason == "settings_changed" || reason == "run_completed" {
+			if reason == "settings_changed" || reason == "run_completed" || reason == "user_question_created" || reason == "user_question_answered" {
 				select {
 				case <-ch:
 				default:
@@ -343,7 +345,7 @@ func DefaultSharedPrefsFile() string {
 	return filepath.Join(home, ".config", "23step", "preferences.json")
 }
 
-func readSharedShowProgressBar(path string) (val bool, found bool, mtimeUnix int64) {
+func readSharedBoolPref(path string, keys []string) (val bool, found bool, mtimeUnix int64) {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return false, false, 0
@@ -361,7 +363,7 @@ func readSharedShowProgressBar(path string) (val bool, found bool, mtimeUnix int
 	if json.Unmarshal(raw, &doc) != nil || doc == nil {
 		return false, false, mtimeUnix
 	}
-	for _, k := range []string{"showProgressBar", "show_progress_bar", "progressBar", "progress_bar"} {
+	for _, k := range keys {
 		if v, ok := doc[k].(bool); ok {
 			return v, true, mtimeUnix
 		}
@@ -369,9 +371,17 @@ func readSharedShowProgressBar(path string) (val bool, found bool, mtimeUnix int
 	return false, false, mtimeUnix
 }
 
-func writeSharedShowProgressBar(path string, enabled bool) (int64, error) {
+func readSharedShowProgressBar(path string) (val bool, found bool, mtimeUnix int64) {
+	return readSharedBoolPref(path, []string{"showProgressBar", "show_progress_bar", "progressBar", "progress_bar"})
+}
+
+func readSharedAskIn23step(path string) (val bool, found bool, mtimeUnix int64) {
+	return readSharedBoolPref(path, []string{"askIn23step", "ask_in_23step"})
+}
+
+func writeSharedBoolPrefs(path string, updates map[string]bool) (int64, error) {
 	path = strings.TrimSpace(path)
-	if path == "" {
+	if path == "" || len(updates) == 0 {
 		return 0, nil
 	}
 	doc := map[string]any{}
@@ -381,7 +391,9 @@ func writeSharedShowProgressBar(path string, enabled bool) (int64, error) {
 			doc = map[string]any{}
 		}
 	}
-	doc["showProgressBar"] = enabled
+	for k, v := range updates {
+		doc[k] = v
+	}
 	encoded, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return 0, err
@@ -420,6 +432,10 @@ func writeSharedShowProgressBar(path string, enabled bool) (int64, error) {
 	return time.Now().UTC().UnixNano(), nil
 }
 
+func writeSharedShowProgressBar(path string, enabled bool) (int64, error) {
+	return writeSharedBoolPrefs(path, map[string]bool{"showProgressBar": enabled})
+}
+
 func (s *Server) sharedPrefsFileMtime() int64 {
 	path := strings.TrimSpace(s.cfg.PrefsFile)
 	if path == "" {
@@ -450,17 +466,29 @@ func (s *Server) loadLocalLivePrefs(ctx context.Context) map[string]any {
 		_ = json.Unmarshal([]byte(raw), &m)
 	}
 	if s.cfg.PrefsFile != "" {
+		dbUpdated := s.loadLocalPrefsUpdatedUnix(ctx)
 		if fileVal, found, fileMtime := readSharedShowProgressBar(s.cfg.PrefsFile); found {
 			hasDBProg := false
 			if m != nil {
 				_, hasDBProg = m["showProgressBar"].(bool)
 			}
-			dbUpdated := s.loadLocalPrefsUpdatedUnix(ctx)
 			if !hasDBProg || (fileMtime > 0 && fileMtime > dbUpdated) {
 				if m == nil {
 					m = map[string]any{}
 				}
 				m["showProgressBar"] = fileVal
+			}
+		}
+		if fileVal, found, fileMtime := readSharedAskIn23step(s.cfg.PrefsFile); found {
+			hasDBAsk := false
+			if m != nil {
+				_, hasDBAsk = m["askIn23step"].(bool)
+			}
+			if !hasDBAsk || (fileMtime > 0 && fileMtime > dbUpdated) {
+				if m == nil {
+					m = map[string]any{}
+				}
+				m["askIn23step"] = fileVal
 			}
 		}
 	}
@@ -491,13 +519,24 @@ func (s *Server) saveLocalNotifyBackground(ctx context.Context, on bool) error {
 	return s.store.SetPref(ctx, liveNotifyBackgroundKVKey, val)
 }
 
-func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any, showProgressBar *bool) (map[string]any, error) {
+func (s *Server) localAskIn23stepEnabled(ctx context.Context) bool {
+	prefs := s.loadLocalLivePrefs(ctx)
+	if prefs == nil {
+		return false
+	}
+	v, _ := prefs["askIn23step"].(bool)
+	return v
+}
+
+func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any, showProgressBar *bool, askIn23step *bool) (map[string]any, error) {
 	merged := s.loadLocalLivePrefs(ctx)
 	if merged == nil {
 		merged = map[string]any{}
 	}
 	prevProg, _ := merged["showProgressBar"].(bool)
+	prevAsk, _ := merged["askIn23step"].(bool)
 	explicitProg := false
+	explicitAsk := false
 	for k, v := range patch {
 		if len(k) > 64 {
 			continue
@@ -507,11 +546,20 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 				explicitProg = true
 			}
 		}
+		if k == "askIn23step" {
+			if b, ok := v.(bool); ok && b != prevAsk {
+				explicitAsk = true
+			}
+		}
 		merged[k] = v
 	}
 	if showProgressBar != nil {
 		merged["showProgressBar"] = *showProgressBar
 		explicitProg = true
+	}
+	if askIn23step != nil {
+		merged["askIn23step"] = *askIn23step
+		explicitAsk = true
 	}
 	encoded, err := json.Marshal(merged)
 	if err != nil {
@@ -521,9 +569,20 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 		return nil, err
 	}
 	updatedUnix := time.Now().UTC().UnixNano()
-	if s.cfg.PrefsFile != "" && explicitProg {
-		if spb, ok := merged["showProgressBar"].(bool); ok {
-			if mtime, werr := writeSharedShowProgressBar(s.cfg.PrefsFile, spb); werr == nil && mtime > updatedUnix {
+	if s.cfg.PrefsFile != "" && (explicitProg || explicitAsk) {
+		fileUpdates := map[string]bool{}
+		if explicitProg {
+			if spb, ok := merged["showProgressBar"].(bool); ok {
+				fileUpdates["showProgressBar"] = spb
+			}
+		}
+		if explicitAsk {
+			if ask, ok := merged["askIn23step"].(bool); ok {
+				fileUpdates["askIn23step"] = ask
+			}
+		}
+		if len(fileUpdates) > 0 {
+			if mtime, werr := writeSharedBoolPrefs(s.cfg.PrefsFile, fileUpdates); werr == nil && mtime > updatedUnix {
 				updatedUnix = mtime
 			}
 		}
@@ -541,12 +600,14 @@ func (s *Server) handleGetLivePreferences(w http.ResponseWriter, r *http.Request
 		prefs = map[string]any{}
 	}
 	spb, _ := prefs["showProgressBar"].(bool)
+	askUI, _ := prefs["askIn23step"].(bool)
 	notifyBg := s.loadLocalNotifyBackground(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                true,
 		"notify_background": notifyBg,
 		"show_progress_bar": spb,
+		"ask_in_23step":     askUI,
 		"ui_prefs":          prefs,
 	})
 }
@@ -559,6 +620,8 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 		NotifyBackground     *bool           `json:"notify_background"`
 		ShowProgressBar      *bool           `json:"show_progress_bar"`
 		ShowProgressBarCamel *bool           `json:"showProgressBar"`
+		AskIn23step          *bool           `json:"ask_in_23step"`
+		AskIn23stepCamel     *bool           `json:"askIn23step"`
 		UIPrefs              json.RawMessage `json:"ui_prefs"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<14)).Decode(&body); err != nil {
@@ -569,10 +632,14 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 	if valPtr == nil {
 		valPtr = body.ShowProgressBarCamel
 	}
+	askPtr := body.AskIn23step
+	if askPtr == nil {
+		askPtr = body.AskIn23stepCamel
+	}
 	trimmedPrefs := strings.TrimSpace(string(body.UIPrefs))
 	hasUIPrefs := trimmedPrefs != "" && trimmedPrefs != "null"
-	if valPtr == nil && !hasUIPrefs && body.NotifyBackground == nil {
-		writeJSONErr(w, http.StatusBadRequest, "notify_background, show_progress_bar, or ui_prefs is required")
+	if valPtr == nil && askPtr == nil && !hasUIPrefs && body.NotifyBackground == nil {
+		writeJSONErr(w, http.StatusBadRequest, "notify_background, show_progress_bar, ask_in_23step, or ui_prefs is required")
 		return
 	}
 	var patch map[string]any
@@ -584,8 +651,8 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 	}
 	var merged map[string]any
 	var err error
-	if hasUIPrefs || valPtr != nil {
-		merged, err = s.saveLocalUIPrefsPatch(r.Context(), patch, valPtr)
+	if hasUIPrefs || valPtr != nil || askPtr != nil {
+		merged, err = s.saveLocalUIPrefsPatch(r.Context(), patch, valPtr, askPtr)
 		if err != nil {
 			writeJSONErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -604,11 +671,13 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 	}
 	s.hub.notifyReason("settings_changed")
 	spb, _ := merged["showProgressBar"].(bool)
+	askUI, _ := merged["askIn23step"].(bool)
 	notifyBg := s.loadLocalNotifyBackground(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                true,
 		"notify_background": notifyBg,
 		"show_progress_bar": spb,
+		"ask_in_23step":     askUI,
 		"ui_prefs":          merged,
 	})
 }
@@ -721,12 +790,26 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 	now := time.Now().UTC()
 	prefs := s.loadLocalLivePrefs(ctx)
 	var spbPtr *bool
+	var askPtr *bool
 	useAccurateProgress := false
 	if prefs != nil {
 		if v, ok := prefs["showProgressBar"].(bool); ok {
 			spb := v
 			spbPtr = &spb
 			useAccurateProgress = v
+		}
+		if v, ok := prefs["askIn23step"].(bool); ok {
+			ask := v
+			askPtr = &ask
+		}
+	}
+	pendingQuestions := s.store.ListLiveUserQuestions(ctx, now.Unix())
+	pendingQByRun := make(map[string]contract.UserQuestionRecord, len(pendingQuestions))
+	for _, q := range pendingQuestions {
+		if q.RunID != "" {
+			if _, exists := pendingQByRun[q.RunID]; !exists {
+				pendingQByRun[q.RunID] = q
+			}
 		}
 	}
 	var calSamples []contract.ProgressSample
@@ -973,6 +1056,22 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		})
 	}
 
+	for i := range agents {
+		if pq, ok := pendingQByRun[agents[i].RunID]; ok {
+			qSummary := contract.SummarizeUserQuestion(pq)
+			agents[i].Status = contract.StepStatusWaitingForUser
+			agents[i].StatusLabel = contract.FormatStepStatusLabel(contract.StepStatusWaitingForUser)
+			if qSummary != "" {
+				agents[i].StatusDetail = qSummary
+				agents[i].Activity = qSummary
+				agents[i].ActivityFull = qSummary
+			}
+			agents[i].Stage = contract.StepStatusWaitingForUser
+			agents[i].StageLabel = "Waiting for user"
+			agents[i].StageColor = "#ef4444"
+		}
+	}
+
 	notifyBg := s.loadLocalNotifyBackground(ctx)
 	tsNow := now.Format(time.RFC3339Nano)
 	return LiveSnapshot{
@@ -984,9 +1083,11 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		ServerTimeMS:     now.UnixMilli(),
 		NotifyBackground: &notifyBg,
 		ShowProgressBar:  spbPtr,
+		AskIn23step:      askPtr,
 		UIPrefs:          prefs,
 		Agents:           agents,
 		WatchtowerAlerts: s.store.ListLiveWatchtowerAlerts(ctx, now.Add(-15*time.Minute).Unix()),
+		UserQuestions:    pendingQuestions,
 	}, nil
 }
 

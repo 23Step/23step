@@ -54,7 +54,7 @@ test-server-ee:
 	cd server && go test -tags ee ./...
 
 test-desktop:
-	cd desktop && node --test test/security.test.js test/updater.test.js test/preferences.test.js test/login-item.test.js test/watchtower.test.js
+	cd desktop && node --test test/security.test.js test/updater.test.js test/preferences.test.js test/login-item.test.js test/watchtower.test.js test/user-questions.test.js
 
 test-hooks:
 	PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync-hooks.py --check

@@ -600,6 +600,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /app/sessions/{id}", s.deleteSession)
 	mux.HandleFunc("GET /app/plugins", s.pluginsEntry)
 	s.registerWatchtowerRoutes(mux)
+	s.registerUserQuestionRoutes(mux)
 	mux.HandleFunc("GET /app/marketplace", s.marketplaceEntry)
 	mux.HandleFunc("GET /app/marketplace/catalog", s.marketplaceCatalogPage)
 	mux.HandleFunc("GET /app/marketplace/lastlook", s.lastlookFeedPage)
@@ -858,7 +859,7 @@ func runMediaReadPath(p string) bool {
 func routeAllowed(r *http.Request) bool {
 	p := r.URL.Path
 	switch {
-	case p == "/mcp" || p == "/mcp/plugins" || strings.HasPrefix(p, "/mcp/plugins/") || p == "/app/watchtower" || strings.HasPrefix(p, "/api/watchtower/"):
+	case p == "/mcp" || p == "/mcp/plugins" || strings.HasPrefix(p, "/mcp/plugins/") || p == "/app/watchtower" || strings.HasPrefix(p, "/api/watchtower/") || p == "/api/questions" || strings.HasPrefix(p, "/api/questions/"):
 		return true
 	case r.Method == http.MethodOptions && (strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(p, "/oauth/") || p == "/status" || p == "/status.json" || p == "/api/support/chat"):
 		return true

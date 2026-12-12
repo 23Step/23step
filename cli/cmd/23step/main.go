@@ -111,9 +111,9 @@ Usage:
   23step login [--dev] [--api URL] [--scopes "runs:write runs:read"] [--name NAME] [--api-key] [--key-file PATH] [--no-browser] [--status] [--json]
   23step logout [--dev] [--api URL] [--json]
   23step auth <token|status|logout> [--dev] [--api URL]
-  23step hooks install|uninstall|status [--global|--repo] [--step-link] [--progress-bar] [--api URL|--dev] <agent...>
-  23step mcp install|uninstall|status|proxy [--global|--repo] [--local|--url URL|--dev] [--name NAME] [--stdio] <agent...>
-  23step mcp-proxy [--local|--url URL|--dev] [--token-file PATH] [--timeout 60s] [--guard] [--server-name NAME]
+  23step hooks install|uninstall|status [--global|--repo] [--step-link] [--progress-bar] [--ask-in-23step] [--api URL|--dev] <agent...>
+  23step mcp install|uninstall|status|proxy [--global|--repo] [--local|--url URL|--dev] [--name NAME] [--stdio] [--ask-in-23step] <agent...>
+  23step mcp-proxy [--local|--url URL|--dev] [--ask-in-23step] [--token-file PATH] [--timeout 60s] [--guard] [--server-name NAME]
   23step watchtower status|sync|presets|validate|test|proxy|mcp-wrap|scan-local
   23step doctor [--api URL] [--offline] [--json]
   23step pause [--repo|--global] [--reason TEXT]

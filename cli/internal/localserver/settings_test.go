@@ -49,6 +49,7 @@ func TestLocalSettingsPageAndLivePreferencesRoundTrip(t *testing.T) {
 		`id="web-overlay-toggle"`,
 		`id="pref-show-logo"`,
 		`id="pref-show-progress"`,
+		`id="pref-ask-in-23step"`,
 		`id="pref-panel-width"`,
 		`id="pref-dock-locked"`,
 		`id="btn-reset-dock-pos"`,

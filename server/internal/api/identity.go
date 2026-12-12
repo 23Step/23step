@@ -18,6 +18,7 @@ import (
 	"google.golang.org/api/idtoken"
 
 	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/cli/pkg/viewer"
 	"github.com/23Step/23step/server/internal/tenant"
 )
 
@@ -637,7 +638,10 @@ func (s *Server) writeGate(w http.ResponseWriter, r *http.Request, code int, mes
 		}
 		msButton = `<p class="gate-primary gate-provider-secondary"><a class="btn-microsoft" href="` + msHref + `">` + microsoftLogoSVG + `<span>Continue with Microsoft</span></a></p>`
 	}
+	loginAgentInstr := viewer.CloudLoginAgentInstructions(s.agentMCPEndpoint(r))
 	page := insertSmartlook(strings.Replace(gateHTML, "__APP_HEAD__", appHeadLinks, 1))
+	page = strings.ReplaceAll(page, "__AGENT_META__", viewer.AgentMCPMetaTag(loginAgentInstr))
+	page = strings.ReplaceAll(page, "__AGENT_HINT__", viewer.AgentMCPHiddenBlock(loginAgentInstr))
 	page = strings.ReplaceAll(page, "__HEADER__", string(s.pageHeader(r, "")))
 	page = strings.ReplaceAll(page, "__MESSAGE__", html.EscapeString(message))
 	page = strings.ReplaceAll(page, "__SUBTITLE__", html.EscapeString(sub))
@@ -1120,12 +1124,14 @@ __SMARTLOOK__
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/png">
+__AGENT_META__
 <title>Sign in · 23step</title>
 __APP_HEAD__
 </head>
 <body class="gate-page">
 __HEADER__
 <main class="gate">
+  __AGENT_HINT__
   <section class="card">
   <div class="gate-mark" aria-hidden="true"><img src="/app/mark.png" width="28" height="28" alt=""></div>
   <h1>__MESSAGE__</h1>

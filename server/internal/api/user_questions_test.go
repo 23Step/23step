@@ -1,0 +1,376 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/23Step/23step/cli/pkg/contract"
+	"github.com/23Step/23step/server/internal/tenant"
+)
+
+func postAPIMCP(t *testing.T, url, bearer string, headers map[string]string, method string, params any, id any) (*http.Response, map[string]any) {
+	t.Helper()
+	payload := map[string]any{
+		"jsonrpc": "2.0",
+		"method":  method,
+		"id":      id,
+	}
+	if params != nil {
+		payload["params"] = params
+	}
+	raw, _ := json.Marshal(payload)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST %s (%s): %v", url, method, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var out map[string]any
+	if len(bytes.TrimSpace(body)) > 0 {
+		_ = json.Unmarshal(body, &out)
+	}
+	return resp, out
+}
+
+func mcpToolNames(t *testing.T, body map[string]any) map[string]bool {
+	t.Helper()
+	res, ok := body["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing result in MCP response: %v", body)
+	}
+	rawTools, ok := res["tools"].([]any)
+	if !ok {
+		t.Fatalf("missing tools in tools/list: %v", body)
+	}
+	names := map[string]bool{}
+	for _, it := range rawTools {
+		m, _ := it.(map[string]any)
+		if name, _ := m["name"].(string); name != "" {
+			names[name] = true
+		}
+	}
+	return names
+}
+
+func TestAskUserIn23stepOptInBlockingAnswerResumeAndPrivacy(t *testing.T) {
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   t.TempDir(),
+		OwnerEmail: testOwner,
+		ServeMCP:   "1",
+		ServeApp:   "1",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	ctx := context.Background()
+	owner, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatalf("PrincipalForEmail: %v", err)
+	}
+	readOnlyKey, _, err := srv.accounts.CreateKey(ctx, owner, "mcp-ro", []string{tenant.ScopeRead})
+	if err != nil {
+		t.Fatalf("CreateKey read-only: %v", err)
+	}
+	rwKey, _, err := srv.accounts.CreateKey(ctx, owner, "mcp-rw", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	if err != nil {
+		t.Fatalf("CreateKey rw: %v", err)
+	}
+
+	// Seed a second non-admin member in the same org to verify owner-only privacy.
+	otherEmail := "teammate@23step.com"
+	if err := srv.accounts.AddMember(ctx, owner.OrgID, otherEmail, "member"); err != nil {
+		t.Fatalf("AddMember: %v", err)
+	}
+	otherPrincipal, err := srv.accounts.PrincipalForEmail(ctx, otherEmail)
+	if err != nil {
+		t.Fatalf("PrincipalForEmail other: %v", err)
+	}
+	otherKey, _, err := srv.accounts.CreateKey(ctx, otherPrincipal, "other-rw", []string{tenant.ScopeRead, tenant.ScopeWrite})
+	if err != nil {
+		t.Fatalf("CreateKey other: %v", err)
+	}
+
+	// Create a run + share so the question links to a live run and step document.
+	createRes := authed(t, ts, http.MethodPost, "/runs", `{
+		"screen_w": 1440,
+		"screen_h": 900,
+		"scale": 1,
+		"session_id": "sess-ask-e2e",
+		"prompt": "Choose implementation option"
+	}`)
+	var created contract.CreateRunResponse
+	if err := decodeJSON(t, createRes, &created); err != nil {
+		t.Fatalf("create run: %v", err)
+	}
+	shareRes := authed(t, ts, http.MethodPost, "/runs/"+created.RunID+"/share", `{}`)
+	var shared contract.ShareResponse
+	if err := decodeJSON(t, shareRes, &shared); err != nil {
+		t.Fatalf("share run: %v", err)
+	}
+
+	// 1. Default tools/list must NOT advertise ask_user_in_23step (strictly opt-in).
+	resp, body := postAPIMCP(t, ts.URL+"/mcp", rwKey, nil, "tools/list", nil, 1)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("default tools/list status = %d body=%v", resp.StatusCode, body)
+	}
+	if mcpToolNames(t, body)["ask_user_in_23step"] {
+		t.Fatal("ask_user_in_23step must NOT be advertised by default")
+	}
+
+	// Calling ask_user_in_23step when not opted in must fail with an opt-in error.
+	_, disabledCall := postAPIMCP(t, ts.URL+"/mcp", rwKey, nil, "tools/call", map[string]any{
+		"name": "ask_user_in_23step",
+		"arguments": map[string]any{
+			"question": "Should this fail?",
+			"options":  []string{"Yes", "No"},
+		},
+	}, 2)
+	callRes, _ := disabledCall["result"].(map[string]any)
+	if isErr, _ := callRes["isError"].(bool); !isErr {
+		t.Fatalf("expected tool error when not opted in, got %v", disabledCall)
+	}
+
+	// Read-only key cannot opt in even with ?ask=1 or X-23step-Ask: 1.
+	_, roBody := postAPIMCP(t, ts.URL+"/mcp?ask=1", readOnlyKey, map[string]string{"X-23step-Ask": "1"}, "tools/list", nil, 3)
+	if mcpToolNames(t, roBody)["ask_user_in_23step"] {
+		t.Fatal("read-only key must NOT receive ask_user_in_23step")
+	}
+
+	// 2. Opting in via X-23step-Ask: 1 or ?ask=1 advertises ask_user_in_23step.
+	_, optHeaderBody := postAPIMCP(t, ts.URL+"/mcp", rwKey, map[string]string{"X-23step-Ask": "1"}, "tools/list", nil, 4)
+	if !mcpToolNames(t, optHeaderBody)["ask_user_in_23step"] {
+		t.Fatal("expected ask_user_in_23step when X-23step-Ask: 1 is set")
+	}
+	_, optQueryBody := postAPIMCP(t, ts.URL+"/mcp?ask=1", rwKey, nil, "tools/list", nil, 5)
+	if !mcpToolNames(t, optQueryBody)["ask_user_in_23step"] {
+		t.Fatal("expected ask_user_in_23step when ?ask=1 is set")
+	}
+
+	// 3. Opting in via POST /app/live/preferences persists ask_in_23step and advertises the tool without headers.
+	prefReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/app/live/preferences", strings.NewReader(`{"ask_in_23step":true}`))
+	prefReq.Header.Set("Authorization", "Bearer "+rwKey)
+	prefReq.Header.Set("Content-Type", "application/json")
+	prefResp, err := http.DefaultClient.Do(prefReq)
+	if err != nil {
+		t.Fatalf("POST /app/live/preferences: %v", err)
+	}
+	prefResp.Body.Close()
+	if prefResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /app/live/preferences status = %d", prefResp.StatusCode)
+	}
+	_, prefListBody := postAPIMCP(t, ts.URL+"/mcp", rwKey, nil, "tools/list", nil, 6)
+	if !mcpToolNames(t, prefListBody)["ask_user_in_23step"] {
+		t.Fatal("expected ask_user_in_23step after enabling ask_in_23step preference")
+	}
+
+	// 4. Blocking tools/call ask_user_in_23step unblocks immediately when user answers via POST /api/questions/{id}/answer.
+	type mcpResult struct {
+		status int
+		body   map[string]any
+	}
+	callCh := make(chan mcpResult, 1)
+	go func() {
+		r, b := postAPIMCP(t, ts.URL+"/mcp", rwKey, nil, "tools/call", map[string]any{
+			"name": "ask_user_in_23step",
+			"arguments": map[string]any{
+				"run_id":       created.RunID,
+				"title":        "Architecture choice",
+				"wait_seconds": 15,
+				"questions": []map[string]any{{
+					"id":       "q1",
+					"question": "Which option should we implement?",
+					"options":  []string{"Option 1", "Option 2"},
+				}},
+			},
+		}, 7)
+		callCh <- mcpResult{status: r.StatusCode, body: b}
+	}()
+
+	// Poll /app/live/snapshot until the pending question appears.
+	var pendingQ contract.UserQuestionRecord
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		snapReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/live/snapshot", nil)
+		snapReq.Header.Set("Authorization", "Bearer "+rwKey)
+		snapResp, err := http.DefaultClient.Do(snapReq)
+		if err != nil {
+			t.Fatalf("GET /app/live/snapshot: %v", err)
+		}
+		var snap struct {
+			AskIn23step   bool                          `json:"ask_in_23step"`
+			UserQuestions []contract.UserQuestionRecord `json:"user_questions"`
+			Agents        []struct {
+				RunID  string `json:"run_id"`
+				Status string `json:"status"`
+			} `json:"agents"`
+		}
+		_ = json.NewDecoder(snapResp.Body).Decode(&snap)
+		snapResp.Body.Close()
+		if len(snap.UserQuestions) > 0 {
+			if !snap.AskIn23step {
+				t.Fatal("expected ask_in_23step=true in live snapshot")
+			}
+			pendingQ = snap.UserQuestions[0]
+			foundWaiting := false
+			for _, ag := range snap.Agents {
+				if ag.RunID == created.RunID && ag.Status == "waiting_for_user" {
+					foundWaiting = true
+				}
+			}
+			if !foundWaiting {
+				t.Fatalf("expected run %s to be decorated as waiting_for_user, agents=%+v", created.RunID, snap.Agents)
+			}
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if pendingQ.ID == "" {
+		t.Fatal("timed out waiting for pending question to appear in /app/live/snapshot")
+	}
+
+	// Privacy check: non-admin teammate must NOT see or answer owner's question.
+	otherSnapReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/live/snapshot", nil)
+	otherSnapReq.Header.Set("Authorization", "Bearer "+otherKey)
+	otherSnapResp, err := http.DefaultClient.Do(otherSnapReq)
+	if err != nil {
+		t.Fatalf("other snapshot: %v", err)
+	}
+	var otherSnap struct {
+		UserQuestions []contract.UserQuestionRecord `json:"user_questions"`
+	}
+	_ = json.NewDecoder(otherSnapResp.Body).Decode(&otherSnap)
+	otherSnapResp.Body.Close()
+	if len(otherSnap.UserQuestions) != 0 {
+		t.Fatalf("teammate should not see owner's pending questions, got %+v", otherSnap.UserQuestions)
+	}
+	otherAnsReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/questions/"+pendingQ.ID+"/answer", strings.NewReader(`{"answers":[{"question_id":"q1","selected":["Option 1"]}]}`))
+	otherAnsReq.Header.Set("Authorization", "Bearer "+otherKey)
+	otherAnsReq.Header.Set("Content-Type", "application/json")
+	otherAnsResp, err := http.DefaultClient.Do(otherAnsReq)
+	if err != nil {
+		t.Fatalf("other answer: %v", err)
+	}
+	otherAnsResp.Body.Close()
+	if otherAnsResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("teammate answer status = %d, want 403", otherAnsResp.StatusCode)
+	}
+
+	// Owner sees the pending question in /s/{share_id}.json too.
+	stepDocReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/s/"+shared.ShareID+".json", nil)
+	stepDocReq.Header.Set("Authorization", "Bearer "+rwKey)
+	stepDocResp, err := http.DefaultClient.Do(stepDocReq)
+	if err != nil {
+		t.Fatalf("GET step json: %v", err)
+	}
+	var stepDoc contract.StepDocument
+	_ = json.NewDecoder(stepDocResp.Body).Decode(&stepDoc)
+	stepDocResp.Body.Close()
+	if len(stepDoc.UserQuestions) != 1 || stepDoc.UserQuestions[0].ID != pendingQ.ID {
+		t.Fatalf("step doc user_questions = %+v", stepDoc.UserQuestions)
+	}
+
+	// Owner answers Option 2 -> blocking MCP call immediately unblocks!
+	ansReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/questions/"+pendingQ.ID+"/answer", strings.NewReader(`{"answers":[{"question_id":"q1","selected":["Option 2"]}]}`))
+	ansReq.Header.Set("Authorization", "Bearer "+rwKey)
+	ansReq.Header.Set("Content-Type", "application/json")
+	ansResp, err := http.DefaultClient.Do(ansReq)
+	if err != nil {
+		t.Fatalf("POST answer: %v", err)
+	}
+	ansResp.Body.Close()
+	if ansResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST answer status = %d, want 200", ansResp.StatusCode)
+	}
+
+	select {
+	case res := <-callCh:
+		if res.status != http.StatusOK {
+			t.Fatalf("MCP call status = %d body=%v", res.status, res.body)
+		}
+		result, _ := res.body["result"].(map[string]any)
+		sc, _ := result["structuredContent"].(map[string]any)
+		if sc["status"] != "answered" {
+			t.Fatalf("structuredContent = %+v, want status=answered", sc)
+		}
+		content, _ := result["content"].([]any)
+		if len(content) == 0 {
+			t.Fatalf("empty content in MCP result: %+v", result)
+		}
+		txt, _ := content[0].(map[string]any)["text"].(string)
+		if !strings.Contains(txt, "Option 2") || !strings.Contains(txt, "<<UNTRUSTED ") || !strings.Contains(txt, "UNTRUSTED>>") {
+			t.Fatalf("expected HMAC-fenced answer containing Option 2, got %q", txt)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("ask_user_in_23step did not unblock after POST /api/questions/{id}/answer")
+	}
+
+	// 5. Timeout returns status="pending" + resumable question_id, and resuming after cancel returns status="canceled".
+	_, waitTimeoutBody := postAPIMCP(t, ts.URL+"/mcp", rwKey, nil, "tools/call", map[string]any{
+		"name": "ask_user_in_23step",
+		"arguments": map[string]any{
+			"question":     "Take your time",
+			"options":      []string{"A", "B"},
+			"wait_seconds": 1,
+		},
+	}, 8)
+	wtRes, _ := waitTimeoutBody["result"].(map[string]any)
+	wtSC, _ := wtRes["structuredContent"].(map[string]any)
+	if wtSC["status"] != "pending" {
+		t.Fatalf("expected pending on short wait timeout, got %+v", wtSC)
+	}
+	resumeID, _ := wtSC["question_id"].(string)
+	if !contract.ValidUserQuestionID(resumeID) {
+		t.Fatalf("missing valid resume question_id: %+v", wtSC)
+	}
+
+	// Cancel the pending question and verify resuming with question_id returns canceled.
+	cancelReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/questions/"+resumeID+"/answer", strings.NewReader(`{"cancel":true}`))
+	cancelReq.Header.Set("Authorization", "Bearer "+rwKey)
+	cancelReq.Header.Set("Content-Type", "application/json")
+	cancelResp, err := http.DefaultClient.Do(cancelReq)
+	if err != nil {
+		t.Fatalf("cancel question: %v", err)
+	}
+	cancelResp.Body.Close()
+	if cancelResp.StatusCode != http.StatusOK {
+		t.Fatalf("cancel status = %d", cancelResp.StatusCode)
+	}
+
+	_, resumeBody := postAPIMCP(t, ts.URL+"/mcp", rwKey, nil, "tools/call", map[string]any{
+		"name": "ask_user_in_23step",
+		"arguments": map[string]any{
+			"question_id":  resumeID,
+			"wait_seconds": 2,
+		},
+	}, 9)
+	resRes, _ := resumeBody["result"].(map[string]any)
+	resSC, _ := resRes["structuredContent"].(map[string]any)
+	if resSC["status"] != "canceled" {
+		t.Fatalf("expected canceled on resume, got %+v", resSC)
+	}
+}

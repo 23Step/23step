@@ -464,6 +464,7 @@ func IsAskUserQuestionTool(toolName string) bool {
 	case "askuserquestion", "ask_user_question",
 		"ask_question", "askquestion",
 		"ask_user", "askuser",
+		"ask_user_in_23step", "askuserin23step",
 		"ask_followup_question", "askfollowupquestion",
 		"request_user_input", "requestuserinput":
 		return true

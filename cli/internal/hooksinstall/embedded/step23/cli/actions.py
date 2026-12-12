@@ -26,6 +26,7 @@ from step23.core.markers import (
 )
 from step23.core.otlp import ensure_step_url, flush_otel_batch, otel_batch_dir
 from step23.core.prefs import (
+    ask_in_23step_enabled,
     format_step_link_for_agent,
     progress_bar_enabled,
     step_link_injection_enabled,
@@ -159,12 +160,15 @@ def _collect_agent_injections(ctx: dict, sent_prompt_in_batch: bool) -> str:
         ):
             want_link = step_link_injection_enabled(cli_argv)
             want_prog = progress_bar_enabled(cli_argv)
+            want_ask = ask_in_23step_enabled(cli_argv)
             step_url = ensure_step_url(api_base, key, run_id, state_dir=state_dir, timeout=timeout) if want_link else ""
             if (not want_link or step_url) and claim_step_link_injection(state_dir, run_id, "preturn"):
                 step_link_text = format_step_link_for_agent(
                     step_url,
                     include_progress_bar=want_prog,
                     include_step_link=want_link,
+                    include_ask_in_23step=want_ask,
+                    run_id=run_id,
                     argv=cli_argv,
                 )
     except Exception:

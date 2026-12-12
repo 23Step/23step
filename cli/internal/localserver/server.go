@@ -62,6 +62,8 @@ type Server struct {
 	wtEngine       *watchtower.Engine
 	wtEngineETag   string
 	wtBundle       watchtower.ConfigBundle
+	uqWaitMu       sync.Mutex
+	uqWaiters      map[string]map[chan struct{}]struct{}
 }
 
 // New opens the local store and builds the HTTP server handler.
@@ -218,6 +220,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /app", s.handleDashboardPage)
 	m.HandleFunc("GET /app/plugins", s.handlePluginsPage)
 	s.registerLocalWatchtowerRoutes(m)
+	s.registerLocalQuestionRoutes(m)
 	m.HandleFunc("GET /app/launch", s.handleLaunchPage)
 	m.HandleFunc("GET /app/launch/data", s.handleLaunchData)
 	m.HandleFunc("POST /app/launch", s.handlePostLaunch)

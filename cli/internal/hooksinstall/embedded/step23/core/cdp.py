@@ -55,6 +55,8 @@ NON_BROWSER_TOOLS = {
     "askuser",
     "ask_user_question",
     "askuserquestion",
+    "ask_user_in_23step",
+    "askuserin23step",
     "ask_followup_question",
     "request_user_input",
     "send_message",

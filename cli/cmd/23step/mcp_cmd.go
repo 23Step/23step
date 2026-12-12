@@ -32,10 +32,10 @@ func mcpUsage() {
 	fmt.Fprintf(os.Stderr, `Configure 23step MCP context-sharing server across coding agents, or run the stdio proxy.
 
 Usage:
-  23step mcp install [--global|--repo] [--local|--url URL|--dev] [--name NAME] [--stdio] [--dir PATH] [--json] <agent...>
+  23step mcp install [--global|--repo] [--local|--url URL|--dev] [--name NAME] [--stdio] [--ask-in-23step|--no-ask-in-23step] [--dir PATH] [--json] <agent...>
   23step mcp uninstall [--global|--repo] [--local|--url URL|--dev] [--name NAME] [--dir PATH] [--json] <agent...>
   23step mcp status [--global|--repo] [--name NAME] [--dir PATH] [--json]
-  23step mcp proxy [--local|--url URL|--dev] [--token-file PATH] [--timeout 60s]
+  23step mcp proxy [--local|--url URL|--dev] [--ask-in-23step] [--token-file PATH] [--timeout 60s]
 
 Agents:
   antigravity (agy, antigravity-cli), claude (claude-code), codex, copilot (github-copilot, copilot-cli), cursor, gemini (gemini-cli), all
@@ -59,15 +59,16 @@ Examples:
 
 func mcpInstallCmd(args []string, uninstall bool) int {
 	var (
-		global      bool
-		localMode   bool
-		devMode     bool
-		stdioMode   bool
-		explicitURL string
-		explicitDir string
-		serverName  string
-		asJSON      bool
-		agents      []string
+		global          bool
+		localMode       bool
+		devMode         bool
+		stdioMode       bool
+		askIn23stepMode string
+		explicitURL     string
+		explicitDir     string
+		serverName      string
+		asJSON          bool
+		agents          []string
 	)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -85,6 +86,10 @@ func mcpInstallCmd(args []string, uninstall bool) int {
 			devMode = true
 		case arg == "--stdio":
 			stdioMode = true
+		case arg == "--ask-in-23step":
+			askIn23stepMode = "on"
+		case arg == "--no-ask-in-23step":
+			askIn23stepMode = "off"
 		case arg == "--json":
 			asJSON = true
 		case arg == "--url":
@@ -138,9 +143,10 @@ func mcpInstallCmd(args []string, uninstall bool) int {
 		Global:     global,
 		RootDir:    explicitDir,
 		ServerName: serverName,
-		MCPURL:     mcpURL,
-		Stdio:      stdioMode,
-		BinaryPath: binPath,
+		MCPURL:          mcpURL,
+		Stdio:           stdioMode,
+		AskIn23stepMode: askIn23stepMode,
+		BinaryPath:      binPath,
 		CodexHome:  os.Getenv("CODEX_HOME"),
 	}
 

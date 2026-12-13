@@ -41,7 +41,7 @@ const (
 	// SchemaVersion is the applied DDL generation. The migrate job skips a
 	// version that is already recorded, so a repeat run does not take
 	// ACCESS EXCLUSIVE locks. Services only check this; they never migrate.
-	SchemaVersion = 68
+	SchemaVersion = 69
 	// RetentionDefault is the period applied until an owner chooses another.
 	// NULL retention_days means keep forever. RetentionMin, RetentionMax, and
 	// RetentionMaxEnterprise bound finite periods per plan tier.

@@ -500,8 +500,20 @@ func TestLocalFollowUpBrowserEndToEnd(t *testing.T) {
 	waitTourJS(t, wsConn, `(() => {
 		const badge = document.querySelector('#launch-history .launch-badge.sidecar');
 		const warn = document.querySelector('#launch-history [data-sidecar-pending-warn="1"]');
-		return !!badge && badge.textContent.trim() === "sidecar" && !!warn && warn.textContent.includes("23step sidecar install --local");
+		const cp = document.querySelector('#launch-history [data-copy-job-prompt="1"]');
+		return !!badge && badge.textContent.trim() === "sidecar" && !!warn && warn.textContent.includes("23step sidecar install --local") && !!cp;
 	})()`)
+	// Verify pending job "Copy prompt" copies the stale prompt to clipboard.
+	evalTourJS(t, wsConn, `(() => {
+		window.__copiedTexts = [];
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: (t) => { window.__copiedTexts.push(String(t)); return Promise.resolve(); } }
+		});
+		document.querySelector('#launch-history [data-copy-job-prompt="1"]').click();
+		return "ok";
+	})()`)
+	waitTourJS(t, wsConn, `Array.isArray(window.__copiedTexts) && window.__copiedTexts.length === 1 && window.__copiedTexts[0] === "Stale pending sidecar prompt"`)
 	// Cancel the stale job so the sidecar RunOnce below only delivers the live Replay follow-up.
 	if _, _, err := srv.store.CancelSessionLaunch(ctx, staleJob.ID); err != nil {
 		t.Fatal(err)
@@ -630,10 +642,42 @@ func TestLocalFollowUpBrowserEndToEnd(t *testing.T) {
 		t.Fatalf("expected mock-claude launch with --resume conv-claude-br-1 and prompt, got %q", gotClaude)
 	}
 
-	// 3. Launch escape-hatch ?prompt= prefill works in browser!
+	// 3. Launch escape-hatch ?prompt= prefill and Copy prompt button (with MCP context, plain prompt, and empty disabled state)!
 	tourCDPCall(t, wsConn, "Page.navigate", map[string]any{"url": ts.URL + "/app/launch?session=" + claudeSess + "&prompt=Prefilled%20from%20followup"})
 	waitTourJS(t, wsConn, `(() => {
 		const ta = document.getElementById("launch-prompt");
-		return !!ta && ta.value === "Prefilled from followup";
+		const cp = document.getElementById("launch-copy-prompt");
+		const tray = document.getElementById("launch-selected-tray");
+		return !!ta && ta.value === "Prefilled from followup" && !!cp && !cp.disabled && !!tray && tray.textContent.includes("claude-code-br-fu-1");
 	})()`)
+	evalTourJS(t, wsConn, `(() => {
+		window.__copiedTexts = [];
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: (t) => { window.__copiedTexts.push(String(t)); return Promise.resolve(); } }
+		});
+		document.getElementById("launch-copy-prompt").click();
+		return "ok";
+	})()`)
+	waitTourJS(t, wsConn, `(() => {
+		const t = Array.isArray(window.__copiedTexts) ? window.__copiedTexts[0] : "";
+		const fb = document.getElementById("launch-feedback");
+		return t.includes("claude-code-br-fu-1") && t.includes("get_run_summary(session_id=") && t.includes("User task:\nPrefilled from followup") && !!fb && fb.textContent.includes("MCP context");
+	})()`)
+
+	// Clearing context switches Copy prompt to plain prompt; clearing prompt disables Copy prompt.
+	evalTourJS(t, wsConn, `(() => {
+		document.getElementById("launch-clear-ctx").click();
+		document.getElementById("launch-copy-prompt").click();
+		return "ok";
+	})()`)
+	waitTourJS(t, wsConn, `Array.isArray(window.__copiedTexts) && window.__copiedTexts.length === 2 && window.__copiedTexts[1] === "Prefilled from followup"`)
+
+	evalTourJS(t, wsConn, `(() => {
+		const ta = document.getElementById("launch-prompt");
+		ta.value = "";
+		ta.dispatchEvent(new Event("input", { bubbles: true }));
+		return "ok";
+	})()`)
+	waitTourJS(t, wsConn, `document.getElementById("launch-copy-prompt").disabled === true`)
 }

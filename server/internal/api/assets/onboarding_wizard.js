@@ -46,6 +46,7 @@
       p === "/app/steps" ||
       p === "/app/launch" ||
       p === "/app/brain" ||
+      p === "/app/watchtower" ||
       p === "/app/plugins" ||
       p === "/app/marketplace" ||
       p === "/app/marketplace/catalog" ||
@@ -324,7 +325,7 @@
   function buildDemoSteps(data) {
     var kind = (data && data.pageKind) ? String(data.pageKind).toLowerCase() : "step";
     var trLink = findTechRadarLink(data);
-    var prLastLookStep = makePRLastLookBadgeDemoStep(data, kind === "step" ? "demo-techradar-plugins" : "");
+    var prLastLookStep = makePRLastLookBadgeDemoStep(data, kind === "step" ? "demo-watchtower" : "");
 
     if (kind === "step") {
       return [
@@ -362,6 +363,58 @@
           targets: ["#toolgraphsec", "#step-plugin-bar", "aside.card", "#public-demo-banner"]
         },
         prLastLookStep,
+        {
+          id: "demo-watchtower",
+          tab: "Watchtower",
+          kicker: "Watchtower \u00b7 Runtime Security",
+          title: "\ud83d\udee1 Watchtower \u2014 Guard Commands, MCP & Network",
+          body: "Passively inventory every MCP server, tool, SKILL.md, rule file, and hook across your harnesses, then enforce open-source ASK / DENY RE2 policies and modular loopback network & MCP proxy configs\u2014included free on every plan (0 AI credits) and off by default.",
+          badges: ["Free \u00b7 0 AI credits", "Off by default", "RE2 YAML + MCP Proxy"],
+          centered: true,
+          howToTitle: "What Watchtower protects",
+          howTo: [
+            "Live Overlay ASK / DENY approval gates (Approve, Deny, Downvote, or Upvote) linked directly to security_gate steps in replay timelines.",
+            "Loopback HTTP/HTTPS proxy & stdio MCP wrapper with SHA-256 rug-pull schema pinning, secret DLP, and lethal-trifecta taint tracking.",
+            "Flag any suspicious step from a replay into your team\u2019s Watchtower review queue for 1-click blocking."
+          ],
+          ctaLinks: [
+            {
+              label: "Watchtower overview \u2197",
+              href: "https://23step.com/deep-dive#watchtower",
+              external: true,
+              primary: false
+            }
+          ],
+          matchPath: function () { return true; },
+          resolveRoute: function () { return location.pathname; },
+          targets: []
+        },
+        {
+          id: "demo-launch",
+          tab: "Launch",
+          kicker: "Launch \u00b7 Start & Resume Agents",
+          title: "\ud83d\ude80 Launch & Resume Agent Sessions Anywhere",
+          body: "Start a new coding agent or continue any recorded Session, Run, or pinned /s/\u2026 replay step on your connected hosts\u2014using native CLI resume or cross-harness 23step MCP handoff across Claude Code, Codex, Cursor, Antigravity, Gemini CLI, and OpenCode.",
+          badges: ["Prompt-first @mentions", "Allowlisted exec \u00b7 No shell", "Cross-harness handoff"],
+          centered: true,
+          howToTitle: "How Launch works",
+          howTo: [
+            "Type @ in the Launch composer to attach past sessions or runs, or paste any /s/\u2026 replay URL to pin an exact step.",
+            "Runs only hardcoded allowlisted CLIs directly via exec (never through a shell) on hosts that opt in with --enable-launches.",
+            "Launches link straight back to their recorded Session and Run replays, with optional 1-click Commit ready actions (Push, Create PR, or Merge)."
+          ],
+          ctaLinks: [
+            {
+              label: "Start free \u2192",
+              href: "/auth/start",
+              external: false,
+              primary: true
+            }
+          ],
+          matchPath: function () { return true; },
+          resolveRoute: function () { return location.pathname; },
+          targets: []
+        },
         {
           id: "demo-techradar-plugins",
           tab: "TechRadar & Free Tier",
@@ -618,20 +671,19 @@
       id: "launch",
       tab: "Launch",
       navHref: "/app/launch",
-      kicker: "Launch \u00b7 New",
+      kicker: "Launch",
       title: "Launch & Resume Agent Sessions",
-      body: "Start a new agent session or jump right in via Resume / Continue links from any Session, Run, or Replay through the 23step daemon. Pick one compatible session for native CLI resume, or attach multiple sessions and runs to pass their IDs over 23step MCP context.",
-      badges: ["Per-host harnesses", "Resume or MCP handoff"],
-      preferPlacement: "right",
+      body: "Start a new agent session or jump in via Resume / Continue or Commit ready links. Type @ to attach sessions or runs, paste any /s/\u2026 URL to pin a step, and open recorded sessions straight from Launches.",
+      badges: ["Prompt-first composer", "Allowlisted exec \u00b7 No shell"],
       howToTitle: "Quick tips",
       howTo: [
-        { text: "Choose a host, observed harness (Claude Code, Codex, Cursor, Gemini CLI, Antigravity, or OpenCode), workspace, optional model, and permission mode." },
-        { text: "Antigravity App starts a new agy CLI session with selected App sessions loaded via MCP; Claude Code also offers Open in Claude UI to pre-fill Claude Desktop." },
-        { text: "Keep a host online to pick up queued launches: ", code: "23step reconcile --watch --idle-exit 0" }
+        { text: "Choose a host, allowlisted harness (agy, claude, codex, cursor-agent, gemini, or opencode), workspace, model, and permission mode." },
+        { text: "Pick one compatible session for native CLI resume, or attach multiple items for 23step MCP handoff (Claude Code also supports Open in Claude UI)." },
+        { text: "Opt in per host (org admins can govern in Settings): ", code: "23step reconcile --watch --enable-launches --idle-exit 0" }
       ],
       matchPath: function (p) { return p === "/app/launch"; },
       resolveRoute: function () { return "/app/launch"; },
-      targets: ['section.launch-card[aria-label="Session launch composer"]', ".launch-grid", '.site-nav a[href="/app/launch"]']
+      targets: [".launch-top", 'section.launch-composer[aria-label="Session launch composer"]', ".launch-col", '.site-nav a[href="/app/launch"]']
     },
     {
       id: "brain",
@@ -644,6 +696,24 @@
       matchPath: function (p) { return p === "/app/brain"; },
       resolveRoute: function () { return "/app/brain"; },
       targets: [".brain-form", ".brain-hero", "main section.card", '.site-nav a[href="/app/brain"]']
+    },
+    {
+      id: "watchtower",
+      tab: "Watchtower",
+      navHref: "/app/watchtower",
+      kicker: "Watchtower \u00b7 Runtime Security",
+      title: "Watchtower \u2014 Agentic Security & Guardrails",
+      body: "Passively inventory MCP servers, tools, SKILL.md, rule files, and hooks across your org\u2014then enforce ASK / DENY policies, modular network & MCP proxies, Overlay gates, and Flagged Step reviews at 0 AI credits.",
+      badges: ["Free \u00b7 0 AI credits", "Off by default \u00b7 RE2 YAML"],
+      howToTitle: "Five security workspaces",
+      howTo: [
+        { text: "Inventory & Policy File: track MCP schema drifts, compare Off / Relaxed / Balanced / Strict presets, dry-run RE2 rules, and view Downvote / Upvote signals." },
+        { text: "Network Proxy Configs: sync domains, mcp, dlp, and taint YAML files to daemons (members inspect; org admins edit)." },
+        { text: "Alerts & Flagged Steps: resolve live ASK / DENY gates or flag replay steps. Proxy: ", code: "23step watchtower proxy --listen 127.0.0.1:18787" }
+      ],
+      matchPath: function (p) { return p === "/app/watchtower"; },
+      resolveRoute: function () { return "/app/watchtower"; },
+      targets: [".wt-hero-head", ".wt-tabs", ".wt-hero-shell", '.site-nav a[href="/app/watchtower"]']
     },
     {
       id: "plugins",
@@ -801,14 +871,14 @@
       navHref: "/app/settings",
       kicker: "Settings \u00b7 Live Overlay",
       title: "Live Agent Dock & Desktop Overlay",
-      body: "Watch your own and your team\u2019s agents pulse in real time from this floating dock (grouped into Private, Team, and Org rail sections) or the native macOS & Linux Overlay app. Dots flash yellow on start, turn green with a conic progress ring while running, blink solid blue with \u2713 on finish (30s linger), and show solid red ? (waiting) or \u00d7 (error/quota).",
+      body: "Watch your own and your team\u2019s agents pulse in real time from this floating dock (grouped into Private, Team, and Org rail sections) or the native macOS & Linux Overlay app. Dots flash yellow on start, turn green with a conic progress ring while running, blink solid blue with \u2713 on finish (30s linger), and show solid red ! (Watchtower gate), ? (waiting), or \u00d7 (error/quota).",
       badges: ["Real-time SSE", "Status icons & ring", "Desktop HUD"],
       preferPlacement: "left",
       howToTitle: "Quick tips",
       howTo: [
-        { text: "Expand the dock for inline prompt & command expand buttons, 1-click open-in-harness links, or \u00d7 to move a run to Background. Drag the dock to any edge or resize its width." },
-        { text: "Progress bars use a fast rough estimate by default\u2014opt in to Use accurate progress bar in Display for agent-provided plan checklists." },
-        { text: "Tune Display, Notifications (All, Questions & Screenshots, or Quiet presets + scope toggles), and Animations below, or install the auto-updating desktop HUD: ", code: "brew install --cask 23step/tap/23step-overlay" }
+        { text: "Expand the dock for inline prompt & command expand buttons, 1-click open-in-harness links, Watchtower Approve/Deny actions, or \u00d7 to move a run to Background. Drag the dock to any edge or resize its width." },
+        { text: "Progress bars use a fast rough estimate by default\u2014opt in to accurate progress bars, interactive questions, or Commit ready actions in the Agents tab." },
+        { text: "Tune Display, Notifications (All, Questions & Screenshots, or Quiet presets + scope toggles), Agents, and Animations below, or install the auto-updating desktop HUD: ", code: "brew install --cask 23step/tap/23step-overlay" }
       ],
       matchPath: function (p) { return p === "/app/settings"; },
       resolveRoute: function () { return "/app/settings"; },

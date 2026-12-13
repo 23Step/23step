@@ -15,6 +15,7 @@
       p === "/app/runs" ||
       p === "/app/steps" ||
       p === "/app/launch" ||
+      p === "/app/watchtower" ||
       p === "/app/plugins" ||
       p === "/app/settings"
     );
@@ -149,20 +150,37 @@
       id: "launch",
       tab: "Launch",
       navHref: "/app/launch",
-      kicker: "Launch \u00b7 New",
+      kicker: "Launch",
       title: "Launch & Resume Agent Sessions",
-      body: "Start a new agent session or jump right in via Resume / Continue links from any Session, Run, or Replay through the 23step daemon. Select one compatible session for native CLI resume, or attach multiple sessions and runs to pass their IDs via 23step MCP context.",
-      badges: ["Per-host harnesses", "Resume or MCP handoff"],
-      preferPlacement: "right",
+      body: "Start a new agent session or jump in via Resume / Continue or Commit ready links. Type @ to attach sessions or runs, paste any /s/\u2026 URL to pin a step, and open recorded sessions straight from Launches.",
+      badges: ["Prompt-first composer", "Allowlisted exec \u00b7 No shell"],
       howToTitle: "Quick tips",
       howTo: [
-        { text: "Pick a host, harness (Claude Code, Codex, Cursor, Gemini CLI, Antigravity, or OpenCode), workspace, optional model, and permission mode." },
-        { text: "Antigravity App launches a new agy CLI session with selected App context via MCP; Claude Code also offers Open in Claude UI to pre-fill Claude Desktop." },
-        { text: "Keep the daemon online to pick up queued launches: ", code: "23step reconcile --watch --idle-exit 0" }
+        { text: "Pick a host, allowlisted harness (agy, claude, codex, cursor-agent, gemini, or opencode), workspace, model, and permission mode." },
+        { text: "Choose one compatible session for native CLI resume, or attach multiple items for 23step MCP handoff (Claude Code also supports Open in Claude UI)." },
+        { text: "Enable remote launches per host: ", code: "23step reconcile --watch --enable-launches --idle-exit 0" }
       ],
       matchPath: function (p) { return p === "/app/launch"; },
       resolveRoute: function () { return "/app/launch"; },
-      targets: ['section.launch-card[aria-label="Session launch composer"]', ".launch-grid", '.site-nav a[href="/app/launch"]']
+      targets: [".launch-top", 'section.launch-composer[aria-label="Session launch composer"]', ".launch-col", '.site-nav a[href="/app/launch"]']
+    },
+    {
+      id: "watchtower",
+      tab: "Watchtower",
+      navHref: "/app/watchtower",
+      kicker: "Watchtower \u00b7 Security",
+      title: "Watchtower \u2014 Agentic Security & Guardrails",
+      body: "Passively inventory MCP servers, tools, SKILL.md, rule files, and hooks across local harnesses\u2014then enable ASK / DENY policies, loopback network & MCP proxies, Overlay gates, and Flagged Step reviews anytime.",
+      badges: ["Open-source \u00b7 Offline", "Off by default \u00b7 RE2 YAML"],
+      howToTitle: "Five security workspaces",
+      howTo: [
+        { text: "Inventory & Policy File: inspect MCP schema drifts, compare Off / Relaxed / Balanced / Strict presets, and dry-run RE2 rules." },
+        { text: "Network Proxy Configs: edit domains, mcp, dlp, and taint files\u2014run locally via ", code: "23step watchtower proxy --listen 127.0.0.1:18787" },
+        { text: "Alerts & Flagged Steps: resolve live ASK / DENY Overlay gates (Approve, Deny, Downvote, Upvote) or flag risky replay steps for 1-click blocking." }
+      ],
+      matchPath: function (p) { return p === "/app/watchtower"; },
+      resolveRoute: function () { return "/app/watchtower"; },
+      targets: [".wt-hero-head", ".wt-tabs", ".wt-hero-shell", '.site-nav a[href="/app/watchtower"]']
     },
     {
       id: "plugins",
@@ -182,14 +200,14 @@
       navHref: "/app/settings",
       kicker: "Settings \u00b7 Live Overlay",
       title: "Live Agent Dock & Desktop Overlay",
-      body: "Watch active agents in real time from this floating dock or the native macOS & Linux Overlay app. Dots flash yellow on start, turn green with a conic progress ring while running, blink solid blue with \u2713 on completion (30s linger), and show solid red ? (waiting for you) or \u00d7 (error/quota).",
+      body: "Watch active agents in real time from this floating dock or the native macOS & Linux Overlay app. Dots flash yellow on start, turn green with a conic progress ring while running, blink solid blue with \u2713 on completion (30s linger), and show solid red ! (Watchtower gate), ? (waiting for you), or \u00d7 (error/quota).",
       badges: ["Real-time SSE", "Status icons & ring", "Desktop HUD"],
       preferPlacement: "left",
       howToTitle: "Quick tips",
       howTo: [
-        { text: "Expand the dock for inline prompt & command expand buttons, 1-click open-in-harness links, or \u00d7 to move a run to Background. Drag the dock to any edge or resize its left border." },
-        { text: "Progress bars use a fast rough estimate by default\u2014turn on Use accurate progress bar in Display for agent-provided plan checklists." },
-        { text: "Tune Display, Notifications (All, Questions & Screenshots, or Quiet presets + private/screenshot toggles), and Animations below, or pick a monitor in the auto-updating desktop HUD: ", code: "brew install --cask 23step/tap/23step-overlay" }
+        { text: "Expand the dock for inline prompt & command expand buttons, 1-click open-in-harness links, Watchtower Approve/Deny actions, or \u00d7 to move a run to Background. Drag the dock to any edge or resize its left border." },
+        { text: "Progress bars use a fast rough estimate by default\u2014opt in to accurate progress bars, interactive questions, or Commit ready actions in the Agents tab." },
+        { text: "Tune Display, Notifications (All, Questions & Screenshots, or Quiet presets + private/screenshot toggles), Agents, and Animations below, or pick a monitor in the auto-updating desktop HUD: ", code: "brew install --cask 23step/tap/23step-overlay" }
       ],
       matchPath: function (p) { return p === "/app/settings"; },
       resolveRoute: function () { return "/app/settings"; },

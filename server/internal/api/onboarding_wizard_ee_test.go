@@ -412,12 +412,59 @@ func TestOnboardingWizardFirstLoginBrowserFlow(t *testing.T) {
 		time.Sleep(260 * time.Millisecond)
 	}
 
-	// 2 -> 6: Sessions, Runs, Launch, Brain, Plugins overview
+	// 2 -> 7: Sessions, Runs, Launch, Brain, Watchtower, Plugins overview
 	clickNext("sessions", "/app/sessions", "Sessions")
 	clickNext("runs", "/app/runs", "Runs")
 	clickNext("launch", "/app/launch", "Launch")
+	launchCheck := evalJS(t, ws, `(function(){
+		var comp = document.querySelector('section.launch-composer[aria-label="Session launch composer"]');
+		var arrow = document.querySelector(".wizard-arrow");
+		var txt = (document.querySelector("[data-wizard-tooltip]") || {}).textContent || "";
+		if (!comp) return "missing_composer";
+		var pl = arrow ? arrow.getAttribute("data-placement") : "";
+		if (pl !== "bottom") return "launch_arrow_placement:" + pl;
+		if (txt.indexOf("--enable-launches") < 0) return "missing_enable_launches_tip";
+		if (txt.indexOf("Allowlisted exec") < 0) return "missing_allowlisted_badge";
+		return "ok";
+	})()`)
+	if launchCheck != "ok" {
+		t.Fatalf("Launch step check failed: %s", launchCheck)
+	}
 	dumpShot("wizard-step4-launch.png")
 	clickNext("brain", "/app/brain", "Brain")
+	clickNext("watchtower", "/app/watchtower", "Watchtower")
+	wtCheck := evalJS(t, ws, `(function(){
+		var head = document.querySelector(".wt-hero-head");
+		var spot = document.querySelector("[data-wizard-spotlight]");
+		var arrow = document.querySelector(".wizard-arrow");
+		var tip = document.querySelector("[data-wizard-tooltip]");
+		var txt = tip ? tip.textContent || "" : "";
+		if (!head || !spot || !tip) return "missing_el";
+		var pl = arrow ? arrow.getAttribute("data-placement") : "";
+		if (pl !== "bottom") return "wt_arrow_placement:" + pl;
+		if (txt.indexOf("Watchtower") < 0 || txt.indexOf("0 AI credits") < 0) return "missing_copy:" + txt;
+		if (txt.indexOf("23step watchtower proxy") < 0) return "missing_proxy_cmd";
+		var r = tip.getBoundingClientRect();
+		if (r.left < -1 || r.right > window.innerWidth + 1 || r.top < -1 || r.bottom > window.innerHeight + 1) {
+			return "tip_oob:" + JSON.stringify({r:r, vw:window.innerWidth, vh:window.innerHeight});
+		}
+		if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+			return "overflow:" + document.documentElement.scrollWidth + ">" + window.innerWidth;
+		}
+		return "ok";
+	})()`)
+	if wtCheck != "ok" {
+		t.Fatalf("Watchtower step check failed: %s", wtCheck)
+	}
+	dumpShot("wizard-step6-watchtower.png")
+	clickNext("plugins", "/app/plugins", "Plugins")
+
+	// Verify Previous across full-page nav (Plugins -> Watchtower -> Brain) and back forward works cleanly.
+	evalJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
+	waitJS(t, ws, `!!window.__step23Wizard && window.__step23Wizard.state().stepId === "watchtower" && window.location.pathname === "/app/watchtower"`)
+	evalJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
+	waitJS(t, ws, `!!window.__step23Wizard && window.__step23Wizard.state().stepId === "brain" && window.location.pathname === "/app/brain"`)
+	clickNext("watchtower", "/app/watchtower", "Watchtower")
 	clickNext("plugins", "/app/plugins", "Plugins")
 
 	// 7: Plugins -> CodeStamp spotlight & how-to explanation
@@ -959,12 +1006,67 @@ func TestLiveDemoWizardBrowserFlowAndPRLastLookPopup(t *testing.T) {
 	}
 	dumpShot("demo-wizard-mobile-pr-lastlook-badge.png")
 
-	// 5. Return to desktop and click the TechRadar link right inside the PR LastLook Badge pop-up!
+	// 5. Return to desktop and verify Watchtower, Launch, and TechRadar steps in the live demo tour!
 	setChromeWindow(t, port, ws, 1440, 960)
 	cdpCall(t, ws, "Emulation.setDeviceMetricsOverride", map[string]any{
 		"width": 1440, "height": 960, "deviceScaleFactor": 1, "mobile": false,
 	})
 	time.Sleep(250 * time.Millisecond)
+
+	// Step 5: Watchtower centered card
+	evalJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
+	waitJS(t, ws, `window.__step23Wizard.state().stepId === "demo-watchtower"`)
+	time.Sleep(200 * time.Millisecond)
+	demoWtAudit := evalJS(t, ws, `(function(){
+		var tip = document.querySelector("[data-wizard-tooltip]");
+		var title = (document.querySelector("[data-wizard-title]") || {}).textContent || "";
+		var body = (document.querySelector("[data-wizard-body]") || {}).textContent || "";
+		if (!tip) return "missing_tip";
+		if (title.indexOf("Watchtower") < 0) return "bad_title:" + title;
+		if (body.indexOf("0 AI credits") < 0 || body.indexOf("RE2") < 0) return "bad_body:" + body;
+		var r = tip.getBoundingClientRect();
+		if (r.left < 0 || r.right > window.innerWidth + 1 || r.top < 0 || r.bottom > window.innerHeight + 1) {
+			return "desktop_oob:" + JSON.stringify({r:r, vw:window.innerWidth, vh:window.innerHeight});
+		}
+		return "ok";
+	})()`)
+	if demoWtAudit != "ok" {
+		t.Fatalf("demo Watchtower step audit failed: %s", demoWtAudit)
+	}
+	dumpShot("demo-wizard-step5-watchtower.png")
+
+	// Step 6: Launch centered card
+	evalJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
+	waitJS(t, ws, `window.__step23Wizard.state().stepId === "demo-launch"`)
+	time.Sleep(200 * time.Millisecond)
+	demoLaunchAudit := evalJS(t, ws, `(function(){
+		var tip = document.querySelector("[data-wizard-tooltip]");
+		var title = (document.querySelector("[data-wizard-title]") || {}).textContent || "";
+		var body = (document.querySelector("[data-wizard-body]") || {}).textContent || "";
+		if (!tip) return "missing_tip";
+		if (title.indexOf("Launch") < 0) return "bad_title:" + title;
+		if (body.indexOf("MCP handoff") < 0 || body.indexOf("/s/") < 0) return "bad_body:" + body;
+		var r = tip.getBoundingClientRect();
+		if (r.left < 0 || r.right > window.innerWidth + 1 || r.top < 0 || r.bottom > window.innerHeight + 1) {
+			return "desktop_oob:" + JSON.stringify({r:r, vw:window.innerWidth, vh:window.innerHeight});
+		}
+		return "ok";
+	})()`)
+	if demoLaunchAudit != "ok" {
+		t.Fatalf("demo Launch step audit failed: %s", demoLaunchAudit)
+	}
+	dumpShot("demo-wizard-step6-launch.png")
+
+	// Step 7: TechRadar & Start Free final step
+	evalJS(t, ws, `document.querySelector("[data-wizard-next]").click(); "ok"`)
+	waitJS(t, ws, `window.__step23Wizard.state().stepId === "demo-techradar-plugins"`)
+	if lastBtn := evalJS(t, ws, `document.querySelector("[data-wizard-next]").textContent.trim()`); !strings.Contains(lastBtn, "Finish tour") {
+		t.Fatalf("expected Finish tour label on final demo step, got %q", lastBtn)
+	}
+
+	// Jump back to PR CodeStamp step and click the TechRadar link right inside the pop-up!
+	evalJS(t, ws, `window.__step23Wizard.goToId("demo-pr-lastlook-badge"); "ok"`)
+	waitJS(t, ws, `window.__step23Wizard.state().stepId === "demo-pr-lastlook-badge"`)
 	evalJS(t, ws, `document.querySelector('[data-wizard-plugin-link="techradar"]').click(); "ok"`)
 	time.Sleep(600 * time.Millisecond)
 	ws = waitPage(t, port, logBuf)

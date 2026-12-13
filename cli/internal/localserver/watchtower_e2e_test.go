@@ -265,6 +265,11 @@ func TestLocalWatchtowerFullBrowserUIAndLiveApprovalE2E(t *testing.T) {
 		{Kind: watchtower.InvMCPTool, Name: xssPayload, ServerName: "local-mcp", SchemaHash: "sha256:2222", Harness: "claude", MetadataJSON: `{"drift_summary":"schema changed","sources":["mcp_proxy"]}`},
 	})
 
+	// Mark local product tour complete so its auto-start overlay does not redirect /app/watchtower to /app/dashboard.
+	if err := srv.setLocalTourDone(ctx, true); err != nil {
+		t.Fatalf("setLocalTourDone: %v", err)
+	}
+
 	ws := startAndConnectTourChrome(t, chromeBin, ts.URL+"/app/watchtower")
 	waitTourJS(t, ws, `document.querySelector('[data-wt-inv-tbody]') && document.querySelector('[data-wt-inv-tbody]').innerText.indexOf('local-mcp') >= 0`)
 	evalTourJS(t, ws, `window.confirm = function(){ return true; }; window.prompt = function(){ return "Local E2E"; };`)

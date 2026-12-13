@@ -179,6 +179,15 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 	if fbLaunch.Launch.Mode != contract.LaunchModeMCPContext || fbLaunch.Launch.Harness != "antigravity-cli" {
 		t.Fatalf("expected offline sidecar fallback to mcp_context/antigravity-cli, got %+v", fbLaunch.Launch)
 	}
+	// Wait for the detached fallback CLI process to finish before clearing mockLaunched,
+	// avoiding a race with step 4's assertion that sidecar launches do not run StartDetached.
+	fbDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(fbDeadline) {
+		if j, gerr := srv.store.GetSessionLaunch(ctx, fbLaunch.Launch.ID); gerr == nil && (j.Status == contract.LaunchStatusCompleted || j.Status == contract.LaunchStatusFailed) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	_ = os.Remove(mockLaunched)
 
 	// When no CLI binaries exist AND sidecar is offline, auto_resolve_target also returns 409 instead of a stuck pending job.
@@ -356,6 +365,14 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 	}
 	if len(scClaim2.Launches) != 0 {
 		t.Fatalf("sidecar claim must NOT pick up non-sidecar claude job, got %+v", scClaim2.Launches)
+	}
+	// Wait for the detached mock-claude process to exit cleanly before TempDir cleanup.
+	clDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(clDeadline) {
+		if j, gerr := srv.store.GetSessionLaunch(ctx, claudeLaunch.Launch.ID); gerr == nil && (j.Status == contract.LaunchStatusCompleted || j.Status == contract.LaunchStatusFailed) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 

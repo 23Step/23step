@@ -56,6 +56,7 @@ func TestLocalProductTourAssetsAndHeaders(t *testing.T) {
 		"/app/runs",
 		"/app/steps",
 		"/app/launch",
+		"/app/watchtower",
 		"/app/plugins",
 		"/app/settings",
 		"/s/" + created.RunID,
@@ -381,13 +382,47 @@ func TestLocalProductTourBrowserE2E(t *testing.T) {
 
 	// 4. Runs -> Launch (full-page nav resumed from sessionStorage)
 	clickNext("launch", "/app/launch", "Launch")
+	launchCheck := evalTourJS(t, ws, `(function(){
+		var top = document.querySelector(".launch-top");
+		var comp = document.querySelector('section.launch-composer[aria-label="Session launch composer"]');
+		var arrow = document.querySelector(".wizard-arrow");
+		var txt = (document.querySelector("[data-wizard-tooltip]") || {}).textContent || "";
+		if (!top || !comp) return "missing_el";
+		var pl = arrow ? arrow.getAttribute("data-placement") : "";
+		if (pl !== "bottom") return "launch_arrow_placement:" + pl;
+		if (txt.indexOf("--enable-launches") < 0) return "missing_enable_launches_tip";
+		if (txt.indexOf("Allowlisted exec") < 0) return "missing_allowlisted_badge";
+		return "ok";
+	})()`)
+	if launchCheck != "ok" {
+		t.Fatalf("launch step check failed: %s", launchCheck)
+	}
 	dumpShot("local-tour-4-launch.png")
 
-	// 5. Launch -> Plugins
-	clickNext("plugins", "/app/plugins", "Plugins")
-	dumpShot("local-tour-5-plugins.png")
+	// 5. Launch -> Watchtower (full-page nav resumed from sessionStorage)
+	clickNext("watchtower", "/app/watchtower", "Watchtower")
+	wtCheck := evalTourJS(t, ws, `(function(){
+		var head = document.querySelector(".wt-hero-head");
+		var spot = document.querySelector("[data-wizard-spotlight]");
+		var arrow = document.querySelector(".wizard-arrow");
+		var txt = (document.querySelector("[data-wizard-tooltip]") || {}).textContent || "";
+		if (!head || !spot) return "missing_el";
+		var pl = arrow ? arrow.getAttribute("data-placement") : "";
+		if (pl !== "bottom") return "arrow_placement:" + pl;
+		if (txt.indexOf("Watchtower") < 0) return "missing_title";
+		if (txt.indexOf("Inventory & Policy File") < 0 || txt.indexOf("23step watchtower proxy") < 0) return "missing_howto";
+		return "ok";
+	})()`)
+	if wtCheck != "ok" {
+		t.Fatalf("watchtower step check failed: %s", wtCheck)
+	}
+	dumpShot("local-tour-5-watchtower.png")
 
-	// 6. Plugins -> Settings (Live Agent Dock & Overlay)
+	// 6. Watchtower -> Plugins
+	clickNext("plugins", "/app/plugins", "Plugins")
+	dumpShot("local-tour-6-plugins.png")
+
+	// 7. Plugins -> Settings (Live Agent Dock & Overlay)
 	clickNext("live-dock", "/app/settings", "Settings")
 	dockCheck := evalTourJS(t, ws, `(function(){
 		var rail = document.querySelector("[data-dock-rail]");
@@ -403,22 +438,25 @@ func TestLocalProductTourBrowserE2E(t *testing.T) {
 	if dockCheck != "ok" {
 		t.Fatalf("live-dock step spotlight check failed: %s", dockCheck)
 	}
-	dumpShot("local-tour-6-live-dock.png")
+	dumpShot("local-tour-7-live-dock.png")
 
-	// 7. Live Overlay -> Settings (Local MCP & Privacy)
+	// 8. Live Overlay -> Settings (Local MCP & Privacy)
 	clickNext("settings-mcp", "/app/settings", "Settings")
 	if lastBtn := evalTourJS(t, ws, `document.querySelector("[data-wizard-next]").textContent.trim()`); !strings.Contains(lastBtn, "Finish tour") {
 		t.Fatalf("expected Finish tour label on final step, got %q", lastBtn)
 	}
-	dumpShot("local-tour-7-settings-mcp.png")
+	dumpShot("local-tour-8-settings-mcp.png")
 
-	// 8. Verify Previous across same-tab (settings-mcp -> live-dock), cross-tab (live-dock -> plugins), and full-page nav (plugins -> launch).
+	// 9. Verify Previous across same-tab (settings-mcp -> live-dock), cross-tab (live-dock -> plugins), and full-page nav (plugins -> watchtower -> launch).
 	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
 	waitTourJS(t, ws, `window.__step23Wizard.state().stepId === "live-dock" && window.location.pathname === "/app/settings"`)
 	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
 	waitTourJS(t, ws, `window.__step23Wizard.state().stepId === "plugins" && window.location.pathname === "/app/plugins"`)
 	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
+	waitTourJS(t, ws, `!!window.__step23Wizard && window.__step23Wizard.state().stepId === "watchtower" && window.location.pathname === "/app/watchtower"`)
+	evalTourJS(t, ws, `document.querySelector("[data-wizard-prev]").click(); "ok"`)
 	waitTourJS(t, ws, `!!window.__step23Wizard && window.__step23Wizard.state().stepId === "launch" && window.location.pathname === "/app/launch"`)
+	clickNext("watchtower", "/app/watchtower", "Watchtower")
 	clickNext("plugins", "/app/plugins", "Plugins")
 	clickNext("live-dock", "/app/settings", "Settings")
 	clickNext("settings-mcp", "/app/settings", "Settings")

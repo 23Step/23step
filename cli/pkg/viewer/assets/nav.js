@@ -9224,6 +9224,8 @@
     if (p === "/app/sessions") return "Loading Sessions\u2026";
     if (p.indexOf("/app/sessions/") === 0) return "Loading Session\u2026";
     if (p === "/app/runs" || p === "/app/steps") return "Loading Runs\u2026";
+    if (p === "/app/launch") return "Loading Launch\u2026";
+    if (p === "/app/watchtower") return "Loading Watchtower\u2026";
     if (p === "/app/plugins") return "Loading Plugins\u2026";
     if (p === "/app/settings") return "Loading Settings\u2026";
     if (isStepViewerPath(p) || p.indexOf("/app/runs/") === 0 || p.indexOf("/app/steps/") === 0 || (p.indexOf("/runs/") === 0 && p.slice(-5) === "/view")) {

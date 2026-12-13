@@ -560,7 +560,32 @@ func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if fu := contract.BuildFollowUpAction(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, contract.CleanLocalWorkspacePath(doc.Workspace), true); fu.Available {
+	var fu contract.FollowUpAction
+	if contract.CanonicalLaunchHarness(doc.Harness).ID == "antigravity-app" {
+		localHostKey := contract.NormalizeHostname(s.currentLocalHostname())
+		onlineSidecars := s.store.OnlineSidecarHosts(r.Context())
+		var localInst, localEn, cliAvail *bool
+		cliBadge := ""
+		if localHostKey != "" && contract.NormalizeHostname(doc.Hostname) == localHostKey {
+			localInst, localEn = s.localSidecarDiskStatus()
+			av, badge := s.localCLIFallbackState(r.Context(), localHostKey)
+			cliAvail = &av
+			cliBadge = badge
+		}
+		fu = contract.BuildFollowUpActionWithOptions(
+			doc.SessionID,
+			doc.ConversationID,
+			doc.RunID,
+			doc.Harness,
+			doc.Hostname,
+			contract.CleanLocalWorkspacePath(doc.Workspace),
+			true,
+			s.localFollowUpOptionsForHost(doc.Hostname, onlineSidecars, localHostKey, localInst, localEn, cliAvail, cliBadge),
+		)
+	} else {
+		fu = contract.BuildFollowUpAction(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, contract.CleanLocalWorkspacePath(doc.Workspace), true)
+	}
+	if fu.Available {
 		doc.FollowUp = &fu
 	}
 

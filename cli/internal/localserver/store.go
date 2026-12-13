@@ -414,7 +414,9 @@ CREATE TABLE IF NOT EXISTS host_daemons (
 	machine_id TEXT NOT NULL DEFAULT '',
 	cli_version TEXT NOT NULL DEFAULT '',
 	last_seen_at TEXT NOT NULL DEFAULT '',
-	last_seen_unix INTEGER NOT NULL DEFAULT 0
+	last_seen_unix INTEGER NOT NULL DEFAULT 0,
+	sidecar_last_seen_at TEXT NOT NULL DEFAULT '',
+	sidecar_last_seen_unix INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS session_launch_requests (
@@ -465,6 +467,8 @@ CREATE INDEX IF NOT EXISTS idx_launch_req_created ON session_launch_requests(cre
 	}
 	for _, stmt := range []string{
 		`ALTER TABLE host_daemons ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE host_daemons ADD COLUMN sidecar_last_seen_at TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE host_daemons ADD COLUMN sidecar_last_seen_unix INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE session_launch_requests ADD COLUMN target_machine_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_launch_requests ADD COLUMN claimed_by_machine_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_launch_requests ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`,

@@ -51,6 +51,38 @@ type claimLaunchesBody struct {
 	Modes      []string `json:"modes,omitempty"`
 }
 
+func classifyCloudClaimModes(modes []string) (hasSidecar bool, hasCLI bool) {
+	if len(modes) == 0 {
+		return false, true
+	}
+	for _, raw := range modes {
+		m := strings.ToLower(strings.TrimSpace(raw))
+		if m == "" {
+			continue
+		}
+		if m == tenant.LaunchModeSidecar {
+			hasSidecar = true
+		} else {
+			hasCLI = true
+		}
+	}
+	if !hasSidecar && !hasCLI {
+		return false, true
+	}
+	return hasSidecar, hasCLI
+}
+
+func cloudSidecarSetupCmd(baseURL string) string {
+	b := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if b == "" || strings.EqualFold(b, "https://app.23step.com") || strings.EqualFold(b, "https://api.23step.com") {
+		return "23step sidecar install"
+	}
+	if strings.EqualFold(b, "https://dev.23step.com") {
+		return "23step sidecar install --dev"
+	}
+	return "23step sidecar install --api " + b
+}
+
 // launchMutatePrincipal authenticates POST /app/launch and cancel requests.
 // Unlike generic live-session updates, remote launch mutations:
 //   - are always rejected during platform-admin perspective impersonation,
@@ -960,12 +992,15 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		matchedHost    *tenant.UserHostSummary
-		matchedHarness *tenant.HostHarnessRecord
-		targetInfo     tenant.LaunchHarnessInfo
-		targetHostKey  string
-		sidecarPlan    contract.SessionLaunchPlan
-		useSidecar     bool
+		matchedHost           *tenant.UserHostSummary
+		matchedHarness        *tenant.HostHarnessRecord
+		targetInfo            tenant.LaunchHarnessInfo
+		targetHostKey         string
+		sidecarPlan           contract.SessionLaunchPlan
+		useSidecar            bool
+		sidecarOfflineHost    string
+		sidecarFallbackWanted bool
+		sidecarSetupCmd       = cloudSidecarSetupCmd(s.launchAPIHintURL(r))
 	)
 	if req.PreferSidecar && !req.ForceNewWithMCP && len(ctxItems) == 1 && singleSessionOwned && contract.CanonicalLaunchHarness(ctxItems[0].Harness).ID == "antigravity-app" {
 		wantHostKey := tenant.NormalizeLaunchHostname(firstNonEmptyLaunch(strings.TrimSpace(req.Hostname), ctxItems[0].Hostname))
@@ -986,15 +1021,25 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 				Workspace:      ctxItems[0].Workspace,
 			}
 			if sp, ok := contract.ResolveSidecarFollowUpPlan(matchedHost.Hostname, prompt, []contract.SessionLaunchContextItem{contractItem}); ok {
-				sidecarPlan = sp
-				useSidecar = true
-				targetInfo = tenant.CanonicalLaunchHarness("antigravity-app")
-				targetHostKey = matchedHost.HostKey
-				for i := range matchedHost.Harnesses {
-					if matchedHost.Harnesses[i].Harness == "antigravity-app" {
-						matchedHarness = &matchedHost.Harnesses[i]
-						break
+				if matchedHost.SidecarOnline {
+					sidecarPlan = sp
+					useSidecar = true
+					targetInfo = tenant.CanonicalLaunchHarness("antigravity-app")
+					targetHostKey = matchedHost.HostKey
+					for i := range matchedHost.Harnesses {
+						if matchedHost.Harnesses[i].Harness == "antigravity-app" {
+							matchedHarness = &matchedHost.Harnesses[i]
+							break
+						}
 					}
+				} else {
+					sidecarOfflineHost = matchedHost.Hostname
+					if !req.AutoResolveTarget {
+						writeErr(w, http.StatusConflict, contract.FormatSidecarOfflineError(sidecarOfflineHost, nil, nil, sidecarSetupCmd, false))
+						return
+					}
+					sidecarFallbackWanted = true
+					matchedHost = nil
 				}
 			} else {
 				matchedHost = nil
@@ -1011,6 +1056,10 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 			prefHarness = ctxItems[0].Harness
 		}
 		matchedHost, matchedHarness, targetInfo = resolveCloudAutoLaunchTarget(hosts, prefHost, prefHarness)
+		if sidecarFallbackWanted && (matchedHost == nil || matchedHarness == nil || targetInfo.ID == "" || !matchedHost.DaemonOnline) {
+			writeErr(w, http.StatusConflict, contract.FormatSidecarOfflineError(sidecarOfflineHost, nil, nil, sidecarSetupCmd, true))
+			return
+		}
 		if matchedHost == nil || matchedHarness == nil || targetInfo.ID == "" {
 			writeErr(w, http.StatusBadRequest, "no CLI-launchable harness is available for auto-launch; open the Launch tab to choose a harness")
 			return
@@ -1122,6 +1171,9 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			plan = tenant.ResolveSessionLaunchPlan(matchedHost.Hostname, targetInfo.ID, prompt, ctxItems, req.ForceNewWithMCP)
+		}
+		if sidecarFallbackWanted && strings.TrimSpace(sidecarOfflineHost) != "" {
+			plan.Reason = fmt.Sprintf("Antigravity App sidecar is offline on %s; %s", sidecarOfflineHost, plan.Reason)
 		}
 
 		execInfo = tenant.ExecutionLaunchHarness(targetInfo.ID)
@@ -1404,9 +1456,22 @@ func (s *Server) postClaimSessionLaunches(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "invalid machine_id")
 		return
 	}
-	if err := s.accounts.TouchUserHostDaemon(r.Context(), caller, ownerEmail, req.Hostname, req.CLIVersion, machineID); err != nil {
-		s.fail(w, err)
-		return
+	hasSidecar, hasCLI := classifyCloudClaimModes(req.Modes)
+	if hasCLI {
+		if err := s.accounts.TouchUserHostDaemon(r.Context(), caller, ownerEmail, req.Hostname, req.CLIVersion, machineID); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	if hasSidecar {
+		becameOnline, err := s.accounts.TouchUserHostSidecar(r.Context(), caller, ownerEmail, req.Hostname, req.CLIVersion, machineID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if becameOnline {
+			s.notifyLiveTarget(caller.OrgID, "launch_updated", "", "")
+		}
 	}
 	claimed, err := s.accounts.ClaimSessionLaunchesWithModes(r.Context(), caller, ownerEmail, req.Hostname, req.Limit, machineID, req.Modes)
 	if errors.Is(err, tenant.ErrLaunchesDisabled) {

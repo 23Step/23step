@@ -1210,6 +1210,8 @@ CREATE TABLE IF NOT EXISTS user_host_daemons (
   cli_version TEXT NOT NULL DEFAULT '',
   last_seen_at TEXT NOT NULL DEFAULT '',
   last_seen_unix BIGINT NOT NULL DEFAULT 0,
+  sidecar_last_seen_at TEXT NOT NULL DEFAULT '',
+  sidecar_last_seen_unix BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (org_id, owner_email, host_key)
 );
 
@@ -4663,5 +4665,13 @@ var v67Tables = []string{
 const postgresV68 = `
 ALTER TABLE session_launch_requests ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE session_launch_requests ADD COLUMN IF NOT EXISTS run_id TEXT NOT NULL DEFAULT '';
+`
+
+// postgresV69 adds separate Antigravity App sidecar heartbeat columns to
+// user_host_daemons so sidecar availability is tracked independently from the
+// regular CLI launch daemon.
+const postgresV69 = `
+ALTER TABLE user_host_daemons ADD COLUMN IF NOT EXISTS sidecar_last_seen_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE user_host_daemons ADD COLUMN IF NOT EXISTS sidecar_last_seen_unix BIGINT NOT NULL DEFAULT 0;
 `
 

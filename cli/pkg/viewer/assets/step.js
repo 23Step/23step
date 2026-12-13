@@ -3467,7 +3467,8 @@
       if (res.ok) {
         fuDraft = "";
         fuSubmittedAt = Date.now();
-        var isSidecar = (res.data && res.data.launch && res.data.launch.mode === "sidecar") || fu.transport === "sidecar";
+        var launchObj = res.data && res.data.launch ? res.data.launch : null;
+        var isSidecar = launchObj ? (launchObj.mode === "sidecar") : (fu.transport === "sidecar");
         fuStatus = {
           kind: "ok",
           text: isSidecar
@@ -3520,7 +3521,8 @@
     left.appendChild(title);
 
     var badge = document.createElement("span");
-    var badgeCls = fu.transport === "sidecar" ? "is-sidecar" : (fu.native_resume ? "is-native" : "is-mcp");
+    var isOfflineSidecar = fu.transport === "sidecar" && fu.sidecar_online === false && !!fu.sidecar_setup_hint;
+    var badgeCls = isOfflineSidecar ? "is-offline" : (fu.transport === "sidecar" ? "is-sidecar" : (fu.native_resume ? "is-native" : "is-mcp"));
     badge.className = "fu-badge " + badgeCls;
     badge.textContent = fu.badge || "Follow up";
     left.appendChild(badge);
@@ -3535,7 +3537,8 @@
 
     card.appendChild(head);
 
-    if (fu.hint || fu.transport === "sidecar") {
+    var showSidecarSetup = !fu.sidecar_online && (fu.sidecar_setup_cmd || fu.sidecar_setup_hint || fu.transport === "sidecar");
+    if (fu.hint || showSidecarSetup) {
       var sub = document.createElement("div");
       sub.className = "fu-step-detail";
       if (fu.hint) {
@@ -3543,10 +3546,19 @@
         detailSpan.textContent = fu.hint;
         sub.appendChild(detailSpan);
       }
-      if (fu.transport === "sidecar") {
+      if (showSidecarSetup) {
         var setupHint = document.createElement("span");
         setupHint.className = "fu-sidecar-hint";
-        setupHint.innerHTML = 'First time? Run <code>23step sidecar install</code>';
+        if (fu.sidecar_installed && fu.sidecar_enabled) {
+          setupHint.textContent = "Sidecar installed \u2014 restart Antigravity App to connect it.";
+        } else {
+          var setupCmd = String(fu.sidecar_setup_cmd || "23step sidecar install").trim();
+          setupHint.appendChild(document.createTextNode("Native Antigravity App delivery: run "));
+          var codeEl = document.createElement("code");
+          codeEl.textContent = setupCmd;
+          setupHint.appendChild(codeEl);
+          setupHint.appendChild(document.createTextNode(" & restart Antigravity App"));
+        }
         sub.appendChild(setupHint);
       }
       card.appendChild(sub);

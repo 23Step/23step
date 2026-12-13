@@ -1060,7 +1060,13 @@ func (d *DB) migrate(ctx context.Context) error {
 		v = 67
 	}
 	if v < 68 {
-		return d.applyV68(ctx, conn)
+		if err := d.applyV68(ctx, conn); err != nil {
+			return err
+		}
+		v = 68
+	}
+	if v < 69 {
+		return d.applyV69(ctx, conn)
 	}
 	return nil
 }
@@ -3752,6 +3758,35 @@ func (d *DB) applyV68(ctx context.Context, conn *sql.Conn) error {
 	return tx.Commit()
 }
 
+// applyV69 adds Antigravity App sidecar heartbeat columns to user_host_daemons.
+func (d *DB) applyV69(ctx context.Context, conn *sql.Conn) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(230230)`); err != nil {
+		return err
+	}
+	v, err := appliedVersion(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if v >= 69 {
+		return tx.Commit()
+	}
+	if v < 68 {
+		return fmt.Errorf("schema version %d is below 68", v)
+	}
+	if _, err := tx.ExecContext(ctx, postgresV69); err != nil {
+		return err
+	}
+	if err := recordVersion(ctx, tx, 69); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func sqliteTableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
 	var name string
 	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name)
@@ -3942,6 +3977,8 @@ func (d *DB) ensureSQLiteColumns(ctx context.Context) error {
 		{"orgs", "api_keys_disabled", `ALTER TABLE orgs ADD COLUMN api_keys_disabled INTEGER NOT NULL DEFAULT 0`},
 		{"orgs", "launches_disabled", `ALTER TABLE orgs ADD COLUMN launches_disabled INTEGER NOT NULL DEFAULT 0`},
 		{"user_host_daemons", "machine_id", `ALTER TABLE user_host_daemons ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`},
+		{"user_host_daemons", "sidecar_last_seen_at", `ALTER TABLE user_host_daemons ADD COLUMN sidecar_last_seen_at TEXT NOT NULL DEFAULT ''`},
+		{"user_host_daemons", "sidecar_last_seen_unix", `ALTER TABLE user_host_daemons ADD COLUMN sidecar_last_seen_unix BIGINT NOT NULL DEFAULT 0`},
 		{"session_launch_requests", "target_machine_id", `ALTER TABLE session_launch_requests ADD COLUMN target_machine_id TEXT NOT NULL DEFAULT ''`},
 		{"session_launch_requests", "claimed_by_machine_id", `ALTER TABLE session_launch_requests ADD COLUMN claimed_by_machine_id TEXT NOT NULL DEFAULT ''`},
 		{"session_launch_requests", "session_id", `ALTER TABLE session_launch_requests ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`},

@@ -2162,10 +2162,38 @@ func (s *Server) collectLiveAgentsUncached(ctx context.Context, p tenant.Princip
 			}
 		}
 		latestFgBySess := s.accounts.LatestForegroundRunIDs(ctx, p.OrgID, sids)
+		var (
+			workersChecked  bool
+			sidecarOnline   map[string]bool
+			anyDaemonOnline bool
+			setupCmd        = cloudSidecarSetupCmd(appBase)
+		)
 		for i := range out {
 			ag := &out[i]
 			if !ag.Running && !ag.IsBackground {
-				if fu := contract.BuildFollowUpAction(ag.SessionID, ag.ConversationID, ag.RunID, ag.Harness, ag.Hostname, ag.Workspace, ag.IsMine); fu.Available {
+				var fu contract.FollowUpAction
+				if ag.IsMine && contract.CanonicalLaunchHarness(ag.Harness).ID == "antigravity-app" {
+					if !workersChecked {
+						workersChecked = true
+						var daemonOnline map[string]bool
+						sidecarOnline, daemonOnline = s.accounts.OnlineUserHostWorkers(ctx, p, p.Email)
+						anyDaemonOnline = len(daemonOnline) > 0
+					}
+					hk := tenant.NormalizeLaunchHostname(ag.Hostname)
+					cliAvail := anyDaemonOnline
+					fu = contract.BuildFollowUpActionWithOptions(
+						ag.SessionID, ag.ConversationID, ag.RunID, ag.Harness, ag.Hostname, ag.Workspace, ag.IsMine,
+						contract.FollowUpOptions{
+							SidecarStatusKnown:   true,
+							SidecarOnline:        hk != "" && sidecarOnline[hk],
+							SidecarSetupCmd:      setupCmd,
+							CLIFallbackAvailable: &cliAvail,
+						},
+					)
+				} else {
+					fu = contract.BuildFollowUpAction(ag.SessionID, ag.ConversationID, ag.RunID, ag.Harness, ag.Hostname, ag.Workspace, ag.IsMine)
+				}
+				if fu.Available {
 					ag.FollowUp = &fu
 				}
 			}

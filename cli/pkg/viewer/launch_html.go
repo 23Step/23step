@@ -169,6 +169,7 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
 .launch-badge.cli,.launch-badge.resume,.launch-badge.st-completed{color:#34d399;background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35)}
 .launch-badge.uionly,.launch-badge.st-pending,.launch-badge.st-claimed{color:#fbbf24;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.36)}
 .launch-badge.mcp{color:#60a5fa;background:rgba(59,130,246,.13);border-color:rgba(59,130,246,.38)}
+.launch-badge.sidecar{color:#e0f2fe;background:rgba(14,165,233,.2);border-color:rgba(56,189,248,.48)}
 .launch-badge.step{color:#c4b5fd;background:rgba(139,92,246,.14);border-color:rgba(139,92,246,.4)}
 .launch-badge.new{color:#cbd5e1;background:rgba(148,163,184,.12);border-color:rgba(148,163,184,.28)}
 .launch-badge.st-running{color:#38bdf8;background:rgba(56,189,248,.13);border-color:rgba(56,189,248,.36)}
@@ -229,6 +230,8 @@ a.launch-job-link.is-ctx:hover{border-color:rgba(255,255,255,.32);background:rgb
 .launch-job-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .launch-job-links-lbl{font-size:.7rem;color:var(--mute,#9ca3af);margin-right:2px}
 .launch-job-exp{padding:4px 14px 12px 32px;border-top:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015);display:flex;flex-direction:column;gap:7px;font-size:.76rem}
+.launch-job-warn{margin:0 13px 9px 31px;padding:7px 10px;border-radius:8px;border:1px solid rgba(245,158,11,.34);background:rgba(245,158,11,.1);color:#fde68a;font-size:.73rem;line-height:1.45;overflow-wrap:anywhere}
+.launch-job-warn code{font-family:var(--mono,monospace);font-size:.71rem;padding:1px 5px;border-radius:5px;background:rgba(0,0,0,.28);color:#fef3c7}
 .launch-job-prompt-full{color:var(--ink,#f3f4f6);overflow-wrap:anywhere;line-height:1.45}
 .launch-job-meta{font-family:var(--mono,monospace);font-size:.71rem;color:var(--mute,#9ca3af);overflow-wrap:anywhere}
 .launch-empty{padding:20px 14px;text-align:center;color:var(--mute,#9ca3af);font-size:.8rem}
@@ -2024,8 +2027,8 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
         rLink.appendChild(el('span', '', '→'));
         right.appendChild(rLink);
       }
-      const modeLbl = j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new');
-      const modeCls = j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new');
+      const modeLbl = j.mode === 'sidecar' ? 'sidecar' : (j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new'));
+      const modeCls = j.mode === 'sidecar' ? 'sidecar' : (j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new'));
       right.appendChild(el('span', 'launch-badge ' + modeCls, modeLbl));
       right.appendChild(el('span', 'launch-job-host', (j.harness_label || j.harness) + ' @ ' + j.hostname));
       right.appendChild(el('span', '', fmtTime(j.created_at)));
@@ -2046,6 +2049,24 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
       }
       row.appendChild(right);
       item.appendChild(row);
+
+      if (j.status === 'pending' && j.mode === 'sidecar') {
+        const hostObj = state.hosts.find((h) => h.host_key === j.host_key || (h.hostname && h.hostname.toLowerCase() === String(j.hostname || '').toLowerCase()));
+        if (!hostObj || !hostObj.sidecar_online) {
+          const warn = el('div', 'launch-job-warn');
+          warn.dataset.sidecarPendingWarn = '1';
+          const hostName = j.hostname || (hostObj && hostObj.hostname) || 'this host';
+          if (hostObj && hostObj.sidecar_installed && hostObj.sidecar_enabled) {
+            warn.textContent = 'Waiting for Antigravity App sidecar on ' + hostName + ' (installed, not connected) — restart Antigravity App to start it, or cancel this job.';
+          } else {
+            const cmd = state.localMode ? '23step sidecar install --local' : '23step sidecar install';
+            warn.appendChild(document.createTextNode('Antigravity App sidecar is not running on ' + hostName + ' — run '));
+            warn.appendChild(el('code', '', cmd));
+            warn.appendChild(document.createTextNode(' and restart Antigravity App to deliver sidecar follow-ups, or cancel this job.'));
+          }
+          item.appendChild(warn);
+        }
+      }
 
       if (exp) {
         const box = el('div', 'launch-job-exp');

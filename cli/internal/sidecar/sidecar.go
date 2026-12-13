@@ -69,10 +69,11 @@ type InstallStatus struct {
 	ConfigPath       string `json:"config_path"`
 	Installed        bool   `json:"installed"`
 	Enabled          bool   `json:"enabled"`
-	Command          string `json:"command,omitempty"`
-	Args             []string `json:"args,omitempty"`
-	AgentAPIAvailable bool  `json:"agentapi_available"`
-	AgentAPIPath     string `json:"agentapi_path,omitempty"`
+	Command           string   `json:"command,omitempty"`
+	Args              []string `json:"args,omitempty"`
+	APIURL            string   `json:"api_url,omitempty"`
+	AgentAPIAvailable bool     `json:"agentapi_available"`
+	AgentAPIPath      string   `json:"agentapi_path,omitempty"`
 }
 
 // DeliverOptions configures direct execution of `agentapi send-message`.
@@ -128,9 +129,22 @@ func ConfigPath(homeDir string) string {
 }
 
 // ResolveAgentAPI locates Antigravity's `agentapi` CLI executable.
-// Antigravity App puts `agentapi` on the sidecar process's PATH and may also set
-// ANTIGRAVITY_AGENTAPI_EXE.
+// See ResolveAgentAPICommand for prefix arguments needed when falling back to
+// ANTIGRAVITY_AGENTAPI_EXE (which points to Antigravity's language_server binary).
 func ResolveAgentAPI(customLookPath func(string) (string, error)) (string, error) {
+	binPath, _, err := ResolveAgentAPICommand(customLookPath)
+	return binPath, err
+}
+
+// ResolveAgentAPICommand locates Antigravity's `agentapi` CLI executable and
+// any required subcommand prefix arguments.
+//
+// Antigravity App puts the `agentapi` wrapper on PATH and also sets
+// ANTIGRAVITY_AGENTAPI_EXE to its `language_server` binary (which requires
+// `agentapi` as argv[1]). Checking PATH first avoids booting a bare
+// `language_server` daemon, and falling back to ANTIGRAVITY_AGENTAPI_EXE
+// prepends `"agentapi"` whenever the target binary is not itself named agentapi.
+func ResolveAgentAPICommand(customLookPath func(string) (string, error)) (string, []string, error) {
 	if customLookPath != nil {
 		p, err := customLookPath("agentapi")
 		p = strings.TrimSpace(p)
@@ -138,19 +152,29 @@ func ResolveAgentAPI(customLookPath func(string) (string, error)) (string, error
 			if err == nil {
 				err = exec.ErrNotFound
 			}
-			return "", err
+			return "", nil, err
 		}
-		return p, nil
+		return p, nil, nil
+	}
+	if p, err := exec.LookPath("agentapi"); err == nil && strings.TrimSpace(p) != "" {
+		return p, nil, nil
 	}
 	if envExe := strings.TrimSpace(os.Getenv("ANTIGRAVITY_AGENTAPI_EXE")); envExe != "" {
 		if st, err := os.Stat(envExe); err == nil && !st.IsDir() {
-			return envExe, nil
+			base := strings.ToLower(filepath.Base(envExe))
+			if !strings.Contains(base, "agentapi") {
+				return envExe, []string{"agentapi"}, nil
+			}
+			return envExe, nil, nil
 		}
 	}
-	if p, err := exec.LookPath("agentapi"); err == nil && strings.TrimSpace(p) != "" {
-		return p, nil
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		cand := filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi")
+		if st, serr := os.Stat(cand); serr == nil && !st.IsDir() {
+			return cand, nil, nil
+		}
 	}
-	return "", fmt.Errorf("agentapi executable not found on PATH; this sidecar must be launched by Antigravity App (run `23step sidecar install` and restart Antigravity App)")
+	return "", nil, fmt.Errorf("agentapi executable not found on PATH; this sidecar must be launched by Antigravity App (run `23step sidecar install` and restart Antigravity App)")
 }
 
 // Install writes ~/.gemini/config/sidecars/23step-followup/sidecar.json and
@@ -391,7 +415,7 @@ func DeliverJob(ctx context.Context, job contract.SessionLaunchJob, opt DeliverO
 	}
 
 	preview := contract.FormatSidecarCommandPreview(convID, prompt)
-	binPath, err := ResolveAgentAPI(opt.LookPath)
+	binPath, prefixArgs, err := ResolveAgentAPICommand(opt.LookPath)
 	if err != nil {
 		return reportFail(preview, "", nil, err)
 	}
@@ -404,7 +428,12 @@ func DeliverJob(ctx context.Context, job contract.SessionLaunchJob, opt DeliverO
 	defer cancel()
 
 	// Execute agentapi directly without a shell so user prompt text can never be shell-interpreted.
-	cmd := exec.CommandContext(runCtx, binPath, "send-message", convID, prompt)
+	// Use --as-user so the follow-up continues the Antigravity App conversation as a user prompt,
+	// and `--` so prompts starting with `-` are never parsed as CLI flags.
+	argv := make([]string, 0, len(prefixArgs)+5)
+	argv = append(argv, prefixArgs...)
+	argv = append(argv, "send-message", "--as-user", "--", convID, prompt)
+	cmd := exec.CommandContext(runCtx, binPath, argv...)
 	cmd.Stdin = nil
 	var outBuf cappedTailBuffer
 	outBuf.max = maxOutputTailBytes * 4

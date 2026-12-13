@@ -86,7 +86,64 @@ func TestResolveSidecarFollowUpPlan(t *testing.T) {
 	}
 
 	prev := FormatSidecarCommandPreview("conv-1234", "Run tests")
-	if !strings.Contains(prev, "agentapi send-message conv-1234") {
+	if !strings.Contains(prev, "agentapi send-message --as-user -- conv-1234") {
 		t.Fatalf("unexpected sidecar preview: %q", prev)
+	}
+}
+
+func TestBuildFollowUpActionWithOptionsOfflineAndOnlineSidecar(t *testing.T) {
+	tVal := true
+	fVal := false
+
+	// 1. Sidecar online -> native sidecar transport.
+	online := BuildFollowUpActionWithOptions(
+		"gemini-agent-abc", "abc", "run-1", "antigravity-app", "mac-1.home", "/Users/dev/repo", true,
+		FollowUpOptions{
+			SidecarStatusKnown: true,
+			SidecarOnline:      true,
+			SidecarSetupCmd:    "23step sidecar install --local",
+		},
+	)
+	if !online.Available || online.Transport != FollowUpTransportSidecar || !online.SidecarOnline || online.Badge != "Sends to Antigravity App" || online.SidecarSetupHint != "" {
+		t.Fatalf("online sidecar = %+v", online)
+	}
+
+	// 2. Sidecar offline + CLI fallback available -> honest Launch fallback with setup cmd.
+	fallback := BuildFollowUpActionWithOptions(
+		"gemini-agent-abc", "abc", "run-1", "antigravity-app", "mac-1.home", "/Users/dev/repo", true,
+		FollowUpOptions{
+			SidecarStatusKnown:   true,
+			SidecarOnline:        false,
+			SidecarInstalled:     &fVal,
+			SidecarEnabled:       &fVal,
+			SidecarSetupCmd:      "23step sidecar install --local",
+			CLIFallbackAvailable: &tVal,
+			CLIFallbackBadge:     "Continues via agy + MCP",
+		},
+	)
+	if !fallback.Available || fallback.Transport != FollowUpTransportLaunch || fallback.SidecarOnline || fallback.Badge != "Continues via agy + MCP" {
+		t.Fatalf("offline sidecar with CLI fallback = %+v", fallback)
+	}
+	if fallback.SidecarSetupCmd != "23step sidecar install --local" || !strings.Contains(fallback.SidecarSetupHint, "23step sidecar install --local") {
+		t.Fatalf("missing setup hint on fallback: %+v", fallback)
+	}
+
+	// 3. Sidecar offline + NO CLI fallback -> offline sidecar badge + restart/install guidance.
+	offlineNoCLI := BuildFollowUpActionWithOptions(
+		"gemini-agent-abc", "abc", "run-1", "antigravity-app", "mac-1.home", "/Users/dev/repo", true,
+		FollowUpOptions{
+			SidecarStatusKnown:   true,
+			SidecarOnline:        false,
+			SidecarInstalled:     &tVal,
+			SidecarEnabled:       &tVal,
+			SidecarSetupCmd:      "23step sidecar install --local",
+			CLIFallbackAvailable: &fVal,
+		},
+	)
+	if !offlineNoCLI.Available || offlineNoCLI.Transport != FollowUpTransportSidecar || offlineNoCLI.SidecarOnline || offlineNoCLI.Badge != "Antigravity sidecar offline" {
+		t.Fatalf("offline sidecar without CLI = %+v", offlineNoCLI)
+	}
+	if !strings.Contains(offlineNoCLI.SidecarSetupHint, "restart Antigravity App") {
+		t.Fatalf("expected restart hint for installed+enabled offline sidecar, got %+v", offlineNoCLI)
 	}
 }

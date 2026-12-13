@@ -73,16 +73,18 @@ type HostHarnessRecord struct {
 
 // UserHostSummary summarizes a host the caller has run from, its observed harnesses, and daemon heartbeat.
 type UserHostSummary struct {
-	HostKey          string              `json:"host_key"`
-	Hostname         string              `json:"hostname"`
-	RunCount         int                 `json:"run_count"`
-	LastSeenAt       string              `json:"last_seen_at,omitempty"`
-	DaemonOnline     bool                `json:"daemon_online"`
-	DaemonLastSeenAt string              `json:"daemon_last_seen_at,omitempty"`
-	DaemonCLIVersion string              `json:"daemon_cli_version,omitempty"`
-	DaemonMachineID  string              `json:"daemon_machine_id,omitempty"`
-	Harnesses        []HostHarnessRecord `json:"harnesses"`
-	Workspaces       []string            `json:"workspaces,omitempty"`
+	HostKey           string              `json:"host_key"`
+	Hostname          string              `json:"hostname"`
+	RunCount          int                 `json:"run_count"`
+	LastSeenAt        string              `json:"last_seen_at,omitempty"`
+	DaemonOnline      bool                `json:"daemon_online"`
+	DaemonLastSeenAt  string              `json:"daemon_last_seen_at,omitempty"`
+	DaemonCLIVersion  string              `json:"daemon_cli_version,omitempty"`
+	DaemonMachineID   string              `json:"daemon_machine_id,omitempty"`
+	SidecarOnline     bool                `json:"sidecar_online,omitempty"`
+	SidecarLastSeenAt string              `json:"sidecar_last_seen_at,omitempty"`
+	Harnesses         []HostHarnessRecord `json:"harnesses"`
+	Workspaces        []string            `json:"workspaces,omitempty"`
 }
 
 // SessionLaunchContextItem is a selected 23step session or run attached to a launch job.
@@ -668,7 +670,7 @@ func (d *DB) RecordUserHostHarness(ctx context.Context, orgID, ownerEmail, hostn
 	})
 }
 
-// TouchUserHostDaemon records a daemon heartbeat strictly scoped to (p.OrgID, lower(ownerEmail), hostKey).
+// TouchUserHostDaemon records a CLI launch daemon heartbeat strictly scoped to (p.OrgID, lower(ownerEmail), hostKey).
 func (d *DB) TouchUserHostDaemon(ctx context.Context, p Principal, ownerEmail, hostname, cliVersion string, machineID ...string) error {
 	owner := strings.ToLower(strings.TrimSpace(ownerEmail))
 	hostClean := contract.CleanHostname(hostname)
@@ -702,6 +704,99 @@ func (d *DB) TouchUserHostDaemon(ctx context.Context, p Principal, ownerEmail, h
 		)
 		return err
 	})
+}
+
+// TouchUserHostSidecar records an Antigravity App sidecar heartbeat scoped to
+// (p.OrgID, lower(ownerEmail), hostKey) without modifying CLI daemon liveness.
+// Returns becameOnline=true when the host transitioned from offline to online.
+func (d *DB) TouchUserHostSidecar(ctx context.Context, p Principal, ownerEmail, hostname, cliVersion string, machineID ...string) (bool, error) {
+	owner := strings.ToLower(strings.TrimSpace(ownerEmail))
+	hostClean := contract.CleanHostname(hostname)
+	hostKey := NormalizeLaunchHostname(hostClean)
+	if p.OrgID == "" || owner == "" || hostKey == "" {
+		return false, fmt.Errorf("org, owner email, and hostname are required")
+	}
+	ver := strings.TrimSpace(cliVersion)
+	if len(ver) > 80 {
+		ver = ver[:80]
+	}
+	mid := ""
+	if len(machineID) > 0 {
+		cand := strings.TrimSpace(machineID[0])
+		if IsSafeLaunchID(cand) {
+			mid = cand
+		}
+	}
+	now := time.Now().UTC()
+	nowUnix := now.Unix()
+	nowISO := now.Format(time.RFC3339Nano)
+	becameOnline := false
+	err := d.withFlags(ctx, p.OrgID, nil, func(qx sqlExec) error {
+		var prevUnix int64
+		_ = qx.QueryRowContext(ctx, d.rebind(`
+			SELECT sidecar_last_seen_unix
+			FROM user_host_daemons
+			WHERE org_id = ? AND lower(owner_email) = ? AND host_key = ?`), p.OrgID, owner, hostKey).Scan(&prevUnix)
+		wasOnline := prevUnix > 0 && nowUnix-normalizeUnixSec(prevUnix) <= DaemonOnlineWindowSeconds
+		if _, err := qx.ExecContext(ctx, d.rebind(`
+			INSERT INTO user_host_daemons (org_id, owner_email, host_key, hostname, machine_id, cli_version, last_seen_at, last_seen_unix, sidecar_last_seen_at, sidecar_last_seen_unix)
+			VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?)
+			ON CONFLICT(org_id, owner_email, host_key) DO UPDATE SET
+				hostname = CASE WHEN excluded.hostname <> '' THEN excluded.hostname ELSE user_host_daemons.hostname END,
+				machine_id = CASE WHEN excluded.machine_id <> '' THEN excluded.machine_id ELSE user_host_daemons.machine_id END,
+				cli_version = CASE WHEN excluded.cli_version <> '' THEN excluded.cli_version ELSE user_host_daemons.cli_version END,
+				sidecar_last_seen_at = excluded.sidecar_last_seen_at,
+				sidecar_last_seen_unix = excluded.sidecar_last_seen_unix`),
+			p.OrgID, owner, hostKey, hostClean, mid, ver, nowISO, nowUnix,
+		); err != nil {
+			return err
+		}
+		becameOnline = !wasOnline
+		return nil
+	})
+	return becameOnline, err
+}
+
+// OnlineUserHostWorkers returns normalized host_key maps of hosts where
+// ownerEmail currently has an online Antigravity sidecar and/or CLI launch daemon.
+func (d *DB) OnlineUserHostWorkers(ctx context.Context, p Principal, ownerEmail string) (sidecarOnline map[string]bool, daemonOnline map[string]bool) {
+	sidecarOnline = map[string]bool{}
+	daemonOnline = map[string]bool{}
+	owner := strings.ToLower(strings.TrimSpace(ownerEmail))
+	if p.OrgID == "" || owner == "" {
+		return sidecarOnline, daemonOnline
+	}
+	nowUnix := time.Now().UTC().Unix()
+	cutoff := nowUnix - DaemonOnlineWindowSeconds
+	_ = d.withFlags(ctx, p.OrgID, nil, func(qx sqlExec) error {
+		rows, err := qx.QueryContext(ctx, d.rebind(`
+			SELECT host_key, last_seen_unix, sidecar_last_seen_unix
+			FROM user_host_daemons
+			WHERE org_id = ? AND lower(owner_email) = ?`), p.OrgID, owner)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var hk string
+			var dUnix, sUnix int64
+			if err := rows.Scan(&hk, &dUnix, &sUnix); err != nil {
+				continue
+			}
+			key := NormalizeLaunchHostname(hk)
+			if key == "" {
+				continue
+			}
+			if dUnix > 0 && normalizeUnixSec(dUnix) >= cutoff {
+				daemonOnline[key] = true
+			}
+			if sUnix > 0 && normalizeUnixSec(sUnix) >= cutoff {
+				sidecarOnline[key] = true
+			}
+		}
+		return nil
+	})
+	return sidecarOnline, daemonOnline
 }
 
 // ListUserHostsWithHarnesses returns ONLY hosts that ownerEmail has run from within p.OrgID,
@@ -960,28 +1055,31 @@ func (d *DB) ListUserHostsWithHarnesses(ctx context.Context, p Principal, ownerE
 			}
 		}
 
-		// 3. Daemon heartbeat rows (never adds hosts the user hasn't run from).
+		// 3. Daemon & sidecar heartbeat rows (never adds hosts the user hasn't run from).
 		nowUnix := time.Now().UTC().Unix()
 		dRows, err := qx.QueryContext(ctx, d.rebind(`
-			SELECT host_key, machine_id, cli_version, last_seen_at, last_seen_unix
+			SELECT host_key, machine_id, cli_version, last_seen_at, last_seen_unix, sidecar_last_seen_at, sidecar_last_seen_unix
 			FROM user_host_daemons
 			WHERE org_id = ? AND lower(owner_email) = ?`), p.OrgID, owner)
 		if err != nil {
 			return err
 		}
 		for dRows.Next() {
-			var hk, mid, ver, lastAt string
-			var lastUnix int64
-			if err := dRows.Scan(&hk, &mid, &ver, &lastAt, &lastUnix); err != nil {
+			var hk, mid, ver, lastAt, scLastAt string
+			var lastUnix, scLastUnix int64
+			if err := dRows.Scan(&hk, &mid, &ver, &lastAt, &lastUnix, &scLastAt, &scLastUnix); err != nil {
 				_ = dRows.Close()
 				return err
 			}
 			if h, ok := hosts[NormalizeLaunchHostname(hk)]; ok {
 				sec := normalizeUnixSec(lastUnix)
+				scSec := normalizeUnixSec(scLastUnix)
 				h.summary.DaemonLastSeenAt = lastAt
 				h.summary.DaemonCLIVersion = ver
 				h.summary.DaemonMachineID = strings.TrimSpace(mid)
 				h.summary.DaemonOnline = sec > 0 && nowUnix-sec <= DaemonOnlineWindowSeconds
+				h.summary.SidecarLastSeenAt = scLastAt
+				h.summary.SidecarOnline = scSec > 0 && nowUnix-scSec <= DaemonOnlineWindowSeconds
 			}
 		}
 		_ = dRows.Close()

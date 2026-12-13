@@ -21,6 +21,9 @@ const (
 	LaunchModeResume = "resume"
 	// LaunchModeMCPContext starts a fresh session whose prompt tells the agent to load 23step IDs via MCP.
 	LaunchModeMCPContext = "mcp_context"
+	// LaunchModeSidecar delivers a follow-up prompt natively into an Antigravity App UI
+	// conversation via the 23step Antigravity sidecar (`agentapi send-message`).
+	LaunchModeSidecar = "sidecar"
 
 	LaunchStatusPending   = "pending"
 	LaunchStatusClaimed   = "claimed"
@@ -181,6 +184,7 @@ type CreateSessionLaunchRequest struct {
 	Preset            string   `json:"preset,omitempty"`
 	Branch            string   `json:"branch,omitempty"`
 	AutoResolveTarget bool     `json:"auto_resolve_target,omitempty"`
+	PreferSidecar     bool     `json:"prefer_sidecar,omitempty"`
 	ContextSessions   []string `json:"context_sessions,omitempty"`
 	ContextRuns       []string `json:"context_runs,omitempty"`
 	ContextSteps      []string `json:"context_steps,omitempty"`
@@ -189,10 +193,11 @@ type CreateSessionLaunchRequest struct {
 
 // ClaimSessionLaunchesRequest is posted by the local 23step reconcile daemon.
 type ClaimSessionLaunchesRequest struct {
-	Hostname   string `json:"hostname"`
-	MachineID  string `json:"machine_id,omitempty"`
-	Limit      int    `json:"limit,omitempty"`
-	CLIVersion string `json:"cli_version,omitempty"`
+	Hostname   string   `json:"hostname"`
+	MachineID  string   `json:"machine_id,omitempty"`
+	Limit      int      `json:"limit,omitempty"`
+	CLIVersion string   `json:"cli_version,omitempty"`
+	Modes      []string `json:"modes,omitempty"`
 }
 
 // ClaimSessionLaunchesResponse returns atomically claimed jobs for the daemon's host.
@@ -1412,7 +1417,7 @@ func ResolveLaunchJobLinks(jobs []LaunchJobLinkRef, runs []LaunchRunCandidate) {
 			score := 1
 			if launchPromptsMatch(r.Prompt, j.Prompt, j.EffectivePrompt) {
 				score = 3
-			} else if j.Mode != LaunchModeResume {
+			} else if j.Mode != LaunchModeResume && j.Mode != LaunchModeSidecar {
 				score = 2
 			}
 			delta := absInt64(rts - startRef)

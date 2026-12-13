@@ -36,6 +36,7 @@ type createLaunchBody struct {
 	Preset            string   `json:"preset,omitempty"`
 	Branch            string   `json:"branch,omitempty"`
 	AutoResolveTarget bool     `json:"auto_resolve_target,omitempty"`
+	PreferSidecar     bool     `json:"prefer_sidecar,omitempty"`
 	ContextSessions   []string `json:"context_sessions,omitempty"`
 	ContextRuns       []string `json:"context_runs,omitempty"`
 	ContextSteps      []string `json:"context_steps,omitempty"`
@@ -43,10 +44,11 @@ type createLaunchBody struct {
 }
 
 type claimLaunchesBody struct {
-	Hostname   string `json:"hostname"`
-	MachineID  string `json:"machine_id,omitempty"`
-	Limit      int    `json:"limit,omitempty"`
-	CLIVersion string `json:"cli_version,omitempty"`
+	Hostname   string   `json:"hostname"`
+	MachineID  string   `json:"machine_id,omitempty"`
+	Limit      int      `json:"limit,omitempty"`
+	CLIVersion string   `json:"cli_version,omitempty"`
+	Modes      []string `json:"modes,omitempty"`
 }
 
 // launchMutatePrincipal authenticates POST /app/launch and cancel requests.
@@ -962,8 +964,44 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		matchedHarness *tenant.HostHarnessRecord
 		targetInfo     tenant.LaunchHarnessInfo
 		targetHostKey  string
+		sidecarPlan    contract.SessionLaunchPlan
+		useSidecar     bool
 	)
-	if req.AutoResolveTarget {
+	if req.PreferSidecar && !req.ForceNewWithMCP && len(ctxItems) == 1 && singleSessionOwned && contract.CanonicalLaunchHarness(ctxItems[0].Harness).ID == "antigravity-app" {
+		wantHostKey := tenant.NormalizeLaunchHostname(firstNonEmptyLaunch(strings.TrimSpace(req.Hostname), ctxItems[0].Hostname))
+		for i := range hosts {
+			if wantHostKey != "" && hosts[i].HostKey == wantHostKey {
+				matchedHost = &hosts[i]
+				break
+			}
+		}
+		if matchedHost != nil {
+			contractItem := contract.SessionLaunchContextItem{
+				Kind:           ctxItems[0].Kind,
+				ID:             ctxItems[0].ID,
+				SessionID:      ctxItems[0].SessionID,
+				ConversationID: ctxItems[0].ConversationID,
+				Harness:        ctxItems[0].Harness,
+				Hostname:       ctxItems[0].Hostname,
+				Workspace:      ctxItems[0].Workspace,
+			}
+			if sp, ok := contract.ResolveSidecarFollowUpPlan(matchedHost.Hostname, prompt, []contract.SessionLaunchContextItem{contractItem}); ok {
+				sidecarPlan = sp
+				useSidecar = true
+				targetInfo = tenant.CanonicalLaunchHarness("antigravity-app")
+				targetHostKey = matchedHost.HostKey
+				for i := range matchedHost.Harnesses {
+					if matchedHost.Harnesses[i].Harness == "antigravity-app" {
+						matchedHarness = &matchedHost.Harnesses[i]
+						break
+					}
+				}
+			} else {
+				matchedHost = nil
+			}
+		}
+	}
+	if !useSidecar && req.AutoResolveTarget {
 		prefHost := strings.TrimSpace(req.Hostname)
 		prefHarness := strings.TrimSpace(req.Harness)
 		if prefHost == "" && len(ctxItems) > 0 && singleSessionOwned {
@@ -978,7 +1016,7 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		targetHostKey = matchedHost.HostKey
-	} else {
+	} else if !useSidecar {
 		targetHostKey = tenant.NormalizeLaunchHostname(req.Hostname)
 		if targetHostKey == "" {
 			writeErr(w, http.StatusBadRequest, "hostname is required")
@@ -1054,28 +1092,44 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 	if ws == "" && len(ctxItems) == 1 && singleSessionOwned && ctxItems[0].Workspace != "" && tenant.NormalizeLaunchHostname(ctxItems[0].Hostname) == targetHostKey {
 		ws = ctxItems[0].Workspace
 	}
-	if ws == "" && matchedHarness.LastWorkspace != "" {
+	if ws == "" && matchedHarness != nil && matchedHarness.LastWorkspace != "" {
 		ws = matchedHarness.LastWorkspace
 	}
 
-	var plan tenant.SessionLaunchPlan
-	if len(ctxItems) == 1 && ctxItems[0].Kind == "session" && !singleSessionOwned {
-		// Never attempt native local CLI resume on a teammate's shared session, even if both
-		// users share the same laptop hostname (e.g. "macbook").
+	var (
+		plan     tenant.SessionLaunchPlan
+		execInfo tenant.LaunchHarnessInfo
+		preview  string
+	)
+	if useSidecar {
 		plan = tenant.SessionLaunchPlan{
-			Mode:            tenant.LaunchModeMCPContext,
-			Reason:          "Selected session belongs to another user; loading context via 23step MCP instead.",
-			EffectivePrompt: tenant.BuildMCPContextPrompt(prompt, ctxItems),
+			Mode:                 tenant.LaunchModeSidecar,
+			Reason:               sidecarPlan.Reason,
+			ResumeSessionID:      sidecarPlan.ResumeSessionID,
+			ResumeConversationID: sidecarPlan.ResumeConversationID,
+			EffectivePrompt:      sidecarPlan.EffectivePrompt,
 		}
+		execInfo = tenant.CanonicalLaunchHarness("antigravity-app")
+		preview = contract.FormatSidecarCommandPreview(plan.ResumeConversationID, plan.EffectivePrompt)
 	} else {
-		plan = tenant.ResolveSessionLaunchPlan(matchedHost.Hostname, targetInfo.ID, prompt, ctxItems, req.ForceNewWithMCP)
-	}
+		if len(ctxItems) == 1 && ctxItems[0].Kind == "session" && !singleSessionOwned {
+			// Never attempt native local CLI resume on a teammate's shared session, even if both
+			// users share the same laptop hostname (e.g. "macbook").
+			plan = tenant.SessionLaunchPlan{
+				Mode:            tenant.LaunchModeMCPContext,
+				Reason:          "Selected session belongs to another user; loading context via 23step MCP instead.",
+				EffectivePrompt: tenant.BuildMCPContextPrompt(prompt, ctxItems),
+			}
+		} else {
+			plan = tenant.ResolveSessionLaunchPlan(matchedHost.Hostname, targetInfo.ID, prompt, ctxItems, req.ForceNewWithMCP)
+		}
 
-	execInfo := tenant.ExecutionLaunchHarness(targetInfo.ID)
-	preview, err := tenant.BuildCLILaunchPreview(targetInfo.ID, ws, strings.TrimSpace(req.Model), permMode, plan.ResumeConversationID, plan.EffectivePrompt)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		execInfo = tenant.ExecutionLaunchHarness(targetInfo.ID)
+		preview, err = tenant.BuildCLILaunchPreview(targetInfo.ID, ws, strings.TrimSpace(req.Model), permMode, plan.ResumeConversationID, plan.EffectivePrompt)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 
 	targetMachineID := reqMachineID
@@ -1108,6 +1162,7 @@ func (s *Server) postLaunch(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.notifyLiveTarget(p.OrgID, "launch_created", "", job.ID)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "launch": job})
 }
@@ -1209,9 +1264,17 @@ func (s *Server) resolveCloudLaunchContextItems(ctx context.Context, p tenant.Pr
 		isMine := strings.EqualFold(strings.TrimSpace(r.OwnerEmail), ownerLow)
 		hostname := ""
 		ws := ""
+		convID := ""
 		if isMine {
 			hostname = strings.TrimSpace(r.Hostname)
 			ws = contract.CleanLocalWorkspacePath(r.Workspace)
+			convID = strings.TrimSpace(r.ConversationID)
+			if convID == "" {
+				convID = tenant.ExtractLaunchConversationID("", r.SessionID)
+			}
+		}
+		if len(items) == 0 {
+			singleSessionOwned = isMine
 		}
 		canon := tenant.CanonicalLaunchHarness(r.Harness)
 		hID := canon.ID
@@ -1219,14 +1282,15 @@ func (s *Server) resolveCloudLaunchContextItems(ctx context.Context, p tenant.Pr
 			hID = strings.TrimSpace(r.Harness)
 		}
 		items = append(items, tenant.SessionLaunchContextItem{
-			Kind:      "run",
-			ID:        r.ID,
-			SessionID: strings.TrimSpace(r.SessionID),
-			ShareID:   strings.TrimSpace(r.ShareID),
-			Title:     firstNonEmptyLaunch(r.Name, contract.PromptTitle(r.Prompt), r.SessionTitle, r.ID),
-			Harness:   hID,
-			Hostname:  hostname,
-			Workspace: ws,
+			Kind:           "run",
+			ID:             r.ID,
+			SessionID:      strings.TrimSpace(r.SessionID),
+			ConversationID: convID,
+			ShareID:        strings.TrimSpace(r.ShareID),
+			Title:          firstNonEmptyLaunch(r.Name, contract.PromptTitle(r.Prompt), r.SessionTitle, r.ID),
+			Harness:        hID,
+			Hostname:       hostname,
+			Workspace:      ws,
 		})
 	}
 	seenSteps := map[string]bool{}
@@ -1344,7 +1408,7 @@ func (s *Server) postClaimSessionLaunches(w http.ResponseWriter, r *http.Request
 		s.fail(w, err)
 		return
 	}
-	claimed, err := s.accounts.ClaimSessionLaunches(r.Context(), caller, ownerEmail, req.Hostname, req.Limit, machineID)
+	claimed, err := s.accounts.ClaimSessionLaunchesWithModes(r.Context(), caller, ownerEmail, req.Hostname, req.Limit, machineID, req.Modes)
 	if errors.Is(err, tenant.ErrLaunchesDisabled) {
 		writeErr(w, http.StatusForbidden, tenant.ErrLaunchesDisabled.Error())
 		return
@@ -1385,6 +1449,7 @@ func (s *Server) postSessionLaunchStatus(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.notifyLiveTarget(caller.OrgID, "launch_updated", job.RunID, job.ID)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "launch": job})
 }

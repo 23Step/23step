@@ -247,17 +247,30 @@ func (s *Server) askUserIn23step(ctx context.Context, p tenant.Principal, args m
 	}
 
 	// Wait until answered, canceled, expired, or waitDur elapses.
+	// Use targeted wakeup notifications (filtering by question ID) with an adaptive
+	// safety-net poll interval instead of tight DB polling so waiting calls don't
+	// hammer Postgres at scale.
 	if rec.Status == contract.UserQuestionStatusPending {
-		var sigCh <-chan string
-		unsub := func() {}
-		if s.SubscribeLive != nil {
-			sigCh, unsub = s.SubscribeLive(p.OrgID)
+		var (
+			targetedCh <-chan struct{}
+			legacyCh   <-chan string
+			unsub      = func() {}
+		)
+		if s.SubscribeUserQuestion != nil {
+			targetedCh, unsub = s.SubscribeUserQuestion(p.OrgID, rec.ID)
+		} else if s.SubscribeLive != nil {
+			legacyCh, unsub = s.SubscribeLive(p.OrgID)
 		}
 		defer unsub()
 
+		pollInterval := 2 * time.Second
+		if (targetedCh != nil || legacyCh != nil) && (s.LiveNotifyHealthy == nil || s.LiveNotifyHealthy()) {
+			pollInterval = 15 * time.Second
+		}
+
 		waitCtx, cancel := context.WithTimeout(ctx, waitDur)
 		defer cancel()
-		ticker := time.NewTicker(300 * time.Millisecond)
+		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 
 	waitLoop:
@@ -272,8 +285,24 @@ func (s *Server) askUserIn23step(ctx context.Context, p tenant.Principal, args m
 			select {
 			case <-waitCtx.Done():
 				break waitLoop
-			case <-sigCh:
-				// Immediately re-check on any live signal (including cross-instance pg_notify).
+			case <-targetedCh:
+				// Immediately re-check only when this exact question was answered/canceled.
+			case kind := <-legacyCh:
+				if kind != "" && kind != "user_question_answered" {
+					// Ignore unrelated org events (run_updated, screenshots, etc.) to prevent DB fan-out.
+					for {
+						select {
+						case <-waitCtx.Done():
+							break waitLoop
+						case nextKind := <-legacyCh:
+							if nextKind == "" || nextKind == "user_question_answered" {
+								continue waitLoop
+							}
+						case <-ticker.C:
+							continue waitLoop
+						}
+					}
+				}
 			case <-ticker.C:
 			}
 		}

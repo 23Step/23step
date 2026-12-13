@@ -28,6 +28,7 @@ const (
 	LaunchModeNew             = "new"
 	LaunchModeResume          = "resume"
 	LaunchModeMCPContext      = "mcp_context"
+	LaunchModeSidecar         = "sidecar"
 	LaunchStatusPending       = "pending"
 	LaunchStatusClaimed       = "claimed"
 	LaunchStatusRunning       = "running"
@@ -1203,10 +1204,21 @@ func (d *DB) ListSessionLaunches(ctx context.Context, p Principal, ownerEmail st
 	return out, err
 }
 
-// ClaimSessionLaunches atomically transitions up to limit (max 4) pending jobs belonging to
-// (p.OrgID, lower(ownerEmail), hostKey) into the 'claimed' state. When a job pins target_machine_id,
-// only a daemon presenting that exact machineID can claim it.
+// ClaimSessionLaunches atomically transitions up to limit (max 4) pending CLI launch jobs
+// (excluding Antigravity App sidecar jobs) belonging to (p.OrgID, lower(ownerEmail), hostKey)
+// into the 'claimed' state.
 func (d *DB) ClaimSessionLaunches(ctx context.Context, p Principal, ownerEmail, hostname string, limit int, machineID ...string) ([]SessionLaunchJob, error) {
+	mid := ""
+	if len(machineID) > 0 {
+		mid = machineID[0]
+	}
+	return d.ClaimSessionLaunchesWithModes(ctx, p, ownerEmail, hostname, limit, mid, nil)
+}
+
+// ClaimSessionLaunchesWithModes atomically claims pending jobs filtered by mode:
+//   - empty modes (regular CLI daemon): excludes mode = 'sidecar' so CLI daemons never claim Antigravity sidecar jobs.
+//   - modes containing only 'sidecar' (23step sidecar): selects only mode = 'sidecar' jobs.
+func (d *DB) ClaimSessionLaunchesWithModes(ctx context.Context, p Principal, ownerEmail, hostname string, limit int, machineID string, modes []string) ([]SessionLaunchJob, error) {
 	owner := strings.ToLower(strings.TrimSpace(ownerEmail))
 	hostClean := contract.CleanHostname(hostname)
 	hostKey := NormalizeLaunchHostname(hostClean)
@@ -1217,17 +1229,36 @@ func (d *DB) ClaimSessionLaunches(ctx context.Context, p Principal, ownerEmail, 
 		return nil, ErrLaunchesDisabled
 	}
 	mid := ""
-	if len(machineID) > 0 {
-		cand := strings.TrimSpace(machineID[0])
-		if IsSafeLaunchID(cand) {
-			mid = cand
-		}
+	if cand := strings.TrimSpace(machineID); IsSafeLaunchID(cand) {
+		mid = cand
 	}
 	if limit <= 0 {
 		limit = 4
 	}
 	if limit > 4 {
 		limit = 4
+	}
+	sidecarOnly := false
+	includeSidecar := false
+	for _, m := range modes {
+		if strings.EqualFold(strings.TrimSpace(m), LaunchModeSidecar) {
+			includeSidecar = true
+		}
+	}
+	if len(modes) > 0 && includeSidecar {
+		sidecarOnly = true
+		for _, m := range modes {
+			if !strings.EqualFold(strings.TrimSpace(m), LaunchModeSidecar) {
+				sidecarOnly = false
+				break
+			}
+		}
+	}
+	modeFilterSQL := " AND mode <> 'sidecar'"
+	if sidecarOnly {
+		modeFilterSQL = " AND mode = 'sidecar'"
+	} else if includeSidecar {
+		modeFilterSQL = ""
 	}
 	now := time.Now().UTC()
 	nowISO := now.Format(time.RFC3339Nano)
@@ -1239,7 +1270,7 @@ func (d *DB) ClaimSessionLaunches(ctx context.Context, p Principal, ownerEmail, 
 			SELECT id
 			FROM session_launch_requests
 			WHERE org_id = ? AND lower(owner_email) = ? AND host_key = ? AND status = ?
-			  AND (target_machine_id = '' OR target_machine_id = ?)
+			  AND (target_machine_id = '' OR target_machine_id = ?)`+modeFilterSQL+`
 			ORDER BY created_unix ASC, id ASC
 			LIMIT ?`), p.OrgID, owner, hostKey, LaunchStatusPending, mid, limit)
 		if err != nil {
@@ -1259,7 +1290,7 @@ func (d *DB) ClaimSessionLaunches(ctx context.Context, p Principal, ownerEmail, 
 				UPDATE session_launch_requests
 				SET status = ?, claimed_by_host = ?, claimed_by_machine_id = ?, claimed_at = ?, updated_at = ?, updated_unix = ?
 				WHERE id = ? AND org_id = ? AND lower(owner_email) = ? AND status = ?
-				  AND (target_machine_id = '' OR target_machine_id = ?)`),
+				  AND (target_machine_id = '' OR target_machine_id = ?)`+modeFilterSQL),
 				LaunchStatusClaimed, hostClean, mid, nowISO, nowISO, nowUnix, id, p.OrgID, owner, LaunchStatusPending, mid,
 			)
 			if err != nil {

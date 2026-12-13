@@ -263,6 +263,69 @@ func (c *Client) ClaimSessionLaunches(ctx context.Context, in contract.ClaimSess
 	return out, err
 }
 
+// OpenSSE opens an authenticated Server-Sent Events stream using a no-timeout
+// streaming HTTP client (reusing transport settings and auto-refreshing OAuth on 401).
+// Callers are responsible for closing the returned response body.
+func (c *Client) OpenSSE(ctx context.Context, path string) (*http.Response, error) {
+	streamHTTP := &http.Client{Timeout: 0}
+	if c.HTTP != nil && c.HTTP.Transport != nil {
+		streamHTTP.Transport = c.HTTP.Transport
+	}
+	build := func(tok string) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(tok) != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set("User-Agent", "23step")
+		return req, nil
+	}
+	tok, err := c.bearerToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := build(tok)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := streamHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized && c.TokenSource != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		fresh, rerr := c.TokenSource.ForceRefresh(ctx, tok)
+		if rerr == nil && fresh != "" {
+			req2, berr := build(fresh)
+			if berr != nil {
+				return nil, berr
+			}
+			resp, err = streamHTTP.Do(req2)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			return nil, ErrUnauthorized
+		}
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		return nil, ErrUnauthorized
+	}
+	if resp.StatusCode/100 != 2 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		return nil, &HTTPStatusError{StatusCode: resp.StatusCode, Message: strings.TrimSpace(string(body))}
+	}
+	return resp, nil
+}
+
 // UpdateSessionLaunchStatus reports progress or completion for a claimed session launch job.
 func (c *Client) UpdateSessionLaunchStatus(ctx context.Context, launchID string, in contract.UpdateSessionLaunchStatusRequest) error {
 	id := strings.TrimSpace(launchID)

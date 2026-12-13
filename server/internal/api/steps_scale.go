@@ -28,6 +28,7 @@ const (
 	liveManifestTTL      = 10 * time.Second
 	liveSnapshotTTL      = 2 * time.Second
 	livePluginsTTL       = 2 * time.Second
+	liveUserQuestionsTTL = 10 * time.Second
 	orgCacheTTL          = 10 * time.Second
 	orgPluginSubsTTL     = 10 * time.Second
 	runAnnotationsTTL    = 15 * time.Second
@@ -106,6 +107,12 @@ type cachedOrgSubsEntry struct {
 	at   time.Time
 }
 
+type cachedLiveUserQuestions struct {
+	items []contract.UserQuestionRecord
+	seq   uint64
+	at    time.Time
+}
+
 type cachedRunAnnotations struct {
 	raw map[string][]byte
 	at  time.Time
@@ -181,6 +188,7 @@ type stepRunCache struct {
 	livePluginsInflight map[string]*livePluginsInflight
 	orgs                map[string]cachedOrgEntry
 	orgPluginSubs       map[string]cachedOrgSubsEntry
+	liveUserQuestions   map[string]cachedLiveUserQuestions
 	progressCal         map[string]orgProgressCalibration
 
 	lastSweep        map[string]time.Time
@@ -215,6 +223,7 @@ func newStepRunCache() *stepRunCache {
 		livePluginsInflight: make(map[string]*livePluginsInflight),
 		orgs:                make(map[string]cachedOrgEntry),
 		orgPluginSubs:       make(map[string]cachedOrgSubsEntry),
+		liveUserQuestions:   make(map[string]cachedLiveUserQuestions),
 		progressCal:         make(map[string]orgProgressCalibration),
 		lastSweep:           make(map[string]time.Time),
 		lastStaleReap:       make(map[string]time.Time),
@@ -471,6 +480,7 @@ func (c *stepRunCache) invalidateOrgLive(orgID string) {
 	delete(c.livePluginsByOrg, orgID)
 	delete(c.orgs, orgID)
 	delete(c.orgPluginSubs, orgID)
+	delete(c.liveUserQuestions, orgID)
 	for _, ck := range c.chainByOrg[orgID] {
 		delete(c.chainViews, ck)
 	}
@@ -524,6 +534,50 @@ func (c *stepRunCache) getOrgPluginSubs(orgID string, seq uint64, now time.Time)
 	copy(cp, entry.subs)
 	c.mu.Unlock()
 	return cp, true
+}
+
+func (c *stepRunCache) currentLiveGen(orgID string) uint64 {
+	if c == nil || orgID == "" {
+		return 0
+	}
+	c.mu.Lock()
+	g := c.liveGen[orgID]
+	c.mu.Unlock()
+	return g
+}
+
+func (c *stepRunCache) getLiveUserQuestions(orgID string, seq uint64, now time.Time) ([]contract.UserQuestionRecord, bool) {
+	if c == nil || orgID == "" {
+		return nil, false
+	}
+	c.mu.Lock()
+	entry, ok := c.liveUserQuestions[orgID]
+	if !ok || entry.seq != seq || now.Sub(entry.at) > liveUserQuestionsTTL {
+		c.mu.Unlock()
+		return nil, false
+	}
+	cp := make([]contract.UserQuestionRecord, len(entry.items))
+	copy(cp, entry.items)
+	c.mu.Unlock()
+	return cp, true
+}
+
+func (c *stepRunCache) putLiveUserQuestions(orgID string, items []contract.UserQuestionRecord, seq uint64, now time.Time) {
+	if c == nil || orgID == "" {
+		return
+	}
+	cp := make([]contract.UserQuestionRecord, len(items))
+	copy(cp, items)
+	c.mu.Lock()
+	if c.liveGen[orgID] != seq {
+		c.mu.Unlock()
+		return
+	}
+	if len(c.liveUserQuestions) >= 512 {
+		c.liveUserQuestions = make(map[string]cachedLiveUserQuestions, 64)
+	}
+	c.liveUserQuestions[orgID] = cachedLiveUserQuestions{items: cp, seq: seq, at: now}
+	c.mu.Unlock()
 }
 
 func (c *stepRunCache) putOrgPluginSubs(orgID string, subs []tenant.PluginSubscription, seq uint64, now time.Time) {
@@ -2110,6 +2164,11 @@ func (s *Server) collectLiveAgentsUncached(ctx context.Context, p tenant.Princip
 		latestFgBySess := s.accounts.LatestForegroundRunIDs(ctx, p.OrgID, sids)
 		for i := range out {
 			ag := &out[i]
+			if !ag.Running && !ag.IsBackground {
+				if fu := contract.BuildFollowUpAction(ag.SessionID, ag.ConversationID, ag.RunID, ag.Harness, ag.Hostname, ag.Workspace, ag.IsMine); fu.Available {
+					ag.FollowUp = &fu
+				}
+			}
 			if !ag.CommitReady {
 				continue
 			}
@@ -2134,6 +2193,7 @@ func (s *Server) collectLiveAgentsUncached(ctx context.Context, p tenant.Princip
 			out[i].CommitReady = false
 			out[i].CommitBranch = ""
 			out[i].CommitActions = nil
+			out[i].FollowUp = nil
 		}
 	}
 	return out, nil

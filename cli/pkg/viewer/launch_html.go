@@ -688,6 +688,7 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
   const prefillHost = (qs.get('host') || '').trim();
   const prefillHarness = (qs.get('harness') || '').trim();
   const prefillPreset = (qs.get('preset') || '').trim().toLowerCase();
+  const prefillPrompt = (qs.get('prompt') || '').trim();
   const prefillBranchRaw = (qs.get('branch') || '').trim();
   const prefillBranch = /^[A-Za-z0-9][A-Za-z0-9._/\-]{0,119}$/.test(prefillBranchRaw) && !prefillBranchRaw.includes('..') ? prefillBranchRaw : '';
 
@@ -2840,7 +2841,7 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
   });
   $('launch-refresh').addEventListener('click', () => loadData(false));
 
-  const initialPresetPrompt = resolvePresetPrompt(prefillPreset, prefillBranch);
+  const initialPresetPrompt = prefillPrompt || resolvePresetPrompt(prefillPreset, prefillBranch);
   if (initialPresetPrompt) {
     const ta = $('launch-prompt');
     if (ta && !ta.value.trim()) {

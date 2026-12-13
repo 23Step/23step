@@ -4593,6 +4593,7 @@
 
   function renderDotPopoverContent(agent) {
     if (!agent || !popSessionList) return;
+    if (!forceFollowUpRender && isFocusedInFollowUp(dotPopover)) return;
     var runID = activeHoverRunID || agent.run_id;
     var resolved = resolvePopoverSession(runID, agent);
     if (!resolved) {
@@ -4686,6 +4687,7 @@
     if (activeHoverRunID) acknowledgeDotBlink(activeHoverRunID);
   });
   dotPopover.addEventListener("mouseleave", function () {
+    if (isFocusedInFollowUp(dotPopover)) return;
     hideDotPopover(false);
   });
 
@@ -5444,6 +5446,7 @@
     }
     if (typeof payload.launch_csrf === "string" && payload.launch_csrf) {
       localLaunchCSRF = payload.launch_csrf;
+      window.__step23LaunchCSRF = localLaunchCSRF;
     }
     var wasInitBeforeUQ = initialized;
     ingestUserQuestions(payload.user_questions);
@@ -7024,12 +7027,23 @@
         if (rowHarnessCliEl) rowActions.appendChild(rowHarnessCliEl);
       }
 
+      var rowFuKey = "";
+      if (!isRunning && agent.followup && agent.followup.available) {
+        rowFuKey = (opts && opts.keyPrefix ? opts.keyPrefix : "") + "run:" + agent.run_id;
+        var rowFuBtn = createFollowUpToggleButton(rowFuKey, agent.followup);
+        if (rowFuBtn) rowActions.appendChild(rowFuBtn);
+      }
+
       if (!isRunning && agent.commit_ready && agent.commit_actions) {
         var rowCommitMenu = createCommitReadyDropdown(agent.commit_actions, true);
         if (rowCommitMenu) rowActions.appendChild(rowCommitMenu);
       }
 
       li.appendChild(rowActions);
+      if (rowFuKey && openFollowUpKeys[rowFuKey]) {
+        var rowFuComposer = renderFollowUpComposer(rowFuKey, agent.followup);
+        if (rowFuComposer) li.appendChild(rowFuComposer);
+      }
     }
     return li;
   }
@@ -7233,6 +7247,15 @@
         });
         if (sessHarnessCliEl) sessActions.appendChild(sessHarnessCliEl);
       }
+      var sessFuKey = "";
+      var sessFuAction = (!isRunningSess && group.doneRuns && group.doneRuns.length > 0 && group.doneRuns[0].followup && group.doneRuns[0].followup.available)
+        ? group.doneRuns[0].followup
+        : null;
+      if (sessFuAction) {
+        sessFuKey = (opts && opts.keyPrefix ? opts.keyPrefix : "") + "sess:" + group.key;
+        var sessFuBtn = createFollowUpToggleButton(sessFuKey, sessFuAction);
+        if (sessFuBtn) sessActions.appendChild(sessFuBtn);
+      }
       if (!isRunningSess && group.doneRuns && group.doneRuns.length > 0 && group.doneRuns[0].commit_ready && group.doneRuns[0].commit_actions) {
         var sessCommitMenu = createCommitReadyDropdown(group.doneRuns[0].commit_actions, true);
         if (sessCommitMenu) sessActions.appendChild(sessCommitMenu);
@@ -7305,6 +7328,10 @@
 
     if (sessActions && !isRunningSess) {
       sessLi.appendChild(sessActions);
+      if (sessFuKey && sessFuAction && openFollowUpKeys[sessFuKey]) {
+        var sessFuComposer = renderFollowUpComposer(sessFuKey, sessFuAction);
+        if (sessFuComposer) sessLi.appendChild(sessFuComposer);
+      }
     }
 
     if (isRunningSess) {
@@ -7850,37 +7877,43 @@
     panelCounts.textContent = countParts.join(" \u00b7 ");
 
     var prevPanelTop = panelBody ? panelBody.scrollTop : 0;
-    var runningFrag = document.createDocumentFragment();
-    if (runningGroups.length + runningPluginGroups.length > 0) {
-      for (var r = 0; r < runningGroups.length; r++) {
-        runningFrag.appendChild(renderSessionGroup(runningGroups[r], now));
+    var typingInRunningFU = !forceFollowUpRender && isFocusedInFollowUp(runningList);
+    if (!typingInRunningFU) {
+      var runningFrag = document.createDocumentFragment();
+      if (runningGroups.length + runningPluginGroups.length > 0) {
+        for (var r = 0; r < runningGroups.length; r++) {
+          runningFrag.appendChild(renderSessionGroup(runningGroups[r], now));
+        }
+        for (var rp = 0; rp < runningPluginGroups.length; rp++) {
+          runningFrag.appendChild(renderPluginSessionGroup(runningPluginGroups[rp], now));
+        }
+        runningSection.hidden = false;
+      } else {
+        runningSection.hidden = true;
       }
-      for (var rp = 0; rp < runningPluginGroups.length; rp++) {
-        runningFrag.appendChild(renderPluginSessionGroup(runningPluginGroups[rp], now));
-      }
-      runningSection.hidden = false;
-    } else {
-      runningSection.hidden = true;
+      if (typeof runningList.replaceChildren === "function") runningList.replaceChildren(runningFrag);
+      else { runningList.textContent = ""; runningList.appendChild(runningFrag); }
     }
-    if (typeof runningList.replaceChildren === "function") runningList.replaceChildren(runningFrag);
-    else { runningList.textContent = ""; runningList.appendChild(runningFrag); }
 
-    var doneFrag = document.createDocumentFragment();
-    if (doneGroups.length + donePluginGroups.length > 0) {
-      for (var d = 0; d < doneGroups.length; d++) {
-        doneFrag.appendChild(renderSessionGroup(doneGroups[d], now));
+    var typingInDoneFU = !forceFollowUpRender && isFocusedInFollowUp(doneList);
+    if (!typingInDoneFU) {
+      var doneFrag = document.createDocumentFragment();
+      if (doneGroups.length + donePluginGroups.length > 0) {
+        for (var d = 0; d < doneGroups.length; d++) {
+          doneFrag.appendChild(renderSessionGroup(doneGroups[d], now));
+        }
+        for (var dp = 0; dp < donePluginGroups.length; dp++) {
+          doneFrag.appendChild(renderPluginSessionGroup(donePluginGroups[dp], now));
+        }
+        doneSection.hidden = false;
+        clearDoneBtn.hidden = false;
+      } else {
+        doneSection.hidden = true;
+        clearDoneBtn.hidden = true;
       }
-      for (var dp = 0; dp < donePluginGroups.length; dp++) {
-        doneFrag.appendChild(renderPluginSessionGroup(donePluginGroups[dp], now));
-      }
-      doneSection.hidden = false;
-      clearDoneBtn.hidden = false;
-    } else {
-      doneSection.hidden = true;
-      clearDoneBtn.hidden = true;
+      if (typeof doneList.replaceChildren === "function") doneList.replaceChildren(doneFrag);
+      else { doneList.textContent = ""; doneList.appendChild(doneFrag); }
     }
-    if (typeof doneList.replaceChildren === "function") doneList.replaceChildren(doneFrag);
-    else { doneList.textContent = ""; doneList.appendChild(doneFrag); }
     if (panelBody && prevPanelTop > 0) panelBody.scrollTop = prevPanelTop;
 
     var activePanelUQs = getActiveUserQuestions();
@@ -8165,6 +8198,265 @@
   var uiSaveTimer = null;
   var localPreviewTimer = null;
   var localLaunchCSRF = "";
+  var openFollowUpKeys = Object.create(null);
+  var followUpDrafts = Object.create(null);
+  var followUpPending = Object.create(null);
+  var followUpStatus = Object.create(null);
+  var forceFollowUpRender = false;
+
+  function isFocusedInFollowUp(root) {
+    if (!root) return false;
+    var ae = document.activeElement;
+    return !!(ae && root.contains(ae) && ae.classList && ae.classList.contains("fu-input"));
+  }
+
+  function buildFollowUpLaunchHref(fu, draftText) {
+    var base = (fu && fu.launch_href) ? String(fu.launch_href) : "/app/launch";
+    var text = String(draftText || "").trim();
+    if (text) {
+      var sep = base.indexOf("?") >= 0 ? "&" : "?";
+      base += sep + "prompt=" + encodeURIComponent(text);
+    }
+    return safeHref(base);
+  }
+
+  function rerenderFollowUpUI(focusKey) {
+    forceFollowUpRender = true;
+    try {
+      renderAll(true);
+    } finally {
+      forceFollowUpRender = false;
+    }
+    if (focusKey) {
+      var selectorKey = String(focusKey).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      var inputs = document.querySelectorAll('.fu-input[data-followup-input="' + selectorKey + '"]');
+      for (var i = 0; i < inputs.length; i++) {
+        var inp = inputs[i];
+        if (inp && inp.offsetParent !== null) {
+          try {
+            inp.focus();
+            var len = inp.value.length;
+            inp.setSelectionRange(len, len);
+          } catch (e) {}
+          break;
+        }
+      }
+    }
+  }
+
+  function toggleFollowUpComposer(key, fu) {
+    if (!key) return;
+    if (openFollowUpKeys[key]) {
+      delete openFollowUpKeys[key];
+      rerenderFollowUpUI("");
+      return;
+    }
+    openFollowUpKeys[key] = true;
+    var st = followUpStatus[key];
+    if (st && st.until && st.until <= Date.now()) {
+      delete followUpStatus[key];
+    }
+    rerenderFollowUpUI(key);
+  }
+
+  function submitWebFollowUp(key, fu) {
+    if (!key || !fu || followUpPending[key]) return;
+    var prompt = String(followUpDrafts[key] || "").trim();
+    if (!prompt) {
+      followUpStatus[key] = { kind: "err", text: "Write a follow-up prompt first.", until: Date.now() + 5000 };
+      rerenderFollowUpUI(key);
+      return;
+    }
+    followUpPending[key] = true;
+    delete followUpStatus[key];
+    rerenderFollowUpUI("");
+
+    var body = {
+      prompt: prompt,
+      hostname: String(fu.hostname || "").trim(),
+      harness: String(fu.harness || "").trim(),
+      workspace: String(fu.workspace || "").trim(),
+      auto_resolve_target: true,
+      prefer_sidecar: fu.transport === "sidecar"
+    };
+    var sid = String(fu.session_id || "").trim();
+    var rid = String(fu.run_id || "").trim();
+    if (sid && sid.indexOf("run:") !== 0) {
+      body.context_sessions = [sid];
+    } else if (rid) {
+      body.context_runs = [rid];
+    }
+
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    var csrf = readPageLaunchCSRF();
+    if (csrf) headers["X-Step23-CSRF"] = csrf;
+
+    fetch("/app/launch", {
+      method: "POST",
+      headers: headers,
+      credentials: "same-origin",
+      body: JSON.stringify(body)
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: resp.ok, status: resp.status, data: data };
+      });
+    }).then(function (res) {
+      delete followUpPending[key];
+      if (res.ok) {
+        delete followUpDrafts[key];
+        var isSidecar = (res.data && res.data.launch && res.data.launch.mode === "sidecar") || fu.transport === "sidecar";
+        followUpStatus[key] = {
+          kind: "ok",
+          text: isSidecar ? "Sent to Antigravity App \u2713" : "Launched follow-up \u2713",
+          until: Date.now() + 2600
+        };
+        rerenderFollowUpUI("");
+        if (window.__step23Live && typeof window.__step23Live.refresh === "function") {
+          window.__step23Live.refresh();
+        }
+        setTimeout(function () {
+          if (!followUpPending[key] && !String(followUpDrafts[key] || "").trim()) {
+            delete openFollowUpKeys[key];
+            delete followUpStatus[key];
+            rerenderFollowUpUI("");
+          }
+        }, 2400);
+        return;
+      }
+      var errMsg = (res.data && (res.data.error || res.data.message)) || ("Could not send follow-up (HTTP " + res.status + ")");
+      followUpStatus[key] = { kind: "err", text: errMsg, until: Date.now() + 12000 };
+      rerenderFollowUpUI(key);
+    }).catch(function () {
+      delete followUpPending[key];
+      followUpStatus[key] = { kind: "err", text: "Network error sending follow-up.", until: Date.now() + 12000 };
+      rerenderFollowUpUI(key);
+    });
+  }
+
+  function createFollowUpToggleButton(key, fu) {
+    if (!key || !fu || !fu.available) return null;
+    var isOpen = !!openFollowUpKeys[key];
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "agent-followup-btn" + (isOpen ? " is-open" : "");
+    btn.setAttribute("data-followup-toggle", "1");
+    btn.setAttribute("data-followup-key", key);
+    btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    btn.title = fu.badge ? ("Follow up \u00b7 " + fu.badge) : "Send a follow-up prompt";
+    btn.textContent = "Follow up";
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleFollowUpComposer(key, fu);
+    });
+    return btn;
+  }
+
+  function renderFollowUpComposer(key, fu) {
+    if (!key || !fu || !fu.available || !openFollowUpKeys[key]) return null;
+    var wrap = document.createElement("div");
+    wrap.className = "fu-composer";
+    wrap.setAttribute("data-followup-composer", key);
+    wrap.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    wrap.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+
+    var head = document.createElement("div");
+    head.className = "fu-head";
+
+    var badge = document.createElement("span");
+    var badgeCls = fu.transport === "sidecar" ? "is-sidecar" : (fu.native_resume ? "is-native" : "is-mcp");
+    badge.className = "fu-badge " + badgeCls;
+    badge.textContent = fu.badge || "Follow up";
+    if (fu.hint) badge.title = fu.hint;
+    head.appendChild(badge);
+
+    var headActions = document.createElement("div");
+    headActions.className = "fu-head-actions";
+
+    var launchLink = document.createElement("a");
+    launchLink.className = "fu-launch-link";
+    launchLink.href = buildFollowUpLaunchHref(fu, followUpDrafts[key] || "");
+    launchLink.textContent = "Launch \u2197";
+    launchLink.title = "Customize harness, model, or workspace in Launch";
+    headActions.appendChild(launchLink);
+
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "fu-close-btn";
+    closeBtn.setAttribute("aria-label", "Close follow-up prompt");
+    closeBtn.textContent = "\u00d7";
+    closeBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      delete openFollowUpKeys[key];
+      rerenderFollowUpUI("");
+    });
+    headActions.appendChild(closeBtn);
+
+    head.appendChild(headActions);
+    wrap.appendChild(head);
+
+    var isBusy = !!followUpPending[key];
+    var ta = document.createElement("textarea");
+    ta.className = "fu-input";
+    ta.rows = 2;
+    ta.setAttribute("data-followup-input", key);
+    ta.setAttribute("aria-label", "Follow-up prompt");
+    ta.placeholder = fu.transport === "sidecar"
+      ? "Follow up in Antigravity App\u2026"
+      : "Write a follow-up prompt\u2026";
+    ta.value = followUpDrafts[key] || "";
+    ta.disabled = isBusy;
+    ta.addEventListener("input", function () {
+      followUpDrafts[key] = ta.value;
+      launchLink.href = buildFollowUpLaunchHref(fu, ta.value);
+      ta.style.height = "auto";
+      ta.style.height = Math.min(140, Math.max(48, ta.scrollHeight)) + "px";
+    });
+    ta.addEventListener("keydown", function (ev) {
+      ev.stopPropagation();
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        delete openFollowUpKeys[key];
+        rerenderFollowUpUI("");
+        return;
+      }
+      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+        ev.preventDefault();
+        submitWebFollowUp(key, fu);
+      }
+    });
+    wrap.appendChild(ta);
+
+    var foot = document.createElement("div");
+    foot.className = "fu-foot";
+
+    var st = followUpStatus[key];
+    var statusEl = document.createElement("span");
+    if (st && (!st.until || st.until > Date.now())) {
+      statusEl.className = "fu-status " + (st.kind === "ok" ? "is-ok" : "is-err");
+      statusEl.textContent = st.text;
+    } else {
+      statusEl.className = "fu-hint";
+      statusEl.textContent = "\u2318/Ctrl+Enter to send";
+    }
+    foot.appendChild(statusEl);
+
+    var sendBtn = document.createElement("button");
+    sendBtn.type = "button";
+    sendBtn.className = "fu-send-btn";
+    sendBtn.disabled = isBusy;
+    sendBtn.textContent = isBusy ? "Sending\u2026" : "Send";
+    sendBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitWebFollowUp(key, fu);
+    });
+    foot.appendChild(sendBtn);
+
+    wrap.appendChild(foot);
+    return wrap;
+  }
 
   function readPageLaunchCSRF() {
     if (localLaunchCSRF) return localLaunchCSRF;

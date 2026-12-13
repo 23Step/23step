@@ -85,6 +85,12 @@ type Server struct {
 	NotifyUserQuestion func(orgID, kind, runID string)
 	// SubscribeLive optionally subscribes to live hub events for an org to wake waiting ask_user_in_23step calls immediately.
 	SubscribeLive func(orgID string) (<-chan string, func())
+	// SubscribeUserQuestion optionally subscribes only to resolution notifications for one specific questionID,
+	// avoiding DB re-queries when unrelated org events arrive.
+	SubscribeUserQuestion func(orgID, questionID string) (<-chan struct{}, func())
+	// LiveNotifyHealthy reports whether cross-instance live notifications (or local single-instance hub)
+	// are healthy so ask_user_in_23step can use a slow safety-net poll instead of frequent DB polling.
+	LiveNotifyHealthy func() bool
 	// MaxAskWaitSeconds optionally caps how long one ask_user_in_23step call blocks (defaults to contract.MaxUserQuestionWaitSeconds).
 	MaxAskWaitSeconds int
 	// RecordRunEstimate optionally updates live AI-reported progress/step estimates for an active run.

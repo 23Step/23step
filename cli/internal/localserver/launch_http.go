@@ -623,8 +623,35 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		matchedHarness *contract.HostHarnessRecord
 		targetInfo     contract.LaunchHarnessInfo
 		targetHostKey  string
+		sidecarPlan    contract.SessionLaunchPlan
+		useSidecar     bool
 	)
-	if req.AutoResolveTarget {
+	if req.PreferSidecar && !req.ForceNewWithMCP && len(ctxItems) == 1 && contract.CanonicalLaunchHarness(ctxItems[0].Harness).ID == "antigravity-app" {
+		wantHostKey := contract.NormalizeHostname(firstNonEmpty(strings.TrimSpace(req.Hostname), ctxItems[0].Hostname, localHost))
+		for i := range hosts {
+			if wantHostKey != "" && hosts[i].HostKey == wantHostKey {
+				matchedHost = &hosts[i]
+				break
+			}
+		}
+		if matchedHost != nil {
+			if sp, ok := contract.ResolveSidecarFollowUpPlan(matchedHost.Hostname, prompt, ctxItems); ok {
+				sidecarPlan = sp
+				useSidecar = true
+				targetInfo = contract.CanonicalLaunchHarness("antigravity-app")
+				targetHostKey = matchedHost.HostKey
+				for i := range matchedHost.Harnesses {
+					if matchedHost.Harnesses[i].Harness == "antigravity-app" {
+						matchedHarness = &matchedHost.Harnesses[i]
+						break
+					}
+				}
+			} else {
+				matchedHost = nil
+			}
+		}
+	}
+	if !useSidecar && req.AutoResolveTarget {
 		if localHostKey != "" {
 			for i := range hosts {
 				if hosts[i].HostKey != localHostKey {
@@ -658,7 +685,7 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		targetHostKey = matchedHost.HostKey
-	} else {
+	} else if !useSidecar {
 		targetHostKey = contract.NormalizeHostname(req.Hostname)
 		if targetHostKey == "" {
 			writeJSONErr(w, http.StatusBadRequest, "hostname is required")
@@ -734,16 +761,27 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 	if ws == "" && len(ctxItems) == 1 && ctxItems[0].Workspace != "" && contract.NormalizeHostname(ctxItems[0].Hostname) == targetHostKey {
 		ws = ctxItems[0].Workspace
 	}
-	if ws == "" && matchedHarness.LastWorkspace != "" {
+	if ws == "" && matchedHarness != nil && matchedHarness.LastWorkspace != "" {
 		ws = matchedHarness.LastWorkspace
 	}
 
-	plan := contract.ResolveSessionLaunchPlan(matchedHost.Hostname, targetInfo.ID, prompt, ctxItems, req.ForceNewWithMCP)
-	execInfo := contract.ExecutionLaunchHarness(targetInfo.ID)
-	_, _, preview, err := contract.BuildCLILaunchSpec(targetInfo.ID, ws, strings.TrimSpace(req.Model), permMode, plan.ResumeConversationID, plan.EffectivePrompt)
-	if err != nil {
-		writeJSONErr(w, http.StatusBadRequest, err.Error())
-		return
+	var (
+		plan     contract.SessionLaunchPlan
+		execInfo contract.LaunchHarnessInfo
+		preview  string
+	)
+	if useSidecar {
+		plan = sidecarPlan
+		execInfo = contract.CanonicalLaunchHarness("antigravity-app")
+		preview = contract.FormatSidecarCommandPreview(plan.ResumeConversationID, plan.EffectivePrompt)
+	} else {
+		plan = contract.ResolveSessionLaunchPlan(matchedHost.Hostname, targetInfo.ID, prompt, ctxItems, req.ForceNewWithMCP)
+		execInfo = contract.ExecutionLaunchHarness(targetInfo.ID)
+		_, _, preview, err = contract.BuildCLILaunchSpec(targetInfo.ID, ws, strings.TrimSpace(req.Model), permMode, plan.ResumeConversationID, plan.EffectivePrompt)
+		if err != nil {
+			writeJSONErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 
 	targetMachineID := reqMachineID
@@ -773,9 +811,11 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// In local `23step serve` mode, execute launches targeting this machine immediately
+	// In local `23step serve` mode, execute CLI launches targeting this machine immediately
 	// after atomically claiming the job so `reconcile --watch` cannot double-spawn it.
-	if localHostKey != "" && matchedHost.HostKey == localHostKey {
+	// Sidecar jobs (`mode == "sidecar"`) stay pending for `23step sidecar` inside Antigravity App
+	// (which receives the immediate `launch_created` SSE wakeup below).
+	if job.Mode != contract.LaunchModeSidecar && localHostKey != "" && matchedHost.HostKey == localHostKey {
 		if claimed, ok, cerr := s.store.ClaimSessionLaunchByID(r.Context(), job.ID, localHost); cerr == nil && ok {
 			jobID := claimed.ID
 			allowedWS := launcher.EnvAllowedWorkspaces()
@@ -799,6 +839,9 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 				job = fresh
 			}
 		}
+	}
+	if s.hub != nil {
+		s.hub.notifyReason("launch_created")
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
@@ -1017,6 +1060,9 @@ func (s *Server) handleCancelLaunch(w http.ResponseWriter, r *http.Request) {
 		writeJSONErr(w, http.StatusConflict, fmt.Sprintf("launch is already %s and cannot be canceled", job.Status))
 		return
 	}
+	if s.hub != nil {
+		s.hub.notifyReason("launch_updated")
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "launch": job})
 }
@@ -1053,7 +1099,7 @@ func (s *Server) handleClaimSessionLaunches(w http.ResponseWriter, r *http.Reque
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	claimed, err := s.store.ClaimSessionLaunches(r.Context(), req.Hostname, req.Limit, machineID)
+	claimed, err := s.store.ClaimSessionLaunchesWithModes(r.Context(), req.Hostname, req.Limit, machineID, req.Modes)
 	if err != nil {
 		writeJSONErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1094,6 +1140,9 @@ func (s *Server) handleUpdateSessionLaunchStatus(w http.ResponseWriter, r *http.
 	if err != nil {
 		writeJSONErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if s.hub != nil {
+		s.hub.notifyReason("launch_updated")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "launch": job})

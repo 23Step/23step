@@ -15,12 +15,13 @@ const liveNotifyChannel = "step23_live"
 // LISTEN/NOTIFY so Cloud Run replicas receive live SSE updates and API key
 // cache invalidations immediately without high-frequency DB polling.
 type LiveNotification struct {
-	Source string `json:"src,omitempty"`
-	OrgID  string `json:"org,omitempty"`
-	Kind   string `json:"kind"`
-	RunID  string `json:"run,omitempty"`
-	KeyID  string `json:"key,omitempty"`
-	Email  string `json:"email,omitempty"`
+	Source   string `json:"src,omitempty"`
+	OrgID    string `json:"org,omitempty"`
+	Kind     string `json:"kind"`
+	RunID    string `json:"run,omitempty"`
+	TargetID string `json:"tid,omitempty"`
+	KeyID    string `json:"key,omitempty"`
+	Email    string `json:"email,omitempty"`
 }
 
 // NotifyLive publishes a compact event on the PostgreSQL live notification

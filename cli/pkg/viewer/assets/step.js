@@ -3312,6 +3312,311 @@
   });
 
   renderUserQuestions();
+
+  var fuDraft = "";
+  var fuPending = false;
+  var fuStatus = null;
+  var fuSubmittedAt = 0;
+  var fuNextRun = null;
+  var fuUnsubLive = null;
+  var fuWatchTimer = null;
+  var fuForceRender = false;
+  var fuKnownRunIDs = Object.create(null);
+
+  function readStepLaunchCSRF() {
+    var meta = document.querySelector('meta[name="step23-launch-csrf"]');
+    if (meta) {
+      var val = String(meta.getAttribute("content") || "").trim();
+      if (val) return val;
+    }
+    var hdr = document.querySelector("[data-launch-csrf]");
+    if (hdr) {
+      var hVal = String(hdr.getAttribute("data-launch-csrf") || "").trim();
+      if (hVal) return hVal;
+    }
+    if (typeof window.__step23LaunchCSRF === "string" && window.__step23LaunchCSRF) {
+      return window.__step23LaunchCSRF;
+    }
+    return "";
+  }
+
+  function safeStepFollowUpHref(href) {
+    var s = String(href || "").trim();
+    if (!s) return "/app/launch";
+    if (s.charAt(0) === "/" && s.charAt(1) !== "/") return s;
+    if (/^https?:\/\//i.test(s)) return s;
+    return "/app/launch";
+  }
+
+  function buildStepFollowUpLaunchHref(fu, draftText) {
+    var base = safeStepFollowUpHref(fu && fu.launch_href);
+    var text = String(draftText || "").trim();
+    if (text) {
+      var sep = base.indexOf("?") >= 0 ? "&" : "?";
+      base += sep + "prompt=" + encodeURIComponent(text);
+    }
+    return base;
+  }
+
+  function isFocusedInStepFollowUp() {
+    var wrap = document.getElementById("step-followup-wrap");
+    if (!wrap || wrap.hidden) return false;
+    var ae = document.activeElement;
+    return !!(ae && wrap.contains(ae) && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT"));
+  }
+
+  function stopFollowUpLiveWatch() {
+    if (fuWatchTimer) {
+      clearTimeout(fuWatchTimer);
+      fuWatchTimer = null;
+    }
+    if (fuUnsubLive) {
+      try { fuUnsubLive(); } catch (e) {}
+      fuUnsubLive = null;
+    }
+  }
+
+  function startFollowUpLiveWatch() {
+    stopFollowUpLiveWatch();
+    fuKnownRunIDs = Object.create(null);
+    if (doc && doc.run_id) fuKnownRunIDs[doc.run_id] = true;
+    var sessList = (doc && Array.isArray(doc.session)) ? doc.session : [];
+    for (var si = 0; si < sessList.length; si++) {
+      if (sessList[si] && sessList[si].id) fuKnownRunIDs[sessList[si].id] = true;
+    }
+    if (!window.__step23Live || typeof window.__step23Live.subscribe !== "function") return;
+    var targetSessionID = String((doc && doc.followup && doc.followup.session_id) || (doc && doc.session_id) || "").trim();
+    var targetRunID = String((doc && doc.run_id) || "").trim();
+    var startedAt = fuSubmittedAt || Date.now();
+    fuUnsubLive = window.__step23Live.subscribe(function (payload) {
+      if (!payload || !Array.isArray(payload.agents)) return;
+      for (var i = 0; i < payload.agents.length; i++) {
+        var a = payload.agents[i];
+        if (!a || !a.run_id || fuKnownRunIDs[a.run_id]) continue;
+        var sameSession = !!(targetSessionID && a.session_id && a.session_id === targetSessionID);
+        var linkedPrev = !!(targetRunID && a.previous_step_id && a.previous_step_id === targetRunID);
+        if (!sameSession && !linkedPrev) continue;
+        var tsMs = Number(a.started_unix_ms || a.live_start_ms || a.updated_unix_ms || 0);
+        if (tsMs > 0 && tsMs < startedAt - 5000) continue;
+        var nextURL = safeStepFollowUpHref(a.run_url || a.step_url || (a.share_id ? ("/s/" + encodeURIComponent(a.share_id)) : ""));
+        if (nextURL && nextURL !== "/app/launch") {
+          fuNextRun = {
+            run_id: a.run_id,
+            url: nextURL,
+            running: !!a.running
+          };
+          stopFollowUpLiveWatch();
+          fuForceRender = true;
+          try { renderStepFollowUp(); } finally { fuForceRender = false; }
+          return;
+        }
+      }
+    });
+    if (typeof window.__step23Live.refresh === "function") {
+      window.__step23Live.refresh();
+    }
+    fuWatchTimer = setTimeout(stopFollowUpLiveWatch, 120000);
+  }
+
+  function submitStepFollowUp(fu) {
+    if (!fu || fuPending) return;
+    var prompt = String(fuDraft || "").trim();
+    if (!prompt) {
+      fuStatus = { kind: "err", text: "Write a follow-up prompt first." };
+      fuForceRender = true;
+      try { renderStepFollowUp(); } finally { fuForceRender = false; }
+      return;
+    }
+    fuPending = true;
+    fuStatus = null;
+    fuNextRun = null;
+    fuForceRender = true;
+    try { renderStepFollowUp(); } finally { fuForceRender = false; }
+
+    var body = {
+      prompt: prompt,
+      hostname: String(fu.hostname || "").trim(),
+      harness: String(fu.harness || "").trim(),
+      workspace: String(fu.workspace || "").trim(),
+      auto_resolve_target: true,
+      prefer_sidecar: fu.transport === "sidecar"
+    };
+    var sid = String(fu.session_id || "").trim();
+    var rid = String(fu.run_id || "").trim();
+    if (sid && sid.indexOf("run:") !== 0) {
+      body.context_sessions = [sid];
+    } else if (rid) {
+      body.context_runs = [rid];
+    }
+
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    var csrf = readStepLaunchCSRF();
+    if (csrf) headers["X-Step23-CSRF"] = csrf;
+
+    fetch("/app/launch", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: headers,
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: res.ok, status: res.status, data: data };
+      });
+    }).then(function (res) {
+      fuPending = false;
+      if (res.ok) {
+        fuDraft = "";
+        fuSubmittedAt = Date.now();
+        var isSidecar = (res.data && res.data.launch && res.data.launch.mode === "sidecar") || fu.transport === "sidecar";
+        fuStatus = {
+          kind: "ok",
+          text: isSidecar
+            ? "Sent to Antigravity App \u2713 Watching for the follow-up run\u2026"
+            : "Launched follow-up \u2713 Watching for the follow-up run\u2026"
+        };
+        fuForceRender = true;
+        try { renderStepFollowUp(); } finally { fuForceRender = false; }
+        startFollowUpLiveWatch();
+        return;
+      }
+      var errMsg = (res.data && (res.data.error || res.data.message)) || ("Could not send follow-up (HTTP " + res.status + ")");
+      fuStatus = { kind: "err", text: errMsg };
+      fuForceRender = true;
+      try { renderStepFollowUp(); } finally { fuForceRender = false; }
+    }).catch(function () {
+      fuPending = false;
+      fuStatus = { kind: "err", text: "Network error sending follow-up." };
+      fuForceRender = true;
+      try { renderStepFollowUp(); } finally { fuForceRender = false; }
+    });
+  }
+
+  function renderStepFollowUp() {
+    var wrap = document.getElementById("step-followup-wrap");
+    if (!wrap) return;
+    var fu = doc && doc.followup;
+    if (!doc || !doc.finalized || !fu || !fu.available) {
+      wrap.hidden = true;
+      wrap.textContent = "";
+      return;
+    }
+    if (!fuForceRender && isFocusedInStepFollowUp()) return;
+
+    wrap.textContent = "";
+    wrap.hidden = false;
+
+    var card = document.createElement("div");
+    card.className = "card fu-step-card";
+    card.setAttribute("data-step-followup", "1");
+
+    var head = document.createElement("div");
+    head.className = "fu-head fu-step-head";
+
+    var left = document.createElement("div");
+    left.className = "fu-step-title-group";
+    var title = document.createElement("strong");
+    title.className = "fu-step-title";
+    title.textContent = "Follow-up prompt";
+    left.appendChild(title);
+
+    var badge = document.createElement("span");
+    var badgeCls = fu.transport === "sidecar" ? "is-sidecar" : (fu.native_resume ? "is-native" : "is-mcp");
+    badge.className = "fu-badge " + badgeCls;
+    badge.textContent = fu.badge || "Follow up";
+    left.appendChild(badge);
+    head.appendChild(left);
+
+    var launchLink = document.createElement("a");
+    launchLink.className = "fu-launch-link";
+    launchLink.href = buildStepFollowUpLaunchHref(fu, fuDraft);
+    launchLink.textContent = "Customize in Launch \u2197";
+    launchLink.title = "Open Launch UI with this run pre-attached";
+    head.appendChild(launchLink);
+
+    card.appendChild(head);
+
+    if (fu.hint || fu.transport === "sidecar") {
+      var sub = document.createElement("div");
+      sub.className = "fu-step-detail";
+      if (fu.hint) {
+        var detailSpan = document.createElement("span");
+        detailSpan.textContent = fu.hint;
+        sub.appendChild(detailSpan);
+      }
+      if (fu.transport === "sidecar") {
+        var setupHint = document.createElement("span");
+        setupHint.className = "fu-sidecar-hint";
+        setupHint.innerHTML = 'First time? Run <code>23step sidecar install</code>';
+        sub.appendChild(setupHint);
+      }
+      card.appendChild(sub);
+    }
+
+    var ta = document.createElement("textarea");
+    ta.className = "fu-input fu-step-input";
+    ta.rows = 3;
+    ta.setAttribute("aria-label", "Follow-up prompt");
+    ta.setAttribute("data-step-followup-input", "1");
+    ta.placeholder = fu.transport === "sidecar"
+      ? "Write a follow-up prompt to send directly to Antigravity App\u2026"
+      : "Write a follow-up prompt after this response\u2026";
+    ta.value = fuDraft;
+    ta.disabled = fuPending;
+    ta.addEventListener("input", function () {
+      fuDraft = ta.value;
+      launchLink.href = buildStepFollowUpLaunchHref(fu, fuDraft);
+      ta.style.height = "auto";
+      ta.style.height = Math.min(220, Math.max(72, ta.scrollHeight)) + "px";
+    });
+    ta.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+        ev.preventDefault();
+        submitStepFollowUp(fu);
+      }
+    });
+    card.appendChild(ta);
+
+    var foot = document.createElement("div");
+    foot.className = "fu-foot fu-step-foot";
+
+    var statusWrap = document.createElement("div");
+    statusWrap.className = "fu-step-status-wrap";
+    if (fuNextRun && fuNextRun.url) {
+      var nextLink = document.createElement("a");
+      nextLink.className = "fu-next-link";
+      nextLink.href = fuNextRun.url;
+      nextLink.textContent = fuNextRun.running ? "Open live follow-up run \u2192" : "Open follow-up run \u2192";
+      statusWrap.appendChild(nextLink);
+    } else if (fuStatus && fuStatus.text) {
+      var stEl = document.createElement("span");
+      stEl.className = "fu-status " + (fuStatus.kind === "ok" ? "is-ok" : "is-err");
+      stEl.textContent = fuStatus.text;
+      statusWrap.appendChild(stEl);
+    } else {
+      var hintEl = document.createElement("span");
+      hintEl.className = "fu-hint";
+      hintEl.textContent = "\u2318/Ctrl+Enter to send";
+      statusWrap.appendChild(hintEl);
+    }
+    foot.appendChild(statusWrap);
+
+    var sendBtn = document.createElement("button");
+    sendBtn.type = "button";
+    sendBtn.className = "fu-send-btn fu-step-send-btn";
+    sendBtn.setAttribute("data-step-followup-send", "1");
+    sendBtn.disabled = fuPending;
+    sendBtn.textContent = fuPending ? "Sending\u2026" : "Send follow-up";
+    sendBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      submitStepFollowUp(fu);
+    });
+    foot.appendChild(sendBtn);
+
+    card.appendChild(foot);
+    wrap.appendChild(card);
+  }
+
+  renderStepFollowUp();
   var expiresWrap = document.getElementById("expires-wrap");
   var expires = document.getElementById("expires");
   var expiresTip = document.getElementById("expires-tip");
@@ -16579,6 +16884,7 @@
       renderPrompt();
       renderPromptSurface();
       renderUserQuestions();
+      renderStepFollowUp();
       renderExpires();
       initStepStatus();
       renderThread();
@@ -17234,6 +17540,7 @@
       try { stopStepLiveSyncFn(); } catch (e) {}
       stopStepLiveSyncFn = null;
     }
+    stopFollowUpLiveWatch();
     for (var oi = 0; oi < observerCleanups.length; oi++) {
       try { observerCleanups[oi].disconnect(); } catch (e) {}
     }

@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld("step23Desktop", {
   resolveWatchtowerAlert: (payload) => ipcRenderer.invoke("resolve-watchtower-alert", payload),
   answerUserQuestion: (payload) => ipcRenderer.invoke("answer-user-question", payload),
   quickLaunchCommitAction: (payload) => ipcRenderer.invoke("quick-launch-commit-action", payload),
+  quickLaunchFollowUp: (payload) => ipcRenderer.invoke("quick-launch-followup", payload),
   setInteractive: (interactive) => ipcRenderer.send("set-interactive", !!interactive),
   setFocusable: (focusable) => ipcRenderer.send("set-focusable", !!focusable),
   setLayoutState: (layout) => ipcRenderer.send("set-layout-state", layout),

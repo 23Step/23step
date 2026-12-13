@@ -98,6 +98,7 @@ func run() error {
 		AdminEmails:                   os.Getenv("STEP23_ADMIN_EMAILS"),
 		PreprodAllowedEmails:          os.Getenv("STEP23_PREPROD_ALLOWED_EMAILS"),
 		ServeMCP:                      env("STEP23_SERVE_MCP", defaultServeMCP),
+		MaxAskWaitSecondsRaw:          os.Getenv("STEP23_MCP_MAX_ASK_WAIT_SECONDS"),
 		ServeApp:                      env("STEP23_SERVE_APP", defaultServeApp),
 		AppVersion:                    os.Getenv("STEP23_VERSION"),
 		AppCommit:                     os.Getenv("STEP23_COMMIT"),

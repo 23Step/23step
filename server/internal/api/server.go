@@ -75,6 +75,10 @@ type Config struct {
 	// ServeMCP mounts /mcp only when it is "1" or "true". Unset fails closed.
 	// api.23step.com and app.23step.com leave it unset. Only mcp.23step.com sets 1.
 	ServeMCP string
+	// MaxAskWaitSeconds optionally caps how long ask_user_in_23step blocks on /mcp
+	// (set below Cloud Run --timeout to return a clean status="pending" instead of HTTP 504).
+	MaxAskWaitSeconds    int
+	MaxAskWaitSecondsRaw string
 	// ServeApp marks the app host. GET and HEAD / then redirect to /app.
 	// Unset leaves / as an authenticated API route. The app host also
 	// redirects when the request host is STEP23_APP_URL.
@@ -231,6 +235,7 @@ type Server struct {
 	allowedHosts         []string
 	mediaKey             []byte
 	serveMCP             bool
+	maxAskWaitSeconds    int
 	serveApp             bool
 	appVersion           string
 	appCommit            string
@@ -379,8 +384,9 @@ func New(cfg Config) (*Server, error) {
 		appURL:          strings.TrimRight(cfg.AppURL, "/"),
 		allowedHosts:    splitHosts(cfg.AllowedHosts),
 		mediaKey:        []byte(cfg.MediaKey),
-		serveMCP:        serveMCPEnabled(cfg.ServeMCP),
-		serveApp:        serveMCPEnabled(cfg.ServeApp),
+		serveMCP:          serveMCPEnabled(cfg.ServeMCP),
+		maxAskWaitSeconds: resolveMaxAskWaitSeconds(cfg.MaxAskWaitSeconds, cfg.MaxAskWaitSecondsRaw, edition),
+		serveApp:          serveMCPEnabled(cfg.ServeApp),
 		appVersion:      resolveAppVersion(cfg.AppVersion),
 		appCommit:       resolveAppCommit(cfg.AppCommit),
 		appBuiltAt:      resolveAppBuiltAt(cfg.AppBuiltAt),
@@ -430,6 +436,25 @@ func serveMCPEnabled(v string) bool {
 	default:
 		return false
 	}
+}
+
+func resolveMaxAskWaitSeconds(explicit int, raw, edition string) int {
+	v := explicit
+	if v <= 0 && strings.TrimSpace(raw) != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n > 0 {
+			v = n
+		}
+	}
+	if v <= 0 && strings.EqualFold(strings.TrimSpace(edition), "cloud") {
+		v = 270
+	}
+	if v > contract.MaxUserQuestionWaitSeconds {
+		v = contract.MaxUserQuestionWaitSeconds
+	}
+	if v > 0 && v < contract.MinUserQuestionWaitSeconds {
+		v = contract.MinUserQuestionWaitSeconds
+	}
+	return v
 }
 
 func splitHosts(raw string) []string {

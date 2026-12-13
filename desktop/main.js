@@ -1451,6 +1451,14 @@ function transformPayload(payload) {
         })),
       };
     }
+    if (a.followup && a.followup.available) {
+      const appBase = String((currentConfig && (currentConfig.appUrl || currentConfig.apiUrl)) || "https://app.23step.com").replace(/\/+$/, "");
+      const rawHref = typeof a.followup.launch_href === "string" ? a.followup.launch_href : "/app/launch";
+      copy.followup = {
+        ...a.followup,
+        launch_open_url: rawHref.startsWith("/") ? appBase + rawHref : rawHref,
+      };
+    }
     if (a.latest_shot) {
       const rawThumb = a.latest_shot.thumb_url || a.latest_shot.image_url;
       if (isThumbApiPath(rawThumb)) {
@@ -3637,6 +3645,54 @@ app.whenReady().then(async () => {
     const res = await postApiJson("/app/launch", body, 12000, true, extraHeaders);
     if (res.ok) {
       pollSnapshotOnce().catch(() => {});
+    }
+    return res;
+  });
+
+  ipcMain.handle("quick-launch-followup", async (_ev, payload) => {
+    if (!payload || typeof payload !== "object") {
+      return { ok: false, status: 400, error: "invalid payload" };
+    }
+    const prompt = String(payload.prompt || "").trim();
+    if (!prompt) {
+      return { ok: false, status: 400, error: "follow-up prompt is required" };
+    }
+    if (prompt.length > 32768) {
+      return { ok: false, status: 400, error: "follow-up prompt is too long" };
+    }
+    const sid = String(payload.session_id || "").trim();
+    const rid = String(payload.run_id || "").trim();
+    if (!sid && !rid) {
+      return { ok: false, status: 400, error: "session_id or run_id is required" };
+    }
+    const body = {
+      prompt,
+      hostname: String(payload.hostname || "").trim(),
+      harness: String(payload.harness || "").trim(),
+      workspace: String(payload.workspace || "").trim(),
+      auto_resolve_target: true,
+      prefer_sidecar: payload.prefer_sidecar === true,
+    };
+    if (sid && !sid.startsWith("run:")) {
+      body.context_sessions = [sid];
+    } else if (rid) {
+      body.context_runs = [rid];
+    }
+    const extraHeaders = {};
+    if (lastLocalLaunchCSRF && currentConfig && isLoopbackApiUrl(currentConfig.apiUrl)) {
+      extraHeaders["X-Step23-CSRF"] = lastLocalLaunchCSRF;
+    }
+    const res = await postApiJson("/app/launch", body, 12000, true, extraHeaders);
+    if (res.ok) {
+      pollSnapshotOnce().catch(() => {});
+      if (
+        !body.prefer_sidecar &&
+        currentConfig &&
+        currentConfig.preferences &&
+        currentConfig.preferences.enableRemoteLaunches === true
+      ) {
+        triggerBackgroundReconcileOnce();
+      }
     }
     return res;
   });

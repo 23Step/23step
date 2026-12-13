@@ -149,19 +149,19 @@ func (st *Store) GetUserQuestion(ctx context.Context, id string) (contract.UserQ
 }
 
 // ListLiveUserQuestions returns pending local questions for the Live Widget & Overlay.
+// Pure read-only query to avoid SQLite write-lock contention on hot live snapshot reads.
 func (st *Store) ListLiveUserQuestions(ctx context.Context, nowUnix int64) []contract.UserQuestionRecord {
 	if nowUnix <= 0 {
 		nowUnix = time.Now().UTC().Unix()
 	}
-	_, _ = st.db.ExecContext(ctx, `UPDATE user_questions SET status = 'timed_out' WHERE status = 'pending' AND expires_unix > 0 AND expires_unix <= ?`, nowUnix)
 	rows, err := st.db.QueryContext(ctx, `
 		SELECT id, run_id, session_id, session_title, harness, repo, hostname,
 		       status, title, questions_json, answers_json, answered_by, answered_at,
 		       created_at, created_unix, expires_at, expires_unix
 		FROM user_questions
-		WHERE status = 'pending'
+		WHERE status = 'pending' AND (expires_unix = 0 OR expires_unix > ?)
 		ORDER BY created_unix DESC
-		LIMIT 50`)
+		LIMIT 50`, nowUnix)
 	if err != nil {
 		return nil
 	}
@@ -182,7 +182,6 @@ func (st *Store) ListRunUserQuestions(ctx context.Context, runID string) []contr
 		return nil
 	}
 	nowUnix := time.Now().UTC().Unix()
-	_, _ = st.db.ExecContext(ctx, `UPDATE user_questions SET status = 'timed_out' WHERE run_id = ? AND status = 'pending' AND expires_unix > 0 AND expires_unix <= ?`, runID, nowUnix)
 	rows, err := st.db.QueryContext(ctx, `
 		SELECT id, run_id, session_id, session_title, harness, repo, hostname,
 		       status, title, questions_json, answers_json, answered_by, answered_at,
@@ -199,6 +198,9 @@ func (st *Store) ListRunUserQuestions(ctx context.Context, runID string) []contr
 	for rows.Next() {
 		rec, err := scanLocalUserQuestionRow(rows)
 		if err == nil {
+			if rec.Status == contract.UserQuestionStatusPending && rec.ExpiresUnix > 0 && nowUnix >= rec.ExpiresUnix {
+				rec.Status = contract.UserQuestionStatusTimedOut
+			}
 			out = append(out, rec)
 		}
 	}

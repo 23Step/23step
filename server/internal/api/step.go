@@ -247,12 +247,6 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		}
 		compressHTML(w)
-		htmlDoc := trimStepDocForHTML(doc)
-		payload, err := json.Marshal(htmlDoc)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
 		pageTitle, seoHead := buildStepPageSEO(s.base(r), doc)
 		uiEmail, _, _, _, uiOK := s.uiSessionParts(r)
 		signedIn := strings.TrimSpace(email) != "" || (uiOK && strings.TrimSpace(uiEmail) != "")
@@ -300,8 +294,15 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 						isMine = allRunsOwnedBy(sRuns, effectiveEmail)
 					}
 				}
+				launchesDisabled := s.accounts.OrgLaunchesDisabled(r.Context(), pStep.OrgID)
+				_, _, inPersp := s.activePerspective(r)
+				if !launchesDisabled && !inPersp {
+					if fu := contract.BuildFollowUpAction(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, cleanLocalWorkspacePath(doc.Workspace), isMine); fu.Available {
+						doc.FollowUp = &fu
+					}
+				}
 				commitControl := ""
-				if doc.CommitReady && isMine && !s.accounts.OrgLaunchesDisabled(r.Context(), pStep.OrgID) {
+				if doc.CommitReady && isMine && !launchesDisabled {
 					if ca := contract.BuildCommitActionLinks(true, doc.SessionID, doc.RunID, doc.Harness, doc.Hostname, cleanLocalWorkspacePath(doc.Workspace), doc.CommitBranch, true); ca.Ready {
 						commitControl = string(viewer.RenderCommitReadyMenuHTML(ca, "btn-sm"))
 					}
@@ -336,6 +337,12 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 			if targetEmail, targetOrg, pOK := s.perspectiveStatus(r); pOK {
 				page = strings.Replace(page, "</header>", "</header>"+s.perspectiveBannerHTML(r.Context(), realEmail, targetEmail, targetOrg), 1)
 			}
+		}
+		htmlDoc := trimStepDocForHTML(doc)
+		payload, err := json.Marshal(htmlDoc)
+		if err != nil {
+			s.fail(w, err)
+			return
 		}
 		page = strings.ReplaceAll(page, "__PAYLOAD__", string(payload))
 		_, _ = io.WriteString(w, page)

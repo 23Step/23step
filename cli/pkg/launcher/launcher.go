@@ -132,6 +132,9 @@ func StartDetached(job contract.SessionLaunchJob, opt Options) (*Handle, error) 
 	if !contract.IsSafeLaunchID(jobID) {
 		return fail("", "", fmt.Errorf("invalid launch job id %q", job.ID))
 	}
+	if job.Mode == contract.LaunchModeSidecar {
+		return fail("", "", fmt.Errorf("sidecar follow-up jobs are delivered by `23step sidecar` inside Antigravity App, not the CLI launcher"))
+	}
 
 	permMode, ok := contract.NormalizePermissionMode(job.PermissionMode)
 	if !ok {

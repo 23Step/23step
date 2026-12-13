@@ -374,3 +374,121 @@ func TestAskUserIn23stepOptInBlockingAnswerResumeAndPrivacy(t *testing.T) {
 		t.Fatalf("expected canceled on resume, got %+v", resSC)
 	}
 }
+
+func TestAskUserIn23stepScalabilityFixes(t *testing.T) {
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   t.TempDir(),
+		OwnerEmail: testOwner,
+		ServeMCP:   "1",
+		ServeApp:   "1",
+		Edition:    "cloud",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+
+	if srv.maxAskWaitSeconds != 270 {
+		t.Fatalf("cloud default maxAskWaitSeconds = %d, want 270", srv.maxAskWaitSeconds)
+	}
+
+	ctx := context.Background()
+	owner, err := srv.accounts.PrincipalForEmail(ctx, testOwner)
+	if err != nil {
+		t.Fatalf("PrincipalForEmail: %v", err)
+	}
+
+	now := time.Now().UTC()
+	activeRec, err := srv.accounts.CreateUserQuestion(ctx, contract.UserQuestionRecord{
+		OrgID:       owner.OrgID,
+		RunID:       "run-active",
+		UserEmail:   testOwner,
+		Status:      contract.UserQuestionStatusPending,
+		Title:       "Active Q",
+		Questions:   []contract.UserQuestionItem{{ID: "q1", Question: "Pick one", AllowOther: true}},
+		CreatedAt:   now.Format(time.RFC3339),
+		CreatedUnix: now.Unix(),
+		ExpiresAt:   now.Add(10 * time.Minute).Format(time.RFC3339),
+		ExpiresUnix: now.Add(10 * time.Minute).Unix(),
+	})
+	if err != nil {
+		t.Fatalf("CreateUserQuestion active: %v", err)
+	}
+	// Create an already-expired pending question and an old answered question to test read filtering and pruning.
+	expiredRec, err := srv.accounts.CreateUserQuestion(ctx, contract.UserQuestionRecord{
+		OrgID:       owner.OrgID,
+		RunID:       "run-active",
+		UserEmail:   testOwner,
+		Status:      contract.UserQuestionStatusPending,
+		Title:       "Expired Q",
+		Questions:   []contract.UserQuestionItem{{ID: "q1", Question: "Expired", AllowOther: true}},
+		CreatedAt:   now.Add(-40 * 24 * time.Hour).Format(time.RFC3339),
+		CreatedUnix: now.Add(-40 * 24 * time.Hour).Unix(),
+		ExpiresAt:   now.Add(-39 * 24 * time.Hour).Format(time.RFC3339),
+		ExpiresUnix: now.Add(-39 * 24 * time.Hour).Unix(),
+	})
+	if err != nil {
+		t.Fatalf("CreateUserQuestion expired: %v", err)
+	}
+
+	// ListLiveUserQuestions should return only the non-expired active question without mutating expired rows on read.
+	live1 := srv.collectLiveUserQuestions(ctx, owner, now)
+	if len(live1) != 1 || live1[0].ID != activeRec.ID {
+		t.Fatalf("collectLiveUserQuestions = %+v, want only %s", live1, activeRec.ID)
+	}
+	// Cache should now hold the org entry under the current liveGen.
+	if cached, ok := srv.runCache.getLiveUserQuestions(owner.OrgID, srv.runCache.currentLiveGen(owner.OrgID), now); !ok || len(cached) != 1 {
+		t.Fatalf("expected liveUserQuestions cache hit, ok=%v len=%d", ok, len(cached))
+	}
+
+	// ListRunUserQuestions reflects expired rows as timed_out in memory.
+	runQs, err := srv.accounts.ListRunUserQuestions(ctx, owner.OrgID, "run-active")
+	if err != nil {
+		t.Fatalf("ListRunUserQuestions: %v", err)
+	}
+	foundExpiredTimedOut := false
+	for _, q := range runQs {
+		if q.ID == expiredRec.ID && q.Status == contract.UserQuestionStatusTimedOut {
+			foundExpiredTimedOut = true
+		}
+	}
+	if !foundExpiredTimedOut {
+		t.Fatalf("expected expired question %s to surface as timed_out in ListRunUserQuestions, got %+v", expiredRec.ID, runQs)
+	}
+
+	// Targeted live notification should ignore unrelated events and different question IDs.
+	rawSub, unsub := srv.live.subscribe(owner.OrgID)
+	defer unsub()
+	srv.notifyLive(owner.OrgID, "run_updated", "run-active")
+	srv.notifyLiveTarget(owner.OrgID, "user_question_answered", "run-active", "uq_other_question")
+	srv.notifyLiveTarget(owner.OrgID, "user_question_answered", "run-active", activeRec.ID)
+
+	matchedTarget := false
+	for i := 0; i < 3; i++ {
+		sig := <-rawSub
+		if sig.Kind == "user_question_answered" && sig.TargetID == activeRec.ID {
+			matchedTarget = true
+		}
+	}
+	if !matchedTarget {
+		t.Fatal("expected targeted liveSignal with activeRec.ID")
+	}
+
+	// PruneOldUserQuestions deletes old expired row while preserving recent active pending row.
+	pruned, err := srv.accounts.PruneOldUserQuestions(ctx, owner.OrgID, now.Add(-30*24*time.Hour).Unix())
+	if err != nil {
+		t.Fatalf("PruneOldUserQuestions: %v", err)
+	}
+	if pruned != 1 {
+		t.Fatalf("pruned = %d, want 1", pruned)
+	}
+	if _, err := srv.accounts.GetUserQuestion(ctx, owner.OrgID, expiredRec.ID); err != tenant.ErrUserQuestionNotFound {
+		t.Fatalf("expected expired question pruned, got err=%v", err)
+	}
+	if got, err := srv.accounts.GetUserQuestion(ctx, owner.OrgID, activeRec.ID); err != nil || got.Status != contract.UserQuestionStatusPending {
+		t.Fatalf("expected active question preserved, got %+v err=%v", got, err)
+	}
+}

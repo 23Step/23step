@@ -65,6 +65,7 @@ type LiveAgent struct {
 	CommitReady     bool                        `json:"commit_ready,omitempty"`
 	CommitBranch    string                      `json:"commit_branch,omitempty"`
 	CommitActions   *contract.CommitActionLinks `json:"commit_actions,omitempty"`
+	FollowUp        *contract.FollowUpAction    `json:"followup,omitempty"`
 	HarnessID       string                      `json:"harness_id,omitempty"`
 	HarnessLabel    string    `json:"harness_label,omitempty"`
 	HarnessURL      string    `json:"harness_url,omitempty"`
@@ -1098,6 +1099,13 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 				commitReadyVisible = false
 			}
 		}
+		var followUp *contract.FollowUpAction
+		if !r.IsBackground && !running {
+			fu := contract.BuildFollowUpAction(r.SessionID, r.ConversationID, r.ID, harness, firstNonEmpty(r.Hostname, st.Hostname), wsOut, true)
+			if fu.Available {
+				followUp = &fu
+			}
+		}
 		agents = append(agents, LiveAgent{
 			RunID:           r.ID,
 			ShareID:         r.ID,
@@ -1130,6 +1138,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 			CommitReady:     commitReadyVisible,
 			CommitBranch:    commitBranch,
 			CommitActions:   commitActions,
+			FollowUp:        followUp,
 			HarnessID:       harnessLink.ID,
 			HarnessLabel:    harnessLink.Label,
 			HarnessURL:      harnessLink.URL,

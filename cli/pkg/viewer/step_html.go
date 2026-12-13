@@ -237,6 +237,7 @@ __PUBLIC_BANNER__
       </div>
       <div id="previewlist" class="preview-list"></div>
     </section>
+    <section id="step-followup-wrap" class="fu-step-wrap" aria-label="Follow-up prompt" hidden></section>
   </div>
   <aside class="card">
     <div class="inspector-head">

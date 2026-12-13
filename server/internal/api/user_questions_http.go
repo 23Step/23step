@@ -40,8 +40,26 @@ func (s *Server) collectLiveUserQuestions(ctx context.Context, p tenant.Principa
 	if s == nil || s.accounts == nil || p.OrgID == "" {
 		return nil
 	}
-	items, err := s.accounts.ListLiveUserQuestions(ctx, p.OrgID, now.Unix())
-	if err != nil || len(items) == 0 {
+	var (
+		items []contract.UserQuestionRecord
+		hit   bool
+		seq   uint64
+	)
+	if s.runCache != nil {
+		seq = s.runCache.currentLiveGen(p.OrgID)
+		items, hit = s.runCache.getLiveUserQuestions(p.OrgID, seq, now)
+	}
+	if !hit {
+		var err error
+		items, err = s.accounts.ListLiveUserQuestions(ctx, p.OrgID, now.Unix())
+		if err != nil {
+			return nil
+		}
+		if s.runCache != nil {
+			s.runCache.putLiveUserQuestions(p.OrgID, items, seq, now)
+		}
+	}
+	if len(items) == 0 {
 		return nil
 	}
 	callerEmail := strings.TrimSpace(p.Email)
@@ -50,8 +68,15 @@ func (s *Server) collectLiveUserQuestions(ctx context.Context, p tenant.Principa
 			callerEmail = strings.TrimSpace(org.OwnerEmail)
 		}
 	}
+	nowUnix := now.Unix()
 	out := make([]contract.UserQuestionRecord, 0, len(items))
 	for _, q := range items {
+		if q.Status != contract.UserQuestionStatusPending {
+			continue
+		}
+		if q.ExpiresUnix > 0 && nowUnix >= q.ExpiresUnix {
+			continue
+		}
 		// Only push a user's own pending questions (or ownerless key questions) to their live overlay.
 		if q.UserEmail != "" && callerEmail != "" && !strings.EqualFold(q.UserEmail, callerEmail) {
 			continue
@@ -211,6 +236,6 @@ func (s *Server) answerUserQuestion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.notifyLive(p.OrgID, "user_question_answered", rec.RunID)
+	s.notifyLiveTarget(p.OrgID, "user_question_answered", rec.RunID, rec.ID)
 	writeJSON(w, http.StatusOK, rec)
 }

@@ -309,6 +309,289 @@
     });
   }
 
+  const openFollowUpKeys = Object.create(null);
+  const followUpDrafts = Object.create(null);
+  const followUpPending = Object.create(null);
+  const followUpStatus = Object.create(null);
+  let forceFollowUpRender = false;
+
+  function isOverlayTextInput(el) {
+    return !!(
+      el &&
+      el.classList &&
+      (el.classList.contains("uq-other-input") || el.classList.contains("fu-input"))
+    );
+  }
+
+  function isFocusedInFollowUp(root) {
+    if (!root) return false;
+    const ae = document.activeElement;
+    return !!(ae && root.contains(ae) && ae.classList && ae.classList.contains("fu-input"));
+  }
+
+  function buildDesktopFollowUpLaunchUrl(fu, draftText) {
+    const base = String((fu && (fu.launch_open_url || fu.launch_href)) || "").trim();
+    if (!base) return "";
+    const text = String(draftText || "").trim();
+    if (!text) return base;
+    const sep = base.indexOf("?") >= 0 ? "&" : "?";
+    return base + sep + "prompt=" + encodeURIComponent(text);
+  }
+
+  function rerenderDesktopFollowUpUI(focusKey) {
+    forceFollowUpRender = true;
+    try {
+      renderAll(true);
+    } finally {
+      forceFollowUpRender = false;
+    }
+    reportLayoutState();
+    if (focusKey) {
+      const selectorKey = String(focusKey).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      const inputs = document.querySelectorAll('.fu-input[data-followup-input="' + selectorKey + '"]');
+      for (let i = 0; i < inputs.length; i++) {
+        const inp = inputs[i];
+        if (inp && inp.offsetParent !== null) {
+          setOverlayInputFocusable(true);
+          try {
+            inp.focus();
+            const len = inp.value.length;
+            inp.setSelectionRange(len, len);
+          } catch (_e) {}
+          break;
+        }
+      }
+    }
+  }
+
+  function toggleDesktopFollowUpComposer(key, fu) {
+    if (!key) return;
+    if (openFollowUpKeys[key]) {
+      delete openFollowUpKeys[key];
+      setOverlayInputFocusable(false);
+      rerenderDesktopFollowUpUI("");
+      return;
+    }
+    openFollowUpKeys[key] = true;
+    const st = followUpStatus[key];
+    if (st && st.until && st.until <= Date.now()) {
+      delete followUpStatus[key];
+    }
+    rerenderDesktopFollowUpUI(key);
+  }
+
+  async function submitDesktopFollowUp(key, fu) {
+    if (!key || !fu || followUpPending[key]) return;
+    const prompt = String(followUpDrafts[key] || "").trim();
+    if (!prompt) {
+      followUpStatus[key] = { kind: "err", text: "Write a follow-up prompt first.", until: Date.now() + 5000 };
+      rerenderDesktopFollowUpUI(key);
+      return;
+    }
+    if (!bridge || typeof bridge.quickLaunchFollowUp !== "function") {
+      followUpStatus[key] = { kind: "err", text: "Follow-up unavailable in this build.", until: Date.now() + 8000 };
+      rerenderDesktopFollowUpUI("");
+      return;
+    }
+    followUpPending[key] = true;
+    delete followUpStatus[key];
+    rerenderDesktopFollowUpUI("");
+
+    try {
+      const res = await bridge.quickLaunchFollowUp({
+        prompt,
+        session_id: String(fu.session_id || "").trim(),
+        run_id: String(fu.run_id || "").trim(),
+        hostname: String(fu.hostname || "").trim(),
+        harness: String(fu.harness || "").trim(),
+        workspace: String(fu.workspace || "").trim(),
+        prefer_sidecar: fu.transport === "sidecar",
+      });
+      delete followUpPending[key];
+      if (res && res.ok) {
+        delete followUpDrafts[key];
+        const isSidecar =
+          (res.data && res.data.launch && res.data.launch.mode === "sidecar") ||
+          fu.transport === "sidecar";
+        followUpStatus[key] = {
+          kind: "ok",
+          text: isSidecar ? "Sent to Antigravity App \u2713" : "Launched follow-up \u2713",
+          until: Date.now() + 2600,
+        };
+        setOverlayInputFocusable(false);
+        rerenderDesktopFollowUpUI("");
+        setTimeout(() => {
+          if (!followUpPending[key] && !String(followUpDrafts[key] || "").trim()) {
+            delete openFollowUpKeys[key];
+            delete followUpStatus[key];
+            rerenderDesktopFollowUpUI("");
+          }
+        }, 2400);
+        return;
+      }
+      const errMsg =
+        (res && (res.error || (res.data && (res.data.error || res.data.message)))) ||
+        "Could not send follow-up.";
+      followUpStatus[key] = { kind: "err", text: errMsg, until: Date.now() + 12000 };
+      rerenderDesktopFollowUpUI(key);
+    } catch (_e) {
+      delete followUpPending[key];
+      followUpStatus[key] = { kind: "err", text: "Error sending follow-up.", until: Date.now() + 12000 };
+      rerenderDesktopFollowUpUI(key);
+    }
+  }
+
+  function createDesktopFollowUpToggleButton(key, fu) {
+    if (!key || !fu || !fu.available) return null;
+    const isOpen = !!openFollowUpKeys[key];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "agent-followup-btn" + (isOpen ? " is-open" : "");
+    btn.setAttribute("data-followup-toggle", "1");
+    btn.setAttribute("data-followup-key", key);
+    btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    btn.title = fu.badge ? ("Follow up \u00b7 " + fu.badge) : "Send a follow-up prompt";
+    btn.textContent = "Follow up";
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleDesktopFollowUpComposer(key, fu);
+    });
+    return btn;
+  }
+
+  function renderDesktopFollowUpComposer(key, fu) {
+    if (!key || !fu || !fu.available || !openFollowUpKeys[key]) return null;
+    const wrap = document.createElement("div");
+    wrap.className = "fu-composer";
+    wrap.setAttribute("data-followup-composer", key);
+    wrap.addEventListener("click", (ev) => ev.stopPropagation());
+    wrap.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+
+    const head = document.createElement("div");
+    head.className = "fu-head";
+
+    const badge = document.createElement("span");
+    const badgeCls =
+      fu.transport === "sidecar" ? "is-sidecar" : fu.native_resume ? "is-native" : "is-mcp";
+    badge.className = "fu-badge " + badgeCls;
+    badge.textContent = fu.badge || "Follow up";
+    if (fu.hint) badge.title = fu.hint;
+    head.appendChild(badge);
+
+    const headActions = document.createElement("div");
+    headActions.className = "fu-head-actions";
+
+    const launchBtn = document.createElement("button");
+    launchBtn.type = "button";
+    launchBtn.className = "fu-launch-link";
+    launchBtn.textContent = "Launch \u2197";
+    launchBtn.title = "Customize harness, model, or workspace in Launch";
+    launchBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const targetUrl = buildDesktopFollowUpLaunchUrl(fu, followUpDrafts[key] || "");
+      if (targetUrl && bridge && typeof bridge.openExternal === "function") {
+        bridge.openExternal(targetUrl);
+      }
+    });
+    headActions.appendChild(launchBtn);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "fu-close-btn";
+    closeBtn.setAttribute("aria-label", "Close follow-up prompt");
+    closeBtn.textContent = "\u00d7";
+    closeBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      delete openFollowUpKeys[key];
+      setOverlayInputFocusable(false);
+      rerenderDesktopFollowUpUI("");
+    });
+    headActions.appendChild(closeBtn);
+
+    head.appendChild(headActions);
+    wrap.appendChild(head);
+
+    const isBusy = !!followUpPending[key];
+    const ta = document.createElement("textarea");
+    ta.className = "fu-input";
+    ta.rows = 2;
+    ta.setAttribute("data-followup-input", key);
+    ta.setAttribute("aria-label", "Follow-up prompt");
+    ta.placeholder =
+      fu.transport === "sidecar"
+        ? "Follow up in Antigravity App\u2026"
+        : "Write a follow-up prompt\u2026";
+    ta.value = followUpDrafts[key] || "";
+    ta.disabled = isBusy;
+    ta.addEventListener("pointerdown", () => {
+      setOverlayInputFocusable(true);
+    });
+    ta.addEventListener("focus", () => {
+      setOverlayInputFocusable(true);
+    });
+    ta.addEventListener("blur", () => {
+      setTimeout(() => {
+        const ae = document.activeElement;
+        if (!isOverlayTextInput(ae)) {
+          setOverlayInputFocusable(false);
+        }
+      }, 50);
+    });
+    ta.addEventListener("input", () => {
+      followUpDrafts[key] = ta.value;
+      ta.style.height = "auto";
+      ta.style.height = Math.min(140, Math.max(46, ta.scrollHeight)) + "px";
+    });
+    ta.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ta.blur();
+        delete openFollowUpKeys[key];
+        setOverlayInputFocusable(false);
+        rerenderDesktopFollowUpUI("");
+        return;
+      }
+      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+        ev.preventDefault();
+        submitDesktopFollowUp(key, fu);
+      }
+    });
+    wrap.appendChild(ta);
+
+    const foot = document.createElement("div");
+    foot.className = "fu-foot";
+
+    const st = followUpStatus[key];
+    const statusEl = document.createElement("span");
+    if (st && (!st.until || st.until > Date.now())) {
+      statusEl.className = "fu-status " + (st.kind === "ok" ? "is-ok" : "is-err");
+      statusEl.textContent = st.text;
+    } else {
+      statusEl.className = "fu-hint";
+      statusEl.textContent = "\u2318/Ctrl+Enter to send";
+    }
+    foot.appendChild(statusEl);
+
+    const sendBtn = document.createElement("button");
+    sendBtn.type = "button";
+    sendBtn.className = "fu-send-btn";
+    sendBtn.disabled = isBusy;
+    sendBtn.textContent = isBusy ? "Sending\u2026" : "Send";
+    sendBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitDesktopFollowUp(key, fu);
+    });
+    foot.appendChild(sendBtn);
+
+    wrap.appendChild(foot);
+    return wrap;
+  }
+
   function createDesktopCommitReadyMenu(actions) {
     if (
       !actions ||
@@ -2916,7 +3199,12 @@
         input.addEventListener("blur", () => {
           setTimeout(() => {
             const ae = document.activeElement;
-            if (!ae || !ae.classList || !ae.classList.contains("uq-other-input")) {
+            const keepFocusable = !!(
+              ae &&
+              ae.classList &&
+              (ae.classList.contains("uq-other-input") || ae.classList.contains("fu-input"))
+            );
+            if (!keepFocusable) {
               setOverlayInputFocusable(false);
             }
           }, 50);
@@ -5158,6 +5446,7 @@
 
   function renderDotPopoverContent(agent) {
     if (!agent || !popSessionList) return;
+    if (!forceFollowUpRender && isFocusedInFollowUp(dotPopover)) return;
     const runID = activeHoverRunID || agent.run_id;
     const resolved = resolvePopoverSession(runID, agent);
     if (!resolved) {
@@ -5256,7 +5545,10 @@
     }
     if (activeHoverRunID) acknowledgeDotBlink(activeHoverRunID);
   });
-  dotPopover.addEventListener("mouseleave", () => hideDotPopover(false));
+  dotPopover.addEventListener("mouseleave", () => {
+    if (isFocusedInFollowUp(dotPopover)) return;
+    hideDotPopover(false);
+  });
 
   function agentPromptTooltipText(agent) {
     if (!agent) return "";
@@ -7664,6 +7956,13 @@
       stepBtn.addEventListener("click", () => openAgentStep(agent));
       rowActions.appendChild(stepBtn);
 
+      let rowFuKey = "";
+      if (!isRunning && !(opts && opts.sessionRunning) && agent.followup && agent.followup.available) {
+        rowFuKey = (opts && opts.keyPrefix ? opts.keyPrefix : "") + "run:" + agent.run_id;
+        const rowFuBtn = createDesktopFollowUpToggleButton(rowFuKey, agent.followup);
+        if (rowFuBtn) rowActions.appendChild(rowFuBtn);
+      }
+
       if (!isRunning && !(opts && opts.sessionRunning) && agent.commit_actions && agent.commit_actions.ready) {
         const commitMenu = createDesktopCommitReadyMenu(agent.commit_actions);
         if (commitMenu) rowActions.appendChild(commitMenu);
@@ -7704,6 +8003,10 @@
         }
       }
       li.appendChild(rowActions);
+      if (rowFuKey && openFollowUpKeys[rowFuKey]) {
+        const rowFuComposer = renderDesktopFollowUpComposer(rowFuKey, agent.followup);
+        if (rowFuComposer) li.appendChild(rowFuComposer);
+      }
     }
 
     return li;
@@ -8010,7 +8313,18 @@
       sessBtn.textContent = "Session \u2192";
       sessBtn.addEventListener("click", () => openAgentSession(group));
       sessActions.appendChild(sessBtn);
+      let sessFuKey = "";
+      let sessFuAction = null;
       if (!isRunningSess && group.doneRuns && group.doneRuns.length > 0) {
+        const fuRun = group.doneRuns.find(
+          (r) => r && !r.is_background && r.followup && r.followup.available
+        );
+        if (fuRun) {
+          sessFuAction = fuRun.followup;
+          sessFuKey = (opts && opts.keyPrefix ? opts.keyPrefix : "") + "sess:" + group.key;
+          const sessFuBtn = createDesktopFollowUpToggleButton(sessFuKey, sessFuAction);
+          if (sessFuBtn) sessActions.appendChild(sessFuBtn);
+        }
         const readyRun = group.doneRuns.find(
           (r) => r && !r.is_background && r.commit_actions && r.commit_actions.ready
         );
@@ -8055,6 +8369,10 @@
         }
       }
       sessLi.appendChild(sessActions);
+      if (sessFuKey && sessFuAction && openFollowUpKeys[sessFuKey]) {
+        const sessFuComposer = renderDesktopFollowUpComposer(sessFuKey, sessFuAction);
+        if (sessFuComposer) sessLi.appendChild(sessFuComposer);
+      }
     }
 
     if (isRunningSess) {
@@ -8655,35 +8973,43 @@
     const prevPanelTop = panelBody ? panelBody.scrollTop : 0;
     const panelRenderedAlertIDs = {};
     const panelRenderOpts = { panelRenderedAlertIDs };
-    const runningFrag = document.createDocumentFragment();
-    if (runningGroups.length + runningPluginGroups.length > 0) {
-      for (const rg of runningGroups) {
-        runningFrag.appendChild(renderSessionGroup(rg, now, panelRenderOpts));
-      }
-      for (const rpg of runningPluginGroups) {
-        runningFrag.appendChild(renderPluginSessionGroup(rpg, now));
-      }
-      runningSection.hidden = false;
+    if (!forceFollowUpRender && isFocusedInFollowUp(runningList)) {
+      // Preserve live typing focus inside follow-up textarea.
     } else {
-      runningSection.hidden = true;
+      const runningFrag = document.createDocumentFragment();
+      if (runningGroups.length + runningPluginGroups.length > 0) {
+        for (const rg of runningGroups) {
+          runningFrag.appendChild(renderSessionGroup(rg, now, panelRenderOpts));
+        }
+        for (const rpg of runningPluginGroups) {
+          runningFrag.appendChild(renderPluginSessionGroup(rpg, now));
+        }
+        runningSection.hidden = false;
+      } else {
+        runningSection.hidden = true;
+      }
+      runningList.replaceChildren(runningFrag);
     }
-    runningList.replaceChildren(runningFrag);
 
-    const doneFrag = document.createDocumentFragment();
-    if (doneGroups.length + donePluginGroups.length > 0) {
-      for (const dg of doneGroups) {
-        doneFrag.appendChild(renderSessionGroup(dg, now, panelRenderOpts));
-      }
-      for (const dpg of donePluginGroups) {
-        doneFrag.appendChild(renderPluginSessionGroup(dpg, now));
-      }
-      doneSection.hidden = false;
-      clearDoneBtn.hidden = false;
+    if (!forceFollowUpRender && isFocusedInFollowUp(doneList)) {
+      // Preserve live typing focus inside follow-up textarea.
     } else {
-      doneSection.hidden = true;
-      clearDoneBtn.hidden = true;
+      const doneFrag = document.createDocumentFragment();
+      if (doneGroups.length + donePluginGroups.length > 0) {
+        for (const dg of doneGroups) {
+          doneFrag.appendChild(renderSessionGroup(dg, now, panelRenderOpts));
+        }
+        for (const dpg of donePluginGroups) {
+          doneFrag.appendChild(renderPluginSessionGroup(dpg, now));
+        }
+        doneSection.hidden = false;
+        clearDoneBtn.hidden = false;
+      } else {
+        doneSection.hidden = true;
+        clearDoneBtn.hidden = true;
+      }
+      doneList.replaceChildren(doneFrag);
     }
-    doneList.replaceChildren(doneFrag);
 
     const activeUQs =
       typeof getActiveUserQuestions === "function" ? getActiveUserQuestions() : [];

@@ -110,12 +110,12 @@ func (s *Server) mcpHandler() http.Handler {
 		NotifyUserQuestion: func(orgID, kind, runID string) {
 			s.notifyLive(orgID, kind, runID)
 		},
-		SubscribeLive: func(orgID string) (<-chan string, func()) {
-			if s.live == nil {
+		SubscribeUserQuestion: func(orgID, questionID string) (<-chan struct{}, func()) {
+			if s.live == nil || orgID == "" {
 				return nil, func() {}
 			}
 			rawCh, unsub := s.live.subscribe(orgID)
-			out := make(chan string, 16)
+			out := make(chan struct{}, 4)
 			done := make(chan struct{})
 			go func() {
 				for {
@@ -123,8 +123,14 @@ func (s *Server) mcpHandler() http.Handler {
 					case <-done:
 						return
 					case sig := <-rawCh:
+						if sig.Kind != "user_question_answered" {
+							continue
+						}
+						if sig.TargetID != "" && questionID != "" && sig.TargetID != questionID {
+							continue
+						}
 						select {
-						case out <- sig.Kind:
+						case out <- struct{}{}:
 						default:
 						}
 					}
@@ -135,6 +141,13 @@ func (s *Server) mcpHandler() http.Handler {
 				close(done)
 			}
 		},
+		LiveNotifyHealthy: func() bool {
+			if s.accounts == nil || !s.accounts.IsPostgres() {
+				return true
+			}
+			return s.live != nil && s.live.pgHealthy.Load()
+		},
+		MaxAskWaitSeconds: s.maxAskWaitSeconds,
 		RecordRunEstimate: func(orgID, runID string, pct, estSteps, estSecs int) {
 			if s.live == nil {
 				return

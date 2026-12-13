@@ -558,6 +558,10 @@ func (s *Server) handleStepPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if fu := contract.BuildFollowUpAction(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, contract.CleanLocalWorkspacePath(doc.Workspace), true); fu.Available {
+		doc.FollowUp = &fu
+	}
+
 	switch format {
 	case "json":
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -1296,3 +1296,35 @@ test("Agents settings tab groups opt-ins and Commit Ready dropdown + auto-launch
   assert.equal(serialized.preferences.commitReady, true, "serializeConfig must preserve commitReady");
   assert.equal(serialized.preferences.autoLaunchCommitActions, true, "serializeConfig must preserve autoLaunchCommitActions");
 });
+
+test("Inline Follow-Up composer and quick-launch-followup IPC are wired across desktop and web assets", () => {
+  const preloadSrc = fs.readFileSync(path.join(DESKTOP_DIR, "preload.js"), "utf8");
+  assert.match(preloadSrc, /quickLaunchFollowUp:/, "preload.js must expose quickLaunchFollowUp");
+
+  const mainSrc = fs.readFileSync(path.join(DESKTOP_DIR, "main.js"), "utf8");
+  assert.match(mainSrc, /ipcMain\.handle\("quick-launch-followup"/, "main.js must handle quick-launch-followup IPC");
+  assert.match(mainSrc, /launch_open_url:/, "main.js transformPayload must hydrate followup.launch_open_url");
+  assert.match(mainSrc, /prefer_sidecar:\s*payload\.prefer_sidecar === true/, "main.js must forward prefer_sidecar boolean");
+
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+  assert.match(rendererSrc, /createDesktopFollowUpToggleButton\(/, "renderer.js must define createDesktopFollowUpToggleButton");
+  assert.match(rendererSrc, /renderDesktopFollowUpComposer\(/, "renderer.js must define renderDesktopFollowUpComposer");
+  assert.match(rendererSrc, /quickLaunchFollowUp\(/, "renderer.js must invoke quickLaunchFollowUp");
+  assert.match(rendererSrc, /isFocusedInFollowUp\(/, "renderer.js must guard re-renders while typing in follow-up textarea");
+  assert.match(rendererSrc, /classList\.contains\("fu-input"\)/, "renderer.js must keep overlay focusable while typing in .fu-input");
+
+  const stylesSrc = fs.readFileSync(path.join(DESKTOP_DIR, "styles.css"), "utf8");
+  assert.match(stylesSrc, /\.fu-composer\b/, "desktop/styles.css must style .fu-composer");
+  assert.match(stylesSrc, /\.fu-badge\.is-sidecar\b/, "desktop/styles.css must style .fu-badge.is-sidecar");
+
+  const navSrc = fs.readFileSync(path.join(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "nav.js"), "utf8");
+  assert.match(navSrc, /createFollowUpToggleButton\(/, "nav.js must define createFollowUpToggleButton");
+  assert.match(navSrc, /renderFollowUpComposer\(/, "nav.js must define renderFollowUpComposer");
+  assert.match(navSrc, /prefer_sidecar:\s*fu\.transport === "sidecar"/, "nav.js must pass prefer_sidecar only for sidecar transport");
+  assert.match(navSrc, /isFocusedInFollowUp\(/, "nav.js must guard re-renders while typing in follow-up textarea");
+
+  const stepSrc = fs.readFileSync(path.join(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "step.js"), "utf8");
+  assert.match(stepSrc, /function renderStepFollowUp\(/, "step.js must define renderStepFollowUp");
+  assert.match(stepSrc, /data-step-followup/, "step.js must render Replay UI follow-up composer");
+  assert.match(stepSrc, /prefer_sidecar:\s*fu\.transport === "sidecar"/, "step.js must pass prefer_sidecar only for sidecar transport");
+});

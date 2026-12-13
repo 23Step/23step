@@ -153,25 +153,22 @@ func (d *DB) GetUserQuestion(ctx context.Context, orgID, id string) (contract.Us
 }
 
 // ListLiveUserQuestions returns active pending questions for the org (visible in Live Widget & Overlay).
+// Pure read-only query: expired rows are filtered by expires_unix rather than issuing a write-on-read UPDATE.
 func (d *DB) ListLiveUserQuestions(ctx context.Context, orgID string, nowUnix int64) ([]contract.UserQuestionRecord, error) {
 	if nowUnix <= 0 {
 		nowUnix = time.Now().UTC().Unix()
 	}
 	var out []contract.UserQuestionRecord
 	err := d.queryOrg(ctx, orgID, func(tx sqlExec) error {
-		_, _ = tx.ExecContext(ctx, d.rebind(`
-			UPDATE user_questions SET status = 'timed_out'
-			WHERE org_id = ? AND status = 'pending' AND expires_unix > 0 AND expires_unix <= ?`),
-			orgID, nowUnix)
 		rows, err := tx.QueryContext(ctx, d.rebind(`
 			SELECT id, org_id, run_id, share_id, session_id, session_title,
 			       harness, repo, hostname, user_email, status, title,
 			       questions_json, answers_json, answered_by, answered_at,
 			       created_at, created_unix, expires_at, expires_unix
 			FROM user_questions
-			WHERE org_id = ? AND status = 'pending'
+			WHERE org_id = ? AND status = 'pending' AND (expires_unix = 0 OR expires_unix > ?)
 			ORDER BY created_unix DESC
-			LIMIT 50`), orgID)
+			LIMIT 50`), orgID, nowUnix)
 		if err != nil {
 			return err
 		}
@@ -189,6 +186,7 @@ func (d *DB) ListLiveUserQuestions(ctx context.Context, orgID string, nowUnix in
 }
 
 // ListRunUserQuestions returns all questions (pending and answered) linked to runID in chronological order.
+// Pure read-only query: expired pending rows are reflected as timed_out in memory without a write-on-read UPDATE.
 func (d *DB) ListRunUserQuestions(ctx context.Context, orgID, runID string) ([]contract.UserQuestionRecord, error) {
 	if strings.TrimSpace(orgID) == "" || strings.TrimSpace(runID) == "" {
 		return nil, nil
@@ -196,10 +194,6 @@ func (d *DB) ListRunUserQuestions(ctx context.Context, orgID, runID string) ([]c
 	nowUnix := time.Now().UTC().Unix()
 	var out []contract.UserQuestionRecord
 	err := d.queryOrg(ctx, orgID, func(tx sqlExec) error {
-		_, _ = tx.ExecContext(ctx, d.rebind(`
-			UPDATE user_questions SET status = 'timed_out'
-			WHERE org_id = ? AND run_id = ? AND status = 'pending' AND expires_unix > 0 AND expires_unix <= ?`),
-			orgID, runID, nowUnix)
 		rows, err := tx.QueryContext(ctx, d.rebind(`
 			SELECT id, org_id, run_id, share_id, session_id, session_title,
 			       harness, repo, hostname, user_email, status, title,
@@ -217,6 +211,9 @@ func (d *DB) ListRunUserQuestions(ctx context.Context, orgID, runID string) ([]c
 			rec, err := scanUserQuestionRow(rows)
 			if err != nil {
 				return err
+			}
+			if rec.Status == contract.UserQuestionStatusPending && rec.ExpiresUnix > 0 && nowUnix >= rec.ExpiresUnix {
+				rec.Status = contract.UserQuestionStatusTimedOut
 			}
 			out = append(out, rec)
 		}
@@ -295,6 +292,31 @@ func (d *DB) ResolveUserQuestion(ctx context.Context, p Principal, id string, an
 		return nil
 	})
 	return rec, err
+}
+
+// PruneOldUserQuestions deletes resolved or expired interactive questions older
+// than cutoffUnix for orgID so the user_questions table stays bounded.
+func (d *DB) PruneOldUserQuestions(ctx context.Context, orgID string, cutoffUnix int64) (int64, error) {
+	if d == nil || strings.TrimSpace(orgID) == "" || cutoffUnix <= 0 {
+		return 0, nil
+	}
+	nowUnix := time.Now().UTC().Unix()
+	var deleted int64
+	err := d.queryOrg(ctx, orgID, func(tx sqlExec) error {
+		res, err := tx.ExecContext(ctx, d.rebind(`
+			DELETE FROM user_questions
+			WHERE org_id = ?
+			  AND created_unix > 0
+			  AND created_unix < ?
+			  AND (status <> 'pending' OR (expires_unix > 0 AND expires_unix <= ?))`),
+			orgID, cutoffUnix, nowUnix)
+		if err != nil {
+			return err
+		}
+		deleted, _ = res.RowsAffected()
+		return nil
+	})
+	return deleted, err
 }
 
 // UserAskIn23stepEnabled reports whether email has opted in to ask_user_in_23step in orgID.

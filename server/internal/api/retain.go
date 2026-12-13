@@ -40,6 +40,9 @@ func (s *Server) purgeOrg(ctx context.Context, org tenant.Org, batch int) (int, 
 		batch = retentionBatch
 	}
 	s.sweepGC(ctx, org.ID)
+	if _, qerr := s.accounts.PruneOldUserQuestions(ctx, org.ID, now.Add(-30*24*time.Hour).Unix()); qerr != nil {
+		log.Printf("retention user_questions cleanup %s: %v", org.ID, qerr)
+	}
 	// Phase 1: Decoupled visual media purge (screenshots/thumbs/tiles/sheets expire earlier
 	// while text metadata, commands, traces, MCP history, and Lore citations stay retained).
 	for round := 0; round < 20; round++ {

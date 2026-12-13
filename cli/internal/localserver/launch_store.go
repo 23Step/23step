@@ -591,26 +591,58 @@ func (s *Store) GetSessionLaunch(ctx context.Context, id string) (contract.Sessi
 	return j, err
 }
 
-// ClaimSessionLaunches atomically transitions up to limit pending jobs for hostname to claimed.
+// ClaimSessionLaunches atomically transitions up to limit pending CLI launch jobs
+// (excluding Antigravity App sidecar jobs) for hostname to claimed.
 // Jobs pinned to a target_machine_id can only be claimed by a daemon presenting that exact machineID.
 func (s *Store) ClaimSessionLaunches(ctx context.Context, hostname string, limit int, machineID ...string) ([]contract.SessionLaunchJob, error) {
+	mid := ""
+	if len(machineID) > 0 {
+		mid = machineID[0]
+	}
+	return s.ClaimSessionLaunchesWithModes(ctx, hostname, limit, mid, nil)
+}
+
+// ClaimSessionLaunchesWithModes atomically transitions up to limit pending jobs for hostname
+// to claimed, isolated by execution mode:
+//   - empty modes (regular CLI daemon): excludes mode = 'sidecar' so CLI daemons never steal Antigravity sidecar jobs.
+//   - modes containing only 'sidecar' (23step sidecar): selects only mode = 'sidecar' jobs.
+func (s *Store) ClaimSessionLaunchesWithModes(ctx context.Context, hostname string, limit int, machineID string, modes []string) ([]contract.SessionLaunchJob, error) {
 	hostClean := contract.CleanHostname(hostname)
 	hostKey := contract.NormalizeHostname(hostClean)
 	if hostKey == "" {
 		return nil, fmt.Errorf("hostname is required")
 	}
 	mid := ""
-	if len(machineID) > 0 {
-		cand := strings.TrimSpace(machineID[0])
-		if contract.IsSafeLaunchID(cand) {
-			mid = cand
-		}
+	if cand := strings.TrimSpace(machineID); contract.IsSafeLaunchID(cand) {
+		mid = cand
 	}
 	if limit <= 0 {
 		limit = 4
 	}
 	if limit > 4 {
 		limit = 4
+	}
+	sidecarOnly := false
+	includeSidecar := false
+	for _, m := range modes {
+		if strings.EqualFold(strings.TrimSpace(m), contract.LaunchModeSidecar) {
+			includeSidecar = true
+		}
+	}
+	if len(modes) > 0 && includeSidecar {
+		sidecarOnly = true
+		for _, m := range modes {
+			if !strings.EqualFold(strings.TrimSpace(m), contract.LaunchModeSidecar) {
+				sidecarOnly = false
+				break
+			}
+		}
+	}
+	modeFilterSQL := " AND mode <> 'sidecar'"
+	if sidecarOnly {
+		modeFilterSQL = " AND mode = 'sidecar'"
+	} else if includeSidecar {
+		modeFilterSQL = ""
 	}
 	now := time.Now().UTC()
 	nowISO := now.Format(time.RFC3339Nano)
@@ -620,7 +652,7 @@ func (s *Store) ClaimSessionLaunches(ctx context.Context, hostname string, limit
 	defer s.mu.Unlock()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id FROM session_launch_requests
-		WHERE host_key = ? AND status = ? AND (target_machine_id = '' OR target_machine_id = ?)
+		WHERE host_key = ? AND status = ? AND (target_machine_id = '' OR target_machine_id = ?)`+modeFilterSQL+`
 		ORDER BY created_unix ASC, rowid ASC
 		LIMIT ?`, hostKey, contract.LaunchStatusPending, mid, limit)
 	if err != nil {
@@ -640,7 +672,7 @@ func (s *Store) ClaimSessionLaunches(ctx context.Context, hostname string, limit
 		res, err := s.db.ExecContext(ctx, `
 			UPDATE session_launch_requests
 			SET status = ?, claimed_by_host = ?, claimed_by_machine_id = ?, claimed_at = ?, updated_at = ?, updated_unix = ?
-			WHERE id = ? AND status = ? AND (target_machine_id = '' OR target_machine_id = ?)`,
+			WHERE id = ? AND status = ? AND (target_machine_id = '' OR target_machine_id = ?)`+modeFilterSQL,
 			contract.LaunchStatusClaimed, hostClean, mid, nowISO, nowISO, nowUnix, id, contract.LaunchStatusPending, mid,
 		)
 		if err != nil {

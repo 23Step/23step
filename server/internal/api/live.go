@@ -23,8 +23,9 @@ import (
 )
 
 type liveSignal struct {
-	Kind  string
-	RunID string
+	Kind     string
+	RunID    string
+	TargetID string
 }
 
 type liveQuotaBlock struct {
@@ -146,10 +147,14 @@ func (h *liveHub) subscribe(orgID string) (chan liveSignal, func()) {
 }
 
 func (h *liveHub) notify(orgID, kind, runID string) {
+	h.notifyTarget(orgID, kind, runID, "")
+}
+
+func (h *liveHub) notifyTarget(orgID, kind, runID, targetID string) {
 	if h == nil || orgID == "" {
 		return
 	}
-	sig := liveSignal{Kind: kind, RunID: runID}
+	sig := liveSignal{Kind: kind, RunID: runID, TargetID: targetID}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -159,8 +164,8 @@ func (h *liveHub) notify(orgID, kind, runID string) {
 		select {
 		case ch <- sig:
 		default:
-			// Coalesce when buffer is full; keep explicit screenshot/start/complete/quota/plugin signals.
-			if kind == "screenshot" || kind == "run_started" || kind == "run_completed" || kind == "quota_exceeded" || kind == "user_question_created" || kind == "user_question_answered" || isPluginLiveKind(kind) {
+			// Coalesce when buffer is full; keep explicit screenshot/start/complete/quota/plugin/question/followup signals.
+			if kind == "screenshot" || kind == "run_started" || kind == "run_completed" || kind == "quota_exceeded" || kind == "user_question_created" || kind == "user_question_answered" || kind == "followup_created" || kind == "followup_updated" || isPluginLiveKind(kind) {
 				select {
 				case <-ch:
 				default:
@@ -261,7 +266,7 @@ func (s *Server) livePollInterval() time.Duration {
 	return livePollFallbackInterval
 }
 
-func (s *Server) applyLocalLiveNotify(orgID, kind, runID string) {
+func (s *Server) applyLocalLiveNotify(orgID, kind, runID, targetID string) {
 	if s == nil || orgID == "" {
 		return
 	}
@@ -281,20 +286,25 @@ func (s *Server) applyLocalLiveNotify(orgID, kind, runID string) {
 	if s.live == nil {
 		return
 	}
-	s.live.notify(orgID, kind, runID)
+	s.live.notifyTarget(orgID, kind, runID, targetID)
 }
 
 func (s *Server) notifyLive(orgID, kind, runID string) {
+	s.notifyLiveTarget(orgID, kind, runID, "")
+}
+
+func (s *Server) notifyLiveTarget(orgID, kind, runID, targetID string) {
 	if s == nil {
 		return
 	}
-	s.applyLocalLiveNotify(orgID, kind, runID)
+	s.applyLocalLiveNotify(orgID, kind, runID, targetID)
 	if s.pgNotifyCh != nil && orgID != "" && kind != "" {
 		msg := tenant.LiveNotification{
-			Source: s.instanceID,
-			OrgID:  orgID,
-			Kind:   kind,
-			RunID:  runID,
+			Source:   s.instanceID,
+			OrgID:    orgID,
+			Kind:     kind,
+			RunID:    runID,
+			TargetID: targetID,
 		}
 		select {
 		case s.pgNotifyCh <- msg:
@@ -335,7 +345,7 @@ func (s *Server) startPGLiveBridge() {
 				if msg.Source != "" && msg.Source == s.instanceID {
 					return
 				}
-				s.applyLocalLiveNotify(msg.OrgID, msg.Kind, msg.RunID)
+				s.applyLocalLiveNotify(msg.OrgID, msg.Kind, msg.RunID, msg.TargetID)
 			},
 			func(ok bool) {
 				if s.live != nil {
@@ -391,6 +401,7 @@ type LiveAgent struct {
 	CommitReady     bool                        `json:"commit_ready,omitempty"`
 	CommitBranch    string                      `json:"commit_branch,omitempty"`
 	CommitActions   *contract.CommitActionLinks `json:"commit_actions,omitempty"`
+	FollowUp        *contract.FollowUpAction    `json:"followup,omitempty"`
 	HarnessID       string                      `json:"harness_id,omitempty"`
 	HarnessLabel    string    `json:"harness_label,omitempty"`
 	HarnessURL      string    `json:"harness_url,omitempty"`

@@ -2579,6 +2579,280 @@
   var uqErrors = Object.create(null);
   var uqLocalResolved = Object.create(null);
 
+  var canManageAskIn23step = typeof doc.ask_in_23step === "boolean";
+  var askIn23stepEnabled = doc.ask_in_23step === true;
+  var askUpsellBusy = false;
+  var askUpsellError = "";
+  var askUpsellJustEnabled = false;
+  var askUpsellCopied = false;
+  var askUpsellCopyTimer = null;
+
+  function normalizeStepToolName(name) {
+    var s = trimStr(name).toLowerCase();
+    if (!s) return "";
+    var seps = [":", "__", "/", "."];
+    for (var si = 0; si < seps.length; si++) {
+      var idx = s.lastIndexOf(seps[si]);
+      if (idx >= 0 && idx + seps[si].length < s.length) {
+        s = s.slice(idx + seps[si].length);
+      }
+    }
+    return s;
+  }
+
+  function isAskIn23stepToolName(name) {
+    var s = normalizeStepToolName(name);
+    return s === "ask_user_in_23step" || s === "askuserin23step";
+  }
+
+  function isAskUserToolName(name) {
+    var s = normalizeStepToolName(name);
+    if (!s) return false;
+    return /^(askuserquestion|ask_user_question|ask_user_in_23step|askuserin23step|ask_question|askquestion|ask_user|askuser|ask_followup_question|askfollowupquestion|request_user_input|requestuserinput)$/.test(s);
+  }
+
+  function isNativeAskUserToolName(name) {
+    return isAskUserToolName(name) && !isAskIn23stepToolName(name);
+  }
+
+  function isWaitingForUserStatus(st) {
+    return /^(waiting_for_user|awaiting_approval|awaiting_input|confirming|pending_confirmation|tool_permission|permission_required|permission_prompt|elicitation_dialog)$/.test(trimStr(st).toLowerCase());
+  }
+
+  function isWaitingQuestionFrame(f) {
+    if (!f || f.kind !== "telemetry") return false;
+    var ek = f.event_kind || "session";
+    if (ek === "tool_call") {
+      return isAskUserToolName(f.tool_name) || isWaitingForUserStatus(f.status);
+    }
+    return ek === "session" && isWaitingForUserStatus(f.status);
+  }
+
+  function isNativeAskFrame(f) {
+    if (!f || f.kind !== "telemetry") return false;
+    var ek = f.event_kind || "session";
+    if (ek === "tool_call") {
+      if (isAskIn23stepToolName(f.tool_name)) return false;
+      return isNativeAskUserToolName(f.tool_name) || isWaitingForUserStatus(f.status);
+    }
+    return ek === "session" && isWaitingForUserStatus(f.status);
+  }
+
+  function findWaitingQuestionFrameIndex() {
+    var list = Array.isArray(frames) ? frames : [];
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (isWaitingQuestionFrame(list[i])) return i;
+    }
+    return -1;
+  }
+
+  function findLatestNativeAskFrameIndex() {
+    var list = Array.isArray(frames) ? frames : [];
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (isNativeAskFrame(list[i])) return i;
+    }
+    return -1;
+  }
+
+  function hasInteractiveUserQuestions() {
+    return Array.isArray(doc && doc.user_questions) && doc.user_questions.length > 0;
+  }
+
+  function hasPendingInteractiveUserQuestion() {
+    var list = Array.isArray(doc && doc.user_questions) ? doc.user_questions : [];
+    for (var i = 0; i < list.length; i++) {
+      var raw = list[i];
+      if (!raw || !raw.id) continue;
+      var status = raw.status;
+      if (status === "pending" && uqLocalResolved[raw.id]) {
+        status = uqLocalResolved[raw.id].status || "answered";
+      }
+      if (status === "pending") return true;
+    }
+    return false;
+  }
+
+  function shouldShowAskUpsellBase() {
+    if (!canManageAskIn23step) return false;
+    if (hasInteractiveUserQuestions()) return false;
+    return !askIn23stepEnabled || askUpsellJustEnabled;
+  }
+
+  function shouldShowAskUpsellForFrame(f, i) {
+    if (!shouldShowAskUpsellBase()) return false;
+    if (typeof i !== "number" || i < 0) return false;
+    return i === findLatestNativeAskFrameIndex();
+  }
+
+  function shouldShowFallbackAskUpsell() {
+    if (!shouldShowAskUpsellBase()) return false;
+    if (findLatestNativeAskFrameIndex() >= 0) return false;
+    return trimStr(doc && doc.step_status) === "waiting_for_user";
+  }
+
+  function askUpsellStateSig() {
+    return [
+      canManageAskIn23step ? 1 : 0,
+      askIn23stepEnabled ? 1 : 0,
+      askUpsellBusy ? 1 : 0,
+      askUpsellJustEnabled ? 1 : 0,
+      askUpsellCopied ? 1 : 0,
+      askUpsellError || "",
+      hasInteractiveUserQuestions() ? 1 : 0,
+      findLatestNativeAskFrameIndex()
+    ].join(":");
+  }
+
+  function askUpsellCLICommand() {
+    var isLocalViewer = trimStr(doc && doc.viewer) === "local";
+    if (isLocalViewer) {
+      return "23step hooks install --global --local-server --ask-in-23step all && 23step mcp install --global --local --ask-in-23step all";
+    }
+    return "23step hooks install --global --ask-in-23step all && 23step mcp install --global --ask-in-23step all";
+  }
+
+  function renderAskUpsellHTML(compact) {
+    var cls = "ask-upsell-card" + (compact ? " is-compact" : "") + (askUpsellJustEnabled ? " is-enabled" : "") + (askUpsellBusy ? " is-busy" : "");
+    var html = "<div class=\"" + cls + "\" data-ask-upsell=\"1\" data-ui-chrome=\"1\">";
+    if (askUpsellJustEnabled) {
+      var cmd = askUpsellCLICommand();
+      html += "<div class=\"ask-upsell-head\">" +
+        "<span class=\"uq-pill is-resolved\">Enabled</span>" +
+        "<strong class=\"ask-upsell-title\">Answering in 23step is now enabled</strong>" +
+        "</div>" +
+        "<p class=\"ask-upsell-desc\">Future clarifying questions will show clickable choices right here and in the Desktop Overlay. Update hooks &amp; MCP once for your coding agents, then reload MCP:</p>" +
+        "<div class=\"ask-upsell-cmd-row\">" +
+          "<code class=\"ask-upsell-cmd\">" + escapeText(cmd) + "</code>" +
+          "<button type=\"button\" class=\"ghost btn-xs ask-upsell-copy-btn" + (askUpsellCopied ? " is-copied" : "") + "\" data-ask-upsell-copy=\"1\">" + (askUpsellCopied ? "Copied \u2713" : "Copy") + "</button>" +
+        "</div>" +
+        "<div class=\"ask-upsell-actions\">" +
+          "<a class=\"ghost btn-xs ask-upsell-settings-link\" href=\"/app/settings#live-overlay-settings\">Open Settings \u2192</a>" +
+        "</div>";
+    } else {
+      html += "<div class=\"ask-upsell-head\">" +
+        "<span class=\"uq-pill\">23step UI</span>" +
+        "<strong class=\"ask-upsell-title\">Answer agent questions right here in 23step</strong>" +
+        "</div>" +
+        "<p class=\"ask-upsell-desc\">This question came from your IDE\u2019s native prompt because interactive answering in 23step is off. Enable it to answer future questions with clickable choices in the Step UI and Desktop Overlay.</p>" +
+        "<div class=\"ask-upsell-actions\">" +
+          "<button type=\"button\" class=\"ask-upsell-enable-btn\" data-ask-upsell-enable=\"1\"" + (askUpsellBusy ? " disabled" : "") + ">" + (askUpsellBusy ? "Enabling\u2026" : "Enable answering in 23step") + "</button>" +
+          "<a class=\"ghost btn-xs ask-upsell-settings-link\" href=\"/app/settings#live-overlay-settings\">Settings \u2192</a>" +
+        "</div>";
+      if (askUpsellError) {
+        html += "<div class=\"uq-error\">" + escapeText(askUpsellError) + "</div>";
+      }
+    }
+    html += "</div>";
+    return html;
+  }
+
+  function refreshAskUpsellUI() {
+    renderUserQuestions();
+    if (typeof frames !== "undefined" && Array.isArray(frames) && frames[index] && frames[index].kind === "telemetry" && traceBox && !traceBox.hidden) {
+      var nextTraceHTML = renderTelemetry(frames[index]);
+      if (traceBox.innerHTML !== nextTraceHTML) traceBox.innerHTML = nextTraceHTML;
+    }
+    if (typeof ctxDirty !== "undefined") ctxDirty = true;
+    if (typeof textDirty !== "undefined") textDirty = true;
+    if (typeof refreshActiveModeViews === "function") {
+      refreshActiveModeViews();
+    }
+  }
+
+  function enableAskIn23stepFromUpsell() {
+    if (!canManageAskIn23step || askUpsellBusy || askIn23stepEnabled) return;
+    askUpsellBusy = true;
+    askUpsellError = "";
+    refreshAskUpsellUI();
+
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    var csrf = getStepCSRFToken();
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+
+    fetch("/app/live/preferences", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: headers,
+      body: JSON.stringify({ ask_in_23step: true })
+    })
+      .then(function (res) {
+        return res.text().then(function (txt) {
+          var body = null;
+          try { body = txt ? JSON.parse(txt) : null; } catch (e) {}
+          if (!res.ok) throw new Error((body && (body.error || body.message)) || ("HTTP " + res.status));
+          return body;
+        });
+      })
+      .then(function () {
+        askUpsellBusy = false;
+        askIn23stepEnabled = true;
+        doc.ask_in_23step = true;
+        askUpsellJustEnabled = true;
+        askUpsellError = "";
+        refreshAskUpsellUI();
+        try {
+          if (viewMode === "context" && contextScrollEl && contextListEl) {
+            var upCtx = contextListEl.querySelector('[data-ask-upsell="1"]');
+            if (upCtx) ensureChildFullyVisibleInContainer(contextScrollEl, upCtx);
+          } else if (viewMode === "raw") {
+            var tl = document.getElementById("textlist");
+            var upTxt = tl && tl.querySelector('[data-ask-upsell="1"]');
+            if (tl && upTxt) ensureChildFullyVisibleInContainer(tl, upTxt);
+          }
+        } catch (e) {}
+        try {
+          window.dispatchEvent(new CustomEvent("step23:ask-in-23step-changed", { detail: { enabled: true, source: "step-upsell" } }));
+        } catch (e) {}
+      })
+      .catch(function (err) {
+        askUpsellBusy = false;
+        askUpsellError = (err && err.message) || "Could not enable answering in 23step";
+        refreshAskUpsellUI();
+      });
+  }
+
+  function copyAskUpsellCommand() {
+    var cmd = askUpsellCLICommand();
+    function markCopied() {
+      askUpsellCopied = true;
+      refreshAskUpsellUI();
+      if (askUpsellCopyTimer) clearTimeout(askUpsellCopyTimer);
+      askUpsellCopyTimer = setTimeout(function () {
+        askUpsellCopied = false;
+        refreshAskUpsellUI();
+      }, 2200);
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(cmd).then(markCopied, function () {
+        try {
+          var ta = document.createElement("textarea");
+          ta.value = cmd;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          markCopied();
+        } catch (e) {}
+      });
+    } else {
+      try {
+        var ta2 = document.createElement("textarea");
+        ta2.value = cmd;
+        ta2.setAttribute("readonly", "");
+        ta2.style.position = "fixed";
+        ta2.style.opacity = "0";
+        document.body.appendChild(ta2);
+        ta2.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta2);
+        markCopied();
+      } catch (e) {}
+    }
+  }
+
   function getStepUQDraft(qid) {
     if (!uqDrafts[qid]) uqDrafts[qid] = { selected: Object.create(null), other: Object.create(null) };
     return uqDrafts[qid];
@@ -2968,11 +3242,6 @@
     var list = Array.isArray(doc && doc.user_questions) ? doc.user_questions : [];
     var wrap = ensureUserQuestionsWrap();
     if (!wrap) return;
-    if (!list.length) {
-      wrap.hidden = true;
-      wrap.textContent = "";
-      return;
-    }
     if (isFocusedInUserQuestions()) return;
 
     var pending = [];
@@ -2991,6 +3260,11 @@
     }
 
     if (!pending.length && !resolved.length) {
+      if (shouldShowFallbackAskUpsell()) {
+        wrap.innerHTML = renderAskUpsellHTML(false);
+        wrap.hidden = false;
+        return;
+      }
       wrap.hidden = true;
       wrap.textContent = "";
       return;
@@ -3006,6 +3280,17 @@
       wrap.appendChild(renderStepResolvedQuestionCard(resolved[ri]));
     }
   }
+
+  listenGlobal(window, "step23:ask-in-23step-changed", function (ev) {
+    var det = ev && ev.detail;
+    if (!det || typeof det.enabled !== "boolean" || det.source === "step-upsell") return;
+    if (askIn23stepEnabled !== det.enabled) {
+      askIn23stepEnabled = det.enabled;
+      doc.ask_in_23step = det.enabled;
+      if (!det.enabled) askUpsellJustEnabled = false;
+      refreshAskUpsellUI();
+    }
+  });
 
   listenGlobal(window, "step23:question-answered", function (ev) {
     var det = ev && ev.detail;
@@ -3808,21 +4093,6 @@
     if (running && !(liveStart > 0)) {
       liveStart = Date.now() - Math.max(0, durMS);
     }
-    function isAskUserToolName(name) {
-      var s = trimStr(name).toLowerCase();
-      if (!s) return false;
-      var seps = [":", "__", "/", "."];
-      for (var si = 0; si < seps.length; si++) {
-        var idx = s.lastIndexOf(seps[si]);
-        if (idx >= 0 && idx + seps[si].length < s.length) {
-          s = s.slice(idx + seps[si].length);
-        }
-      }
-      return /^(askuserquestion|ask_user_question|ask_user_in_23step|askuserin23step|ask_question|askquestion|ask_user|askuser|ask_followup_question|askfollowupquestion|request_user_input|requestuserinput)$/.test(s);
-    }
-    function isWaitingForUserStatus(st) {
-      return /^(waiting_for_user|awaiting_approval|awaiting_input|confirming|pending_confirmation|tool_permission|permission_required|permission_prompt|elicitation_dialog)$/.test(trimStr(st).toLowerCase());
-    }
     function extractAskQuestionText(rawArgs, fallback) {
       var trimmed = trimStr(rawArgs);
       if (trimmed && (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[")) {
@@ -4263,6 +4533,7 @@
   function stripEventIDFromQueryParams(sp) {
     if (!sp) return;
     sp.delete("event_id");
+    sp.delete("focus");
     var parsed = extractQueryEventParams(sp);
     if (!parsed.eventID) return;
     sp.delete("event");
@@ -4325,6 +4596,10 @@
         sp.delete("event_id");
         changed = true;
       }
+      if (sp.has("focus")) {
+        sp.delete("focus");
+        changed = true;
+      }
     }
     return changed;
   }
@@ -4333,6 +4608,11 @@
   var hadExplicitStepQueryParam = false;
   var pendingTargetEventID = "";
   var hasExplicitEventTarget = false;
+  var pendingFocusQuestion = false;
+  var lastOpeningFocusScroll = false;
+  var lastOpeningFocusMode = "";
+  var jumpHighlightTimer = null;
+  var jumpHighlightEl = null;
   try {
     var initParams = new URLSearchParams(location.search);
     if (initParams.has("step")) {
@@ -4341,12 +4621,17 @@
     }
     var rawView = normalizeViewMode(initParams.get("view"));
     if (rawView) viewMode = rawView;
+    var initFocusMode = trimStr(initParams.get("focus") || "").toLowerCase();
     var parsedInitEv = extractQueryEventParams(initParams);
     if (parsedInitEv.eventID) {
       hasExplicitEventTarget = true;
       pendingTargetEventID = parsedInitEv.eventID;
     }
-    var hasDirectStepTarget = initParams.has("step") || initParams.has("index") || initParams.has("frame") || !!parsedInitEv.eventID;
+    if (initFocusMode === "question") {
+      hasExplicitEventTarget = true;
+      pendingFocusQuestion = true;
+    }
+    var hasDirectStepTarget = initParams.has("step") || initParams.has("index") || initParams.has("frame") || !!parsedInitEv.eventID || initFocusMode === "question";
     if (hasDirectStepTarget) {
       if (stripReplayFilterParams(initParams, true)) {
         var cleanInitQS = initParams.toString();
@@ -4372,6 +4657,15 @@
       var initEvIdx = findFrameIndexByEventID(parsedInitEv.eventID);
       if (initEvIdx >= 0) {
         pendingTargetEventID = "";
+        pendingFocusQuestion = false;
+      }
+    } else if (pendingFocusQuestion) {
+      var initQIdx = findWaitingQuestionFrameIndex();
+      if (initQIdx >= 0) {
+        if (!parsedInitEv.filterValues.length) {
+          ensureFrameVisibleInEventFilter(initQIdx);
+        }
+        pendingFocusQuestion = false;
       }
     }
     textQuery = initParams.get("q") || "";
@@ -6674,6 +6968,10 @@
     if (!mainText && !f.args && !f.result) {
       html += "<p class=\"muted trace-empty\">" + escapeText(f.harness ? ("Session active (" + f.harness + ")") : "Telemetry event recorded") + "</p>";
     }
+    var telemetryIdx = Array.isArray(frames) ? frames.indexOf(f) : -1;
+    if (shouldShowAskUpsellForFrame(f, telemetryIdx)) {
+      html += renderAskUpsellHTML(false);
+    }
     return html;
   }
   function setDrawTools(on, allowPin) {
@@ -8394,6 +8692,18 @@
           var rLines = countTextLines(f.result);
           linesBox.appendChild(createCtxSection(fKey + "::result", "result", "result", rLines > 1 ? (rLines + " lines") : "", summarizeCollapsePreview(stripMarkdownSyntax(f.result), 72), resDiv));
         }
+        wroteAny = true;
+      }
+      if (shouldShowAskUpsellForFrame(f, i)) {
+        var ctxUpsellWrap = document.createElement("div");
+        ctxUpsellWrap.className = "ask-upsell-wrap";
+        ctxUpsellWrap.innerHTML = renderAskUpsellHTML(false);
+        ctxUpsellWrap.addEventListener("click", function (ev) {
+          if (ev.target && ev.target.closest && ev.target.closest("a, button")) {
+            ev.stopPropagation();
+          }
+        });
+        linesBox.appendChild(ctxUpsellWrap);
         wroteAny = true;
       }
       if (!wroteAny) {
@@ -10304,7 +10614,7 @@
   // textEntryContext is everything outside the frame that a text entry's markup
   // and handlers depend on.
   function textEntryContext() {
-    return [frames.length ? frames[0].ts : "", activeTerms.join("\u0001"), interactionOnly, screenshotsOnly, errorsOnly, tool, !!doc.can_write].join("\u0002");
+    return [frames.length ? frames[0].ts : "", activeTerms.join("\u0001"), interactionOnly, screenshotsOnly, errorsOnly, tool, !!doc.can_write, askUpsellStateSig()].join("\u0002");
   }
   // reusableTextEntries maps moment index to the entry already on the page for
   // it. An entry with pins, drawings or a note is always rebuilt, because local
@@ -10461,6 +10771,17 @@
           resSec.appendChild(resPre);
           if (f.result_deferred) resSec.appendChild(createDeferredBarNode(f.id, "output", f.result_bytes));
           entryBody.appendChild(resSec);
+        }
+        if (shouldShowAskUpsellForFrame(f, i)) {
+          var txtUpsellWrap = document.createElement("div");
+          txtUpsellWrap.className = "ask-upsell-wrap";
+          txtUpsellWrap.innerHTML = renderAskUpsellHTML(true);
+          txtUpsellWrap.addEventListener("click", function (ev) {
+            if (ev.target && ev.target.closest && ev.target.closest("a, button")) {
+              ev.stopPropagation();
+            }
+          });
+          entryBody.appendChild(txtUpsellWrap);
         }
       } else if (f.kind === "command") {
         var cmdPre = document.createElement("pre");
@@ -11049,6 +11370,18 @@
   if (modeContextBtn) modeContextBtn.addEventListener("click", function () { setView("context"); });
   if (modePreviewBtn) modePreviewBtn.addEventListener("click", function () { setView("preview"); });
   listenGlobal(document, "click", function (ev) {
+    var askEnableBtn = ev.target && ev.target.closest ? ev.target.closest("[data-ask-upsell-enable]") : null;
+    if (askEnableBtn) {
+      ev.stopPropagation();
+      enableAskIn23stepFromUpsell();
+      return;
+    }
+    var askCopyBtn = ev.target && ev.target.closest ? ev.target.closest("[data-ask-upsell-copy]") : null;
+    if (askCopyBtn) {
+      ev.stopPropagation();
+      copyAskUpsellCommand();
+      return;
+    }
     var sgBtn = ev.target && ev.target.closest ? ev.target.closest("[data-wt-sg-decision]") : null;
     if (sgBtn) {
       ev.stopPropagation();
@@ -14590,6 +14923,9 @@
     if (traceBox) traceBox.scrollTop = 0;
     hasExplicitEventTarget = false;
     pendingTargetEventID = "";
+    pendingFocusQuestion = false;
+    lastOpeningFocusScroll = false;
+    lastOpeningFocusMode = "";
     var lastAllowed = hasActiveStageFilter() ? nextAllowedIndex(frames.length, -1) : (frames.length - 1);
     var lastIdx = lastAllowed >= 0 ? lastAllowed : (frames.length - 1);
     show(lastIdx, {instant: true, keepTextScroll: true, keepContextScroll: true});
@@ -15507,7 +15843,12 @@
     return frames.length - 1;
   }
   function resolveOpeningTarget(rawSearch) {
-    if (!frames.length) return {index: 0, tail: false};
+    var focusMode = "";
+    try {
+      var sp0 = new URLSearchParams(typeof rawSearch === "string" ? rawSearch : location.search);
+      focusMode = trimStr(sp0.get("focus") || "").toLowerCase();
+    } catch (e) {}
+    if (!frames.length) return {index: 0, tail: false, focusScroll: focusMode === "question", focusMode: focusMode};
     var asked = 0;
     var askedIdx = -1;
     var askedStep = -1;
@@ -15528,31 +15869,174 @@
       askedEventID = extractQueryEventParams(sp).eventID;
     } catch (e) { asked = 0; askedIdx = -1; askedStep = -1; askedEventID = ""; }
     if (askedStep >= 0) {
-      return {index: Math.min(frames.length - 1, askedStep), tail: false};
+      return {index: Math.min(frames.length - 1, askedStep), tail: false, focusScroll: focusMode === "question", focusMode: focusMode};
     }
     if (askedIdx >= 0) {
-      return {index: Math.min(frames.length - 1, askedIdx), tail: false};
+      return {index: Math.min(frames.length - 1, askedIdx), tail: false, focusScroll: focusMode === "question", focusMode: focusMode};
     }
     if (asked) {
-      for (var n = 0; n < frames.length; n++) if (frames[n].kind === "frame" && frames[n].seq === asked) return {index: n, tail: false};
-      for (var m = 0; m < frames.length; m++) if (frames[m].seq === asked) return {index: m, tail: false};
+      for (var n = 0; n < frames.length; n++) if (frames[n].kind === "frame" && frames[n].seq === asked) return {index: n, tail: false, focusScroll: focusMode === "question", focusMode: focusMode};
+      for (var m = 0; m < frames.length; m++) if (frames[m].seq === asked) return {index: m, tail: false, focusScroll: focusMode === "question", focusMode: focusMode};
     }
     if (askedEventID) {
       var evIdx = findFrameIndexByEventID(askedEventID);
-      if (evIdx >= 0) return {index: evIdx, tail: false};
+      if (evIdx >= 0) return {index: evIdx, tail: false, focusScroll: true, focusMode: focusMode};
+    }
+    if (focusMode === "question") {
+      var qIdx = findWaitingQuestionFrameIndex();
+      if (qIdx >= 0) return {index: qIdx, tail: false, focusScroll: true, focusMode: "question"};
+      return {index: lastAllowedOpeningIndex(), tail: true, focusScroll: true, focusMode: "question"};
     }
     if (activeTerms.length) {
       for (var s = 0; s < frames.length; s++) {
-        if (matchedFrames[s]) return {index: s, tail: false};
+        if (matchedFrames[s]) return {index: s, tail: false, focusScroll: false, focusMode: ""};
       }
     }
-    return {index: lastAllowedOpeningIndex(), tail: !activeTerms.length};
+    return {index: lastAllowedOpeningIndex(), tail: !activeTerms.length, focusScroll: false, focusMode: ""};
   }
   function openingIndex() {
     return resolveOpeningTarget().index;
   }
+  function pulseJumpHighlight(el) {
+    if (!el || !el.classList) return;
+    if (jumpHighlightTimer) {
+      clearTimeout(jumpHighlightTimer);
+      jumpHighlightTimer = null;
+    }
+    if (jumpHighlightEl && jumpHighlightEl !== el && jumpHighlightEl.classList) {
+      jumpHighlightEl.classList.remove("is-jump-highlight");
+    }
+    el.classList.remove("is-jump-highlight");
+    try { void el.offsetWidth; } catch (e) {}
+    el.classList.add("is-jump-highlight");
+    jumpHighlightEl = el;
+    jumpHighlightTimer = setTimeout(function () {
+      if (jumpHighlightEl && jumpHighlightEl.classList) {
+        jumpHighlightEl.classList.remove("is-jump-highlight");
+      }
+      jumpHighlightEl = null;
+      jumpHighlightTimer = null;
+    }, 1800);
+  }
+  function ensureChildFullyVisibleInContainer(container, child) {
+    if (!container || !child) return;
+    var cRect = container.getBoundingClientRect();
+    var eRect = child.getBoundingClientRect();
+    if (!cRect.height) return;
+    var relTop = eRect.top - cRect.top + container.scrollTop;
+    var relBottom = relTop + eRect.height;
+    var target = container.scrollTop;
+    if (eRect.height >= cRect.height - 16) {
+      target = Math.max(0, relTop - 8);
+    } else if (relBottom > container.scrollTop + cRect.height - 10) {
+      target = Math.max(0, relBottom - cRect.height + 14);
+    } else if (relTop < container.scrollTop + 8) {
+      target = Math.max(0, relTop - 10);
+    }
+    var maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (target > maxScroll) target = maxScroll;
+    if (Math.abs(container.scrollTop - target) >= 1) {
+      container.scrollTop = target;
+    }
+  }
+  function scrollFocusedStepIntoView(focusMode) {
+    var mode = focusMode || lastOpeningFocusMode || "";
+    var reducedMotion = false;
+    try {
+      reducedMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (e) {}
+    var behavior = reducedMotion ? "auto" : "smooth";
+    var uqWrap = document.getElementById("user-questions-wrap");
+    if (mode === "question" && hasPendingInteractiveUserQuestion() && uqWrap && !uqWrap.hidden) {
+      if (typeof uqWrap.scrollIntoView === "function") {
+        uqWrap.scrollIntoView({ behavior: behavior, block: "center" });
+      }
+      pulseJumpHighlight(uqWrap.querySelector(".uq-card") || uqWrap);
+      return true;
+    }
+    var targetEl = null;
+    var innerScroll = null;
+    if (frames.length) {
+      var curFrame = frames[index];
+      var fKey = curFrame ? frameIdentity(curFrame) : "";
+      if (fKey) {
+        var expandedNow = false;
+        if (collapsedCtxEvents && collapsedCtxEvents[fKey]) {
+          delete collapsedCtxEvents[fKey];
+          ctxDirty = true;
+          expandedNow = true;
+        }
+        if (collapsedTextEvents && collapsedTextEvents[fKey]) {
+          delete collapsedTextEvents[fKey];
+          textDirty = true;
+          expandedNow = true;
+        }
+        if (expandedNow) refreshActiveModeViews();
+      }
+      if (viewMode === "context") {
+        syncContextView();
+        innerScroll = contextScrollEl;
+        if (contextListEl) {
+          targetEl = contextListEl.querySelector('.ctx-card[data-index="' + index + '"]');
+        }
+        if (!targetEl) targetEl = document.getElementById("contextview") || stageEl;
+      } else if (viewMode === "raw") {
+        markTextActive();
+        innerScroll = document.getElementById("textlist");
+        if (innerScroll) {
+          targetEl = innerScroll.querySelector('.text-entry[data-index="' + index + '"]');
+        }
+        if (!targetEl) targetEl = document.getElementById("textview") || stageEl;
+      } else {
+        targetEl = stageEl;
+      }
+    } else if (uqWrap && !uqWrap.hidden) {
+      targetEl = uqWrap;
+    }
+    if (!targetEl) return false;
+    if (innerScroll) {
+      ensureChildFullyVisibleInContainer(innerScroll, targetEl);
+      var innerUpsell = targetEl.querySelector ? targetEl.querySelector('[data-ask-upsell="1"]') : null;
+      if (innerUpsell) {
+        ensureChildFullyVisibleInContainer(innerScroll, innerUpsell);
+      }
+    }
+    var outerTarget = innerScroll || targetEl;
+    if (outerTarget && typeof outerTarget.getBoundingClientRect === "function" && typeof window.scrollTo === "function") {
+      var rect = targetEl.getBoundingClientRect();
+      var vh = window.innerHeight || 760;
+      var curY = window.scrollY || window.pageYOffset || 0;
+      var desiredTop = Math.max(76, Math.round((vh - Math.min(rect.height, vh * 0.72)) / 2));
+      var targetY = Math.max(0, Math.round(curY + rect.top - desiredTop));
+      try {
+        window.scrollTo({ top: targetY, behavior: behavior });
+      } catch (e) {
+        window.scrollTo(0, targetY);
+      }
+    } else if (typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({ behavior: behavior, block: "center" });
+    }
+    pulseJumpHighlight(targetEl);
+    return true;
+  }
+  function scheduleScrollFocusedIntoView(focusMode) {
+    var mode = focusMode || lastOpeningFocusMode || "";
+    var runScroll = function () {
+      if (stepDisposed) return;
+      scrollFocusedStepIntoView(mode);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(runScroll);
+      });
+    } else {
+      setTimeout(runScroll, 0);
+    }
+  }
   function showOpeningTarget(opening, initialOpen) {
     var openAtTail = !!(opening && opening.tail);
+    lastOpeningFocusScroll = !!(opening && opening.focusScroll);
+    lastOpeningFocusMode = (opening && opening.focusMode) || "";
     show(opening.index, {
       instant: true,
       initialOpen: initialOpen,
@@ -15563,6 +16047,9 @@
       if (viewMode === "context") scrollContextToBottom();
       else if (viewMode === "raw") scrollRawToBottom();
       syncGoLiveButton();
+    }
+    if (lastOpeningFocusScroll) {
+      scheduleScrollFocusedIntoView(lastOpeningFocusMode);
     }
   }
   var api = {
@@ -15583,16 +16070,20 @@
     runURL: function () {
       return buildViewerShareURL({scope: "run"});
     },
-    syncFromURL: function () {
+    hasFocusedTarget: function () { return !!lastOpeningFocusScroll; },
+    scrollFocusedIntoView: function () { return scrollFocusedStepIntoView(lastOpeningFocusMode); },
+    syncFromURL: function (syncOpts) {
       try {
         var rawSearch = location.search;
         var sp = new URLSearchParams(rawSearch);
         var hasStep = sp.has("step");
+        var focusMode = trimStr(sp.get("focus") || "").toLowerCase();
         var parsedEv = extractQueryEventParams(sp);
-        var hasDirectTarget = hasStep || sp.has("index") || sp.has("frame") || !!parsedEv.eventID;
+        var hasDirectTarget = hasStep || sp.has("index") || sp.has("frame") || !!parsedEv.eventID || focusMode === "question";
         stepPinnedInURL = false;
-        hasExplicitEventTarget = !!parsedEv.eventID;
+        hasExplicitEventTarget = !!(parsedEv.eventID || focusMode === "question");
         pendingTargetEventID = parsedEv.eventID || "";
+        pendingFocusQuestion = focusMode === "question";
         var rv = normalizeViewMode(sp.get("view")) || defaultViewMode;
         if (rv !== viewMode) setView(rv);
         var nextShots = !hasDirectTarget && sp.get("screenshots") === "1";
@@ -15630,12 +16121,29 @@
             var evIdx = findFrameIndexByEventID(parsedEv.eventID);
             if (evIdx >= 0) {
               pendingTargetEventID = "";
+              pendingFocusQuestion = false;
+            }
+          } else if (pendingFocusQuestion) {
+            var fqIdx = findWaitingQuestionFrameIndex();
+            if (fqIdx >= 0) {
+              if (!parsedEv.filterValues.length && ensureFrameVisibleInEventFilter(fqIdx)) {
+                renderEventFilters();
+                refreshActiveModeViews();
+              }
+              pendingFocusQuestion = false;
             }
           }
           var opening = resolveOpeningTarget(rawSearch);
+          if (syncOpts && syncOpts.scrollIntoView) opening.focusScroll = true;
           index = opening.index;
           showOpeningTarget(opening, !hasStep);
         } else {
+          renderUserQuestions();
+          if (focusMode === "question" || (syncOpts && syncOpts.scrollIntoView)) {
+            lastOpeningFocusScroll = true;
+            lastOpeningFocusMode = focusMode;
+            scheduleScrollFocusedIntoView(focusMode);
+          }
           syncTopbarSteplink();
         }
       } catch (e) {}
@@ -15944,6 +16452,7 @@
     }
   })();
   renderThread();
+  renderUserQuestions();
   if (frames.length) {
     var opening = resolveOpeningTarget();
     api.opening = opening.index;
@@ -15963,6 +16472,11 @@
     if (empty) empty.hidden = !!(viewMode === "preview" && doc.prompt);
     if (stage) stage.hidden = true;
     fit();
+    if (pendingFocusQuestion) {
+      lastOpeningFocusScroll = true;
+      lastOpeningFocusMode = "question";
+      scheduleScrollFocusedIntoView("question");
+    }
   }
   listenGlobal(window, "resize", fit);
   if (window.ResizeObserver && stageEl) {
@@ -16096,22 +16610,39 @@
         var targetIdx = index;
         var nextLastAllowed = hasActiveStageFilter() ? nextAllowedIndex(frames.length, -1) : (frames.length - 1);
         var pendingEvIdx = pendingTargetEventID ? findFrameIndexByEventID(pendingTargetEventID) : -1;
+        var resolvedPendingFocus = false;
         if (pendingEvIdx >= 0) {
           if (ensureFrameVisibleInEventFilter(pendingEvIdx)) {
             renderEventFilters();
             refreshActiveModeViews();
           }
           pendingTargetEventID = "";
+          pendingFocusQuestion = false;
+          resolvedPendingFocus = true;
           targetIdx = pendingEvIdx;
-        } else if (wasEmpty) {
-          targetIdx = nextLastAllowed >= 0 ? nextLastAllowed : (frames.length - 1);
-        } else if (wasAtTail && !playing && !userReadingStageCard && !hasExplicitEventTarget) {
-          targetIdx = nextLastAllowed >= 0 ? nextLastAllowed : (frames.length - 1);
-        } else if (prevKey) {
-          for (var k = 0; k < frames.length; k++) {
-            if (frameIdentity(frames[k]) === prevKey) {
-              targetIdx = k;
-              break;
+        } else if (pendingFocusQuestion) {
+          var liveQIdx = findWaitingQuestionFrameIndex();
+          if (liveQIdx >= 0) {
+            if (ensureFrameVisibleInEventFilter(liveQIdx)) {
+              renderEventFilters();
+              refreshActiveModeViews();
+            }
+            pendingFocusQuestion = false;
+            resolvedPendingFocus = true;
+            targetIdx = liveQIdx;
+          }
+        }
+        if (!resolvedPendingFocus) {
+          if (wasEmpty) {
+            targetIdx = nextLastAllowed >= 0 ? nextLastAllowed : (frames.length - 1);
+          } else if (wasAtTail && !playing && !userReadingStageCard && !hasExplicitEventTarget) {
+            targetIdx = nextLastAllowed >= 0 ? nextLastAllowed : (frames.length - 1);
+          } else if (prevKey) {
+            for (var k = 0; k < frames.length; k++) {
+              if (frameIdentity(frames[k]) === prevKey) {
+                targetIdx = k;
+                break;
+              }
             }
           }
         }
@@ -16145,11 +16676,16 @@
           syncToolGraphCurrent();
           kickPreload(index);
         }
-        if (liveTxtSnap && viewMode === "raw") {
+        if (liveTxtSnap && viewMode === "raw" && !resolvedPendingFocus) {
           restoreScrollState(textListEl, ".text-entry", liveTxtSnap);
         }
-        if (liveCtxSnap && viewMode === "context") {
+        if (liveCtxSnap && viewMode === "context" && !resolvedPendingFocus) {
           restoreCtxScrollState(liveCtxSnap);
+        }
+        renderUserQuestions();
+        if (resolvedPendingFocus) {
+          lastOpeningFocusScroll = true;
+          scheduleScrollFocusedIntoView(lastOpeningFocusMode);
         }
       } else {
         renderAgentNote(null, {preserveOpen: true});
@@ -16506,6 +17042,14 @@
             a.total_tokens, a.error_count || 0, a.finalized, a.status,
             a.stage || "", a.activity || ""
           ].join(":"));
+        }
+      }
+      if (typeof payload.ask_in_23step === "boolean" && canManageAskIn23step) {
+        if (askIn23stepEnabled !== payload.ask_in_23step) {
+          askIn23stepEnabled = payload.ask_in_23step;
+          doc.ask_in_23step = payload.ask_in_23step;
+          if (!payload.ask_in_23step) askUpsellJustEnabled = false;
+          refreshAskUpsellUI();
         }
       }
       if (Array.isArray(payload.user_questions)) {

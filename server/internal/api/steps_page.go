@@ -1082,7 +1082,7 @@ func forwardStepViewerQuery(r *http.Request) string {
 	}
 	q := r.URL.Query()
 	keep := url.Values{}
-	for _, key := range []string{"q", "step", "frame", "index", "view", "screenshots", "interaction", "errors", "has_errors", "with_errors", "event", "event_id", "path"} {
+	for _, key := range []string{"q", "step", "frame", "index", "view", "screenshots", "interaction", "errors", "has_errors", "with_errors", "event", "event_id", "focus", "path"} {
 		if vals, ok := q[key]; ok {
 			var nonEmpty []string
 			for _, v := range vals {

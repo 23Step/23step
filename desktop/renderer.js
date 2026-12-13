@@ -8,6 +8,7 @@
     hideOverlay: false,
     showLogo: true,
     showProgressBar: false,
+    askIn23step: false,
     commitReady: false,
     autoLaunchCommitActions: false,
     panelWidthPx: 400,
@@ -78,6 +79,8 @@
 
   let hasLocalShowProgressBar = false;
   let serverShowProgressBar = null;
+  let hasLocalAskIn23step = false;
+  let serverAskIn23step = null;
 
   function isAccurateProgressEnabled() {
     if (hasLocalShowProgressBar) {
@@ -87,6 +90,61 @@
       return serverShowProgressBar;
     }
     return prefs.showProgressBar === true;
+  }
+
+  function isAskIn23stepEnabled() {
+    if (hasLocalAskIn23step) {
+      return prefs.askIn23step === true;
+    }
+    if (typeof serverAskIn23step === "boolean") {
+      return serverAskIn23step;
+    }
+    return prefs.askIn23step === true;
+  }
+
+  function appendStepQueryParams(rawUrl, params) {
+    const base = typeof rawUrl === "string" && rawUrl.trim() ? rawUrl.trim() : "/app/runs";
+    if (!params || !/\/(s|app\/runs|app\/steps)\/[^/?#]+/.test(base)) return base;
+    try {
+      const hasScheme = /^https?:\/\//i.test(base);
+      const u = new URL(base, hasScheme ? undefined : "http://127.0.0.1");
+      for (const k of Object.keys(params)) {
+        if (params[k]) u.searchParams.set(k, String(params[k]));
+      }
+      return hasScheme ? u.toString() : u.pathname + (u.search || "") + (u.hash || "");
+    } catch (_e) {
+      return base;
+    }
+  }
+
+  function hasActiveUserQuestionForRun(runID) {
+    if (!runID) return false;
+    for (let i = 0; i < userQuestions.length; i++) {
+      const q = userQuestions[i];
+      if (!isUserQuestionActive(q)) continue;
+      if (q.run_id === runID || q.share_id === runID) return true;
+    }
+    return false;
+  }
+
+  function canAnswerAgentIn23step(agent) {
+    if (isAskIn23stepEnabled()) return true;
+    if (!agent) return false;
+    return hasActiveUserQuestionForRun(agent.run_id || agent.share_id || "");
+  }
+
+  function questionActionLabel(agent) {
+    return canAnswerAgentIn23step(agent) ? "Answer \u2192" : "View \u2192";
+  }
+
+  function resolveAgentStepURL(agent, forQuestion) {
+    const base =
+      (agent && (agent.open_url || agent.web_url || agent.run_url || agent.step_url)) ||
+      "/app/runs";
+    if (!forQuestion || !agent || agent.is_preview) return base;
+    const q = { focus: "question" };
+    if (agent.waiting_event_id) q.event = String(agent.waiting_event_id);
+    return appendStepQueryParams(base, q);
   }
 
   function flashYellowMs() {
@@ -1197,7 +1255,7 @@
 
   function openAgentStep(agent) {
     if (!agent || agent.is_preview) return;
-    const url = agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
+    const url = resolveAgentStepURL(agent, isAgentWaitingForUser(agent));
     bridge.openExternal(url);
   }
 
@@ -1460,6 +1518,10 @@
     }
     if (curAgent) {
       syncShotPopDot(curAgent, Date.now(), { opening: false });
+      if (curKind === "question") {
+        shotLinkBtn.textContent = questionActionLabel(curAgent);
+        flashOpenUrl = curAgent.is_preview ? "" : resolveAgentStepURL(curAgent, true);
+      }
     }
     if (
       curAgent &&
@@ -4198,7 +4260,7 @@
     flashRunID = agent.run_id;
     flashOpenUrl = agent.is_preview
       ? ""
-      : agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
+      : resolveAgentStepURL(agent, kind === "question" || isAgentWaitingForUser(agent));
     shotPop.setAttribute("data-flash-kind", kind || "shot");
     const shotShortTitle = expandedPromptTitle(agent.label, agent.prompt) || "Agent run";
     const shotPromptTxt = agentPromptTooltipText(agent);
@@ -4212,7 +4274,7 @@
       slot: "shot-title",
       isCommand: false,
     });
-    shotLinkBtn.textContent = kind === "question" ? "Answer \u2192" : "Open run \u2192";
+    shotLinkBtn.textContent = kind === "question" ? questionActionLabel(agent) : "Open run \u2192";
     shotLinkBtn.hidden = !!agent.is_preview;
     flashHarnessAction = resolveAgentHarnessAction(agent);
     applyHarnessButton(shotHarnessBtn, flashHarnessAction, true);
@@ -4758,8 +4820,7 @@
         slot: "shot-title",
         isCommand: false,
       });
-      flashOpenUrl =
-        agent.open_url || agent.web_url || agent.run_url || agent.step_url || "/app/runs";
+      flashOpenUrl = resolveAgentStepURL(agent, isAgentWaitingForUser(agent));
       flashHarnessAction = resolveAgentHarnessAction(agent);
       applyHarnessButton(shotHarnessBtn, flashHarnessAction, true);
       applyHarnessCliCopyBtn(shotHarnessCliBtn, flashHarnessAction);
@@ -4773,6 +4834,7 @@
     syncShotPopDot(agent, syncNow, { opening: false });
     if (curFlashKind === "question") {
       if (isAgentWaitingForUser(agent)) {
+        shotLinkBtn.textContent = questionActionLabel(agent);
         const qCap = agent.activity
           ? "Waiting for user · " + agent.activity
           : "Agent asked a question — waiting for your answer";
@@ -4834,7 +4896,8 @@
       if (isAgentWaitingForUser(agent)) {
         if (canShowQuestionPopup()) {
           shotPop.setAttribute("data-flash-kind", "question");
-          shotLinkBtn.textContent = "Answer \u2192";
+          shotLinkBtn.textContent = questionActionLabel(agent);
+          flashOpenUrl = agent.is_preview ? "" : resolveAgentStepURL(agent, true);
           const upCap = agent.activity
             ? "Waiting for user · " + agent.activity
             : "Agent asked a question — waiting for your answer";
@@ -5949,6 +6012,17 @@
         (prevServerProg !== null && serverShowProgressBar !== prevServerProg)
       ) {
         prefs.showProgressBar = serverShowProgressBar;
+      }
+    }
+    if (typeof payload.ask_in_23step === "boolean") {
+      const prevServerAsk = serverAskIn23step;
+      serverAskIn23step = payload.ask_in_23step;
+      if (
+        !hasLocalAskIn23step ||
+        payload.reason === "settings_changed" ||
+        (prevServerAsk !== null && serverAskIn23step !== prevServerAsk)
+      ) {
+        prefs.askIn23step = serverAskIn23step;
       }
     }
     if (typeof payload.commit_ready === "boolean") {
@@ -7657,7 +7731,7 @@
       stepBtn.type = "button";
       stepBtn.className = "agent-open-btn agent-step-link";
       stepBtn.textContent = waitingForUser
-        ? "Answer \u2192"
+        ? questionActionLabel(agent)
         : isRunning
           ? "Live \u2192"
           : "Open run \u2192";
@@ -9019,8 +9093,14 @@
       } else if (typeof incomingPrefs.showProgressBar === "boolean") {
         hasLocalShowProgressBar = true;
       }
+      if (typeof incomingPrefs.hasLocalAskIn23step === "boolean") {
+        hasLocalAskIn23step = incomingPrefs.hasLocalAskIn23step;
+      } else if (typeof incomingPrefs.askIn23step === "boolean") {
+        hasLocalAskIn23step = true;
+      }
       const {
         hasLocalShowProgressBar: _hl,
+        hasLocalAskIn23step: _ha,
         workArea: _wa,
         displays: _ds,
         activeDisplayId: _ad,

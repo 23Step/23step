@@ -316,10 +316,10 @@ func TestDesktopLiveWidgetNotificationTuningBrowser(t *testing.T) {
 		t.Fatalf("Unchecked Screenshots stage must suppress screenshot shutter blink")
 	}
 
-	// (b) Agent asks a question -> MUST open "question" popup + continuous red dot blink even though startFlashEnabled=false,
+	// (b) Agent asks a question (with askIn23step off by default) -> MUST open "question" popup with "View →" + continuous red dot blink,
 	// while keeping the rail, card, and popup surfaces calm by default (questionSurfaceFlashEnabled=false).
 	emit(`{ reason: "run_updated", run_id: "r1", agents: [{ run_id: "r1", label: "Deploy API", prompt: "Deploy API to staging", visibility: "private", is_mine: true, running: true, finalized: false, status: "waiting_for_user", stage: "waiting_for_user", stage_label: "Waiting for user", stage_color: "#f59e0b", activity: "Which cloud region?", token_summary: "1.8k tokens", duration_label: "6s", latest_shot: { seq: 1, thumb_url: "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D'http%3A//www.w3.org/2000/svg'%20width%3D'120'%20height%3D'80'%3E%3Crect%20width%3D'120'%20height%3D'80'%20fill%3D'%231d4ed8'/%3E%3C/svg%3E", caption: "Dashboard" } }] }`)
-	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-flash-kind") === "question" && document.querySelector("[data-shot-dot]").classList.contains("is-flash-red") && !document.querySelector("[data-shot-pop]").classList.contains("is-flash-red") && document.querySelector("[data-shot-link]").textContent.indexOf("Answer") === 0 && document.querySelector("[data-shot-thumb-wrap]").hidden === true && document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-red") && !document.querySelector('[data-dock-rail]').classList.contains("is-flash-red") && !document.querySelector('[data-agent-row="r1"]').classList.contains("is-flash-red")`)
+	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-flash-kind") === "question" && document.querySelector("[data-shot-dot]").classList.contains("is-flash-red") && !document.querySelector("[data-shot-pop]").classList.contains("is-flash-red") && document.querySelector("[data-shot-link]").textContent.indexOf("View") === 0 && document.querySelector("[data-shot-thumb-wrap]").hidden === true && document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-red") && !document.querySelector('[data-dock-rail]').classList.contains("is-flash-red") && !document.querySelector('[data-agent-row="r1"]').classList.contains("is-flash-red")`)
 	// Red dot blink MUST persist continuously (beyond the old ~1.8s 3-blink timer) until clicked or resumed!
 	time.Sleep(2200 * time.Millisecond)
 	if evalJS(t, ws, `String(document.querySelector('[data-rail-dots] [data-run-id="r1"] .agent-dot').classList.contains("is-flash-red") && !document.querySelector('[data-dock-rail]').classList.contains("is-flash-red") && !document.querySelector('[data-agent-row="r1"]').classList.contains("is-flash-red"))`) != "true" {
@@ -518,7 +518,7 @@ func TestWebLiveWidgetNotificationTuningBrowser(t *testing.T) {
 	evalJS(t, ws, `window.__step23Live && window.__step23Live.refresh && window.__step23Live.refresh()`)
 	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-flash-kind") === "shot"`)
 
-	// Emit AskUserQuestion -> MUST pop open "question" card with "Answer →" and continuous red flash!
+	// Emit AskUserQuestion (with askIn23step off by default) -> MUST pop open "question" card with "View →" (linking to the question step) and continuous red flash!
 	sendAskSpan := func(spanByte byte, hookEvent, toolName, argsJSON, resultText string) {
 		t.Helper()
 		nowNano := time.Now().UnixNano()
@@ -566,7 +566,7 @@ func TestWebLiveWidgetNotificationTuningBrowser(t *testing.T) {
 
 	sendAskSpan(0x11, "PreToolUse", "AskUserQuestion", `{"questions":[{"question":"Failover to us-east1 or eu-west1?"}]}`, "")
 	evalJS(t, ws, `window.__step23Live && window.__step23Live.refresh && window.__step23Live.refresh()`)
-	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-flash-kind") === "question" && document.querySelector("[data-shot-dot]").classList.contains("is-flash-red") && !document.querySelector("[data-shot-pop]").classList.contains("is-flash-red") && document.querySelector("[data-shot-link]").textContent.indexOf("Answer") === 0 && document.querySelector("[data-shot-caption]").textContent.indexOf("Failover to us-east1 or eu-west1?") >= 0 && document.querySelector('[data-rail-dots] [data-run-id="`+created.RunID+`"] .agent-dot').classList.contains("is-flash-red") && !document.querySelector('[data-dock-rail]').classList.contains("is-flash-red") && !document.querySelector('[data-agent-row="`+created.RunID+`"]').classList.contains("is-flash-red")`)
+	waitJS(t, ws, `!document.querySelector("[data-shot-pop]").hidden && document.querySelector("[data-shot-pop]").getAttribute("data-flash-kind") === "question" && document.querySelector("[data-shot-dot]").classList.contains("is-flash-red") && !document.querySelector("[data-shot-pop]").classList.contains("is-flash-red") && document.querySelector("[data-shot-link]").textContent.indexOf("View") === 0 && document.querySelector("[data-shot-link]").getAttribute("href").indexOf("focus=question") >= 0 && document.querySelector("[data-shot-caption]").textContent.indexOf("Failover to us-east1 or eu-west1?") >= 0 && document.querySelector('[data-rail-dots] [data-run-id="`+created.RunID+`"] .agent-dot').classList.contains("is-flash-red") && !document.querySelector('[data-dock-rail]').classList.contains("is-flash-red") && !document.querySelector('[data-agent-row="`+created.RunID+`"]').classList.contains("is-flash-red")`)
 	// Red dot blink stays active past 2.2s until clicked or resumed, while surfaces stay calm by default.
 	time.Sleep(2200 * time.Millisecond)
 	if evalJS(t, ws, `String(document.querySelector('[data-rail-dots] [data-run-id="`+created.RunID+`"] .agent-dot').classList.contains("is-flash-red") && !document.querySelector('[data-dock-rail]').classList.contains("is-flash-red"))`) != "true" {
@@ -2480,4 +2480,183 @@ func TestLiveWidgetOpenPopupDotSyncAndTransitionBrowser(t *testing.T) {
 			sDot.getAttribute("data-dot-icon") === "done" &&
 			pop.getAttribute("data-pop-tone") === "done";
 	})()`)
+}
+
+func TestQuestionViewScrollAndEnableUpsellBrowser(t *testing.T) {
+	requireChrome(t)
+	srv, err := New(Config{
+		Token:      testToken,
+		MediaKey:   testMediaKey,
+		Storage:    "local",
+		LocalDir:   t.TempDir(),
+		OwnerEmail: testOwner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
+	seedStep(t, ts)
+
+	// Create a run with a long prompt and several steps before a native AskUserQuestion tool call
+	// so the question step starts below the initial fold and must be scrolled into view.
+	longPrompt := "Audit deployment failover steps across all regions.\n\n" +
+		strings.Repeat("- Verify health checks, DNS TTLs, rollback triggers, and traffic drain rules.\n", 18)
+	var created contract.CreateRunResponse
+	res := authed(t, ts, http.MethodPost, "/runs", `{"screen_w":1280,"screen_h":720,"scale":1,"prompt":`+mustJSONStr(t, longPrompt)+`,"session_id":"upsell-sess-1"}`)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create run status = %d", res.StatusCode)
+	}
+	_ = json.NewDecoder(res.Body).Decode(&created)
+	res.Body.Close()
+
+	shareRes := authed(t, ts, http.MethodPost, "/runs/"+created.RunID+"/share", `{}`)
+	var shared contract.ShareResponse
+	_ = json.NewDecoder(shareRes.Body).Decode(&shared)
+	shareRes.Body.Close()
+	if pubRes := sessionReq(t, http.MethodPatch, ts.URL+"/s/"+shared.ShareID, `{"visibility":"public"}`, testOwner); pubRes.StatusCode != http.StatusOK {
+		t.Fatalf("make public status = %d", pubRes.StatusCode)
+	} else {
+		pubRes.Body.Close()
+	}
+
+	sendSpan := func(spanByte byte, offset time.Duration, hookEvent, toolName, argsJSON, text string) {
+		t.Helper()
+		nowNano := time.Now().Add(offset).UnixNano()
+		attrs := []*commonpb.KeyValue{
+			{Key: "step23.session_id", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "upsell-sess-1"}}},
+			{Key: "gen_ai.client.hook.event", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: hookEvent}}},
+			{Key: "gen_ai.client.name", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "claude-code"}}},
+		}
+		if toolName != "" {
+			attrs = append(attrs, &commonpb.KeyValue{Key: "gen_ai.tool.name", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: toolName}}})
+		}
+		if argsJSON != "" {
+			attrs = append(attrs, &commonpb.KeyValue{Key: "gen_ai.tool.call.arguments", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: argsJSON}}})
+		}
+		if text != "" {
+			attrs = append(attrs, &commonpb.KeyValue{Key: "gen_ai.content.thought", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: text}}})
+		}
+		req := &colltrace.ExportTraceServiceRequest{
+			ResourceSpans: []*tracepb.ResourceSpans{{
+				Resource: &resourcepb.Resource{
+					Attributes: []*commonpb.KeyValue{
+						{Key: "step23.run_id", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: created.RunID}}},
+					},
+				},
+				ScopeSpans: []*tracepb.ScopeSpans{{
+					Spans: []*tracepb.Span{{
+						TraceId:           bytes.Repeat([]byte{0x77}, 16),
+						SpanId:            bytes.Repeat([]byte{spanByte}, 8),
+						Name:              "gen_ai.client.hook." + hookEvent,
+						StartTimeUnixNano: uint64(nowNano),
+						EndTimeUnixNano:   uint64(nowNano + int64(25*time.Millisecond)),
+						Attributes:        attrs,
+					}},
+				}},
+			}},
+		}
+		raw, merr := protojson.Marshal(req)
+		if merr != nil {
+			t.Fatal(merr)
+		}
+		r := authed(t, ts, http.MethodPost, "/v1/traces", string(raw))
+		r.Body.Close()
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("OTLP post status = %d", r.StatusCode)
+		}
+	}
+
+	for idx := byte(1); idx <= 6; idx++ {
+		sendSpan(idx, time.Duration(idx)*time.Second, "PreToolUse", "Bash", `{"command":"echo step-`+strconv.Itoa(int(idx))+` && ls -la"}`, "")
+	}
+	sendSpan(0x20, 10*time.Second, "PreToolUse", "AskUserQuestion", `{"questions":[{"question":"Roll out to eu-west1 first?"}]}`, "")
+
+	chromeArgs := []string{"--force-device-scale-factor=1", "--remote-debugging-address=127.0.0.1"}
+	if ln, err := net.Listen("tcp", "127.0.0.1:9222"); err == nil {
+		_ = ln.Close()
+		chromeArgs = append(chromeArgs, "--remote-debugging-port=9222")
+	}
+	port, ws, logBuf := launchChrome(t, chromeArgs...)
+	cdpCall(t, ws, "Network.setCookie", map[string]any{
+		"name": sessionCookie, "value": stepCookie(testOwner).Value, "url": ts.URL,
+	})
+	setChromeWindow(t, port, ws, 1280, 760)
+
+	// 1. Open /app/runs while askIn23step is OFF: live widget popup & row must say "View →" (NOT "Answer →").
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/app/runs"})
+	time.Sleep(450 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!(window.__agentDock && window.__step23Live)`)
+	evalJS(t, ws, `window.__agentDock.expand(); window.__step23Live.refresh();`)
+	waitJS(t, ws, `(function(){
+		var rowLink = document.querySelector('[data-agent-row="`+created.RunID+`"] .agent-step-link');
+		if (!rowLink) return false;
+		var href = rowLink.getAttribute("href") || "";
+		return rowLink.textContent.trim() === "View \u2192" &&
+			href.indexOf("/s/`+shared.ShareID+`") === 0 &&
+			href.indexOf("focus=question") >= 0 &&
+			href.indexOf("event=") >= 0;
+	})()`)
+
+	// 2. Click "View →" on the live widget row -> navigates to the step, scrolls the waiting step into viewport,
+	// and renders the inline ask-in-23step upsell card inside that step.
+	evalJS(t, ws, `document.querySelector('[data-agent-row="`+created.RunID+`"] .agent-step-link').click(); "ok"`)
+	waitJS(t, ws, `(function(){
+		if (location.pathname !== "/s/`+shared.ShareID+`") return false;
+		var card = document.querySelector('.ctx-card.is-active');
+		if (!card) return false;
+		var upsell = card.querySelector('[data-ask-upsell="1"]');
+		var btn = card.querySelector('[data-ask-upsell-enable="1"]');
+		if (!upsell || !btn) return false;
+		var rect = card.getBoundingClientRect();
+		var btnRect = btn.getBoundingClientRect();
+		var scrollBox = document.querySelector(".context-scroll");
+		var boxRect = scrollBox ? scrollBox.getBoundingClientRect() : null;
+		return rect.top >= 0 && rect.top < window.innerHeight &&
+			btnRect.top >= 0 && btnRect.bottom <= window.innerHeight &&
+			(!boxRect || (btnRect.top >= boxRect.top && btnRect.bottom <= boxRect.bottom + 2));
+	})()`)
+	saveShot(t, ws, "question-step-view-and-upsell.png")
+
+	// 3. Click "Enable answering in 23step" inside the step upsell -> persists pref, shows Enabled + CLI command,
+	// and immediately switches the live widget row link from "View →" to "Answer →".
+	evalJS(t, ws, `document.querySelector('[data-ask-upsell-enable="1"]').click(); "ok"`)
+	waitJS(t, ws, `(function(){
+		var upsell = document.querySelector('[data-ask-upsell="1"].is-enabled');
+		var copyBtn = document.querySelector('[data-ask-upsell-copy="1"]');
+		var rowLink = document.querySelector('[data-agent-row="`+created.RunID+`"] .agent-step-link');
+		return !!upsell && !!copyBtn && !!rowLink && rowLink.textContent.trim() === "Answer \u2192";
+	})()`)
+	saveShot(t, ws, "question-step-upsell-enabled.png")
+
+	// Verify server persisted askIn23step=true.
+	rawUIPrefs, err := srv.accounts.MemberUIPrefs(context.Background(), "org_23step", testOwner)
+	if err != nil {
+		t.Fatalf("MemberUIPrefs: %v", err)
+	}
+	parsedPrefs, _ := sanitizeWebUIPrefs(json.RawMessage(rawUIPrefs))
+	if !parsedPrefs.AskIn23step {
+		t.Fatalf("expected persisted AskIn23step=true, got %q", rawUIPrefs)
+	}
+
+	// 4. Anonymous public viewer must NOT see the enable upsell card.
+	cdpCall(t, ws, "Network.clearBrowserCookies", map[string]any{})
+	cdpCall(t, ws, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + shared.ShareID + "?focus=question"})
+	time.Sleep(450 * time.Millisecond)
+	ws = waitPage(t, port, logBuf)
+	waitJS(t, ws, `!!document.querySelector('.ctx-card.is-active')`)
+	if got := evalJS(t, ws, `String(document.querySelectorAll('[data-ask-upsell="1"]').length)`); got != "0" {
+		t.Fatalf("anonymous public viewer should not see ask-in-23step upsell, found %s", got)
+	}
+}
+
+func mustJSONStr(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

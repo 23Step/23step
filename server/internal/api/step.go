@@ -990,6 +990,10 @@ func (s *Server) stepDocumentResolvedWithOptions(r *http.Request, share contract
 		doc.IsBackground = run.IsBackground
 		doc.BackgroundKind = run.BackgroundKind
 		if s.accounts != nil && run.OrgID != "" && email != "" && s.accounts.IsMember(ctx, run.OrgID, email) {
+			rawUIPrefs, _ := s.accounts.MemberUIPrefs(ctx, run.OrgID, email)
+			parsedPrefs, _ := sanitizeWebUIPrefs(json.RawMessage(rawUIPrefs))
+			askOn := parsedPrefs.AskIn23step
+			doc.AskIn23step = &askOn
 			if qs, qerr := s.accounts.ListRunUserQuestions(ctx, run.OrgID, run.ID); qerr == nil && len(qs) > 0 {
 				viewerP := tenant.Principal{OrgID: run.OrgID, Email: email, Session: true}
 				visQs := make([]contract.UserQuestionRecord, 0, len(qs))

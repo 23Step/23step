@@ -412,6 +412,7 @@ type LiveAgent struct {
 	StageColor      string    `json:"stage_color"`
 	Activity        string    `json:"activity,omitempty"`
 	ActivityFull    string    `json:"activity_full,omitempty"`
+	WaitingEventID  string    `json:"waiting_event_id,omitempty"`
 	ThinkingLevel   string    `json:"thinking_level"`
 	ThinkingLabel   string    `json:"thinking_label"`
 	Progress        int       `json:"progress"`
@@ -2211,6 +2212,10 @@ func (s *Server) buildLiveAgent(ctx context.Context, r *http.Request, p tenant.P
 
 	shot := s.latestReadyShot(ctx, run.ID, run.ShareID, p.Session, storedFrames)
 	stage, stageLabel, _, activity, activityFull := classifyLiveStage(run, stepStatus, traces, cmds, storedFrames, shot)
+	waitingEventID := ""
+	if stage == contract.StepStatusWaitingForUser || stepStatus == contract.StepStatusWaitingForUser {
+		waitingEventID = extractLiveWaitingEventID(traces)
+	}
 	logicalTools, editCnt, verifyCnt, lastVerPass, lastActFail, planProg, actSincePlan, aiSig, hasAISig, actSinceEst := summarizeTracesAndCommandsForProgress(traces, cmds)
 	var hubEst liveRunEstimate
 	var hasHubEst bool
@@ -2324,6 +2329,7 @@ func (s *Server) buildLiveAgent(ctx context.Context, r *http.Request, p tenant.P
 		StageColor:      resolveLiveDotColor(stage, stepStatus, run.Finalized, progEst.Progress),
 		Activity:        activity,
 		ActivityFull:    activityFull,
+		WaitingEventID:  waitingEventID,
 		ThinkingLevel:   thinkingLevel,
 		ThinkingLabel:   thinkingLabel,
 		Progress:        progEst.Progress,
@@ -2721,6 +2727,24 @@ func resolveLiveDotColor(stage, stepStatus string, finalized bool, progress int)
 		return "#34d399"
 	}
 	return liveProgressDotColor(progress)
+}
+
+func extractLiveWaitingEventID(traces []tenant.TraceEvent) string {
+	for i := len(traces) - 1; i >= 0; i-- {
+		ev := traces[i]
+		if ev.Kind == "session" && !contract.IsWaitingForUserStatus(ev.Status) {
+			continue
+		}
+		if contract.IsWaitingForUserEvent(contract.TraceEvent{
+			Kind:     ev.Kind,
+			ToolName: ev.ToolName,
+			Status:   ev.Status,
+		}) {
+			return strings.TrimSpace(ev.ID)
+		}
+		break
+	}
+	return ""
 }
 
 func classifyLiveStage(run tenant.RunMeta, stepStatus string, traces []tenant.TraceEvent, cmds []tenant.Command, frames []contract.StoredFrame, shot *LiveShot) (stage, label, color, activity, activityFull string) {

@@ -1084,6 +1084,7 @@ function buildSettingsSnapshot() {
     detail: connectionStatus.detail,
     preferences: currentConfig.preferences,
     hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+    hasLocalAskIn23step: !!currentConfig.hasLocalAskIn23step,
     defaults: DEFAULT_PREFERENCES,
     loginItemStatus: buildLoginItemStatus(),
     updateStatus: overlayUpdater ? overlayUpdater.getSnapshot() : null,
@@ -1105,6 +1106,7 @@ function broadcastSettings() {
     mainWindow.webContents.send("settings-updated", {
       ...snap.preferences,
       hasLocalShowProgressBar: snap.hasLocalShowProgressBar,
+      hasLocalAskIn23step: snap.hasLocalAskIn23step,
       workArea: snap.workArea,
       displays: snap.displays,
       activeDisplayId: snap.activeDisplayId,
@@ -2872,6 +2874,7 @@ function createOverlayWindow() {
     mainWindow.webContents.send("settings-updated", {
       ...snap.preferences,
       hasLocalShowProgressBar: snap.hasLocalShowProgressBar,
+      hasLocalAskIn23step: snap.hasLocalAskIn23step,
       workArea: snap.workArea,
       displays: snap.displays,
       activeDisplayId: snap.activeDisplayId,

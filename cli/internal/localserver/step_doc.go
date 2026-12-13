@@ -205,6 +205,7 @@ func (s *Server) buildStepDocument(ctx context.Context, baseURL, runID string) (
 	}
 
 	stepURL := baseURL + "/s/" + run.ID
+	askIn23step := s.localAskIn23stepEnabled(ctx)
 	doc := contract.StepDocument{
 		Schema:          contract.StepSchema,
 		ShareID:         run.ID,
@@ -248,6 +249,7 @@ func (s *Server) buildStepDocument(ctx context.Context, baseURL, runID string) (
 		SessionRunCount: len(chain),
 		Comments:        docComments,
 		UserQuestions:   s.store.ListRunUserQuestions(ctx, run.ID),
+		AskIn23step:     &askIn23step,
 		Frames:          make([]contract.StepFrame, 0, len(detail.Frames)),
 		Commands:        make([]contract.CommandEntry, 0),
 		Events:          make([]contract.TraceEvent, 0, len(detail.Events)),

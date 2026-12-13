@@ -610,6 +610,8 @@ test("open-site Watchtower hero preset sandbox and feature tabs work interactive
     } catch {}
     chrome.kill("SIGKILL");
     await new Promise((r) => server.close(r));
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {}
   }
 });

@@ -3904,6 +3904,28 @@ button.agent-followup-btn.is-open {
   background: rgb(148 163 184 / 0.16);
   border: 1px solid rgb(148 163 184 / 0.36);
 }
+.fu-badge.is-offline {
+  color: #fde68a;
+  background: rgb(245 158 11 / 0.16);
+  border: 1px solid rgb(245 158 11 / 0.45);
+}
+.fu-sidecar-note {
+  font-size: 0.68rem;
+  line-height: 1.38;
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+.fu-sidecar-note.is-warn {
+  color: #fde68a;
+}
+.fu-sidecar-note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.66rem;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.08);
+  color: #bae6fd;
+}
 button.fu-launch-link {
   appearance: none;
   border: 0;

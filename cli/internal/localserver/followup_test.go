@@ -116,7 +116,105 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 		t.Fatalf("FinalizeRun claude: %v", err)
 	}
 
-	// 2. Verify live snapshot sets sidecar ONLY for antigravity-app and launch for claude-code.
+	postJSON := func(path string, body any, csrf string) (*http.Response, []byte) {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		if csrf != "" {
+			req.Header.Set("X-Step23-CSRF", csrf)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		return resp, readAllClose(t, resp.Body)
+	}
+
+	// 2a. Before any sidecar has connected, live snapshot reports honest CLI fallback (not silent sidecar)
+	// and POST /app/launch with prefer_sidecar=true + auto_resolve_target=false returns 409 instead of a stuck pending job!
+	snapOffResp, err := http.Get(ts.URL + "/app/live/snapshot")
+	if err != nil {
+		t.Fatalf("GET /app/live/snapshot (offline): %v", err)
+	}
+	var snapOff LiveSnapshot
+	if err := json.Unmarshal(readAllClose(t, snapOffResp.Body), &snapOff); err != nil {
+		t.Fatalf("decode offline snapshot: %v", err)
+	}
+	var agyOffFu *contract.FollowUpAction
+	for _, ag := range snapOff.Agents {
+		if ag.RunID == rAgy.ID {
+			agyOffFu = ag.FollowUp
+		}
+	}
+	if agyOffFu == nil || !agyOffFu.Available || agyOffFu.Transport != contract.FollowUpTransportLaunch || agyOffFu.SidecarOnline || agyOffFu.SidecarSetupCmd != "23step sidecar install --local" {
+		t.Fatalf("expected honest CLI fallback + setup cmd when sidecar offline, got %+v", agyOffFu)
+	}
+	// Explicit sidecar-only request while sidecar offline -> 409 Conflict (never creates stuck pending job).
+	offResp, offRaw := postJSON("/app/launch", contract.CreateSessionLaunchRequest{
+		Hostname:        "dev-mac.local",
+		Prompt:          "Should not stick in pending",
+		ContextSessions: []string{agySess},
+		PreferSidecar:   true,
+	}, snapOff.LaunchCSRF)
+	if offResp.StatusCode != http.StatusConflict || !strings.Contains(string(offRaw), "23step sidecar install --local") {
+		t.Fatalf("expected 409 with local sidecar install hint, got status=%d body=%s", offResp.StatusCode, offRaw)
+	}
+	// Auto-resolve follow-up while sidecar offline falls back to agy + MCP and executes instead of sticking in pending.
+	fbResp, fbRaw := postJSON("/app/launch", contract.CreateSessionLaunchRequest{
+		Prompt:            "Fallback to agy while sidecar offline",
+		ContextSessions:   []string{agySess},
+		AutoResolveTarget: true,
+		PreferSidecar:     true,
+	}, snapOff.LaunchCSRF)
+	if fbResp.StatusCode != http.StatusCreated && fbResp.StatusCode != http.StatusOK {
+		t.Fatalf("offline fallback POST /app/launch status=%d body=%s", fbResp.StatusCode, fbRaw)
+	}
+	var fbLaunch struct {
+		Launch contract.SessionLaunchJob `json:"launch"`
+	}
+	if err := json.Unmarshal(fbRaw, &fbLaunch); err != nil {
+		t.Fatalf("decode fallback launch: %v (%s)", err, fbRaw)
+	}
+	if fbLaunch.Launch.Mode != contract.LaunchModeMCPContext || fbLaunch.Launch.Harness != "antigravity-cli" {
+		t.Fatalf("expected offline sidecar fallback to mcp_context/antigravity-cli, got %+v", fbLaunch.Launch)
+	}
+	// Wait for the detached fallback CLI process to finish before clearing mockLaunched,
+	// avoiding a race with step 4's assertion that sidecar launches do not run StartDetached.
+	fbDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(fbDeadline) {
+		if j, gerr := srv.store.GetSessionLaunch(ctx, fbLaunch.Launch.ID); gerr == nil && (j.Status == contract.LaunchStatusCompleted || j.Status == contract.LaunchStatusFailed) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	_ = os.Remove(mockLaunched)
+
+	// When no CLI binaries exist AND sidecar is offline, auto_resolve_target also returns 409 instead of a stuck pending job.
+	origLookPath := srv.launchLookPath
+	srv.launchLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	noCLIResp, noCLIRaw := postJSON("/app/launch", contract.CreateSessionLaunchRequest{
+		Prompt:            "No CLI and no sidecar",
+		ContextSessions:   []string{agySess},
+		AutoResolveTarget: true,
+		PreferSidecar:     true,
+	}, snapOff.LaunchCSRF)
+	srv.launchLookPath = origLookPath
+	if noCLIResp.StatusCode != http.StatusConflict || !strings.Contains(string(noCLIRaw), "23step sidecar install --local") {
+		t.Fatalf("expected 409 when neither sidecar nor CLI is available, got status=%d body=%s", noCLIResp.StatusCode, noCLIRaw)
+	}
+
+	// 2b. Sidecar comes online via mode-isolated claim heartbeat -> live snapshot upgrades to sidecar ONLY for antigravity-app!
+	hbResp, hbRaw := postJSON("/sessions/launches/claim", contract.ClaimSessionLaunchesRequest{
+		Hostname:   "dev-mac.local",
+		CLIVersion: "test-sidecar",
+		Limit:      4,
+		Modes:      []string{contract.LaunchModeSidecar},
+	}, snapOff.LaunchCSRF)
+	if hbResp.StatusCode != http.StatusOK {
+		t.Fatalf("sidecar heartbeat claim status=%d body=%s", hbResp.StatusCode, hbRaw)
+	}
+
 	snapResp, err := http.Get(ts.URL + "/app/live/snapshot")
 	if err != nil {
 		t.Fatalf("GET /app/live/snapshot: %v", err)
@@ -135,8 +233,8 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 			claudeFu = ag.FollowUp
 		}
 	}
-	if agyFu == nil || !agyFu.Available || agyFu.Transport != contract.FollowUpTransportSidecar || !agyFu.NativeResume || agyFu.Badge != "Sends to Antigravity App" {
-		t.Fatalf("expected sidecar followup for antigravity-app, got %+v", agyFu)
+	if agyFu == nil || !agyFu.Available || agyFu.Transport != contract.FollowUpTransportSidecar || !agyFu.NativeResume || !agyFu.SidecarOnline || agyFu.Badge != "Sends to Antigravity App" {
+		t.Fatalf("expected online sidecar followup for antigravity-app, got %+v", agyFu)
 	}
 	if claudeFu == nil || !claudeFu.Available || claudeFu.Transport != contract.FollowUpTransportLaunch || !claudeFu.NativeResume {
 		t.Fatalf("expected launch/resume followup for claude-code, got %+v", claudeFu)
@@ -172,26 +270,13 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 		t.Errorf("expected GET /app/launch to include client-side prefillPrompt support")
 	}
 
-	postJSON := func(path string, body any) (*http.Response, []byte) {
-		t.Helper()
-		b, _ := json.Marshal(body)
-		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(b))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Step23-CSRF", snap.LaunchCSRF)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("POST %s: %v", path, err)
-		}
-		return resp, readAllClose(t, resp.Body)
-	}
-
-	// 4. POST /app/launch with prefer_sidecar=true on antigravity-app queues a sidecar job without spawning local CLI.
+	// 4. POST /app/launch with prefer_sidecar=true on antigravity-app (now that sidecar is online) queues a sidecar job without spawning local CLI.
 	resp, raw := postJSON("/app/launch", contract.CreateSessionLaunchRequest{
 		Prompt:            "Now add unit tests for token refresh",
 		ContextSessions:   []string{agySess},
 		AutoResolveTarget: true,
 		PreferSidecar:     true,
-	})
+	}, snap.LaunchCSRF)
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /app/launch sidecar status=%d body=%s", resp.StatusCode, raw)
 	}
@@ -217,7 +302,7 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 	claimResp, claimRaw := postJSON("/sessions/launches/claim", contract.ClaimSessionLaunchesRequest{
 		Hostname: "dev-mac.local",
 		Limit:    5,
-	})
+	}, snap.LaunchCSRF)
 	if claimResp.StatusCode != http.StatusOK {
 		t.Fatalf("default claim status=%d body=%s", claimResp.StatusCode, claimRaw)
 	}
@@ -234,7 +319,7 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 		Hostname: "dev-mac.local",
 		Limit:    5,
 		Modes:    []string{contract.LaunchModeSidecar},
-	})
+	}, snap.LaunchCSRF)
 	if scResp.StatusCode != http.StatusOK {
 		t.Fatalf("sidecar claim status=%d body=%s", scResp.StatusCode, scRaw)
 	}
@@ -252,7 +337,7 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 		ContextSessions:   []string{claudeSess},
 		AutoResolveTarget: true,
 		PreferSidecar:     true,
-	})
+	}, snap.LaunchCSRF)
 	if resp2.StatusCode != http.StatusCreated && resp2.StatusCode != http.StatusOK {
 		t.Fatalf("POST /app/launch claude status=%d body=%s", resp2.StatusCode, raw2)
 	}
@@ -270,7 +355,7 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 		Hostname: "dev-mac.local",
 		Limit:    5,
 		Modes:    []string{contract.LaunchModeSidecar},
-	})
+	}, snap.LaunchCSRF)
 	if scResp2.StatusCode != http.StatusOK {
 		t.Fatalf("second sidecar claim status=%d body=%s", scResp2.StatusCode, scRaw2)
 	}
@@ -280,6 +365,14 @@ func TestLocalFollowUpSidecarVsLaunchAndModeClaimIsolation(t *testing.T) {
 	}
 	if len(scClaim2.Launches) != 0 {
 		t.Fatalf("sidecar claim must NOT pick up non-sidecar claude job, got %+v", scClaim2.Launches)
+	}
+	// Wait for the detached mock-claude process to exit cleanly before TempDir cleanup.
+	clDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(clDeadline) {
+		if j, gerr := srv.store.GetSessionLaunch(ctx, claudeLaunch.Launch.ID); gerr == nil && (j.Status == contract.LaunchStatusCompleted || j.Status == contract.LaunchStatusFailed) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 
@@ -312,7 +405,7 @@ func TestLocalFollowUpBrowserEndToEnd(t *testing.T) {
 
 	agentAPIOut := filepath.Join(root, "agentapi-called.txt")
 	mockAgentAPI := filepath.Join(root, "mock-agentapi")
-	if err := os.WriteFile(mockAgentAPI, []byte("#!/bin/sh\nprintf '%s|%s|%s\\n' \"$1\" \"$2\" \"$3\" > \""+agentAPIOut+"\"\nexit 0\n"), 0o755); err != nil {
+	if err := os.WriteFile(mockAgentAPI, []byte("#!/bin/sh\nprintf '%s|%s|%s|%s|%s\\n' \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" > \""+agentAPIOut+"\"\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -400,13 +493,76 @@ func TestLocalFollowUpBrowserEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Replay UI (/s/<rAgy.ID>): always-visible Follow-Up composer -> sidecar job -> sidecar.RunOnce delivers to mock agentapi!
-	wsConn := startAndConnectTourChrome(t, chrome, ts.URL+"/s/"+rAgy.ID)
-	defer wsConn.Close(websocket.StatusNormalClosure, "")
+	// 0. Before sidecar starts, seed a pre-existing stale pending sidecar job and verify /app/launch
+	// renders the 'sidecar' badge and offline warning banner, and Replay UI shows the --local install hint!
+	staleJob, err := srv.store.CreateSessionLaunch(ctx, contract.SessionLaunchJob{
+		HostKey:              "br-mac.local",
+		Hostname:             "br-mac.local",
+		Harness:              "antigravity-app",
+		Workspace:            ws,
+		PermissionMode:       contract.LaunchPermDefault,
+		Prompt:               "Stale pending sidecar prompt",
+		EffectivePrompt:      "Stale pending sidecar prompt",
+		Mode:                 contract.LaunchModeSidecar,
+		ResumeSessionID:      agySess,
+		ResumeConversationID: "conv-agy-br-1",
+		SessionID:            agySess,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
+	wsConn := startAndConnectTourChrome(t, chrome, ts.URL+"/app/launch?session="+agySess)
+	defer wsConn.Close(websocket.StatusNormalClosure, "")
+	waitTourJS(t, wsConn, `(() => {
+		const badge = document.querySelector('#launch-history .launch-badge.sidecar');
+		const warn = document.querySelector('#launch-history [data-sidecar-pending-warn="1"]');
+		const cp = document.querySelector('#launch-history [data-copy-job-prompt="1"]');
+		return !!badge && badge.textContent.trim() === "sidecar" && !!warn && warn.textContent.includes("23step sidecar install --local") && !!cp;
+	})()`)
+	// Verify pending job "Copy prompt" copies the stale prompt to clipboard.
+	evalTourJS(t, wsConn, `(() => {
+		window.__copiedTexts = [];
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: (t) => { window.__copiedTexts.push(String(t)); return Promise.resolve(); } }
+		});
+		document.querySelector('#launch-history [data-copy-job-prompt="1"]').click();
+		return "ok";
+	})()`)
+	waitTourJS(t, wsConn, `Array.isArray(window.__copiedTexts) && window.__copiedTexts.length === 1 && window.__copiedTexts[0] === "Stale pending sidecar prompt"`)
+	// Cancel the stale job so the sidecar RunOnce below only delivers the live Replay follow-up.
+	if _, _, err := srv.store.CancelSessionLaunch(ctx, staleJob.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify Replay UI shows --local setup hint while sidecar is offline.
+	tourCDPCall(t, wsConn, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + rAgy.ID})
 	waitTourJS(t, wsConn, `(() => {
 		const wrap = document.getElementById("step-followup-wrap");
-		return !!wrap && !wrap.hidden && wrap.textContent.includes("Sends to Antigravity App") && wrap.textContent.includes("23step sidecar install");
+		return !!wrap && !wrap.hidden && wrap.textContent.includes("23step sidecar install --local");
+	})()`)
+
+	// Register sidecar online heartbeat (simulating running Antigravity App sidecar).
+	scClient := client.New(ts.URL, "")
+	if _, err := sidecar.RunOnce(ctx, scClient, sidecar.RunOptions{
+		Hostname:   "br-mac.local",
+		CLIVersion: "test-sidecar",
+		LookPath: func(file string) (string, error) {
+			if file == "agentapi" {
+				return mockAgentAPI, nil
+			}
+			return "", os.ErrNotExist
+		},
+	}); err != nil {
+		t.Fatalf("sidecar initial heartbeat RunOnce: %v", err)
+	}
+
+	// 1. Replay UI (/s/<rAgy.ID>): with sidecar online, always-visible Follow-Up composer -> sidecar job -> sidecar.RunOnce delivers to mock agentapi with --as-user --!
+	tourCDPCall(t, wsConn, "Page.navigate", map[string]any{"url": ts.URL + "/s/" + rAgy.ID})
+	waitTourJS(t, wsConn, `(() => {
+		const wrap = document.getElementById("step-followup-wrap");
+		return !!wrap && !wrap.hidden && wrap.textContent.includes("Sends to Antigravity App") && !wrap.textContent.includes("23step sidecar install");
 	})()`)
 
 	evalTourJS(t, wsConn, `(() => {
@@ -428,7 +584,6 @@ func TestLocalFollowUpBrowserEndToEnd(t *testing.T) {
 	})()`)
 
 	// Deliver the queued sidecar job via real sidecar.RunOnce using mock agentapi!
-	scClient := client.New(ts.URL, "")
 	stats, err := sidecar.RunOnce(ctx, scClient, sidecar.RunOptions{
 		Hostname:   "br-mac.local",
 		CLIVersion: "test-sidecar",
@@ -449,7 +604,7 @@ func TestLocalFollowUpBrowserEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected mock agentapi invocation: %v", err)
 	}
-	if strings.TrimSpace(string(gotAgentAPI)) != "send-message|conv-agy-br-1|Add keyboard shortcut tooltip" {
+	if strings.TrimSpace(string(gotAgentAPI)) != "send-message|--as-user|--|conv-agy-br-1|Add keyboard shortcut tooltip" {
 		t.Fatalf("unexpected agentapi args: %q", string(gotAgentAPI))
 	}
 
@@ -504,10 +659,42 @@ func TestLocalFollowUpBrowserEndToEnd(t *testing.T) {
 		t.Fatalf("expected mock-claude launch with --resume conv-claude-br-1 and prompt, got %q", gotClaude)
 	}
 
-	// 3. Launch escape-hatch ?prompt= prefill works in browser!
+	// 3. Launch escape-hatch ?prompt= prefill and Copy prompt button (with MCP context, plain prompt, and empty disabled state)!
 	tourCDPCall(t, wsConn, "Page.navigate", map[string]any{"url": ts.URL + "/app/launch?session=" + claudeSess + "&prompt=Prefilled%20from%20followup"})
 	waitTourJS(t, wsConn, `(() => {
 		const ta = document.getElementById("launch-prompt");
-		return !!ta && ta.value === "Prefilled from followup";
+		const cp = document.getElementById("launch-copy-prompt");
+		const tray = document.getElementById("launch-selected-tray");
+		return !!ta && ta.value === "Prefilled from followup" && !!cp && !cp.disabled && !!tray && tray.textContent.includes("claude-code-br-fu-1");
 	})()`)
+	evalTourJS(t, wsConn, `(() => {
+		window.__copiedTexts = [];
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: (t) => { window.__copiedTexts.push(String(t)); return Promise.resolve(); } }
+		});
+		document.getElementById("launch-copy-prompt").click();
+		return "ok";
+	})()`)
+	waitTourJS(t, wsConn, `(() => {
+		const t = Array.isArray(window.__copiedTexts) ? window.__copiedTexts[0] : "";
+		const fb = document.getElementById("launch-feedback");
+		return t.includes("claude-code-br-fu-1") && t.includes("get_run_summary(session_id=") && t.includes("User task:\nPrefilled from followup") && !!fb && fb.textContent.includes("MCP context");
+	})()`)
+
+	// Clearing context switches Copy prompt to plain prompt; clearing prompt disables Copy prompt.
+	evalTourJS(t, wsConn, `(() => {
+		document.getElementById("launch-clear-ctx").click();
+		document.getElementById("launch-copy-prompt").click();
+		return "ok";
+	})()`)
+	waitTourJS(t, wsConn, `Array.isArray(window.__copiedTexts) && window.__copiedTexts.length === 2 && window.__copiedTexts[1] === "Prefilled from followup"`)
+
+	evalTourJS(t, wsConn, `(() => {
+		const ta = document.getElementById("launch-prompt");
+		ta.value = "";
+		ta.dispatchEvent(new Event("input", { bubbles: true }));
+		return "ok";
+	})()`)
+	waitTourJS(t, wsConn, `document.getElementById("launch-copy-prompt").disabled === true`)
 }

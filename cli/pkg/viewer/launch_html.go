@@ -169,6 +169,7 @@ button.launch-combo-item.is-active,button.launch-combo-item.is-active:hover{back
 .launch-badge.cli,.launch-badge.resume,.launch-badge.st-completed{color:#34d399;background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35)}
 .launch-badge.uionly,.launch-badge.st-pending,.launch-badge.st-claimed{color:#fbbf24;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.36)}
 .launch-badge.mcp{color:#60a5fa;background:rgba(59,130,246,.13);border-color:rgba(59,130,246,.38)}
+.launch-badge.sidecar{color:#e0f2fe;background:rgba(14,165,233,.2);border-color:rgba(56,189,248,.48)}
 .launch-badge.step{color:#c4b5fd;background:rgba(139,92,246,.14);border-color:rgba(139,92,246,.4)}
 .launch-badge.new{color:#cbd5e1;background:rgba(148,163,184,.12);border-color:rgba(148,163,184,.28)}
 .launch-badge.st-running{color:#38bdf8;background:rgba(56,189,248,.13);border-color:rgba(56,189,248,.36)}
@@ -229,6 +230,8 @@ a.launch-job-link.is-ctx:hover{border-color:rgba(255,255,255,.32);background:rgb
 .launch-job-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .launch-job-links-lbl{font-size:.7rem;color:var(--mute,#9ca3af);margin-right:2px}
 .launch-job-exp{padding:4px 14px 12px 32px;border-top:1px solid rgba(255,255,255,.05);background:rgba(255,255,255,.015);display:flex;flex-direction:column;gap:7px;font-size:.76rem}
+.launch-job-warn{margin:0 13px 9px 31px;padding:7px 10px;border-radius:8px;border:1px solid rgba(245,158,11,.34);background:rgba(245,158,11,.1);color:#fde68a;font-size:.73rem;line-height:1.45;overflow-wrap:anywhere}
+.launch-job-warn code{font-family:var(--mono,monospace);font-size:.71rem;padding:1px 5px;border-radius:5px;background:rgba(0,0,0,.28);color:#fef3c7}
 .launch-job-prompt-full{color:var(--ink,#f3f4f6);overflow-wrap:anywhere;line-height:1.45}
 .launch-job-meta{font-family:var(--mono,monospace);font-size:.71rem;color:var(--mute,#9ca3af);overflow-wrap:anywhere}
 .launch-empty{padding:20px 14px;text-align:center;color:var(--mute,#9ca3af);font-size:.8rem}
@@ -430,6 +433,7 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
 
         <div class="launch-toolbar-right">
           <span class="launch-kbd-hint" aria-hidden="true">⌘↵</span>
+          <button type="button" class="ghost btn btn-sm" id="launch-copy-prompt" title="Copy prompt to clipboard — paste into any agent">Copy prompt</button>
           <button type="button" class="ghost btn btn-sm" id="launch-open-ui" hidden>Open in Claude UI</button>
           <button type="button" class="btn btn-sm" id="launch-submit">Launch session</button>
         </div>
@@ -977,6 +981,15 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
         ? 'Single run selected; starting a new session with 23step MCP context instructions.'
         : 'Selected ' + items.length + ' context items; starting a new session with 23step MCP context instructions.');
     return {mode:'mcp_context', canOverride:false, reason, convId:'', effectivePrompt:buildMCPPrompt(prompt, items), items};
+  }
+  function buildClipboardPrompt(plan) {
+    const p = plan || computePlan();
+    const raw = $('launch-prompt').value.trim();
+    const items = (p && Array.isArray(p.items)) ? p.items : selectedContextItems();
+    if (items.length > 0) {
+      return buildMCPPrompt(raw, items);
+    }
+    return raw;
   }
   function buildCommandPreview(plan) {
     const hObj = currentHarness();
@@ -1946,6 +1959,14 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
 
     const blockedByPolicy = state.launchesDisabled || state.perspectiveReadOnly;
     $('launch-prompt').disabled = blockedByPolicy;
+    const copyPromptBtn = $('launch-copy-prompt');
+    if (copyPromptBtn) {
+      const clipText = buildClipboardPrompt(plan);
+      copyPromptBtn.disabled = state.perspectiveReadOnly || !clipText;
+      copyPromptBtn.title = plan.items.length > 0
+        ? 'Copy prompt with 23step MCP context to clipboard — paste into any agent'
+        : 'Copy prompt to clipboard — paste into any agent';
+    }
     const btn = $('launch-submit');
     const uiBtn = $('launch-open-ui');
     const uiUrl = har ? (har.ui_launch_url || canonHarness(har.harness).uiUrl) : '';
@@ -2024,33 +2045,74 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
         rLink.appendChild(el('span', '', '→'));
         right.appendChild(rLink);
       }
-      const modeLbl = j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new');
-      const modeCls = j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new');
+      const modeLbl = j.mode === 'sidecar' ? 'sidecar' : (j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new'));
+      const modeCls = j.mode === 'sidecar' ? 'sidecar' : (j.mode === 'resume' ? 'resume' : (j.mode === 'mcp_context' ? 'mcp' : 'new'));
       right.appendChild(el('span', 'launch-badge ' + modeCls, modeLbl));
       right.appendChild(el('span', 'launch-job-host', (j.harness_label || j.harness) + ' @ ' + j.hostname));
       right.appendChild(el('span', '', fmtTime(j.created_at)));
+      const jobPromptText = String(j.effective_prompt || j.prompt || '').trim();
       if (j.status === 'pending') {
+        if (jobPromptText) {
+          const cpbtn = el('button', 'ghost btn btn-xs', 'Copy prompt');
+          cpbtn.type = 'button';
+          cpbtn.dataset.copyJobPrompt = '1';
+          cpbtn.title = 'Copy prompt to clipboard — paste into any agent';
+          cpbtn.addEventListener('click', () => copyWithFlash(cpbtn, jobPromptText, () => {
+            setFeedback('Copied prompt to clipboard — paste into any agent to launch.', false);
+          }));
+          right.appendChild(cpbtn);
+        }
         const cbtn = el('button', 'ghost btn btn-xs', 'Cancel');
         cbtn.type = 'button';
         cbtn.addEventListener('click', () => cancelJob(j.id));
         right.appendChild(cbtn);
-      } else if (j.status === 'failed' && (j.harness === 'claude' || j.harness === 'claude-desktop')) {
-        const ubtn = el('button', 'ghost btn btn-xs', 'Open in Claude UI');
-        ubtn.type = 'button';
-        ubtn.addEventListener('click', () => {
-          const items = (j.mode === 'resume' && j.context_items && j.context_items.length) ? j.context_items : [];
-          const text = items.length ? j.prompt : (j.effective_prompt || j.prompt);
-          openInClaudeUI(text, items, j.workspace || '');
-        });
-        right.appendChild(ubtn);
+      } else if (j.status === 'failed') {
+        if (jobPromptText) {
+          const cpbtn = el('button', 'ghost btn btn-xs', 'Copy prompt');
+          cpbtn.type = 'button';
+          cpbtn.dataset.copyJobPrompt = '1';
+          cpbtn.title = 'Copy prompt to clipboard — paste into any agent';
+          cpbtn.addEventListener('click', () => copyWithFlash(cpbtn, jobPromptText, () => {
+            setFeedback('Copied prompt to clipboard — paste into any agent to launch.', false);
+          }));
+          right.appendChild(cpbtn);
+        }
+        if (j.harness === 'claude' || j.harness === 'claude-desktop') {
+          const ubtn = el('button', 'ghost btn btn-xs', 'Open in Claude UI');
+          ubtn.type = 'button';
+          ubtn.addEventListener('click', () => {
+            const items = (j.mode === 'resume' && j.context_items && j.context_items.length) ? j.context_items : [];
+            const text = items.length ? j.prompt : (j.effective_prompt || j.prompt);
+            openInClaudeUI(text, items, j.workspace || '');
+          });
+          right.appendChild(ubtn);
+        }
       }
       row.appendChild(right);
       item.appendChild(row);
 
+      if (j.status === 'pending' && j.mode === 'sidecar') {
+        const hostObj = state.hosts.find((h) => h.host_key === j.host_key || (h.hostname && h.hostname.toLowerCase() === String(j.hostname || '').toLowerCase()));
+        if (!hostObj || !hostObj.sidecar_online) {
+          const warn = el('div', 'launch-job-warn');
+          warn.dataset.sidecarPendingWarn = '1';
+          const hostName = j.hostname || (hostObj && hostObj.hostname) || 'this host';
+          if (hostObj && hostObj.sidecar_installed && hostObj.sidecar_enabled) {
+            warn.textContent = 'Waiting for Antigravity App sidecar on ' + hostName + ' (installed, not connected) — restart Antigravity App to start it, or cancel this job.';
+          } else {
+            const cmd = state.localMode ? '23step sidecar install --local' : '23step sidecar install';
+            warn.appendChild(document.createTextNode('Antigravity App sidecar is not running on ' + hostName + ' — run '));
+            warn.appendChild(el('code', '', cmd));
+            warn.appendChild(document.createTextNode(' and restart Antigravity App to deliver sidecar follow-ups, or cancel this job.'));
+          }
+          item.appendChild(warn);
+        }
+      }
+
       if (exp) {
         const box = el('div', 'launch-job-exp');
         if (j.prompt) box.appendChild(el('div', 'launch-job-prompt-full', j.prompt));
-        if (sHref || rHref) {
+        if (sHref || rHref || jobPromptText) {
           const linkRow = el('div', 'launch-job-links');
           if (sHref) {
             const sa = el('a', 'launch-job-link is-session');
@@ -2069,6 +2131,16 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
             ra.appendChild(el('span', '', 'Open run'));
             ra.appendChild(el('span', '', '→'));
             linkRow.appendChild(ra);
+          }
+          if (jobPromptText) {
+            const cpa = el('button', 'ghost btn btn-xs', 'Copy prompt');
+            cpa.type = 'button';
+            cpa.dataset.copyJobPrompt = '1';
+            cpa.title = 'Copy prompt to clipboard — paste into any agent';
+            cpa.addEventListener('click', () => copyWithFlash(cpa, jobPromptText, () => {
+              setFeedback('Copied prompt to clipboard — paste into any agent to launch.', false);
+            }));
+            linkRow.appendChild(cpa);
           }
           box.appendChild(linkRow);
         }
@@ -2823,14 +2895,63 @@ a.launch-ctx-open:hover{background:rgba(52,211,153,.16);border-color:rgba(52,211
     $('launch-cmd-caret').textContent = state.cmdOpen ? '▾' : '▸';
     $('launch-cmd-toggle').setAttribute('aria-expanded', state.cmdOpen ? 'true' : 'false');
   });
-  function copyWithFlash(btn, text) {
-    if (!navigator.clipboard || !text) return;
-    navigator.clipboard.writeText(text).then(() => {
-      const orig = btn.textContent;
-      btn.textContent = 'Copied';
-      setTimeout(() => { btn.textContent = orig; }, 1400);
-    }).catch(() => {});
+  function copyTextToClipboard(text) {
+    if (!text) return Promise.reject(new Error('empty text'));
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).catch(() => fallbackExecCopy(text));
+    }
+    return fallbackExecCopy(text);
   }
+  function fallbackExecCopy(text) {
+    return new Promise((resolve, reject) => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand && document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve();
+        else reject(new Error('copy failed'));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+  function copyWithFlash(btn, text, onCopied) {
+    if (!btn || !text) return;
+    copyTextToClipboard(text).then(() => {
+      if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+      if (btn._copyTimer) clearTimeout(btn._copyTimer);
+      btn.textContent = 'Copied';
+      if (typeof onCopied === 'function') onCopied();
+      btn._copyTimer = setTimeout(() => {
+        btn.textContent = btn.dataset.origLabel || btn.textContent;
+        btn._copyTimer = null;
+      }, 1400);
+    }).catch(() => {
+      setFeedback('Could not access clipboard — copy the prompt manually.', true);
+    });
+  }
+  $('launch-copy-prompt').addEventListener('click', () => {
+    const plan = computePlan();
+    const text = buildClipboardPrompt(plan);
+    if (!text) {
+      setFeedback('Enter a prompt or attach context first.', true);
+      $('launch-prompt').focus();
+      return;
+    }
+    const msg = plan.items.length > 0
+      ? 'Copied prompt with 23step MCP context to clipboard — paste into any agent to launch.'
+      : 'Copied prompt to clipboard — paste into any agent to launch.';
+    copyWithFlash($('launch-copy-prompt'), text, () => setFeedback(msg, false));
+  });
   $('launch-copy-cmd').addEventListener('click', () => copyWithFlash($('launch-copy-cmd'), $('launch-cmd-preview').textContent));
   $('launch-copy-daemon').addEventListener('click', () => copyWithFlash($('launch-copy-daemon'), $('launch-daemon-cmd').textContent));
   $('launch-copy-install').addEventListener('click', () => copyWithFlash($('launch-copy-install'), state.installCmd));

@@ -79,7 +79,7 @@ func (s *Store) upsertHostHarnessLocked(ctx context.Context, hostname, rawHarnes
 	)
 }
 
-// TouchHostDaemon records a daemon heartbeat for hostname.
+// TouchHostDaemon records a CLI launch daemon heartbeat for hostname.
 func (s *Store) TouchHostDaemon(ctx context.Context, hostname, cliVersion string, machineID ...string) error {
 	hostClean := contract.CleanHostname(hostname)
 	hostKey := contract.NormalizeHostname(hostClean)
@@ -112,6 +112,116 @@ func (s *Store) TouchHostDaemon(ctx context.Context, hostname, cliVersion string
 		hostKey, hostClean, mid, ver, now.Format(time.RFC3339Nano), now.Unix(),
 	)
 	return err
+}
+
+// TouchHostSidecar records an Antigravity App sidecar heartbeat for hostname
+// without altering the CLI launch daemon heartbeat columns. Returns becameOnline=true
+// when the host transitioned from offline to online so callers can push an SSE update.
+func (s *Store) TouchHostSidecar(ctx context.Context, hostname, cliVersion string, machineID ...string) (bool, error) {
+	hostClean := contract.CleanHostname(hostname)
+	hostKey := contract.NormalizeHostname(hostClean)
+	if hostKey == "" {
+		return false, fmt.Errorf("hostname is required")
+	}
+	ver := strings.TrimSpace(cliVersion)
+	if len(ver) > 80 {
+		ver = ver[:80]
+	}
+	mid := ""
+	if len(machineID) > 0 {
+		cand := strings.TrimSpace(machineID[0])
+		if contract.IsSafeLaunchID(cand) {
+			mid = cand
+		}
+	}
+	now := time.Now().UTC()
+	nowUnix := now.Unix()
+	nowISO := now.Format(time.RFC3339Nano)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var prevUnix int64
+	_ = s.db.QueryRowContext(ctx, `SELECT sidecar_last_seen_unix FROM host_daemons WHERE host_key = ?`, hostKey).Scan(&prevUnix)
+	wasOnline := prevUnix > 0 && nowUnix-toUnixSeconds(prevUnix) <= contract.DaemonOnlineWindowSeconds
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO host_daemons (host_key, hostname, machine_id, cli_version, last_seen_at, last_seen_unix, sidecar_last_seen_at, sidecar_last_seen_unix)
+		VALUES (?, ?, ?, ?, '', 0, ?, ?)
+		ON CONFLICT(host_key) DO UPDATE SET
+			hostname = CASE WHEN excluded.hostname != '' THEN excluded.hostname ELSE host_daemons.hostname END,
+			machine_id = CASE WHEN excluded.machine_id != '' THEN excluded.machine_id ELSE host_daemons.machine_id END,
+			cli_version = CASE WHEN excluded.cli_version != '' THEN excluded.cli_version ELSE host_daemons.cli_version END,
+			sidecar_last_seen_at = excluded.sidecar_last_seen_at,
+			sidecar_last_seen_unix = excluded.sidecar_last_seen_unix`,
+		hostKey, hostClean, mid, ver, nowISO, nowUnix,
+	)
+	if err != nil {
+		return false, err
+	}
+	return !wasOnline, nil
+}
+
+// OnlineSidecarHosts returns the normalized host keys whose 23step sidecar has
+// heartbeated within DaemonOnlineWindowSeconds.
+func (s *Store) OnlineSidecarHosts(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	nowUnix := time.Now().UTC().Unix()
+	cutoff := nowUnix - contract.DaemonOnlineWindowSeconds
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.QueryContext(ctx, `SELECT host_key, sidecar_last_seen_unix FROM host_daemons WHERE sidecar_last_seen_unix > 0`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var hk string
+		var ts int64
+		if err := rows.Scan(&hk, &ts); err != nil {
+			continue
+		}
+		key := contract.NormalizeHostname(hk)
+		if key != "" && toUnixSeconds(ts) >= cutoff {
+			out[key] = true
+		}
+	}
+	return out
+}
+
+// ObservedHostHarnesses returns canonical harness IDs recorded on hostKey.
+func (s *Store) ObservedHostHarnesses(ctx context.Context, hostKey string) []string {
+	key := contract.NormalizeHostname(hostKey)
+	if key == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(raw string) {
+		info := contract.CanonicalLaunchHarness(raw)
+		if info.ID != "" && !seen[info.ID] {
+			seen[info.ID] = true
+			out = append(out, info.ID)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rows, err := s.db.QueryContext(ctx, `SELECT harness FROM host_harnesses WHERE host_key = ?`, key); err == nil {
+		for rows.Next() {
+			var h string
+			if rows.Scan(&h) == nil {
+				add(h)
+			}
+		}
+		_ = rows.Close()
+	}
+	if rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT harness FROM runs WHERE lower(TRIM(hostname)) = ? AND TRIM(harness) != ''`, key); err == nil {
+		for rows.Next() {
+			var h string
+			if rows.Scan(&h) == nil {
+				add(h)
+			}
+		}
+		_ = rows.Close()
+	}
+	return out
 }
 
 // ListHostHarnesses returns all hosts observed in this local store (persisted host_harnesses
@@ -356,23 +466,26 @@ func (s *Store) ListHostHarnesses(ctx context.Context, localHostKey, localVersio
 		}
 	}
 
-	// 3. Daemon heartbeat rows.
+	// 3. Daemon & sidecar heartbeat rows.
 	nowUnix := time.Now().UTC().Unix()
-	dRows, err := s.db.QueryContext(ctx, `SELECT host_key, machine_id, cli_version, last_seen_at, last_seen_unix FROM host_daemons`)
+	dRows, err := s.db.QueryContext(ctx, `SELECT host_key, machine_id, cli_version, last_seen_at, last_seen_unix, sidecar_last_seen_at, sidecar_last_seen_unix FROM host_daemons`)
 	if err == nil {
 		for dRows.Next() {
-			var hk, mid, ver, lastAt string
-			var lastUnix int64
-			if err := dRows.Scan(&hk, &mid, &ver, &lastAt, &lastUnix); err != nil {
+			var hk, mid, ver, lastAt, scLastAt string
+			var lastUnix, scLastUnix int64
+			if err := dRows.Scan(&hk, &mid, &ver, &lastAt, &lastUnix, &scLastAt, &scLastUnix); err != nil {
 				break
 			}
 			key := contract.NormalizeHostname(hk)
 			if h, ok := hosts[key]; ok {
 				sec := toUnixSeconds(lastUnix)
+				scSec := toUnixSeconds(scLastUnix)
 				h.summary.DaemonLastSeenAt = lastAt
 				h.summary.DaemonCLIVersion = ver
 				h.summary.DaemonMachineID = strings.TrimSpace(mid)
 				h.summary.DaemonOnline = sec > 0 && nowUnix-sec <= contract.DaemonOnlineWindowSeconds
+				h.summary.SidecarLastSeenAt = scLastAt
+				h.summary.SidecarOnline = scSec > 0 && nowUnix-scSec <= contract.DaemonOnlineWindowSeconds
 			}
 		}
 		_ = dRows.Close()

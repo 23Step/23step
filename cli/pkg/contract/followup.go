@@ -18,25 +18,82 @@ const (
 // FollowUpAction describes how an inline follow-up prompt from the Live Widget,
 // Desktop Overlay, or Replay UI will be delivered for a completed run/session.
 type FollowUpAction struct {
-	Available      bool   `json:"available,omitempty"`
-	Transport      string `json:"transport,omitempty"`       // "sidecar" or "launch"
-	NativeResume   bool   `json:"native_resume,omitempty"`   // true for Antigravity App sidecar or native CLI resume
-	Badge          string `json:"badge,omitempty"`           // short badge shown beside the inline composer
-	Hint           string `json:"hint,omitempty"`            // explanatory tooltip / helper copy
-	LaunchHref     string `json:"launch_href,omitempty"`     // escape-hatch link to /app/launch?...
-	SessionID      string `json:"session_id,omitempty"`
-	RunID          string `json:"run_id,omitempty"`
-	ConversationID string `json:"conversation_id,omitempty"`
-	Hostname       string `json:"hostname,omitempty"`
-	Harness        string `json:"harness,omitempty"`
-	Workspace      string `json:"workspace,omitempty"`
+	Available        bool   `json:"available,omitempty"`
+	Transport        string `json:"transport,omitempty"`          // "sidecar" or "launch"
+	NativeResume     bool   `json:"native_resume,omitempty"`      // true for Antigravity App sidecar or native CLI resume
+	Badge            string `json:"badge,omitempty"`              // short badge shown beside the inline composer
+	Hint             string `json:"hint,omitempty"`               // explanatory tooltip / helper copy
+	LaunchHref       string `json:"launch_href,omitempty"`        // escape-hatch link to /app/launch?...
+	SessionID        string `json:"session_id,omitempty"`
+	RunID            string `json:"run_id,omitempty"`
+	ConversationID   string `json:"conversation_id,omitempty"`
+	Hostname         string `json:"hostname,omitempty"`
+	Harness          string `json:"harness,omitempty"`
+	Workspace        string `json:"workspace,omitempty"`
+	SidecarOnline    bool   `json:"sidecar_online,omitempty"`     // true when 23step sidecar has heartbeated recently on Hostname
+	SidecarInstalled *bool  `json:"sidecar_installed,omitempty"`  // local server only: whether sidecar.json exists
+	SidecarEnabled   *bool  `json:"sidecar_enabled,omitempty"`    // local server only: whether config.json enables sidecar
+	SidecarSetupCmd  string `json:"sidecar_setup_cmd,omitempty"`  // exact CLI command to install sidecar for this server
+	SidecarSetupHint string `json:"sidecar_setup_hint,omitempty"` // human-readable guidance when sidecar is offline
+}
+
+// FollowUpOptions provides live host/sidecar status when building a FollowUpAction.
+type FollowUpOptions struct {
+	SidecarStatusKnown   bool
+	SidecarOnline        bool
+	SidecarInstalled     *bool
+	SidecarEnabled       *bool
+	SidecarSetupCmd      string // e.g. "23step sidecar install --local" or "23step sidecar install"
+	CLIFallbackAvailable *bool  // nil = unknown/assume available; false = no CLI runner available
+	CLIFallbackBadge     string // optional override (e.g. "Continues via CLI + MCP" when agy isn't installed)
+}
+
+// FormatSidecarOfflineHint returns concise setup guidance when an Antigravity App
+// sidecar is offline on hostname.
+func FormatSidecarOfflineHint(installed, enabled *bool, setupCmd string) string {
+	cmd := strings.TrimSpace(setupCmd)
+	if cmd == "" {
+		cmd = "23step sidecar install"
+	}
+	if installed != nil && *installed && enabled != nil && *enabled {
+		return "Antigravity App sidecar is installed but offline — restart Antigravity App to start it."
+	}
+	return fmt.Sprintf("For native Antigravity App delivery, run `%s` and restart Antigravity App.", cmd)
+}
+
+// FormatSidecarOfflineError returns an actionable HTTP error message when a
+// sidecar follow-up cannot be queued because no sidecar is connected on hostname.
+func FormatSidecarOfflineError(hostname string, installed, enabled *bool, setupCmd string, noCLIFallback bool) string {
+	host := CleanHostname(hostname)
+	if host == "" {
+		host = "this host"
+	}
+	cmd := strings.TrimSpace(setupCmd)
+	if cmd == "" {
+		cmd = "23step sidecar install"
+	}
+	suffix := ", or choose a CLI harness in Launch."
+	if noCLIFallback {
+		suffix = " (no CLI-launchable harness is available for fallback)."
+	}
+	if installed != nil && *installed && enabled != nil && *enabled {
+		return fmt.Sprintf("Antigravity App sidecar is installed on %s but not connected. Restart Antigravity App to start it%s", host, suffix)
+	}
+	return fmt.Sprintf("Antigravity App sidecar is not installed or running on %s. Run `%s` and restart Antigravity App%s", host, cmd, suffix)
 }
 
 // BuildFollowUpAction computes the inline follow-up delivery descriptor for a
-// session or run. Only owned Antigravity App UI sessions use the Antigravity
-// sidecar transport (`agentapi send-message`); every other harness and shared
-// teammate session routes through POST /app/launch.
+// session or run without live host sidecar status (assumes sidecar eligibility
+// for owned Antigravity App sessions). Prefer BuildFollowUpActionWithOptions
+// whenever the server knows host sidecar/CLI availability.
 func BuildFollowUpAction(sessionID, conversationID, runID, harness, hostname, workspace string, isMine bool) FollowUpAction {
+	return BuildFollowUpActionWithOptions(sessionID, conversationID, runID, harness, hostname, workspace, isMine, FollowUpOptions{})
+}
+
+// BuildFollowUpActionWithOptions computes the inline follow-up delivery descriptor
+// taking live sidecar liveness and CLI fallback availability into account so
+// follow-ups never silently queue into an unclaimable pending sidecar job.
+func BuildFollowUpActionWithOptions(sessionID, conversationID, runID, harness, hostname, workspace string, isMine bool, opt FollowUpOptions) FollowUpAction {
 	sid := cleanLaunchRef(sessionID)
 	rid := cleanLaunchRef(runID)
 	conv := cleanLaunchRef(conversationID)
@@ -65,21 +122,80 @@ func BuildFollowUpAction(sessionID, conversationID, runID, harness, hostname, wo
 		harID = strings.TrimSpace(harness)
 	}
 
-	// Antigravity App UI conversations use the Antigravity sidecar (`agentapi send-message`).
+	// Antigravity App UI conversations use the Antigravity sidecar (`agentapi send-message --as-user`).
 	if isMine && info.ID == "antigravity-app" && NormalizeHostname(cleanHost) != "" && IsSafeLaunchID(resolvedConv) {
+		setupCmd := strings.TrimSpace(opt.SidecarSetupCmd)
+		if setupCmd == "" {
+			setupCmd = "23step sidecar install"
+		}
+		if !opt.SidecarStatusKnown || opt.SidecarOnline {
+			out := FollowUpAction{
+				Available:      true,
+				Transport:      FollowUpTransportSidecar,
+				NativeResume:   true,
+				Badge:          "Sends to Antigravity App",
+				Hint:           "Delivers your follow-up directly into this Antigravity App conversation via the 23step sidecar.",
+				LaunchHref:     ll.Href,
+				SessionID:      sid,
+				RunID:          rid,
+				ConversationID: resolvedConv,
+				Hostname:       cleanHost,
+				Harness:        "antigravity-app",
+				Workspace:      cleanWS,
+				SidecarOnline:  opt.SidecarOnline,
+			}
+			if !opt.SidecarStatusKnown {
+				out.SidecarSetupCmd = setupCmd
+			}
+			return out
+		}
+
+		// Sidecar is known to be offline on cleanHost.
+		setupHint := FormatSidecarOfflineHint(opt.SidecarInstalled, opt.SidecarEnabled, setupCmd)
+		cliFallback := opt.CLIFallbackAvailable == nil || *opt.CLIFallbackAvailable
+		if cliFallback {
+			badge := strings.TrimSpace(opt.CLIFallbackBadge)
+			if badge == "" {
+				badge = "Continues via agy + MCP"
+			}
+			return FollowUpAction{
+				Available:        true,
+				Transport:        FollowUpTransportLaunch,
+				NativeResume:     false,
+				Badge:            badge,
+				Hint:             "Antigravity App sidecar is offline — continues via CLI + 23step MCP instead.",
+				LaunchHref:       ll.Href,
+				SessionID:        sid,
+				RunID:            rid,
+				ConversationID:   resolvedConv,
+				Hostname:         cleanHost,
+				Harness:          "antigravity-app",
+				Workspace:        cleanWS,
+				SidecarOnline:    false,
+				SidecarInstalled: opt.SidecarInstalled,
+				SidecarEnabled:   opt.SidecarEnabled,
+				SidecarSetupCmd:  setupCmd,
+				SidecarSetupHint: setupHint,
+			}
+		}
 		return FollowUpAction{
-			Available:      true,
-			Transport:      FollowUpTransportSidecar,
-			NativeResume:   true,
-			Badge:          "Sends to Antigravity App",
-			Hint:           "Delivers your follow-up directly into this Antigravity App conversation via the 23step sidecar.",
-			LaunchHref:     ll.Href,
-			SessionID:      sid,
-			RunID:          rid,
-			ConversationID: resolvedConv,
-			Hostname:       cleanHost,
-			Harness:        "antigravity-app",
-			Workspace:      cleanWS,
+			Available:        true,
+			Transport:        FollowUpTransportSidecar,
+			NativeResume:     true,
+			Badge:            "Antigravity sidecar offline",
+			Hint:             setupHint,
+			LaunchHref:       ll.Href,
+			SessionID:        sid,
+			RunID:            rid,
+			ConversationID:   resolvedConv,
+			Hostname:         cleanHost,
+			Harness:          "antigravity-app",
+			Workspace:        cleanWS,
+			SidecarOnline:    false,
+			SidecarInstalled: opt.SidecarInstalled,
+			SidecarEnabled:   opt.SidecarEnabled,
+			SidecarSetupCmd:  setupCmd,
+			SidecarSetupHint: setupHint,
 		}
 	}
 
@@ -132,7 +248,7 @@ func BuildFollowUpAction(sessionID, conversationID, runID, harness, hostname, wo
 // FormatSidecarCommandPreview formats a safe display preview for an Antigravity App
 // sidecar follow-up delivery command.
 func FormatSidecarCommandPreview(convID, prompt string) string {
-	return FormatCLICommandPreview("", "agentapi", []string{"send-message", strings.TrimSpace(convID), strings.TrimSpace(prompt)})
+	return FormatCLICommandPreview("", "agentapi", []string{"send-message", "--as-user", "--", strings.TrimSpace(convID), strings.TrimSpace(prompt)})
 }
 
 // ResolveSidecarFollowUpPlan returns a LaunchModeSidecar plan when targetHost and

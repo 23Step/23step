@@ -80,6 +80,10 @@ type UserHostSummary struct {
 	DaemonLastSeenAt string              `json:"daemon_last_seen_at,omitempty"`
 	DaemonCLIVersion string              `json:"daemon_cli_version,omitempty"`
 	DaemonMachineID  string              `json:"daemon_machine_id,omitempty"`
+	SidecarOnline    bool                `json:"sidecar_online,omitempty"`
+	SidecarLastSeenAt string             `json:"sidecar_last_seen_at,omitempty"`
+	SidecarInstalled *bool               `json:"sidecar_installed,omitempty"`
+	SidecarEnabled   *bool               `json:"sidecar_enabled,omitempty"`
 	Harnesses        []HostHarnessRecord `json:"harnesses"`
 	Workspaces       []string            `json:"workspaces,omitempty"`
 }

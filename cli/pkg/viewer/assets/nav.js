@@ -8304,7 +8304,8 @@
       delete followUpPending[key];
       if (res.ok) {
         delete followUpDrafts[key];
-        var isSidecar = (res.data && res.data.launch && res.data.launch.mode === "sidecar") || fu.transport === "sidecar";
+        var launchObj = res.data && res.data.launch ? res.data.launch : null;
+        var isSidecar = launchObj ? (launchObj.mode === "sidecar") : (fu.transport === "sidecar");
         followUpStatus[key] = {
           kind: "ok",
           text: isSidecar ? "Sent to Antigravity App \u2713" : "Launched follow-up \u2713",
@@ -8364,7 +8365,8 @@
     head.className = "fu-head";
 
     var badge = document.createElement("span");
-    var badgeCls = fu.transport === "sidecar" ? "is-sidecar" : (fu.native_resume ? "is-native" : "is-mcp");
+    var isOfflineSidecar = fu.transport === "sidecar" && fu.sidecar_online === false && !!fu.sidecar_setup_hint;
+    var badgeCls = isOfflineSidecar ? "is-offline" : (fu.transport === "sidecar" ? "is-sidecar" : (fu.native_resume ? "is-native" : "is-mcp"));
     badge.className = "fu-badge " + badgeCls;
     badge.textContent = fu.badge || "Follow up";
     if (fu.hint) badge.title = fu.hint;
@@ -8395,6 +8397,23 @@
 
     head.appendChild(headActions);
     wrap.appendChild(head);
+
+    if (!fu.sidecar_online && (fu.sidecar_setup_cmd || fu.sidecar_setup_hint)) {
+      var scNote = document.createElement("div");
+      scNote.className = "fu-sidecar-note" + (isOfflineSidecar ? " is-warn" : "");
+      if (fu.sidecar_installed && fu.sidecar_enabled) {
+        scNote.textContent = "Sidecar installed but offline \u2014 restart Antigravity App for native delivery.";
+      } else if (fu.sidecar_setup_cmd) {
+        scNote.appendChild(document.createTextNode("Native Antigravity App delivery: run "));
+        var scCode = document.createElement("code");
+        scCode.textContent = fu.sidecar_setup_cmd;
+        scNote.appendChild(scCode);
+        scNote.appendChild(document.createTextNode(" & restart Antigravity App."));
+      } else {
+        scNote.textContent = fu.sidecar_setup_hint;
+      }
+      wrap.appendChild(scNote);
+    }
 
     var isBusy = !!followUpPending[key];
     var ta = document.createElement("textarea");

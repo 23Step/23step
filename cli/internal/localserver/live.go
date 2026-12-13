@@ -880,6 +880,28 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		}
 	}
 	now := time.Now().UTC()
+	localHostKey := contract.NormalizeHostname(s.currentLocalHostname())
+	var (
+		onlineSidecars       map[string]bool
+		localSidecarChecked  bool
+		localSidecarInst     *bool
+		localSidecarEn       *bool
+		localCLIAvail        *bool
+		localCLIBadge        string
+	)
+	resolveFollowUpOpts := func(hostname string) contract.FollowUpOptions {
+		if onlineSidecars == nil {
+			onlineSidecars = s.store.OnlineSidecarHosts(ctx)
+		}
+		if !localSidecarChecked && localHostKey != "" && contract.NormalizeHostname(hostname) == localHostKey {
+			localSidecarChecked = true
+			localSidecarInst, localSidecarEn = s.localSidecarDiskStatus()
+			avail, badge := s.localCLIFallbackState(ctx, localHostKey)
+			localCLIAvail = &avail
+			localCLIBadge = badge
+		}
+		return s.localFollowUpOptionsForHost(hostname, onlineSidecars, localHostKey, localSidecarInst, localSidecarEn, localCLIAvail, localCLIBadge)
+	}
 	prefs := s.loadLocalLivePrefs(ctx)
 	var spbPtr *bool
 	var askPtr *bool
@@ -1106,7 +1128,13 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		}
 		var followUp *contract.FollowUpAction
 		if !r.IsBackground && !running {
-			fu := contract.BuildFollowUpAction(r.SessionID, r.ConversationID, r.ID, harness, firstNonEmpty(r.Hostname, st.Hostname), wsOut, true)
+			fuHost := firstNonEmpty(r.Hostname, st.Hostname)
+			var fu contract.FollowUpAction
+			if contract.CanonicalLaunchHarness(harness).ID == "antigravity-app" {
+				fu = contract.BuildFollowUpActionWithOptions(r.SessionID, r.ConversationID, r.ID, harness, fuHost, wsOut, true, resolveFollowUpOpts(fuHost))
+			} else {
+				fu = contract.BuildFollowUpAction(r.SessionID, r.ConversationID, r.ID, harness, fuHost, wsOut, true)
+			}
 			if fu.Available {
 				followUp = &fu
 			}

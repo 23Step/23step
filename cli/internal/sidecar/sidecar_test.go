@@ -123,8 +123,26 @@ func TestDeliverJobExecutesAgentAPIDirectlyAndValidatesInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotLines := strings.Split(strings.TrimSpace(string(gotArgsBytes)), "\n")
-	if len(gotLines) != 3 || gotLines[0] != "send-message" || gotLines[1] != "conv-abc" || gotLines[2] != "Add unit tests & verify $(echo pwned)" {
+	if len(gotLines) != 5 || gotLines[0] != "send-message" || gotLines[1] != "--as-user" || gotLines[2] != "--" || gotLines[3] != "conv-abc" || gotLines[4] != "Add unit tests & verify $(echo pwned)" {
 		t.Fatalf("unexpected argv passed to agentapi: %q", gotLines)
+	}
+
+	// Prompts starting with '-' must still be passed safely after `--`.
+	dashJob := job
+	dashJob.Prompt = "- fix leading dash prompt"
+	dashJob.EffectivePrompt = "- fix leading dash prompt"
+	if err := DeliverJob(context.Background(), dashJob, DeliverOptions{
+		LookPath: func(file string) (string, error) { return stub, nil },
+	}); err != nil {
+		t.Fatalf("DeliverJob(dash prompt): %v", err)
+	}
+	gotDashBytes, err := os.ReadFile(argsOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotDash := strings.Split(strings.TrimSpace(string(gotDashBytes)), "\n")
+	if len(gotDash) != 5 || gotDash[2] != "--" || gotDash[4] != "- fix leading dash prompt" {
+		t.Fatalf("unexpected argv for dash prompt: %q", gotDash)
 	}
 
 	// Reject non-sidecar mode, non-antigravity-app harness, and unsafe flag-like conversation IDs.
@@ -250,5 +268,76 @@ func TestRunLoopClaimsOnlySidecarModeOnSSEWakeup(t *testing.T) {
 	}
 	if len(statusUpdates) < 2 || statusUpdates[len(statusUpdates)-1].Status != contract.LaunchStatusCompleted {
 		t.Fatalf("expected completed status update, got %+v", statusUpdates)
+	}
+}
+
+func TestResolveAgentAPICommandPrefersPATHAndPrefixesLanguageServerFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell stub")
+	}
+	tmp := t.TempDir()
+	pathDir := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(pathDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pathWrapper := filepath.Join(pathDir, "agentapi")
+	if err := os.WriteFile(pathWrapper, []byte("#!/bin/sh\necho wrapper\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lsArgsOut := filepath.Join(tmp, "ls-args.txt")
+	langServer := filepath.Join(tmp, "language_server")
+	if err := os.WriteFile(langServer, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+lsArgsOut+"\"\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. When both PATH agentapi and ANTIGRAVITY_AGENTAPI_EXE=language_server exist,
+	// PATH agentapi wins with no prefix args.
+	t.Setenv("PATH", pathDir)
+	t.Setenv("ANTIGRAVITY_AGENTAPI_EXE", langServer)
+	bin, prefix, err := ResolveAgentAPICommand(nil)
+	if err != nil {
+		t.Fatalf("ResolveAgentAPICommand(PATH+env): %v", err)
+	}
+	if bin != pathWrapper || len(prefix) != 0 {
+		t.Fatalf("got (%q, %v), want (%q, [])", bin, prefix, pathWrapper)
+	}
+
+	// 2. When PATH lacks agentapi and ANTIGRAVITY_AGENTAPI_EXE points to language_server,
+	// ResolveAgentAPICommand prepends the "agentapi" subcommand so DeliverJob never boots a bare server.
+	t.Setenv("PATH", filepath.Join(tmp, "empty-path"))
+	t.Setenv("HOME", tmp)
+	bin2, prefix2, err := ResolveAgentAPICommand(nil)
+	if err != nil {
+		t.Fatalf("ResolveAgentAPICommand(env fallback): %v", err)
+	}
+	if bin2 != langServer || len(prefix2) != 1 || prefix2[0] != "agentapi" {
+		t.Fatalf("got (%q, %v), want (%q, [agentapi])", bin2, prefix2, langServer)
+	}
+
+	job := contract.SessionLaunchJob{
+		ID:                   "lnch_ls_fallback",
+		Harness:              "antigravity-app",
+		Mode:                 contract.LaunchModeSidecar,
+		ResumeSessionID:      "gemini-agent-ls-1",
+		ResumeConversationID: "ls-1",
+		Prompt:               "Check fallback",
+		EffectivePrompt:      "Check fallback",
+	}
+	if err := DeliverJob(context.Background(), job, DeliverOptions{}); err != nil {
+		t.Fatalf("DeliverJob(language_server fallback): %v", err)
+	}
+	raw, err := os.ReadFile(lsArgsOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	want := []string{"agentapi", "send-message", "--as-user", "--", "ls-1", "Check fallback"}
+	if len(got) != len(want) {
+		t.Fatalf("got argv %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("argv[%d] = %q, want %q (full=%q)", i, got[i], want[i], got)
+		}
 	}
 }

@@ -297,7 +297,24 @@ func (s *Server) stepPage(w http.ResponseWriter, r *http.Request) {
 				launchesDisabled := s.accounts.OrgLaunchesDisabled(r.Context(), pStep.OrgID)
 				_, _, inPersp := s.activePerspective(r)
 				if !launchesDisabled && !inPersp {
-					if fu := contract.BuildFollowUpAction(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, cleanLocalWorkspacePath(doc.Workspace), isMine); fu.Available {
+					var fu contract.FollowUpAction
+					if isMine && contract.CanonicalLaunchHarness(doc.Harness).ID == "antigravity-app" {
+						sidecarOnline, daemonOnline := s.accounts.OnlineUserHostWorkers(r.Context(), pStep, effectiveEmail)
+						hk := tenant.NormalizeLaunchHostname(doc.Hostname)
+						cliAvail := len(daemonOnline) > 0
+						fu = contract.BuildFollowUpActionWithOptions(
+							doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, cleanLocalWorkspacePath(doc.Workspace), isMine,
+							contract.FollowUpOptions{
+								SidecarStatusKnown:   true,
+								SidecarOnline:        hk != "" && sidecarOnline[hk],
+								SidecarSetupCmd:      cloudSidecarSetupCmd(s.launchAPIHintURL(r)),
+								CLIFallbackAvailable: &cliAvail,
+							},
+						)
+					} else {
+						fu = contract.BuildFollowUpAction(doc.SessionID, doc.ConversationID, doc.RunID, doc.Harness, doc.Hostname, cleanLocalWorkspacePath(doc.Workspace), isMine)
+					}
+					if fu.Available {
 						doc.FollowUp = &fu
 					}
 				}

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -159,6 +160,103 @@ func filterLocalLaunchItems(items []contract.SessionLaunchContextItem, q, facet 
 	return out
 }
 
+func classifyClaimModes(modes []string) (hasSidecar bool, hasCLI bool) {
+	if len(modes) == 0 {
+		return false, true
+	}
+	for _, raw := range modes {
+		m := strings.ToLower(strings.TrimSpace(raw))
+		if m == "" {
+			continue
+		}
+		if m == contract.LaunchModeSidecar {
+			hasSidecar = true
+		} else {
+			hasCLI = true
+		}
+	}
+	if !hasSidecar && !hasCLI {
+		return false, true
+	}
+	return hasSidecar, hasCLI
+}
+
+func (s *Server) localSidecarDiskStatus() (*bool, *bool) {
+	home := strings.TrimSpace(s.launchHomeDir)
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil || strings.TrimSpace(home) == "" {
+			return nil, nil
+		}
+	}
+	installed := false
+	enabled := false
+	mPath := filepath.Join(home, ".gemini", "config", "sidecars", "23step-followup", "sidecar.json")
+	if raw, err := os.ReadFile(mPath); err == nil {
+		var m struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(raw, &m) == nil && strings.TrimSpace(m.Command) != "" {
+			installed = true
+		}
+	}
+	cPath := filepath.Join(home, ".gemini", "config", "config.json")
+	if raw, err := os.ReadFile(cPath); err == nil {
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) == nil {
+			if scs, ok := doc["sidecars"].(map[string]any); ok {
+				if entry, ok := scs["23step-followup"].(map[string]any); ok {
+					if en, ok := entry["enabled"].(bool); ok {
+						enabled = en
+					}
+				}
+			}
+		}
+	}
+	return &installed, &enabled
+}
+
+func (s *Server) localCLIFallbackState(ctx context.Context, hostKey string) (bool, string) {
+	if _, err := launcher.ResolveBinary("agy", s.launchHomeDir, s.launchLookPath); err == nil {
+		return true, "Continues via agy + MCP"
+	}
+	for _, h := range s.store.ObservedHostHarnesses(ctx, hostKey) {
+		info := contract.CanonicalLaunchHarness(h)
+		if info.CLILaunchable && info.Binary != "" {
+			if _, err := launcher.ResolveBinary(info.Binary, s.launchHomeDir, s.launchLookPath); err == nil {
+				return true, "Continues via CLI + MCP"
+			}
+		}
+		execInfo := contract.ExecutionLaunchHarness(h)
+		if execInfo.CLILaunchable && execInfo.Binary != "" && execInfo.Binary != info.Binary {
+			if _, err := launcher.ResolveBinary(execInfo.Binary, s.launchHomeDir, s.launchLookPath); err == nil {
+				if execInfo.Binary == "agy" {
+					return true, "Continues via agy + MCP"
+				}
+				return true, "Continues via CLI + MCP"
+			}
+		}
+	}
+	return false, ""
+}
+
+func (s *Server) localFollowUpOptionsForHost(hostname string, onlineSidecars map[string]bool, localHostKey string, localInst, localEn, localCLIAvail *bool, localCLIBadge string) contract.FollowUpOptions {
+	hk := contract.NormalizeHostname(hostname)
+	opt := contract.FollowUpOptions{
+		SidecarStatusKnown: true,
+		SidecarOnline:      hk != "" && onlineSidecars[hk],
+		SidecarSetupCmd:    "23step sidecar install --local",
+	}
+	if localHostKey != "" && hk == localHostKey {
+		opt.SidecarInstalled = localInst
+		opt.SidecarEnabled = localEn
+		opt.CLIFallbackAvailable = localCLIAvail
+		opt.CLIFallbackBadge = localCLIBadge
+	}
+	return opt
+}
+
 func (s *Server) buildLocalLaunchData(ctx context.Context, opts localLaunchQueryOpts) (map[string]any, error) {
 	localHost := s.currentLocalHostname()
 	localHostKey := contract.NormalizeHostname(localHost)
@@ -167,10 +265,13 @@ func (s *Server) buildLocalLaunchData(ctx context.Context, opts localLaunchQuery
 		return nil, err
 	}
 	if localHostKey != "" {
+		localInst, localEn := s.localSidecarDiskStatus()
 		for i := range hosts {
 			if hosts[i].HostKey != localHostKey {
 				continue
 			}
+			hosts[i].SidecarInstalled = localInst
+			hosts[i].SidecarEnabled = localEn
 			for j := range hosts[i].Harnesses {
 				har := &hosts[i].Harnesses[j]
 				if !har.CLILaunchable || har.Binary == "" {
@@ -619,12 +720,16 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		matchedHost    *contract.UserHostSummary
-		matchedHarness *contract.HostHarnessRecord
-		targetInfo     contract.LaunchHarnessInfo
-		targetHostKey  string
-		sidecarPlan    contract.SessionLaunchPlan
-		useSidecar     bool
+		matchedHost           *contract.UserHostSummary
+		matchedHarness        *contract.HostHarnessRecord
+		targetInfo            contract.LaunchHarnessInfo
+		targetHostKey         string
+		sidecarPlan           contract.SessionLaunchPlan
+		useSidecar            bool
+		sidecarOfflineHost    string
+		sidecarOfflineInst    *bool
+		sidecarOfflineEn      *bool
+		sidecarFallbackWanted bool
 	)
 	if req.PreferSidecar && !req.ForceNewWithMCP && len(ctxItems) == 1 && contract.CanonicalLaunchHarness(ctxItems[0].Harness).ID == "antigravity-app" {
 		wantHostKey := contract.NormalizeHostname(firstNonEmpty(strings.TrimSpace(req.Hostname), ctxItems[0].Hostname, localHost))
@@ -636,15 +741,28 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		}
 		if matchedHost != nil {
 			if sp, ok := contract.ResolveSidecarFollowUpPlan(matchedHost.Hostname, prompt, ctxItems); ok {
-				sidecarPlan = sp
-				useSidecar = true
-				targetInfo = contract.CanonicalLaunchHarness("antigravity-app")
-				targetHostKey = matchedHost.HostKey
-				for i := range matchedHost.Harnesses {
-					if matchedHost.Harnesses[i].Harness == "antigravity-app" {
-						matchedHarness = &matchedHost.Harnesses[i]
-						break
+				if matchedHost.SidecarOnline {
+					sidecarPlan = sp
+					useSidecar = true
+					targetInfo = contract.CanonicalLaunchHarness("antigravity-app")
+					targetHostKey = matchedHost.HostKey
+					for i := range matchedHost.Harnesses {
+						if matchedHost.Harnesses[i].Harness == "antigravity-app" {
+							matchedHarness = &matchedHost.Harnesses[i]
+							break
+						}
 					}
+				} else {
+					sidecarOfflineHost = matchedHost.Hostname
+					if localHostKey != "" && matchedHost.HostKey == localHostKey {
+						sidecarOfflineInst, sidecarOfflineEn = s.localSidecarDiskStatus()
+					}
+					if !req.AutoResolveTarget {
+						writeJSONErr(w, http.StatusConflict, contract.FormatSidecarOfflineError(sidecarOfflineHost, sidecarOfflineInst, sidecarOfflineEn, "23step sidecar install --local", false))
+						return
+					}
+					sidecarFallbackWanted = true
+					matchedHost = nil
 				}
 			} else {
 				matchedHost = nil
@@ -659,10 +777,16 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 				}
 				for j := range hosts[i].Harnesses {
 					har := &hosts[i].Harnesses[j]
-					if !har.CLILaunchable || har.Binary == "" {
+					bin := ""
+					if har.CLILaunchable && har.Binary != "" {
+						bin = har.Binary
+					} else if execInfo := contract.ExecutionLaunchHarness(har.Harness); execInfo.CLILaunchable && execInfo.Binary != "" {
+						bin = execInfo.Binary
+					}
+					if bin == "" {
 						continue
 					}
-					_, berr := launcher.ResolveBinary(har.Binary, s.launchHomeDir, s.launchLookPath)
+					_, berr := launcher.ResolveBinary(bin, s.launchHomeDir, s.launchLookPath)
 					avail := berr == nil
 					har.CLIAvailable = &avail
 				}
@@ -681,6 +805,10 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		}
 		matchedHost, matchedHarness, targetInfo = contract.ResolveAutoLaunchTarget(hosts, prefHost, prefHarness)
 		if matchedHost == nil || matchedHarness == nil || targetInfo.ID == "" {
+			if sidecarFallbackWanted {
+				writeJSONErr(w, http.StatusConflict, contract.FormatSidecarOfflineError(sidecarOfflineHost, sidecarOfflineInst, sidecarOfflineEn, "23step sidecar install --local", true))
+				return
+			}
 			writeJSONErr(w, http.StatusBadRequest, "no CLI-launchable harness is available for auto-launch; open the Launch tab to choose a harness")
 			return
 		}
@@ -776,6 +904,9 @@ func (s *Server) handlePostLaunch(w http.ResponseWriter, r *http.Request) {
 		preview = contract.FormatSidecarCommandPreview(plan.ResumeConversationID, plan.EffectivePrompt)
 	} else {
 		plan = contract.ResolveSessionLaunchPlan(matchedHost.Hostname, targetInfo.ID, prompt, ctxItems, req.ForceNewWithMCP)
+		if sidecarFallbackWanted && strings.TrimSpace(sidecarOfflineHost) != "" {
+			plan.Reason = fmt.Sprintf("Antigravity App sidecar is offline on %s; %s", sidecarOfflineHost, plan.Reason)
+		}
 		execInfo = contract.ExecutionLaunchHarness(targetInfo.ID)
 		_, _, preview, err = contract.BuildCLILaunchSpec(targetInfo.ID, ws, strings.TrimSpace(req.Model), permMode, plan.ResumeConversationID, plan.EffectivePrompt)
 		if err != nil {
@@ -1095,9 +1226,22 @@ func (s *Server) handleClaimSessionLaunches(w http.ResponseWriter, r *http.Reque
 		writeJSONErr(w, http.StatusBadRequest, "invalid machine_id")
 		return
 	}
-	if err := s.store.TouchHostDaemon(r.Context(), req.Hostname, req.CLIVersion, machineID); err != nil {
-		writeJSONErr(w, http.StatusInternalServerError, err.Error())
-		return
+	hasSidecar, hasCLI := classifyClaimModes(req.Modes)
+	if hasCLI {
+		if err := s.store.TouchHostDaemon(r.Context(), req.Hostname, req.CLIVersion, machineID); err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if hasSidecar {
+		becameOnline, err := s.store.TouchHostSidecar(r.Context(), req.Hostname, req.CLIVersion, machineID)
+		if err != nil {
+			writeJSONErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if becameOnline && s.hub != nil {
+			s.hub.notifyReason("launch_updated")
+		}
 	}
 	claimed, err := s.store.ClaimSessionLaunchesWithModes(r.Context(), req.Hostname, req.Limit, machineID, req.Modes)
 	if err != nil {

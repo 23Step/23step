@@ -175,7 +175,55 @@ func TestCloudFollowUpSidecarOnlyForOwnedAntigravityAppAndModeClaimIsolation(t *
 		t.Fatalf("syncUpdatedSessionShares: %v", err)
 	}
 
-	// 2. Verify Live Snapshot follow-up transport routing for Alice.
+	// 2a. Before Alice's sidecar connects (and with no CLI daemon online), POST /app/launch with
+	// prefer_sidecar=true returns 409 Conflict instead of silently queueing a stuck pending sidecar job,
+	// and live snapshot shows Antigravity sidecar offline + install command.
+	lOffResp, lOffBody := postBearer(aliceKey, "/app/launch", contract.CreateSessionLaunchRequest{
+		Prompt:            "Should fail fast while sidecar offline",
+		ContextSessions:   []string{agySess},
+		AutoResolveTarget: true,
+		PreferSidecar:     true,
+	})
+	if lOffResp.StatusCode != http.StatusConflict || !strings.Contains(lOffBody, "23step sidecar install") {
+		t.Fatalf("expected 409 with sidecar install hint when offline, got status=%d body=%s", lOffResp.StatusCode, lOffBody)
+	}
+	snapOffResp := sessionReq(t, http.MethodGet, ts.URL+"/app/live/snapshot", "", testOwner)
+	snapOffBody := readBody(t, snapOffResp)
+	var snapOff livePayload
+	if err := json.Unmarshal([]byte(snapOffBody), &snapOff); err != nil {
+		t.Fatalf("decode offline snapshot: %v", err)
+	}
+	for _, ag := range snapOff.Agents {
+		if ag.RunID == agyRuns[0].ID {
+			if ag.FollowUp == nil || ag.FollowUp.SidecarOnline || ag.FollowUp.Badge != "Antigravity sidecar offline" {
+				t.Fatalf("expected offline sidecar badge before heartbeat, got %+v", ag.FollowUp)
+			}
+		}
+	}
+
+	// Register Alice's Antigravity sidecar heartbeat (must mark SidecarOnline=true WITHOUT marking DaemonOnline=true).
+	hbResp, hbBody := postBearer(aliceKey, "/sessions/launches/claim", contract.ClaimSessionLaunchesRequest{
+		Hostname:   "alice-mac",
+		CLIVersion: "test-sidecar",
+		Limit:      4,
+		Modes:      []string{contract.LaunchModeSidecar},
+	})
+	if hbResp.StatusCode != http.StatusOK {
+		t.Fatalf("sidecar heartbeat status=%d body=%s", hbResp.StatusCode, hbBody)
+	}
+	hostsAfterSC, err := srv.accounts.ListUserHostsWithHarnesses(ctx, aliceP, testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hostsAfterSC {
+		if h.HostKey == "alice-mac" {
+			if !h.SidecarOnline || h.DaemonOnline {
+				t.Fatalf("expected sidecar_online=true and daemon_online=false after sidecar-only claim, got %+v", h)
+			}
+		}
+	}
+
+	// 2b. Verify Live Snapshot follow-up transport routing for Alice now that sidecar is online.
 	snapResp := sessionReq(t, http.MethodGet, ts.URL+"/app/live/snapshot", "", testOwner)
 	snapBody := readBody(t, snapResp)
 	if snapResp.StatusCode != http.StatusOK {
@@ -189,8 +237,8 @@ func TestCloudFollowUpSidecarOnlyForOwnedAntigravityAppAndModeClaimIsolation(t *
 	for _, ag := range snap.Agents {
 		byRun[ag.RunID] = ag.FollowUp
 	}
-	if fu := byRun[agyRuns[0].ID]; fu == nil || !fu.Available || fu.Transport != contract.FollowUpTransportSidecar || !fu.NativeResume || fu.Badge != "Sends to Antigravity App" {
-		t.Fatalf("expected sidecar followup for owned antigravity-app, got %+v", fu)
+	if fu := byRun[agyRuns[0].ID]; fu == nil || !fu.Available || fu.Transport != contract.FollowUpTransportSidecar || !fu.NativeResume || !fu.SidecarOnline || fu.Badge != "Sends to Antigravity App" {
+		t.Fatalf("expected online sidecar followup for owned antigravity-app, got %+v", fu)
 	}
 	if fu := byRun[claudeRuns[0].ID]; fu == nil || !fu.Available || fu.Transport != contract.FollowUpTransportLaunch || !fu.NativeResume {
 		t.Fatalf("expected launch/resume followup for owned claude-code, got %+v", fu)

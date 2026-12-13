@@ -1316,15 +1316,20 @@ test("Inline Follow-Up composer and quick-launch-followup IPC are wired across d
   const stylesSrc = fs.readFileSync(path.join(DESKTOP_DIR, "styles.css"), "utf8");
   assert.match(stylesSrc, /\.fu-composer\b/, "desktop/styles.css must style .fu-composer");
   assert.match(stylesSrc, /\.fu-badge\.is-sidecar\b/, "desktop/styles.css must style .fu-badge.is-sidecar");
+  assert.match(stylesSrc, /\.fu-badge\.is-offline\b/, "desktop/styles.css must style .fu-badge.is-offline");
+  assert.match(stylesSrc, /\.fu-sidecar-note\b/, "desktop/styles.css must style .fu-sidecar-note");
+  assert.match(rendererSrc, /fu\.sidecar_setup_cmd/, "renderer.js must surface sidecar_setup_cmd when sidecar is offline");
 
   const navSrc = fs.readFileSync(path.join(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "nav.js"), "utf8");
   assert.match(navSrc, /createFollowUpToggleButton\(/, "nav.js must define createFollowUpToggleButton");
   assert.match(navSrc, /renderFollowUpComposer\(/, "nav.js must define renderFollowUpComposer");
   assert.match(navSrc, /prefer_sidecar:\s*fu\.transport === "sidecar"/, "nav.js must pass prefer_sidecar only for sidecar transport");
   assert.match(navSrc, /isFocusedInFollowUp\(/, "nav.js must guard re-renders while typing in follow-up textarea");
+  assert.match(navSrc, /fu\.sidecar_setup_cmd/, "nav.js must surface sidecar_setup_cmd when sidecar is offline");
 
   const stepSrc = fs.readFileSync(path.join(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "step.js"), "utf8");
   assert.match(stepSrc, /function renderStepFollowUp\(/, "step.js must define renderStepFollowUp");
   assert.match(stepSrc, /data-step-followup/, "step.js must render Replay UI follow-up composer");
   assert.match(stepSrc, /prefer_sidecar:\s*fu\.transport === "sidecar"/, "step.js must pass prefer_sidecar only for sidecar transport");
+  assert.match(stepSrc, /fu\.sidecar_setup_cmd/, "step.js must render dynamic sidecar_setup_cmd rather than hardcoded cloud-only command");
 });

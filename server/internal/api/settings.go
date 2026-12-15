@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/23Step/23step/cli/pkg/contract"
 	"github.com/23Step/23step/cli/pkg/viewer"
 	"github.com/23Step/23step/server/internal/tenant"
 )
@@ -581,6 +582,7 @@ type webUIPrefs struct {
 	ShowLogo                   bool    `json:"showLogo"`
 	ShowProgressBar            bool    `json:"showProgressBar"`
 	AskIn23step                bool    `json:"askIn23step"`
+	AskIn23stepTimeoutSec      int     `json:"askIn23stepTimeoutSec"`
 	CommitReady                bool    `json:"commitReady"`
 	AutoLaunchCommitActions    bool    `json:"autoLaunchCommitActions"`
 	PanelWidthPx               int     `json:"panelWidthPx"`
@@ -638,6 +640,7 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 		ShowLogo:                   true,
 		ShowProgressBar:            false,
 		AskIn23step:                false,
+		AskIn23stepTimeoutSec:      contract.DefaultUserQuestionWaitSeconds,
 		CommitReady:                false,
 		AutoLaunchCommitActions:    false,
 		PanelWidthPx:               400,
@@ -668,6 +671,7 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 		ShowLogo                   *bool    `json:"showLogo"`
 		ShowProgressBar            *bool    `json:"showProgressBar"`
 		AskIn23step                *bool    `json:"askIn23step"`
+		AskIn23stepTimeoutSec      *float64 `json:"askIn23stepTimeoutSec"`
 		CommitReady                *bool    `json:"commitReady"`
 		AutoLaunchCommitActions    *bool    `json:"autoLaunchCommitActions"`
 		PanelWidthPx               *float64 `json:"panelWidthPx"`
@@ -709,6 +713,9 @@ func sanitizeWebUIPrefs(raw json.RawMessage) (webUIPrefs, string) {
 	}
 	if src.AskIn23step != nil {
 		out.AskIn23step = *src.AskIn23step
+	}
+	if src.AskIn23stepTimeoutSec != nil {
+		out.AskIn23stepTimeoutSec = contract.ClampUserQuestionPrefTimeoutSeconds(int(math.Round(*src.AskIn23stepTimeoutSec)))
 	}
 	if src.CommitReady != nil {
 		out.CommitReady = *src.CommitReady
@@ -947,6 +954,7 @@ func (s *Server) saveLivePreferences(w http.ResponseWriter, r *http.Request) {
 		"ok":                         true,
 		"show_progress_bar":          cleaned.ShowProgressBar,
 		"ask_in_23step":              cleaned.AskIn23step,
+		"ask_in_23step_timeout_sec":  cleaned.AskIn23stepTimeoutSec,
 		"commit_ready":               cleaned.CommitReady,
 		"auto_launch_commit_actions": cleaned.AutoLaunchCommitActions,
 		"ui_prefs":                   cleaned,

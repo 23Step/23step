@@ -272,6 +272,7 @@
     showLogo: true,
     showProgressBar: false,
     askIn23step: false,
+    askIn23stepTimeoutSec: 60,
     commitReady: false,
     autoLaunchCommitActions: false,
     panelWidthPx: DEFAULT_PANEL_WIDTH,
@@ -442,6 +443,7 @@
       showLogo: typeof src.showLogo === "boolean" ? src.showLogo : DEFAULT_UI_PREFS.showLogo,
       showProgressBar: typeof src.showProgressBar === "boolean" ? src.showProgressBar : DEFAULT_UI_PREFS.showProgressBar,
       askIn23step: typeof src.askIn23step === "boolean" ? src.askIn23step : DEFAULT_UI_PREFS.askIn23step,
+      askIn23stepTimeoutSec: Math.round(clampNum(src.askIn23stepTimeoutSec, 15, 240, DEFAULT_UI_PREFS.askIn23stepTimeoutSec)),
       commitReady: typeof src.commitReady === "boolean" ? src.commitReady : DEFAULT_UI_PREFS.commitReady,
       autoLaunchCommitActions: typeof src.autoLaunchCommitActions === "boolean" ? src.autoLaunchCommitActions : DEFAULT_UI_PREFS.autoLaunchCommitActions,
       panelWidthPx: Math.round(clampNum(src.panelWidthPx, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH, DEFAULT_UI_PREFS.panelWidthPx)),
@@ -540,6 +542,7 @@
       String(!!body.notify_plugins),
       typeof body.show_progress_bar === "boolean" ? String(body.show_progress_bar) : "",
       typeof body.ask_in_23step === "boolean" ? String(body.ask_in_23step) : "",
+      typeof body.ask_in_23step_timeout_sec === "number" ? String(body.ask_in_23step_timeout_sec) : "",
       body.local_hostname || "",
       [q.plan_id || "", q.monthly_runs || 0, q.monthly_limit || 0, q.blocked_at || "", q.blocked_label || ""].join(":")
     ];
@@ -3554,8 +3557,8 @@
     dismissBtn.type = "button";
     dismissBtn.className = "uq-dismiss-btn";
     dismissBtn.setAttribute("data-uq-cancel", qid);
-    dismissBtn.title = "Dismiss question";
-    dismissBtn.setAttribute("aria-label", "Dismiss question");
+    dismissBtn.title = "Dismiss and answer in harness";
+    dismissBtn.setAttribute("aria-label", "Dismiss and answer in harness");
     dismissBtn.disabled = isBusy;
     dismissBtn.textContent = "\u00d7";
     dismissBtn.addEventListener("click", function (ev) {
@@ -3732,6 +3735,31 @@
       });
       footer.appendChild(submitAllBtn);
     }
+    var harnessFallbackLabel = (function (raw) {
+      var h = String(raw || "").trim().toLowerCase();
+      if (!h) return "Answer in harness";
+      if (h.indexOf("antigravity") !== -1) return "Answer in Antigravity";
+      if (h.indexOf("claude") !== -1) return "Answer in Claude Code";
+      if (h.indexOf("cursor") !== -1) return "Answer in Cursor";
+      if (h.indexOf("codex") !== -1) return "Answer in Codex";
+      if (h.indexOf("gemini") !== -1) return "Answer in Gemini CLI";
+      if (h.indexOf("copilot") !== -1) return "Answer in Copilot";
+      if (h.indexOf("cline") !== -1) return "Answer in Cline";
+      return "Answer in harness";
+    })(q.harness);
+    var harnessBtn = document.createElement("button");
+    harnessBtn.type = "button";
+    harnessBtn.className = "uq-harness-btn";
+    harnessBtn.setAttribute("data-uq-fallback", qid);
+    harnessBtn.disabled = isBusy;
+    harnessBtn.title = "Close here and ask directly in your coding harness";
+    harnessBtn.textContent = busyMode === "cancel" ? "Moving\u2026" : harnessFallbackLabel;
+    harnessBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitUserQuestionAnswer(q, [], true);
+    });
+    footer.appendChild(harnessBtn);
     if (q.open_url) {
       var openLink = document.createElement("a");
       openLink.className = "uq-open-link";
@@ -5427,6 +5455,14 @@
         persistLocalUIPrefs();
         syncUISettingsInputs();
         reconcileOpenShotPopWithPrefs();
+      }
+    }
+    if (typeof payload.ask_in_23step_timeout_sec === "number" && payload.ask_in_23step_timeout_sec > 0) {
+      var nextAskSec = Math.round(clampNum(payload.ask_in_23step_timeout_sec, 15, 240, DEFAULT_UI_PREFS.askIn23stepTimeoutSec));
+      if (Date.now() >= localAskIn23stepMutatedUntil && prefs.askIn23stepTimeoutSec !== nextAskSec) {
+        prefs.askIn23stepTimeoutSec = nextAskSec;
+        persistLocalUIPrefs();
+        syncUISettingsInputs();
       }
     }
     if (typeof payload.commit_ready === "boolean") {
@@ -8672,6 +8708,8 @@
       showLogoEl: document.getElementById("pref-show-logo"),
       showProgressEl: document.getElementById("pref-show-progress"),
       askIn23stepEl: document.getElementById("pref-ask-in-23step"),
+      askIn23stepTimeoutEl: document.getElementById("pref-ask-in-23step-timeout"),
+      valAskIn23stepTimeout: document.getElementById("val-ask-in-23step-timeout"),
       commitReadyEl: document.getElementById("pref-commit-ready"),
       autoLaunchCommitEl: document.getElementById("pref-auto-launch-commit-actions"),
       panelWidthEl: document.getElementById("pref-panel-width"),
@@ -8819,6 +8857,12 @@
     if (dom.showLogoEl) dom.showLogoEl.checked = prefs.showLogo !== false;
     if (dom.showProgressEl) dom.showProgressEl.checked = prefs.showProgressBar === true;
     if (dom.askIn23stepEl) dom.askIn23stepEl.checked = prefs.askIn23step === true;
+    if (dom.askIn23stepTimeoutEl) dom.askIn23stepTimeoutEl.value = String(prefs.askIn23stepTimeoutSec || DEFAULT_UI_PREFS.askIn23stepTimeoutSec);
+    if (dom.valAskIn23stepTimeout) dom.valAskIn23stepTimeout.textContent = String(Math.round(prefs.askIn23stepTimeoutSec || DEFAULT_UI_PREFS.askIn23stepTimeoutSec)) + "s";
+    var askDep = dom.uiSettingsCard.querySelectorAll("[data-ask-in-23step-dependent]");
+    for (var adi = 0; adi < askDep.length; adi++) {
+      askDep[adi].classList.toggle("is-popups-muted", prefs.askIn23step !== true);
+    }
     if (dom.commitReadyEl) dom.commitReadyEl.checked = prefs.commitReady === true;
     if (dom.autoLaunchCommitEl) dom.autoLaunchCommitEl.checked = prefs.autoLaunchCommitActions === true;
     syncCommitAutoLaunchCheckboxes();
@@ -8962,6 +9006,9 @@
       }
       if (typeof patch.askIn23step === "boolean" && patch.askIn23step !== prevAsk) {
         askExplicit = true;
+      }
+      if (typeof patch.askIn23stepTimeoutSec === "number" && patch.askIn23stepTimeoutSec !== prefs.askIn23stepTimeoutSec) {
+        localAskIn23stepMutatedUntil = Date.now() + 3000;
       }
       for (var pk in patch) {
         if (Object.prototype.hasOwnProperty.call(patch, pk)) merged[pk] = patch[pk];
@@ -9107,6 +9154,7 @@
             showLogo: d.showLogoEl ? !!d.showLogoEl.checked : true,
             showProgressBar: d.showProgressEl ? !!d.showProgressEl.checked : prefs.showProgressBar,
             askIn23step: d.askIn23stepEl ? !!d.askIn23stepEl.checked : prefs.askIn23step,
+            askIn23stepTimeoutSec: d.askIn23stepTimeoutEl ? Number(d.askIn23stepTimeoutEl.value) : prefs.askIn23stepTimeoutSec,
             commitReady: d.commitReadyEl ? !!d.commitReadyEl.checked : prefs.commitReady,
             autoLaunchCommitActions: d.autoLaunchCommitEl ? !!d.autoLaunchCommitEl.checked : prefs.autoLaunchCommitActions,
             panelWidthPx: d.panelWidthEl ? Number(d.panelWidthEl.value) : prefs.panelWidthPx,
@@ -9189,7 +9237,7 @@
             });
           })(settingsPresetBtns[spb]);
         }
-        var rangeInputs = [dom.panelWidthEl, dom.pulseDurEl, dom.blurRadiusEl, dom.flashCountEl, dom.flashSpeedEl, dom.shotSecEl, dom.doneSecEl];
+        var rangeInputs = [dom.askIn23stepTimeoutEl, dom.panelWidthEl, dom.pulseDurEl, dom.blurRadiusEl, dom.flashCountEl, dom.flashSpeedEl, dom.shotSecEl, dom.doneSecEl];
         for (var ri = 0; ri < rangeInputs.length; ri++) {
           if (rangeInputs[ri]) {
             rangeInputs[ri].addEventListener("input", function () {

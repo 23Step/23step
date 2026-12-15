@@ -294,6 +294,33 @@ func (d *DB) ResolveUserQuestion(ctx context.Context, p Principal, id string, an
 	return rec, err
 }
 
+// ExpireUserQuestion atomically transitions a still-pending question to timed_out.
+// If the user answered or canceled concurrently, it returns the latest resolved record with transitioned=false.
+func (d *DB) ExpireUserQuestion(ctx context.Context, orgID, id string) (contract.UserQuestionRecord, bool, error) {
+	var transitioned bool
+	err := d.queryOrg(ctx, orgID, func(tx sqlExec) error {
+		res, err := tx.ExecContext(ctx, d.rebind(`
+			UPDATE user_questions
+			SET status = 'timed_out'
+			WHERE org_id = ? AND id = ? AND status = 'pending'`), orgID, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			transitioned = true
+		}
+		return nil
+	})
+	if err != nil {
+		return contract.UserQuestionRecord{}, false, err
+	}
+	rec, err := d.GetUserQuestion(ctx, orgID, id)
+	if err != nil {
+		return contract.UserQuestionRecord{}, false, err
+	}
+	return rec, transitioned, nil
+}
+
 // PruneOldUserQuestions deletes resolved or expired interactive questions older
 // than cutoffUnix for orgID so the user_questions table stays bounded.
 func (d *DB) PruneOldUserQuestions(ctx context.Context, orgID string, cutoffUnix int64) (int64, error) {
@@ -329,4 +356,17 @@ func (d *DB) UserAskIn23stepEnabled(ctx context.Context, orgID, email string) bo
 		return false
 	}
 	return prefs.AskIn23step
+}
+
+// UserAskIn23stepTimeoutSeconds returns the user's configured ask_user_in_23step
+// wait timeout in seconds, defaulting to contract.DefaultUserQuestionWaitSeconds.
+func (d *DB) UserAskIn23stepTimeoutSeconds(ctx context.Context, orgID, email string) int {
+	if d == nil || strings.TrimSpace(orgID) == "" || strings.TrimSpace(email) == "" {
+		return contract.DefaultUserQuestionWaitSeconds
+	}
+	prefs, err := d.MemberNotifications(ctx, orgID, email)
+	if err != nil || !prefs.HasAskIn23stepTimeoutSec || prefs.AskIn23stepTimeoutSec <= 0 {
+		return contract.DefaultUserQuestionWaitSeconds
+	}
+	return contract.ClampUserQuestionPrefTimeoutSeconds(prefs.AskIn23stepTimeoutSec)
 }

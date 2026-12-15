@@ -126,6 +126,7 @@ type LiveSnapshot struct {
 	NotifyBackground        *bool                         `json:"notify_background,omitempty"`
 	ShowProgressBar         *bool                         `json:"show_progress_bar,omitempty"`
 	AskIn23step             *bool                         `json:"ask_in_23step,omitempty"`
+	AskIn23stepTimeoutSec   *int                          `json:"ask_in_23step_timeout_sec,omitempty"`
 	CommitReady             *bool                         `json:"commit_ready,omitempty"`
 	AutoLaunchCommitActions *bool                         `json:"auto_launch_commit_actions,omitempty"`
 	LaunchCSRF              string                        `json:"launch_csrf,omitempty"`
@@ -379,12 +380,53 @@ func readSharedBoolPref(path string, keys []string) (val bool, found bool, mtime
 	return false, false, mtimeUnix
 }
 
+func readSharedIntPref(path string, keys []string) (val int, found bool, mtimeUnix int64) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return 0, false, 0
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return 0, false, 0
+	}
+	mtimeUnix = fi.ModTime().UnixNano()
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return 0, false, mtimeUnix
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return 0, false, mtimeUnix
+	}
+	for _, k := range keys {
+		switch v := doc[k].(type) {
+		case float64:
+			if v > 0 {
+				return int(v + 0.5), true, mtimeUnix
+			}
+		case int:
+			if v > 0 {
+				return v, true, mtimeUnix
+			}
+		}
+	}
+	return 0, false, mtimeUnix
+}
+
 func readSharedShowProgressBar(path string) (val bool, found bool, mtimeUnix int64) {
 	return readSharedBoolPref(path, []string{"showProgressBar", "show_progress_bar", "progressBar", "progress_bar"})
 }
 
 func readSharedAskIn23step(path string) (val bool, found bool, mtimeUnix int64) {
 	return readSharedBoolPref(path, []string{"askIn23step", "ask_in_23step"})
+}
+
+func readSharedAskIn23stepTimeoutSec(path string) (val int, found bool, mtimeUnix int64) {
+	v, ok, mt := readSharedIntPref(path, []string{"askIn23stepTimeoutSec", "ask_in_23step_timeout_sec"})
+	if !ok {
+		return 0, false, mt
+	}
+	return contract.ClampUserQuestionPrefTimeoutSeconds(v), true, mt
 }
 
 func readSharedCommitReady(path string) (val bool, found bool, mtimeUnix int64) {
@@ -395,7 +437,7 @@ func readSharedAutoLaunchCommitActions(path string) (val bool, found bool, mtime
 	return readSharedBoolPref(path, []string{"autoLaunchCommitActions", "auto_launch_commit_actions"})
 }
 
-func writeSharedBoolPrefs(path string, updates map[string]bool) (int64, error) {
+func writeSharedPrefs(path string, updates map[string]any) (int64, error) {
 	path = strings.TrimSpace(path)
 	if path == "" || len(updates) == 0 {
 		return 0, nil
@@ -446,6 +488,17 @@ func writeSharedBoolPrefs(path string, updates map[string]bool) (int64, error) {
 		return fi.ModTime().UnixNano(), nil
 	}
 	return time.Now().UTC().UnixNano(), nil
+}
+
+func writeSharedBoolPrefs(path string, updates map[string]bool) (int64, error) {
+	if len(updates) == 0 {
+		return 0, nil
+	}
+	anyUpdates := make(map[string]any, len(updates))
+	for k, v := range updates {
+		anyUpdates[k] = v
+	}
+	return writeSharedPrefs(path, anyUpdates)
 }
 
 func writeSharedShowProgressBar(path string, enabled bool) (int64, error) {
@@ -505,6 +558,22 @@ func (s *Server) loadLocalLivePrefs(ctx context.Context) map[string]any {
 					m = map[string]any{}
 				}
 				m["askIn23step"] = fileVal
+			}
+		}
+		if fileVal, found, fileMtime := readSharedAskIn23stepTimeoutSec(s.cfg.PrefsFile); found {
+			hasDBTimeout := false
+			if m != nil {
+				if _, ok := m["askIn23stepTimeoutSec"].(float64); ok {
+					hasDBTimeout = true
+				} else if _, ok := m["askIn23stepTimeoutSec"].(int); ok {
+					hasDBTimeout = true
+				}
+			}
+			if !hasDBTimeout || (fileMtime > 0 && fileMtime > dbUpdated) {
+				if m == nil {
+					m = map[string]any{}
+				}
+				m["askIn23stepTimeoutSec"] = fileVal
 			}
 		}
 		if fileVal, found, fileMtime := readSharedCommitReady(s.cfg.PrefsFile); found {
@@ -568,6 +637,24 @@ func (s *Server) localAskIn23stepEnabled(ctx context.Context) bool {
 	return v
 }
 
+func (s *Server) localAskIn23stepTimeoutSeconds(ctx context.Context) int {
+	prefs := s.loadLocalLivePrefs(ctx)
+	if prefs == nil {
+		return contract.DefaultUserQuestionWaitSeconds
+	}
+	switch v := prefs["askIn23stepTimeoutSec"].(type) {
+	case float64:
+		if v > 0 {
+			return contract.ClampUserQuestionPrefTimeoutSeconds(int(v + 0.5))
+		}
+	case int:
+		if v > 0 {
+			return contract.ClampUserQuestionPrefTimeoutSeconds(v)
+		}
+	}
+	return contract.DefaultUserQuestionWaitSeconds
+}
+
 func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any, showProgressBar *bool, askIn23step *bool, commitReady *bool, autoLaunchCommit *bool) (map[string]any, error) {
 	merged := s.loadLocalLivePrefs(ctx)
 	if merged == nil {
@@ -575,10 +662,17 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 	}
 	prevProg, _ := merged["showProgressBar"].(bool)
 	prevAsk, _ := merged["askIn23step"].(bool)
+	prevAskTimeout := contract.DefaultUserQuestionWaitSeconds
+	if v, ok := merged["askIn23stepTimeoutSec"].(float64); ok && v > 0 {
+		prevAskTimeout = contract.ClampUserQuestionPrefTimeoutSeconds(int(v + 0.5))
+	} else if v, ok := merged["askIn23stepTimeoutSec"].(int); ok && v > 0 {
+		prevAskTimeout = contract.ClampUserQuestionPrefTimeoutSeconds(v)
+	}
 	prevCR, _ := merged["commitReady"].(bool)
 	prevAuto, _ := merged["autoLaunchCommitActions"].(bool)
 	explicitProg := false
 	explicitAsk := false
+	explicitAskTimeout := false
 	explicitCR := false
 	explicitAuto := false
 	for k, v := range patch {
@@ -593,6 +687,21 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 		if k == "askIn23step" {
 			if b, ok := v.(bool); ok && b != prevAsk {
 				explicitAsk = true
+			}
+		}
+		if k == "askIn23stepTimeoutSec" {
+			var sec int
+			switch tv := v.(type) {
+			case float64:
+				sec = contract.ClampUserQuestionPrefTimeoutSeconds(int(tv + 0.5))
+			case int:
+				sec = contract.ClampUserQuestionPrefTimeoutSeconds(tv)
+			}
+			if sec > 0 {
+				v = sec
+				if sec != prevAskTimeout {
+					explicitAskTimeout = true
+				}
 			}
 		}
 		if k == "commitReady" {
@@ -631,8 +740,8 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 		return nil, err
 	}
 	updatedUnix := time.Now().UTC().UnixNano()
-	if s.cfg.PrefsFile != "" && (explicitProg || explicitAsk || explicitCR || explicitAuto) {
-		fileUpdates := map[string]bool{}
+	if s.cfg.PrefsFile != "" && (explicitProg || explicitAsk || explicitAskTimeout || explicitCR || explicitAuto) {
+		fileUpdates := map[string]any{}
 		if explicitProg {
 			if spb, ok := merged["showProgressBar"].(bool); ok {
 				fileUpdates["showProgressBar"] = spb
@@ -641,6 +750,11 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 		if explicitAsk {
 			if ask, ok := merged["askIn23step"].(bool); ok {
 				fileUpdates["askIn23step"] = ask
+			}
+		}
+		if explicitAskTimeout {
+			if sec, ok := merged["askIn23stepTimeoutSec"].(int); ok && sec > 0 {
+				fileUpdates["askIn23stepTimeoutSec"] = sec
 			}
 		}
 		if explicitCR {
@@ -654,7 +768,7 @@ func (s *Server) saveLocalUIPrefsPatch(ctx context.Context, patch map[string]any
 			}
 		}
 		if len(fileUpdates) > 0 {
-			if mtime, werr := writeSharedBoolPrefs(s.cfg.PrefsFile, fileUpdates); werr == nil && mtime > updatedUnix {
+			if mtime, werr := writeSharedPrefs(s.cfg.PrefsFile, fileUpdates); werr == nil && mtime > updatedUnix {
 				updatedUnix = mtime
 			}
 		}
@@ -673,6 +787,7 @@ func (s *Server) handleGetLivePreferences(w http.ResponseWriter, r *http.Request
 	}
 	spb, _ := prefs["showProgressBar"].(bool)
 	askUI, _ := prefs["askIn23step"].(bool)
+	askTimeout := s.localAskIn23stepTimeoutSeconds(r.Context())
 	crOn, _ := prefs["commitReady"].(bool)
 	autoLaunch, _ := prefs["autoLaunchCommitActions"].(bool)
 	notifyBg := s.loadLocalNotifyBackground(r.Context())
@@ -682,6 +797,7 @@ func (s *Server) handleGetLivePreferences(w http.ResponseWriter, r *http.Request
 		"notify_background":          notifyBg,
 		"show_progress_bar":          spb,
 		"ask_in_23step":              askUI,
+		"ask_in_23step_timeout_sec":  askTimeout,
 		"commit_ready":               crOn,
 		"auto_launch_commit_actions": autoLaunch,
 		"ui_prefs":                   prefs,
@@ -760,6 +876,12 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 	s.hub.notifyReason("settings_changed")
 	spb, _ := merged["showProgressBar"].(bool)
 	askUI, _ := merged["askIn23step"].(bool)
+	askTimeout := contract.DefaultUserQuestionWaitSeconds
+	if v, ok := merged["askIn23stepTimeoutSec"].(float64); ok && v > 0 {
+		askTimeout = contract.ClampUserQuestionPrefTimeoutSeconds(int(v + 0.5))
+	} else if v, ok := merged["askIn23stepTimeoutSec"].(int); ok && v > 0 {
+		askTimeout = contract.ClampUserQuestionPrefTimeoutSeconds(v)
+	}
 	crOn, _ := merged["commitReady"].(bool)
 	autoLaunch, _ := merged["autoLaunchCommitActions"].(bool)
 	notifyBg := s.loadLocalNotifyBackground(r.Context())
@@ -768,6 +890,7 @@ func (s *Server) handlePostLivePreferences(w http.ResponseWriter, r *http.Reques
 		"notify_background":          notifyBg,
 		"show_progress_bar":          spb,
 		"ask_in_23step":              askUI,
+		"ask_in_23step_timeout_sec":  askTimeout,
 		"commit_ready":               crOn,
 		"auto_launch_commit_actions": autoLaunch,
 		"ui_prefs":                   merged,
@@ -905,6 +1028,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 	prefs := s.loadLocalLivePrefs(ctx)
 	var spbPtr *bool
 	var askPtr *bool
+	var askTimeoutPtr *int
 	var crPtr *bool
 	var autoLaunchPtr *bool
 	useAccurateProgress := false
@@ -917,6 +1041,13 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		if v, ok := prefs["askIn23step"].(bool); ok {
 			ask := v
 			askPtr = &ask
+		}
+		if v, ok := prefs["askIn23stepTimeoutSec"].(float64); ok && v > 0 {
+			sec := contract.ClampUserQuestionPrefTimeoutSeconds(int(v + 0.5))
+			askTimeoutPtr = &sec
+		} else if v, ok := prefs["askIn23stepTimeoutSec"].(int); ok && v > 0 {
+			sec := contract.ClampUserQuestionPrefTimeoutSeconds(v)
+			askTimeoutPtr = &sec
 		}
 		if v, ok := prefs["commitReady"].(bool); ok {
 			cr := v
@@ -1254,6 +1385,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 		NotifyBackground:        &notifyBg,
 		ShowProgressBar:         spbPtr,
 		AskIn23step:             askPtr,
+		AskIn23stepTimeoutSec:   askTimeoutPtr,
 		CommitReady:             crPtr,
 		AutoLaunchCommitActions: autoLaunchPtr,
 		LaunchCSRF:              launchCSRF,

@@ -527,6 +527,7 @@ type livePayload struct {
 	NotifyPlugins    *bool            `json:"notify_plugins,omitempty"`
 	ShowProgressBar         *bool                         `json:"show_progress_bar,omitempty"`
 	AskIn23step             *bool                         `json:"ask_in_23step,omitempty"`
+	AskIn23stepTimeoutSec   *int                          `json:"ask_in_23step_timeout_sec,omitempty"`
 	CommitReady             *bool                         `json:"commit_ready,omitempty"`
 	AutoLaunchCommitActions *bool                         `json:"auto_launch_commit_actions,omitempty"`
 	Quota                   *LiveQuota                    `json:"quota,omitempty"`
@@ -699,6 +700,11 @@ func (s *Server) liveSnapshot(w http.ResponseWriter, r *http.Request) {
 		ask := prefs.AskIn23step
 		askPtr = &ask
 	}
+	var askTimeoutPtr *int
+	if prefs.HasAskIn23stepTimeoutSec {
+		sec := prefs.AskIn23stepTimeoutSec
+		askTimeoutPtr = &sec
+	}
 	var crPtr *bool
 	if prefs.HasCommitReady {
 		cr := prefs.CommitReady
@@ -718,6 +724,7 @@ func (s *Server) liveSnapshot(w http.ResponseWriter, r *http.Request) {
 		NotifyPlugins:           &np,
 		ShowProgressBar:         spbPtr,
 		AskIn23step:             askPtr,
+		AskIn23stepTimeoutSec:   askTimeoutPtr,
 		CommitReady:             crPtr,
 		AutoLaunchCommitActions: autoLaunchPtr,
 		Quota:            quota,
@@ -1807,6 +1814,11 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 			ask := prefs.AskIn23step
 			askPtr = &ask
 		}
+		var askTimeoutPtr *int
+		if prefs.HasAskIn23stepTimeoutSec {
+			sec := prefs.AskIn23stepTimeoutSec
+			askTimeoutPtr = &sec
+		}
 		var crPtr *bool
 		if prefs.HasCommitReady {
 			cr := prefs.CommitReady
@@ -1826,6 +1838,7 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 			NotifyPlugins:           &np,
 			ShowProgressBar:         spbPtr,
 			AskIn23step:             askPtr,
+			AskIn23stepTimeoutSec:   askTimeoutPtr,
 			CommitReady:             crPtr,
 			AutoLaunchCommitActions: autoLaunchPtr,
 			Quota:            quota,
@@ -1986,7 +1999,7 @@ func liveStateFingerprint(agents []LiveAgent, plugins []LivePluginItem, prefs te
 	for _, q := range userQuestions {
 		fmt.Fprintf(&pfp, "Q|%s|%s|%s|%d\n", q.ID, q.Status, q.AnsweredAt, len(q.Answers))
 	}
-	return fmt.Sprintf("ns=%t|nt=%t|nb=%t|np=%t|spb=%t:%t|ask=%t:%t|cr=%t:%t|al=%t:%t|%s\n%s%s", prefs.NotifySquads, prefs.NotifyTeams, prefs.NotifyBackground, prefs.NotifyPlugins, prefs.HasShowProgressBar, prefs.ShowProgressBar, prefs.HasAskIn23step, prefs.AskIn23step, prefs.HasCommitReady, prefs.CommitReady, prefs.HasAutoLaunchCommitActions, prefs.AutoLaunchCommitActions, qfp, pfp.String(), liveFingerprint(agents))
+	return fmt.Sprintf("ns=%t|nt=%t|nb=%t|np=%t|spb=%t:%t|ask=%t:%t|askt=%t:%d|cr=%t:%t|al=%t:%t|%s\n%s%s", prefs.NotifySquads, prefs.NotifyTeams, prefs.NotifyBackground, prefs.NotifyPlugins, prefs.HasShowProgressBar, prefs.ShowProgressBar, prefs.HasAskIn23step, prefs.AskIn23step, prefs.HasAskIn23stepTimeoutSec, prefs.AskIn23stepTimeoutSec, prefs.HasCommitReady, prefs.CommitReady, prefs.HasAutoLaunchCommitActions, prefs.AutoLaunchCommitActions, qfp, pfp.String(), liveFingerprint(agents))
 }
 
 func (s *Server) liveRunIsMine(ctx context.Context, p tenant.Principal, run tenant.RunMeta, now time.Time) bool {

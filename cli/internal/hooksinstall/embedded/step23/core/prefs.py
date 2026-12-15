@@ -137,12 +137,15 @@ def format_step_link_for_agent(
         ]
         if rid:
             ask_lines.append(
-                f"When you need clarifying input or an option choice from the user, call the 23step MCP tool ask_user_in_23step(questions=[...], run_id=\"{rid}\") instead of only asking in plain chat."
+                f"When you need clarifying input or an option choice from the user, first call the 23step MCP tool ask_user_in_23step(questions=[...], run_id=\"{rid}\") instead of only asking in plain chat."
             )
         else:
             ask_lines.append(
-                "When you need clarifying input or an option choice from the user, call the 23step MCP tool ask_user_in_23step(questions=[...]) instead of only asking in plain chat."
+                "When you need clarifying input or an option choice from the user, first call the 23step MCP tool ask_user_in_23step(questions=[...]) instead of only asking in plain chat."
             )
+        ask_lines.append(
+            "If ask_user_in_23step returns fallback_to_harness=true (dismissed or timed out), immediately re-ask the exact same question in your native harness question tool (e.g. ask_question, AskUserQuestion, ask_user, ask_followup_question) or directly in chat, without calling ask_user_in_23step again."
+        )
         blocks.append("\n".join(ask_lines))
     if include_commit_ready:
         blocks.append(

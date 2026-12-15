@@ -76,3 +76,28 @@ func TestParseUserQuestionSingleShorthand(t *testing.T) {
 		t.Fatal("expected ask_user_in_23step to be recognized as an ask-user tool")
 	}
 }
+
+func TestUserQuestionPrefTimeoutAndFallbackText(t *testing.T) {
+	if got := ClampUserQuestionPrefTimeoutSeconds(0); got != DefaultUserQuestionWaitSeconds {
+		t.Fatalf("Clamp(0) = %d, want %d", got, DefaultUserQuestionWaitSeconds)
+	}
+	if got := ClampUserQuestionPrefTimeoutSeconds(5); got != MinUserQuestionPrefTimeoutSeconds {
+		t.Fatalf("Clamp(5) = %d, want %d", got, MinUserQuestionPrefTimeoutSeconds)
+	}
+	if got := ClampUserQuestionPrefTimeoutSeconds(999); got != MaxUserQuestionPrefTimeoutSeconds {
+		t.Fatalf("Clamp(999) = %d, want %d", got, MaxUserQuestionPrefTimeoutSeconds)
+	}
+	if got := ClampUserQuestionPrefTimeoutSeconds(45); got != 45 {
+		t.Fatalf("Clamp(45) = %d, want 45", got)
+	}
+
+	rec := UserQuestionRecord{ID: "uq_fallback_01"}
+	dismissed := FormatUserQuestionFallbackText(rec, "dismissed")
+	if !strings.Contains(dismissed, "uq_fallback_01") || !strings.Contains(dismissed, "dismissed") || !strings.Contains(dismissed, "Do NOT call ask_user_in_23step again") {
+		t.Fatalf("unexpected dismissed fallback text: %q", dismissed)
+	}
+	timedOut := FormatUserQuestionFallbackText(rec, "timeout")
+	if !strings.Contains(timedOut, "uq_fallback_01") || !strings.Contains(timedOut, "Timed out") || !strings.Contains(timedOut, "Do NOT call ask_user_in_23step again") {
+		t.Fatalf("unexpected timeout fallback text: %q", timedOut)
+	}
+}

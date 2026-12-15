@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/23Step/23step/cli/pkg/contract"
 )
 
 // OrgMember describes one member of an organization subscription.
@@ -36,6 +38,8 @@ type NotificationSettings struct {
 	HasShowProgressBar bool
 	AskIn23step                bool
 	HasAskIn23step             bool
+	AskIn23stepTimeoutSec      int
+	HasAskIn23stepTimeoutSec   bool
 	CommitReady                bool
 	HasCommitReady             bool
 	AutoLaunchCommitActions    bool
@@ -481,10 +485,11 @@ func (d *DB) MemberNotifications(ctx context.Context, orgID, email string) (Noti
 		out.NotifyPlugins = np != 0
 		if trimmed := strings.TrimSpace(uiPrefs); trimmed != "" {
 			var parsed struct {
-				ShowProgressBar         *bool `json:"showProgressBar"`
-				AskIn23step             *bool `json:"askIn23step"`
-				CommitReady             *bool `json:"commitReady"`
-				AutoLaunchCommitActions *bool `json:"autoLaunchCommitActions"`
+				ShowProgressBar         *bool    `json:"showProgressBar"`
+				AskIn23step             *bool    `json:"askIn23step"`
+				AskIn23stepTimeoutSec   *float64 `json:"askIn23stepTimeoutSec"`
+				CommitReady             *bool    `json:"commitReady"`
+				AutoLaunchCommitActions *bool    `json:"autoLaunchCommitActions"`
 			}
 			if json.Unmarshal([]byte(trimmed), &parsed) == nil {
 				if parsed.ShowProgressBar != nil {
@@ -494,6 +499,10 @@ func (d *DB) MemberNotifications(ctx context.Context, orgID, email string) (Noti
 				if parsed.AskIn23step != nil {
 					out.HasAskIn23step = true
 					out.AskIn23step = *parsed.AskIn23step
+				}
+				if parsed.AskIn23stepTimeoutSec != nil && *parsed.AskIn23stepTimeoutSec > 0 {
+					out.HasAskIn23stepTimeoutSec = true
+					out.AskIn23stepTimeoutSec = contract.ClampUserQuestionPrefTimeoutSeconds(int(*parsed.AskIn23stepTimeoutSec + 0.5))
 				}
 				if parsed.CommitReady != nil {
 					out.HasCommitReady = true

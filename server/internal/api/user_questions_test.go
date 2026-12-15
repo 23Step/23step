@@ -329,26 +329,62 @@ func TestAskUserIn23stepOptInBlockingAnswerResumeAndPrivacy(t *testing.T) {
 		t.Fatal("ask_user_in_23step did not unblock after POST /api/questions/{id}/answer")
 	}
 
-	// 5. Timeout returns status="pending" + resumable question_id, and resuming after cancel returns status="canceled".
+	// 5. Default wait timeout closes the question (status="timed_out") and returns fallback_to_harness=true.
+	_, defaultTimeoutBody := postAPIMCP(t, ts.URL+"/mcp", rwKey, nil, "tools/call", map[string]any{
+		"name": "ask_user_in_23step",
+		"arguments": map[string]any{
+			"question":     "Fallback on timeout?",
+			"options":      []string{"Yes", "No"},
+			"wait_seconds": 1,
+		},
+	}, 8)
+	dtRes, _ := defaultTimeoutBody["result"].(map[string]any)
+	dtSC, _ := dtRes["structuredContent"].(map[string]any)
+	if dtSC["status"] != "timed_out" || dtSC["fallback_to_harness"] != true || dtSC["fallback_reason"] != "timeout" {
+		t.Fatalf("expected timed_out + fallback_to_harness on default timeout, got %+v", dtSC)
+	}
+	dtContent, _ := dtRes["content"].([]any)
+	dtTxt, _ := dtContent[0].(map[string]any)["text"].(string)
+	if !strings.Contains(dtTxt, "Immediately re-ask") || !strings.Contains(dtTxt, "Do NOT call ask_user_in_23step again") {
+		t.Fatalf("expected harness fallback instructions on timeout, got %q", dtTxt)
+	}
+	// Verify the closed question is no longer pending in /app/live/snapshot.
+	afterToReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/app/live/snapshot", nil)
+	afterToReq.Header.Set("Authorization", "Bearer "+rwKey)
+	afterToResp, err := http.DefaultClient.Do(afterToReq)
+	if err != nil {
+		t.Fatalf("GET snapshot after timeout: %v", err)
+	}
+	var afterToSnap struct {
+		UserQuestions []contract.UserQuestionRecord `json:"user_questions"`
+	}
+	_ = json.NewDecoder(afterToResp.Body).Decode(&afterToSnap)
+	afterToResp.Body.Close()
+	if len(afterToSnap.UserQuestions) != 0 {
+		t.Fatalf("expected 0 pending questions after default timeout, got %+v", afterToSnap.UserQuestions)
+	}
+
+	// 6. Explicit keep_pending=true returns status="pending" + resumable question_id, and canceling returns fallback_to_harness=true.
 	_, waitTimeoutBody := postAPIMCP(t, ts.URL+"/mcp", rwKey, nil, "tools/call", map[string]any{
 		"name": "ask_user_in_23step",
 		"arguments": map[string]any{
 			"question":     "Take your time",
 			"options":      []string{"A", "B"},
 			"wait_seconds": 1,
+			"keep_pending": true,
 		},
-	}, 8)
+	}, 9)
 	wtRes, _ := waitTimeoutBody["result"].(map[string]any)
 	wtSC, _ := wtRes["structuredContent"].(map[string]any)
 	if wtSC["status"] != "pending" {
-		t.Fatalf("expected pending on short wait timeout, got %+v", wtSC)
+		t.Fatalf("expected pending on keep_pending timeout, got %+v", wtSC)
 	}
 	resumeID, _ := wtSC["question_id"].(string)
 	if !contract.ValidUserQuestionID(resumeID) {
 		t.Fatalf("missing valid resume question_id: %+v", wtSC)
 	}
 
-	// Cancel the pending question and verify resuming with question_id returns canceled.
+	// Cancel the pending question and verify resuming with question_id returns canceled + fallback_to_harness=true.
 	cancelReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/questions/"+resumeID+"/answer", strings.NewReader(`{"cancel":true}`))
 	cancelReq.Header.Set("Authorization", "Bearer "+rwKey)
 	cancelReq.Header.Set("Content-Type", "application/json")
@@ -367,11 +403,29 @@ func TestAskUserIn23stepOptInBlockingAnswerResumeAndPrivacy(t *testing.T) {
 			"question_id":  resumeID,
 			"wait_seconds": 2,
 		},
-	}, 9)
+	}, 10)
 	resRes, _ := resumeBody["result"].(map[string]any)
 	resSC, _ := resRes["structuredContent"].(map[string]any)
-	if resSC["status"] != "canceled" {
-		t.Fatalf("expected canceled on resume, got %+v", resSC)
+	if resSC["status"] != "canceled" || resSC["fallback_to_harness"] != true || resSC["fallback_reason"] != "dismissed" {
+		t.Fatalf("expected canceled + fallback_to_harness on resume, got %+v", resSC)
+	}
+
+	// 7. Configurable askIn23stepTimeoutSec persists via /app/live/preferences and surfaces in snapshot & DB helper.
+	toPrefReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/app/live/preferences", strings.NewReader(`{"ui_prefs":{"askIn23stepTimeoutSec":45}}`))
+	toPrefReq.Header.Set("Authorization", "Bearer "+rwKey)
+	toPrefReq.Header.Set("Content-Type", "application/json")
+	toPrefResp, err := http.DefaultClient.Do(toPrefReq)
+	if err != nil {
+		t.Fatalf("POST timeout preference: %v", err)
+	}
+	var toPrefOut map[string]any
+	_ = json.NewDecoder(toPrefResp.Body).Decode(&toPrefOut)
+	toPrefResp.Body.Close()
+	if toPrefResp.StatusCode != http.StatusOK || int(toPrefOut["ask_in_23step_timeout_sec"].(float64)) != 45 {
+		t.Fatalf("unexpected timeout pref response: code=%d body=%+v", toPrefResp.StatusCode, toPrefOut)
+	}
+	if got := srv.accounts.UserAskIn23stepTimeoutSeconds(ctx, owner.OrgID, testOwner); got != 45 {
+		t.Fatalf("UserAskIn23stepTimeoutSeconds = %d, want 45", got)
 	}
 }
 

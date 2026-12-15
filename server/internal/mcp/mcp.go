@@ -312,12 +312,12 @@ func (s *Server) serveMCPRequest(w http.ResponseWriter, r *http.Request, routeMe
 	}
 	callCtx := authCtx
 	if req.Method == "tools/call" {
-		if waitDur, ok := parseAskWaitDuration(req.Params, s.MaxAskWaitSeconds); ok {
+		if waitDur, ok := parseAskWaitDuration(req.Params, s.askUserTimeoutSecondsForPrincipal(authCtx, p), s.MaxAskWaitSeconds); ok {
 			var waitCancel context.CancelFunc
-			callCtx, waitCancel = context.WithTimeout(withMCPRouteMeta(r.Context(), routeMeta), waitDur+10*time.Second)
+			callCtx, waitCancel = context.WithTimeout(withMCPRouteMeta(r.Context(), routeMeta), waitDur+15*time.Second)
 			defer waitCancel()
 			rc := http.NewResponseController(w)
-			_ = rc.SetWriteDeadline(time.Now().Add(waitDur + 20*time.Second))
+			_ = rc.SetWriteDeadline(time.Now().Add(waitDur + 25*time.Second))
 		}
 	}
 	result, rpcErr := s.dispatch(callCtx, p, req)

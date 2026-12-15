@@ -13,12 +13,12 @@ import (
 	"github.com/23Step/23step/server/internal/tenant"
 )
 
-const askUserInstructionsSuffix = "Interactive questions (opted in): call ask_user_in_23step(questions=[...], run_id=...) when you need clarifying input from the user so they can answer directly in the 23step Web UI or Desktop Overlay."
+const askUserInstructionsSuffix = "Interactive questions (opted in): call ask_user_in_23step(questions=[...], run_id=...) first when you need clarifying input from the user so they can answer directly in the 23step Web UI or Desktop Overlay; if it returns fallback_to_harness=true (dismissed or timed out), immediately re-ask the exact same question in your native harness question tool or chat without calling ask_user_in_23step again."
 
 func askUserIn23stepToolDef() map[string]any {
 	return map[string]any{
 		"name":        "ask_user_in_23step",
-		"description": "Ask the user one or more questions directly in the 23step Web UI and Desktop Overlay and wait for their clicked selection or custom answer (opt-in; requires runs:write). Supports resuming a pending question via question_id.",
+		"description": "Ask the user one or more questions directly in the 23step Web UI and Desktop Overlay and wait for their clicked selection or custom answer (opt-in; requires runs:write). If dismissed or timed out, closes the card and returns fallback_to_harness=true so you can immediately re-ask in the user's harness. Supports resuming a pending question via question_id when keep_pending=true.",
 		"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false},
 		"inputSchema": map[string]any{
 			"type": "object",
@@ -48,7 +48,8 @@ func askUserIn23stepToolDef() map[string]any {
 				"run_id":          map[string]any{"type": "string", "description": "Optional active 23step run ID or /s/<id> URL to link this question to."},
 				"session_id":      map[string]any{"type": "string", "description": "Optional active session ID."},
 				"question_id":     map[string]any{"type": "string", "description": "Resume waiting on an existing pending question ID instead of creating a new one."},
-				"timeout_seconds": map[string]any{"type": "integer", "minimum": contract.MinUserQuestionWaitSeconds, "maximum": contract.MaxUserQuestionWaitSeconds, "description": "Seconds to wait for the user's answer before returning status=pending (default 240)."},
+				"timeout_seconds": map[string]any{"type": "integer", "minimum": contract.MinUserQuestionWaitSeconds, "maximum": contract.MaxUserQuestionWaitSeconds, "description": "Seconds to wait for the user's answer in 23step UI before closing and falling back to the harness (defaults to the user's Settings timeout, 60s by default)."},
+				"keep_pending":    map[string]any{"type": "boolean", "description": "Keep the question open in 23step UI on timeout instead of closing it for harness fallback (default false)."},
 			},
 		},
 	}
@@ -92,7 +93,23 @@ func (s *Server) askUserEnabledForPrincipal(ctx context.Context, p tenant.Princi
 	return s.DB != nil && email != "" && s.DB.UserAskIn23stepEnabled(ctx, p.OrgID, email)
 }
 
-func parseAskWaitDuration(params json.RawMessage, maxSec int) (time.Duration, bool) {
+func (s *Server) askUserTimeoutSecondsForPrincipal(ctx context.Context, p tenant.Principal) int {
+	if s.DB == nil || p.OrgID == "" {
+		return contract.DefaultUserQuestionWaitSeconds
+	}
+	email := strings.TrimSpace(p.Email)
+	if email == "" {
+		if org, err := s.DB.Org(ctx, p.OrgID); err == nil {
+			email = strings.TrimSpace(org.OwnerEmail)
+		}
+	}
+	if email == "" {
+		return contract.DefaultUserQuestionWaitSeconds
+	}
+	return s.DB.UserAskIn23stepTimeoutSeconds(ctx, p.OrgID, email)
+}
+
+func parseAskWaitDuration(params json.RawMessage, defaultSec, maxSec int) (time.Duration, bool) {
 	var in struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -103,7 +120,10 @@ func parseAskWaitDuration(params json.RawMessage, maxSec int) (time.Duration, bo
 	if in.Name != "ask_user_in_23step" {
 		return 0, false
 	}
-	sec := contract.DefaultUserQuestionWaitSeconds
+	sec := defaultSec
+	if sec <= 0 {
+		sec = contract.DefaultUserQuestionWaitSeconds
+	}
 	if in.Arguments != nil {
 		for _, k := range []string{"timeout_seconds", "wait_seconds"} {
 			if raw, ok := in.Arguments[k]; ok {
@@ -143,7 +163,7 @@ func (s *Server) askUserIn23step(ctx context.Context, p tenant.Principal, args m
 		return toolError("runs:write scope is required"), nil
 	}
 
-	waitSec := contract.DefaultUserQuestionWaitSeconds
+	waitSec := s.askUserTimeoutSecondsForPrincipal(ctx, p)
 	if _, ok := args["timeout_seconds"]; ok {
 		waitSec = intArg(args, "timeout_seconds", waitSec)
 	} else if _, ok := args["wait_seconds"]; ok {
@@ -160,6 +180,7 @@ func (s *Server) askUserIn23step(ctx context.Context, p tenant.Principal, args m
 		waitSec = capSec
 	}
 	waitDur := time.Duration(waitSec) * time.Second
+	keepPending := boolArg(args, "keep_pending") || boolArg(args, "keep_pending_on_timeout")
 
 	var (
 		rec contract.UserQuestionRecord
@@ -308,6 +329,18 @@ func (s *Server) askUserIn23step(ctx context.Context, p tenant.Principal, args m
 		}
 	}
 
+	if rec.Status == contract.UserQuestionStatusPending && !keepPending {
+		expCtx, expCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		latest, transitioned, eerr := s.DB.ExpireUserQuestion(expCtx, p.OrgID, rec.ID)
+		expCancel()
+		if eerr == nil {
+			rec = latest
+			if transitioned && s.NotifyUserQuestion != nil {
+				s.NotifyUserQuestion(p.OrgID, "user_question_answered", rec.RunID)
+			}
+		}
+	}
+
 	base := s.askUserBaseURL()
 	answerURL := base + "/app/runs"
 	if rec.OpenURL != "" {
@@ -340,18 +373,22 @@ func (s *Server) askUserIn23step(ctx context.Context, p tenant.Principal, args m
 	case contract.UserQuestionStatusCanceled:
 		structured["answered_by"] = rec.AnsweredBy
 		structured["answered_at"] = rec.AnsweredAt
+		structured["fallback_to_harness"] = true
+		structured["fallback_reason"] = "dismissed"
 		return toolResult{
 			Content: []any{map[string]any{
 				"type": "text",
-				"text": fmt.Sprintf("User dismissed/canceled question %s in 23step UI.", rec.ID),
+				"text": contract.FormatUserQuestionFallbackText(rec, "dismissed"),
 			}},
 			StructuredContent: structured,
 		}, nil
 	case contract.UserQuestionStatusTimedOut:
+		structured["fallback_to_harness"] = true
+		structured["fallback_reason"] = "timeout"
 		return toolResult{
 			Content: []any{map[string]any{
 				"type": "text",
-				"text": fmt.Sprintf("Question %s expired before the user answered in 23step UI (%s).", rec.ID, answerURL),
+				"text": contract.FormatUserQuestionFallbackText(rec, "timeout"),
 			}},
 			StructuredContent: structured,
 		}, nil
@@ -359,7 +396,7 @@ func (s *Server) askUserIn23step(ctx context.Context, p tenant.Principal, args m
 		return toolResult{
 			Content: []any{map[string]any{
 				"type": "text",
-				"text": fmt.Sprintf("Still waiting for user answer in 23step UI (%s). Call ask_user_in_23step(question_id=%q) to keep waiting without re-posting the question, or follow up directly.", answerURL, rec.ID),
+				"text": fmt.Sprintf("Still waiting for user answer in 23step UI (%s). Call ask_user_in_23step(question_id=%q) to keep waiting without re-posting the question, or re-ask directly in your harness.", answerURL, rec.ID),
 			}},
 			StructuredContent: structured,
 		}, nil

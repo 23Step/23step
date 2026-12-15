@@ -3144,8 +3144,8 @@
     dismissBtn.type = "button";
     dismissBtn.className = "uq-dismiss-btn";
     dismissBtn.setAttribute("data-uq-cancel", qid);
-    dismissBtn.title = "Dismiss question";
-    dismissBtn.setAttribute("aria-label", "Dismiss question");
+    dismissBtn.title = "Dismiss and answer in harness";
+    dismissBtn.setAttribute("aria-label", "Dismiss and answer in harness");
     dismissBtn.disabled = isBusy;
     dismissBtn.textContent = "\u00d7";
     dismissBtn.addEventListener("click", (ev) => {
@@ -3369,6 +3369,31 @@
       });
       footer.appendChild(submitAllBtn);
     }
+    const harnessFallbackLabel = ((raw) => {
+      const h = String(raw || "").trim().toLowerCase();
+      if (!h) return "Answer in harness";
+      if (h.includes("antigravity")) return "Answer in Antigravity";
+      if (h.includes("claude")) return "Answer in Claude Code";
+      if (h.includes("cursor")) return "Answer in Cursor";
+      if (h.includes("codex")) return "Answer in Codex";
+      if (h.includes("gemini")) return "Answer in Gemini CLI";
+      if (h.includes("copilot")) return "Answer in Copilot";
+      if (h.includes("cline")) return "Answer in Cline";
+      return "Answer in harness";
+    })(q.harness);
+    const harnessBtn = document.createElement("button");
+    harnessBtn.type = "button";
+    harnessBtn.className = "uq-harness-btn";
+    harnessBtn.setAttribute("data-uq-fallback", qid);
+    harnessBtn.disabled = isBusy;
+    harnessBtn.title = "Close here and ask directly in your coding harness";
+    harnessBtn.textContent = busyMode === "cancel" ? "Moving\u2026" : harnessFallbackLabel;
+    harnessBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitUserQuestionAnswer(q, [], true);
+    });
+    footer.appendChild(harnessBtn);
     if (q.open_url) {
       const openBtn = document.createElement("button");
       openBtn.type = "button";

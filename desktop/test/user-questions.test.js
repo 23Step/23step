@@ -169,12 +169,15 @@ test("preload.js, main.js, settings.html, and index.html wire ask_user_in_23step
   assert.match(preloadSrc, /answerUserQuestion:\s*\(payload\)\s*=>\s*ipcRenderer\.invoke\("answer-user-question",\s*payload\)/);
   assert.match(preloadSrc, /setFocusable:\s*\(focusable\)\s*=>\s*ipcRenderer\.send\("set-focusable",\s*!!focusable\)/);
   assert.match(mainSrc, /askIn23step:\s*false,/);
+  assert.match(mainSrc, /askIn23stepTimeoutSec:\s*60,/);
   assert.match(mainSrc, /ipcMain\.handle\("answer-user-question"/);
   assert.match(mainSrc, /ipcMain\.on\("set-focusable"/);
   assert.match(indexHtml, /data-shot-question/);
   assert.match(indexHtml, /data-questions-section/);
   assert.match(settingsHtml, /id="pref-ask-in-23step"/);
+  assert.match(settingsHtml, /id="pref-ask-in-23step-timeout"/);
   assert.match(settingsJs, /pref-ask-in-23step/);
+  assert.match(settingsJs, /pref-ask-in-23step-timeout/);
 
   const serialized = serializeConfig(
     {
@@ -297,6 +300,24 @@ test("renderUserQuestionCard supports 1-click single select, custom text focus t
     id: "uq_test_01",
     cancel: false,
     answers: [{ question_id: "q1", selected: ["Option 2"], other: "" }],
+  });
+
+  // Footer includes an explicit "Answer in Claude Code" harness fallback button and × dismiss clarifies handoff.
+  const dismissBtns = card.querySelectorAll(".uq-dismiss-btn");
+  assert.equal(dismissBtns.length, 1);
+  assert.match(dismissBtns[0].title, /harness/i);
+
+  const fallbackBtns = card.querySelectorAll(".uq-harness-btn");
+  assert.equal(fallbackBtns.length, 1);
+  assert.equal(fallbackBtns[0].textContent, "Answer in Claude Code");
+  assert.equal(fallbackBtns[0].getAttribute("data-uq-fallback"), "uq_test_01");
+  fallbackBtns[0].dispatch("click");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(submitted.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted[1])), {
+    id: "uq_test_01",
+    cancel: true,
+    answers: [],
   });
 });
 

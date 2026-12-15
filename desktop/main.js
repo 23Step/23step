@@ -75,6 +75,7 @@ const DEFAULT_PREFERENCES = Object.freeze({
   showLogo: true,
   showProgressBar: false,
   askIn23step: false,
+  askIn23stepTimeoutSec: 60,
   commitReady: false,
   autoLaunchCommitActions: false,
   panelWidthPx: DEFAULT_PANEL_WIDTH,
@@ -218,6 +219,14 @@ function sanitizePreferences(raw) {
       typeof src.askIn23step === "boolean"
         ? src.askIn23step
         : DEFAULT_PREFERENCES.askIn23step,
+    askIn23stepTimeoutSec: Math.round(
+      clampNum(
+        src.askIn23stepTimeoutSec,
+        15,
+        240,
+        DEFAULT_PREFERENCES.askIn23stepTimeoutSec
+      )
+    ),
     commitReady:
       typeof src.commitReady === "boolean"
         ? src.commitReady
@@ -406,6 +415,17 @@ function extractSharedAskIn23step(doc) {
   return undefined;
 }
 
+function extractSharedAskIn23stepTimeoutSec(doc) {
+  if (!doc || typeof doc !== "object") return undefined;
+  for (const k of ["askIn23stepTimeoutSec", "ask_in_23step_timeout_sec"]) {
+    const n = Number(doc[k]);
+    if (Number.isFinite(n) && n > 0) {
+      return Math.round(clampNum(n, 15, 240, DEFAULT_PREFERENCES.askIn23stepTimeoutSec));
+    }
+  }
+  return undefined;
+}
+
 function extractSharedCommitReady(doc) {
   if (!doc || typeof doc !== "object") return undefined;
   for (const k of ["commitReady", "commit_ready", "detectCommitReady", "detect_commit_ready"]) {
@@ -461,6 +481,11 @@ function writeSharedShowProgressBarSafe(enabled) {
 
 function writeSharedAskIn23stepSafe(enabled) {
   writeSharedBoolPrefSafe("askIn23step", !!enabled);
+}
+
+function writeSharedAskIn23stepTimeoutSecSafe(sec) {
+  const clean = Math.round(clampNum(sec, 15, 240, DEFAULT_PREFERENCES.askIn23stepTimeoutSec));
+  writeSharedUpdatePrefsSafe({ askIn23stepTimeoutSec: clean });
 }
 
 function writeSharedCommitReadySafe(enabled) {
@@ -549,6 +574,7 @@ function loadConfig() {
   const { prefs: sharedPrefs, mtimeMs: sharedMtimeMs } = readSharedPreferencesWithMetaSafe();
   const sharedShowProg = extractSharedShowProgressBar(sharedPrefs);
   const sharedAskIn23step = extractSharedAskIn23step(sharedPrefs);
+  const sharedAskIn23stepTimeoutSec = extractSharedAskIn23stepTimeoutSec(sharedPrefs);
   const sharedCommitReady = extractSharedCommitReady(sharedPrefs);
   const sharedAutoLaunchCommit = extractSharedAutoLaunchCommitActions(sharedPrefs);
   const rawPrefs =
@@ -577,6 +603,14 @@ function loadConfig() {
       if (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs) {
         hasLocalAskIn23step = false;
       }
+    }
+  }
+  if (typeof sharedAskIn23stepTimeoutSec === "number") {
+    if (
+      typeof rawPrefs.askIn23stepTimeoutSec !== "number" ||
+      (sharedMtimeMs > 0 && sharedMtimeMs > configMtimeMs)
+    ) {
+      rawPrefs.askIn23stepTimeoutSec = sharedAskIn23stepTimeoutSec;
     }
   }
   let hasLocalCommitReady =
@@ -1620,6 +1654,28 @@ function transformPayload(payload) {
       }
     }
   }
+  if (typeof payload.ask_in_23step_timeout_sec === "number" && payload.ask_in_23step_timeout_sec > 0 && currentConfig) {
+    const serverAskSec = Math.round(
+      clampNum(payload.ask_in_23step_timeout_sec, 15, 240, DEFAULT_PREFERENCES.askIn23stepTimeoutSec)
+    );
+    if (
+      Date.now() >= localAskIn23stepMutatedUntil &&
+      currentConfig.preferences.askIn23stepTimeoutSec !== serverAskSec
+    ) {
+      currentConfig = saveConfigToDisk({
+        ...currentConfig,
+        preferences: {
+          ...currentConfig.preferences,
+          askIn23stepTimeoutSec: serverAskSec,
+        },
+        hasLocalShowProgressBar: !!currentConfig.hasLocalShowProgressBar,
+        hasLocalAskIn23step: !!currentConfig.hasLocalAskIn23step,
+        hasLocalCommitReady: !!currentConfig.hasLocalCommitReady,
+        hasLocalAutoLaunchCommitActions: !!currentConfig.hasLocalAutoLaunchCommitActions,
+      });
+      broadcastSettings();
+    }
+  }
   if (typeof payload.commit_ready === "boolean" && currentConfig) {
     const serverCR = payload.commit_ready;
     const serverCRChanged =
@@ -1741,6 +1797,11 @@ async function syncLivePreferenceToServer(bodyObj) {
 
 async function syncAskIn23stepToServer(enabled) {
   return syncLivePreferenceToServer({ ask_in_23step: !!enabled });
+}
+
+async function syncAskIn23stepTimeoutSecToServer(sec) {
+  const clean = Math.round(clampNum(sec, 15, 240, DEFAULT_PREFERENCES.askIn23stepTimeoutSec));
+  return syncLivePreferenceToServer({ ui_prefs: { askIn23stepTimeoutSec: clean } });
 }
 
 async function syncCommitReadyToServer(enabled) {
@@ -3097,6 +3158,28 @@ app.whenReady().then(async () => {
       typeof patch.askIn23step === "boolean" &&
       patch.askIn23step !== prevAskIn23step
     );
+    const prevAskTimeoutSec = Math.round(
+      clampNum(
+        currentConfig &&
+          currentConfig.preferences &&
+          currentConfig.preferences.askIn23stepTimeoutSec,
+        15,
+        240,
+        DEFAULT_PREFERENCES.askIn23stepTimeoutSec
+      )
+    );
+    const nextAskTimeoutPatch =
+      patch && patch.askIn23stepTimeoutSec !== undefined
+        ? Math.round(
+            clampNum(
+              patch.askIn23stepTimeoutSec,
+              15,
+              240,
+              DEFAULT_PREFERENCES.askIn23stepTimeoutSec
+            )
+          )
+        : prevAskTimeoutSec;
+    const askIn23stepTimeoutChanged = nextAskTimeoutPatch !== prevAskTimeoutSec;
     const prevCommitReady = !!(
       currentConfig &&
       currentConfig.preferences &&
@@ -3187,6 +3270,13 @@ app.whenReady().then(async () => {
       lastServerAskIn23step = mergedPrefs.askIn23step;
       writeSharedAskIn23stepSafe(mergedPrefs.askIn23step);
       syncAskIn23stepToServer(mergedPrefs.askIn23step)
+        .then(() => pollSnapshotOnce())
+        .catch(() => {});
+    }
+    if (askIn23stepTimeoutChanged) {
+      localAskIn23stepMutatedUntil = Date.now() + 3000;
+      writeSharedAskIn23stepTimeoutSecSafe(mergedPrefs.askIn23stepTimeoutSec);
+      syncAskIn23stepTimeoutSecToServer(mergedPrefs.askIn23stepTimeoutSec)
         .then(() => pollSnapshotOnce())
         .catch(() => {});
     }

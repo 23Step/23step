@@ -15,6 +15,9 @@
   const showLogoEl = document.getElementById("pref-show-logo");
   const showProgressEl = document.getElementById("pref-show-progress");
   const askIn23stepEl = document.getElementById("pref-ask-in-23step");
+  const askIn23stepTimeoutEl = document.getElementById("pref-ask-in-23step-timeout");
+  const valAskIn23stepTimeout = document.getElementById("val-ask-in-23step-timeout");
+  const askIn23stepDependentEls = Array.from(document.querySelectorAll("[data-ask-in-23step-dependent]"));
   const commitReadyEl = document.getElementById("pref-commit-ready");
   const autoLaunchCommitEl = document.getElementById("pref-auto-launch-commit-actions");
   const panelWidthEl = document.getElementById("pref-panel-width");
@@ -575,6 +578,14 @@
     showLogoEl.checked = p.showLogo !== false;
     if (showProgressEl) showProgressEl.checked = !!p.showProgressBar;
     if (askIn23stepEl) askIn23stepEl.checked = !!p.askIn23step;
+    if (askIn23stepTimeoutEl) {
+      const askSec = Math.round(Number(p.askIn23stepTimeoutSec ?? 60));
+      askIn23stepTimeoutEl.value = String(askSec);
+      if (valAskIn23stepTimeout) valAskIn23stepTimeout.textContent = askSec + "s";
+    }
+    askIn23stepDependentEls.forEach((el) => {
+      el.classList.toggle("is-popups-muted", !p.askIn23step);
+    });
     if (commitReadyEl) commitReadyEl.checked = !!p.commitReady;
     if (autoLaunchCommitEl) autoLaunchCommitEl.checked = !!p.autoLaunchCommitActions;
     if (panelWidthEl) {
@@ -786,6 +797,7 @@
       showLogo: !!showLogoEl.checked,
       showProgressBar: showProgressEl ? !!showProgressEl.checked : false,
       askIn23step: askIn23stepEl ? !!askIn23stepEl.checked : false,
+      askIn23stepTimeoutSec: askIn23stepTimeoutEl ? Math.round(Number(askIn23stepTimeoutEl.value)) : 60,
       commitReady: commitReadyEl ? !!commitReadyEl.checked : false,
       autoLaunchCommitActions: autoLaunchCommitEl ? !!autoLaunchCommitEl.checked : false,
       panelWidthPx: panelWidthEl ? Number(panelWidthEl.value) : 400,
@@ -827,6 +839,10 @@
   let saveTimer = null;
   function pushPreferenceUpdate(immediate) {
     const prefs = collectPreferencesFromInputs();
+    if (valAskIn23stepTimeout) valAskIn23stepTimeout.textContent = Math.round(prefs.askIn23stepTimeoutSec) + "s";
+    askIn23stepDependentEls.forEach((el) => {
+      el.classList.toggle("is-popups-muted", !prefs.askIn23step);
+    });
     if (valPanelWidth) valPanelWidth.textContent = Math.round(prefs.panelWidthPx) + "px";
     valPulseDur.textContent = prefs.stagePulseDurationSec.toFixed(1) + "s";
     valBlurRadius.textContent = prefs.blurRadiusPx + "px";
@@ -956,7 +972,7 @@
     });
   });
 
-  [panelWidthEl, pulseDurEl, blurRadiusEl, flashCountEl, flashSpeedEl, shotSecEl, doneSecEl]
+  [askIn23stepTimeoutEl, panelWidthEl, pulseDurEl, blurRadiusEl, flashCountEl, flashSpeedEl, shotSecEl, doneSecEl]
     .filter(Boolean)
     .forEach((el) => {
       el.addEventListener("input", () => pushPreferenceUpdate(false));

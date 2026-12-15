@@ -2986,8 +2986,8 @@
     dismissBtn.type = "button";
     dismissBtn.className = "uq-dismiss-btn";
     dismissBtn.setAttribute("data-uq-cancel", qid);
-    dismissBtn.title = "Dismiss question";
-    dismissBtn.setAttribute("aria-label", "Dismiss question");
+    dismissBtn.title = "Dismiss and answer in harness";
+    dismissBtn.setAttribute("aria-label", "Dismiss and answer in harness");
     dismissBtn.disabled = isBusy;
     dismissBtn.textContent = "\u00d7";
     dismissBtn.addEventListener("click", function (ev) {
@@ -3141,9 +3141,9 @@
       })(items[qi]);
     }
 
+    var footer = document.createElement("div");
+    footer.className = "uq-footer";
     if (!singleQuickClick && !(items.length === 1 && (!items[0].options || items[0].options.length === 0))) {
-      var footer = document.createElement("div");
-      footer.className = "uq-footer";
       var submitAllBtn = document.createElement("button");
       submitAllBtn.type = "button";
       submitAllBtn.className = "uq-submit-btn";
@@ -3162,8 +3162,33 @@
         submitStepUserQuestion(q, ans, false);
       });
       footer.appendChild(submitAllBtn);
-      card.appendChild(footer);
     }
+    var harnessFallbackLabel = (function (raw) {
+      var h = String(raw || "").trim().toLowerCase();
+      if (!h) return "Answer in harness";
+      if (h.indexOf("antigravity") !== -1) return "Answer in Antigravity";
+      if (h.indexOf("claude") !== -1) return "Answer in Claude Code";
+      if (h.indexOf("cursor") !== -1) return "Answer in Cursor";
+      if (h.indexOf("codex") !== -1) return "Answer in Codex";
+      if (h.indexOf("gemini") !== -1) return "Answer in Gemini CLI";
+      if (h.indexOf("copilot") !== -1) return "Answer in Copilot";
+      if (h.indexOf("cline") !== -1) return "Answer in Cline";
+      return "Answer in harness";
+    })(q.harness);
+    var harnessBtn = document.createElement("button");
+    harnessBtn.type = "button";
+    harnessBtn.className = "uq-harness-btn";
+    harnessBtn.setAttribute("data-uq-fallback", qid);
+    harnessBtn.disabled = isBusy;
+    harnessBtn.title = "Close here and ask directly in your coding harness";
+    harnessBtn.textContent = busyMode === "cancel" ? "Moving\u2026" : harnessFallbackLabel;
+    harnessBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitStepUserQuestion(q, [], true);
+    });
+    footer.appendChild(harnessBtn);
+    card.appendChild(footer);
 
     if (errMsg) {
       var errEl = document.createElement("div");
@@ -3230,7 +3255,7 @@
       if (ans && ans.other) parts.push(ans.other);
       var aText = document.createElement("div");
       aText.className = "uq-answered-a";
-      aText.textContent = parts.length ? parts.join(", ") : (q.status === "canceled" ? "(dismissed)" : (q.status === "timed_out" ? "(no answer before timeout)" : "(no answer)"));
+      aText.textContent = parts.length ? parts.join(", ") : (q.status === "canceled" ? "(dismissed \u2014 handed off to harness)" : (q.status === "timed_out" ? "(timed out \u2014 handed off to harness)" : "(no answer)"));
       row.appendChild(aText);
       card.appendChild(row);
     }

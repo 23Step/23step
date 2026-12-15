@@ -15,10 +15,12 @@ const (
 	UserQuestionStatusTimedOut = "timed_out"
 	UserQuestionStatusCanceled = "canceled"
 
-	DefaultUserQuestionWaitSeconds    = 240
-	MinUserQuestionWaitSeconds        = 5
-	MaxUserQuestionWaitSeconds        = 600
-	DefaultUserQuestionExpirySeconds  = 900 // keep unanswered questions visible in UI for 15 minutes
+	DefaultUserQuestionWaitSeconds        = 60
+	MinUserQuestionWaitSeconds            = 5
+	MaxUserQuestionWaitSeconds            = 600
+	MinUserQuestionPrefTimeoutSeconds     = 15
+	MaxUserQuestionPrefTimeoutSeconds     = 240
+	DefaultUserQuestionExpirySeconds      = 900 // keep unanswered questions visible in UI for 15 minutes when keep_pending=true
 	MaxUserQuestionItems              = 8
 	MaxUserQuestionOptions            = 12
 	MaxUserQuestionTextRunes          = 1000
@@ -361,6 +363,44 @@ func SummarizeUserQuestion(rec UserQuestionRecord) string {
 		return first
 	}
 	return fmt.Sprintf("%s (+%d more)", first, len(rec.Questions)-1)
+}
+
+// ClampUserQuestionPrefTimeoutSeconds normalizes a user-configured ask_user_in_23step
+// wait timeout preference into [MinUserQuestionPrefTimeoutSeconds, MaxUserQuestionPrefTimeoutSeconds].
+func ClampUserQuestionPrefTimeoutSeconds(sec int) int {
+	if sec <= 0 {
+		return DefaultUserQuestionWaitSeconds
+	}
+	if sec < MinUserQuestionPrefTimeoutSeconds {
+		return MinUserQuestionPrefTimeoutSeconds
+	}
+	if sec > MaxUserQuestionPrefTimeoutSeconds {
+		return MaxUserQuestionPrefTimeoutSeconds
+	}
+	return sec
+}
+
+// FormatUserQuestionFallbackText returns clear, unambiguous instructions for a
+// coding agent when a 23step interactive question was dismissed or timed out,
+// directing it to immediately re-ask in its native harness UI or chat.
+func FormatUserQuestionFallbackText(rec UserQuestionRecord, reason string) string {
+	id := strings.TrimSpace(rec.ID)
+	var lead string
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "dismissed", "canceled":
+		if id != "" {
+			lead = fmt.Sprintf("User dismissed question %s in 23step UI to answer in their harness.", id)
+		} else {
+			lead = "User dismissed this question in 23step UI to answer in their harness."
+		}
+	default:
+		if id != "" {
+			lead = fmt.Sprintf("Timed out waiting for an answer in 23step UI (question %s closed).", id)
+		} else {
+			lead = "Timed out waiting for an answer in 23step UI (question closed)."
+		}
+	}
+	return lead + " Immediately re-ask the exact same question in the harness using your native interactive question tool (for example ask_question, AskUserQuestion, ask_user, or ask_followup_question) or directly in chat if no native question tool is available. Do NOT call ask_user_in_23step again for this question."
 }
 
 // FormatUserQuestionAnswerText formats an answered question record into a concise

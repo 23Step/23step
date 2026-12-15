@@ -137,12 +137,21 @@ var liveOverlaySettingsTmpl = template.Must(template.New("live_overlay_settings"
     <div class="overlay-setting-row">
       <div class="overlay-setting-info">
         <span class="overlay-setting-title">Answer agent questions in 23step UI (opt-in)</span>
-        <span class="overlay-setting-desc">Off by default. Exposes the <code>ask_user_in_23step</code> MCP tool and instructs coding agents to present clickable choices directly in the 23step Web UI and Desktop Overlay instead of your IDE&rsquo;s native prompt. Requires 23step MCP (<code>23step mcp install --ask-in-23step</code>).</span>
+        <span class="overlay-setting-desc">Off by default. Exposes the <code>ask_user_in_23step</code> MCP tool so agents present clickable choices in the 23step Web UI and Desktop Overlay first, and automatically fall back to your coding harness if you dismiss the card or it times out. Requires 23step MCP (<code>23step mcp install --ask-in-23step</code>).</span>
       </div>
       <label class="overlay-switch">
         <input id="pref-ask-in-23step" type="checkbox" aria-label="Answer agent questions in 23step UI">
         <span class="overlay-switch-track"></span>
       </label>
+    </div>
+
+    <div class="overlay-slider-row" data-ask-in-23step-dependent>
+      <div class="overlay-slider-head">
+        <label class="overlay-slider-label" for="pref-ask-in-23step-timeout">Fall back to harness after</label>
+        <span class="overlay-slider-val" id="val-ask-in-23step-timeout">60s</span>
+      </div>
+      <input id="pref-ask-in-23step-timeout" type="range" min="15" max="240" step="15" value="60">
+      <span class="overlay-setting-desc">If you dismiss the question or do not answer in 23step within this time, the card closes and the agent re-asks directly in your coding harness.</span>
     </div>
 
     <div class="overlay-divider"></div>

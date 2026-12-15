@@ -11881,8 +11881,32 @@ button.uq-submit-btn:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding-top: 2px;
+}
+button.uq-harness-btn {
+  appearance: none;
+  min-height: 0;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.05);
+  color: var(--mute, #cbd5e1);
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+button.uq-harness-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.11);
+  border-color: rgb(255 255 255 / 0.24);
+  color: #f8fafc;
+}
+button.uq-harness-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .uq-open-link {
   margin-left: auto;

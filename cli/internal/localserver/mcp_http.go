@@ -137,8 +137,8 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	askOptIn := localMCPRequestHasAskOptIn(r) || s.localAskIn23stepEnabled(r.Context())
 	reqTimeout := 45 * time.Second
 	if req.Method == "tools/call" {
-		if waitDur, ok := parseLocalMCPAskWait(req.Params); ok {
-			reqTimeout = waitDur + 10*time.Second
+		if waitDur, ok := parseLocalMCPAskWait(req.Params, s.localAskIn23stepTimeoutSeconds(r.Context())); ok {
+			reqTimeout = waitDur + 15*time.Second
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), reqTimeout)
@@ -177,7 +177,7 @@ func (s *Server) dispatchLocalMCP(ctx context.Context, baseURL string, req local
 		ver := firstNonEmpty(s.cfg.Version, "dev")
 		instr := localMCPInstructions
 		if askOptIn {
-			instr += " Interactive questions (opted in): call ask_user_in_23step(questions=[...], run_id=...) when you need clarifying input from the user so they can answer directly in the 23step Web UI or Desktop Overlay."
+			instr += " Interactive questions (opted in): call ask_user_in_23step(questions=[...], run_id=...) first when you need clarifying input from the user so they can answer directly in the 23step Web UI or Desktop Overlay; if it returns fallback_to_harness=true (dismissed or timed out), immediately re-ask the exact same question in your native harness question tool or chat without calling ask_user_in_23step again."
 		}
 		return map[string]any{
 			"protocolVersion": negotiateLocalMCPProtocol(req.Params),

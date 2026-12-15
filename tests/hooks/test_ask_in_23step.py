@@ -67,6 +67,8 @@ class TestAskIn23stepHookOptIn(unittest.TestCase):
         self.assertIn("[23step Interactive Questions]", note)
         self.assertIn("ask_user_in_23step", note)
         self.assertIn("run_abc_99", note)
+        self.assertIn("fallback_to_harness=true", note)
+        self.assertIn("without calling ask_user_in_23step again", note)
 
 
 if __name__ == "__main__":

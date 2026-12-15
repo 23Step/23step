@@ -271,3 +271,141 @@ func TestLocalServerWaitingEventIDAndAskIn23stepDocFlag(t *testing.T) {
 		t.Fatalf("waiting_event_id %q did not match AskUserQuestion event in doc.Events: %+v", found.WaitingEventID, doc.Events)
 	}
 }
+
+func TestLocalServerAskUserFallbackOnDismissTimeoutAndPrefTimeout(t *testing.T) {
+	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
+	t.Setenv("STEP23_PREFS_FILE", prefsPath)
+
+	srv, err := New(Config{
+		DataDir:   filepath.Join(t.TempDir(), "local"),
+		PrefsFile: prefsPath,
+		RedactPII: true,
+		Version:   "test-local",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Enable ask_in_23step and configure custom timeout preference (30s).
+	prefResp, err := http.Post(ts.URL+"/app/live/preferences", "application/json", strings.NewReader(`{"ask_in_23step":true,"ui_prefs":{"askIn23stepTimeoutSec":30}}`))
+	if err != nil {
+		t.Fatalf("POST /app/live/preferences: %v", err)
+	}
+	var prefOut map[string]any
+	_ = json.NewDecoder(prefResp.Body).Decode(&prefOut)
+	prefResp.Body.Close()
+	if prefResp.StatusCode != http.StatusOK {
+		t.Fatalf("preferences status = %d body=%v", prefResp.StatusCode, prefOut)
+	}
+	if int(prefOut["ask_in_23step_timeout_sec"].(float64)) != 30 {
+		t.Fatalf("ask_in_23step_timeout_sec = %v, want 30", prefOut["ask_in_23step_timeout_sec"])
+	}
+	if got := srv.localAskIn23stepTimeoutSeconds(context.Background()); got != 30 {
+		t.Fatalf("localAskIn23stepTimeoutSeconds = %d, want 30", got)
+	}
+	snapResp, err := http.Get(ts.URL + "/app/live/snapshot")
+	if err != nil {
+		t.Fatalf("GET /app/live/snapshot: %v", err)
+	}
+	var initSnap LiveSnapshot
+	_ = json.NewDecoder(snapResp.Body).Decode(&initSnap)
+	snapResp.Body.Close()
+	if initSnap.AskIn23stepTimeoutSec == nil || *initSnap.AskIn23stepTimeoutSec != 30 {
+		t.Fatalf("snapshot ask_in_23step_timeout_sec = %v, want 30", initSnap.AskIn23stepTimeoutSec)
+	}
+
+	// 1. Dismiss/cancel returns fallback_to_harness=true + fallback_reason="dismissed".
+	type resPair struct {
+		code int
+		body map[string]any
+	}
+	dismissCh := make(chan resPair, 1)
+	go func() {
+		r, b := postLocalMCP(t, ts.URL+"/mcp", "", "http://127.0.0.1:8787", "tools/call", map[string]any{
+			"name": "ask_user_in_23step",
+			"arguments": map[string]any{
+				"question":     "Dismiss to harness?",
+				"options":      []string{"Yes", "No"},
+				"wait_seconds": 15,
+			},
+		}, 10)
+		dismissCh <- resPair{code: r.StatusCode, body: b}
+	}()
+
+	var dismissQID string
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		sr, _ := http.Get(ts.URL + "/app/live/snapshot")
+		var s LiveSnapshot
+		_ = json.NewDecoder(sr.Body).Decode(&s)
+		sr.Body.Close()
+		if len(s.UserQuestions) > 0 {
+			dismissQID = s.UserQuestions[0].ID
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if dismissQID == "" {
+		t.Fatal("pending dismiss question never appeared")
+	}
+
+	cancelResp, err := http.Post(ts.URL+"/api/questions/"+dismissQID+"/answer", "application/json", strings.NewReader(`{"cancel":true}`))
+	if err != nil {
+		t.Fatalf("POST cancel: %v", err)
+	}
+	cancelResp.Body.Close()
+	if cancelResp.StatusCode != http.StatusOK {
+		t.Fatalf("cancel status = %d", cancelResp.StatusCode)
+	}
+
+	select {
+	case out := <-dismissCh:
+		res, _ := out.body["result"].(map[string]any)
+		sc, _ := res["structuredContent"].(map[string]any)
+		if sc["status"] != "canceled" || sc["fallback_to_harness"] != true || sc["fallback_reason"] != "dismissed" {
+			t.Fatalf("unexpected dismiss structuredContent: %+v", sc)
+		}
+		content, _ := res["content"].([]any)
+		txt, _ := content[0].(map[string]any)["text"].(string)
+		if !strings.Contains(txt, "Immediately re-ask") || !strings.Contains(txt, "Do NOT call ask_user_in_23step again") {
+			t.Fatalf("expected harness fallback instructions on dismiss, got %q", txt)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("dismissed ask_user_in_23step did not unblock")
+	}
+
+	// 2. Default wait timeout closes the card (status=timed_out) and instructs harness fallback.
+	_, timeoutBody := postLocalMCP(t, ts.URL+"/mcp", "", "http://127.0.0.1:8787", "tools/call", map[string]any{
+		"name": "ask_user_in_23step",
+		"arguments": map[string]any{
+			"question":     "Timeout to harness?",
+			"options":      []string{"Fast", "Slow"},
+			"wait_seconds": 5,
+		},
+	}, 11)
+	tRes, _ := timeoutBody["result"].(map[string]any)
+	tSC, _ := tRes["structuredContent"].(map[string]any)
+	if tSC["status"] != "timed_out" || tSC["fallback_to_harness"] != true || tSC["fallback_reason"] != "timeout" {
+		t.Fatalf("unexpected timeout structuredContent: %+v", tSC)
+	}
+	tContent, _ := tRes["content"].([]any)
+	tTxt, _ := tContent[0].(map[string]any)["text"].(string)
+	if !strings.Contains(tTxt, "Timed out") || !strings.Contains(tTxt, "Do NOT call ask_user_in_23step again") {
+		t.Fatalf("expected harness fallback instructions on timeout, got %q", tTxt)
+	}
+	// Timed-out question must be removed from live snapshot so the widget card closes.
+	afterSnapResp, err := http.Get(ts.URL + "/app/live/snapshot")
+	if err != nil {
+		t.Fatalf("GET snapshot after timeout: %v", err)
+	}
+	var afterSnap LiveSnapshot
+	_ = json.NewDecoder(afterSnapResp.Body).Decode(&afterSnap)
+	afterSnapResp.Body.Close()
+	if len(afterSnap.UserQuestions) != 0 {
+		t.Fatalf("expected 0 pending questions after timeout close, got %+v", afterSnap.UserQuestions)
+	}
+}

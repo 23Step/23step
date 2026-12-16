@@ -17469,18 +17469,29 @@
           refreshAskUpsellUI();
         }
       }
+      var pendingUQResolved = false;
       if (Array.isArray(payload.user_questions)) {
         var matchingUQs = [];
+        var matchingByID = Object.create(null);
         for (var ui = 0; ui < payload.user_questions.length; ui++) {
           var uq = payload.user_questions[ui];
           if (!uq || !uq.id) continue;
           if ((doc.run_id && uq.run_id === doc.run_id) || (doc.share_id && uq.share_id === doc.share_id)) {
             matchingUQs.push(uq);
+            matchingByID[uq.id] = uq;
             sigParts.push("uq:" + uq.id + ":" + (uq.status || ""));
           }
         }
+        var existingUQs = Array.isArray(doc.user_questions) ? doc.user_questions : [];
+        for (var ei = 0; ei < existingUQs.length; ei++) {
+          var exUQ = existingUQs[ei];
+          if (exUQ && exUQ.id && exUQ.status === "pending" && !matchingByID[exUQ.id]) {
+            pendingUQResolved = true;
+            sigParts.push("uq:resolved:" + exUQ.id);
+          }
+        }
         if (matchingUQs.length) {
-          var curUQs = Array.isArray(doc.user_questions) ? doc.user_questions.slice() : [];
+          var curUQs = existingUQs.slice();
           var byID = Object.create(null);
           for (var ci = 0; ci < curUQs.length; ci++) {
             if (curUQs[ci] && curUQs[ci].id) byID[curUQs[ci].id] = ci;
@@ -17514,7 +17525,7 @@
         if (sig !== lastAgentSig) {
           var hadPrior = lastAgentSig !== "";
           lastAgentSig = sig;
-          var shouldRefresh = hadPrior;
+          var shouldRefresh = hadPrior || pendingUQResolved;
           if (!shouldRefresh) {
             for (var ai = 0; ai < payload.agents.length; ai++) {
               var ag = payload.agents[ai];

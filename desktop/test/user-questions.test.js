@@ -109,6 +109,9 @@ function createFakeDOM() {
     getAttribute(k) {
       return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null;
     }
+    removeAttribute(k) {
+      delete this.attrs[k];
+    }
     appendChild(child) {
       this.children.push(child);
       return child;
@@ -522,4 +525,467 @@ test("computeStaleLocalServerState detects older loopback 23step serve versions"
     }),
     null
   );
+});
+
+test("renderer.js suppresses fallback question re-popup after timeout/dismiss and respects expiry + open user_question guards", async () => {
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+  const doc = createFakeDOM();
+  const shotPop = doc.createElement("div");
+  const shotDot = doc.createElement("span");
+  const shotTitle = doc.createElement("div");
+  const shotTitleExpand = doc.createElement("button");
+  const shotHead = doc.createElement("div");
+  const shotThumbWrap = doc.createElement("div");
+  const shotFoot = doc.createElement("div");
+  const shotActionsEl = doc.createElement("div");
+  const shotWatchtowerEl = doc.createElement("div");
+  const shotQuestionEl = doc.createElement("div");
+  const shotTokens = doc.createElement("span");
+  const shotLinkBtn = doc.createElement("button");
+  const shotCaption = doc.createElement("div");
+  const shotCaptionExpand = doc.createElement("button");
+  shotPop.hidden = true;
+
+  let fakeNow = 1_700_000_000_000;
+  class FakeDate extends Date {
+    static now() {
+      return fakeNow;
+    }
+  }
+
+  let renderCardCalls = 0;
+  let hideCalls = 0;
+  let scheduledTimers = [];
+  let flashPopCalls = [];
+
+  const ctx = vm.createContext({
+    document: doc,
+    Date: FakeDate,
+    Number,
+    String,
+    Array,
+    Object,
+    setTimeout: (fn, ms) => {
+      const id = scheduledTimers.length + 1;
+      scheduledTimers.push({ id, fn, ms, cleared: false });
+      return id;
+    },
+    clearTimeout: (id) => {
+      const entry = scheduledTimers.find((t) => t.id === id);
+      if (entry) entry.cleared = true;
+    },
+    bridge: {
+      answerUserQuestion: async () => ({ ok: true }),
+      setFocusable: () => {},
+      setInteractive: () => {},
+      openExternal: () => {},
+    },
+    prefs: {
+      shotPopupEnabled: true,
+      questionPopupsEnabled: true,
+      questionSurfaceFlashEnabled: true,
+      startPopupsEnabled: true,
+      donePopupsEnabled: true,
+    },
+    shotPop,
+    shotDot,
+    shotTitle,
+    shotTitleExpand,
+    shotHead,
+    shotThumbWrap,
+    shotFoot,
+    shotActionsEl,
+    shotWatchtowerEl,
+    shotQuestionEl,
+    shotTokens,
+    shotLinkBtn,
+    shotCaption,
+    shotCaptionExpand,
+    shotHarnessBtn: null,
+    shotHarnessCliBtn: null,
+    flashHideTimer: null,
+    flashHovered: false,
+    flashRunID: "",
+    flashAlertID: "",
+    flashQuestionID: "",
+    flashQuestionRenderSig: "",
+    flashOpenUrl: "",
+    flashHarnessAction: null,
+    serverClockOffsetMs: 0,
+    QUESTION_HANDOFF_SUPPRESS_MS: 90000,
+    QUESTION_ANSWERED_TRACK_MS: 60000,
+    userQuestions: [],
+    userQuestionsByID: {},
+    seenUserQuestionIDs: {},
+    pendingUserQuestionSubmits: {},
+    userQuestionErrors: {},
+    optimisticResolvedQuestions: {},
+    userQuestionDrafts: {},
+    handedOffQuestionRuns: {},
+    answeredUserQuestionIDs: {},
+    clientExpiredUserQuestionIDs: {},
+    animByID: {},
+    agentsByID: {},
+    doneByID: {},
+    canShowQuestionPopup: () => true,
+    isShowingActiveSecurityAskPop: () => false,
+    isShotPopTextExpanded: () => false,
+    popupDurationMs: () => 4800,
+    isPrivatePopupMuted: () => false,
+    isPluginQuiet: () => false,
+    pluginItemKey: (p) => p.id,
+    cancelShotFullUpgrade: () => {},
+    clearPopToneTransition: () => {},
+    clearDotToneTransition: () => {},
+    applyHarnessButton: () => {},
+    applyHarnessCliCopyBtn: () => {},
+    configureExpandableText: (el, _exp, _host, cfg) => {
+      el.textContent = cfg.collapsedText;
+    },
+    setDotStyle: () => {},
+    syncExpandButtons: () => {},
+    reportLayoutState: () => {},
+    renderAll: () => {},
+    setOverlayInputFocusable: () => {},
+    lookupAgent: (id) => ctx.agentsByID[id] || null,
+    isAgentWaitingForUser: (a) => !!(a && a.status === "waiting_for_user"),
+    ensureAnim: (id) => {
+      if (!ctx.animByID[id]) ctx.animByID[id] = { lastPoppedWaitingEventID: "" };
+      return ctx.animByID[id];
+    },
+    resolveDotTone: () => "active",
+    applyDotClasses: () => {
+      throw new Error("applyDotClasses must not run over an open user_question popup");
+    },
+    isWaitingSurfaceFlashActive: () => false,
+    triggerPopToneTransition: () => {},
+    expandedPromptTitle: (l) => l,
+    agentPromptTooltipText: () => "",
+    resolveAgentStepURL: () => "/s/run_1",
+    resolveAgentHarnessAction: () => null,
+    questionActionLabel: () => "Answer \u2192",
+    activityExpandText: (a) => a.activity || "",
+    activityExpandNoun: () => "details",
+    formatStartCaption: () => "Working",
+    formatStartCaptionFull: () => "Working",
+    canShowDonePopupForAgent: () => true,
+    canShowStartPopup: () => true,
+    renderUserQuestionCard: (q) => {
+      renderCardCalls++;
+      const card = doc.createElement("div");
+      card.className = "uq-card";
+      card.textContent = q.title || q.id;
+      return card;
+    },
+    hideShotPop: () => {
+      hideCalls++;
+      shotPop.hidden = true;
+      ctx.flashRunID = "";
+      ctx.flashQuestionID = "";
+      ctx.flashQuestionRenderSig = "";
+    },
+    showFlashPop: (agent, kind) => {
+      flashPopCalls.push({ run_id: agent.run_id, kind });
+    },
+  });
+
+  vm.runInContext(
+    [
+      extractFn(rendererSrc, "isUserQuestionExpired"),
+      extractFn(rendererSrc, "isUserQuestionActive"),
+      extractFn(rendererSrc, "isShowingActiveUserQuestionPop"),
+      extractFn(rendererSrc, "questionRunHandoffKeys"),
+      extractFn(rendererSrc, "markQuestionRunHandedOff"),
+      extractFn(rendererSrc, "clearQuestionRunHandedOff"),
+      extractFn(rendererSrc, "isQuestionRunHandedOff"),
+      extractFn(rendererSrc, "hasActiveUserQuestionForAgent"),
+      extractFn(rendererSrc, "submitUserQuestionAnswer"),
+      extractFn(rendererSrc, "userQuestionCardRenderSig"),
+      extractFn(rendererSrc, "showUserQuestionFlashPop"),
+      extractFn(rendererSrc, "syncOpenUserQuestionShotPop"),
+      extractFn(rendererSrc, "ingestUserQuestions"),
+      extractFn(rendererSrc, "notifyNewUserQuestions"),
+      extractFn(rendererSrc, "syncShotPopDot"),
+      extractFn(rendererSrc, "syncOpenFlashPopDot"),
+      extractFn(rendererSrc, "scheduleShotPopHide"),
+      extractFn(rendererSrc, "syncOpenPluginFlashPop"),
+      extractFn(rendererSrc, "syncOpenFlashPop"),
+    ].join("\n"),
+    ctx
+  );
+
+  // 1. Active question arrives and opens popup; repeated snapshots do NOT clobber or rebuild DOM.
+  const q1 = {
+    id: "uq_timeout_01",
+    run_id: "run_1",
+    share_id: "shr_1",
+    session_id: "sess_1",
+    status: "pending",
+    title: "Clarify behavior",
+    expires_unix: Math.floor((fakeNow + 75_000) / 1000),
+    questions: [{ id: "q1", question: "Pick one?", options: ["A", "B"], allow_other: true }],
+  };
+  ctx.agentsByID.run_1 = {
+    run_id: "run_1",
+    share_id: "shr_1",
+    session_id: "sess_1",
+    label: "Run 1",
+    running: true,
+    status: "running",
+  };
+  ctx.ingestUserQuestions([q1], fakeNow);
+  ctx.notifyNewUserQuestions(true, fakeNow);
+  assert.equal(shotPop.hidden, false);
+  assert.equal(shotPop.getAttribute("data-flash-kind"), "user_question");
+  assert.equal(ctx.flashQuestionID, "uq_timeout_01");
+  assert.equal(renderCardCalls, 1);
+  assert.equal(ctx.hasActiveUserQuestionForAgent(ctx.agentsByID.run_1, fakeNow), true);
+
+  // Calling syncOpenFlashPop, syncShotPopDot, syncOpenFlashPopDot, syncOpenPluginFlashPop, and scheduleShotPopHide must be no-ops.
+  ctx.syncOpenFlashPop(ctx.agentsByID.run_1);
+  ctx.syncShotPopDot(ctx.agentsByID.run_1, fakeNow, { opening: false });
+  ctx.syncOpenFlashPopDot(fakeNow);
+  ctx.syncOpenPluginFlashPop({ id: "p1", status: "ready" }, fakeNow);
+  ctx.scheduleShotPopHide();
+  assert.equal(scheduledTimers.length, 0, "scheduleShotPopHide must not schedule auto-hide for active user_question");
+  assert.equal(shotTitle.textContent, "Clarify behavior", "syncOpenFlashPop must not clobber user_question title");
+
+  // Unchanged syncOpenUserQuestionShotPop must skip DOM teardown/rebuild.
+  ctx.syncOpenUserQuestionShotPop();
+  ctx.showUserQuestionFlashPop(q1);
+  assert.equal(renderCardCalls, 1, "unchanged user_question card must not rebuild DOM");
+
+  // 2. Question times out and disappears from payload.user_questions -> popup hides AND run is marked handed off.
+  fakeNow += 60_000;
+  ctx.ingestUserQuestions([], fakeNow);
+  ctx.notifyNewUserQuestions(true, fakeNow);
+  assert.equal(shotPop.hidden, true);
+  assert.equal(hideCalls, 1);
+  assert.equal(
+    ctx.isQuestionRunHandedOff({ run_id: "run_1", share_id: "shr_1", session_id: "sess_1" }, fakeNow),
+    true,
+    "timed-out question must suppress fallback question popup on the same run"
+  );
+  // Sibling run in the same session must NOT be suppressed when run_id was known.
+  assert.equal(
+    ctx.isQuestionRunHandedOff({ run_id: "run_sibling", share_id: "shr_sib", session_id: "sess_1" }, fakeNow),
+    false
+  );
+
+  // 3. Brand-new interactive user_question on the same run clears handoff and pops normally.
+  const q2 = {
+    ...q1,
+    id: "uq_second_02",
+    expires_unix: Math.floor((fakeNow + 75_000) / 1000),
+  };
+  ctx.ingestUserQuestions([q2], fakeNow);
+  ctx.notifyNewUserQuestions(true, fakeNow);
+  assert.equal(shotPop.hidden, false);
+  assert.equal(ctx.flashQuestionID, "uq_second_02");
+  assert.equal(ctx.isQuestionRunHandedOff({ run_id: "run_1" }, fakeNow), false);
+
+  // 4. Client-side expires_unix (with serverClockOffsetMs) immediately marks question inactive and closes popup.
+  ctx.serverClockOffsetMs = 10_000; // server is 10s ahead of local clock
+  fakeNow += 66_000; // local +66s + 10s offset = +76s >= +75s expiry
+  assert.equal(ctx.isUserQuestionExpired(q2, fakeNow), true);
+  assert.equal(ctx.isUserQuestionActive(q2, fakeNow), false);
+  ctx.syncOpenUserQuestionShotPop();
+  assert.equal(shotPop.hidden, true, "expired user_question popup must close immediately");
+
+  // 5. Locally answering a question (cancel=false) must NOT mark the run handed off when it leaves snapshot.
+  ctx.serverClockOffsetMs = 0;
+  const q3 = {
+    ...q1,
+    id: "uq_answered_03",
+    run_id: "run_3",
+    share_id: "shr_3",
+    expires_unix: Math.floor((fakeNow + 75_000) / 1000),
+  };
+  ctx.ingestUserQuestions([q3], fakeNow);
+  ctx.submitUserQuestionAnswer(q3, [{ question_id: "q1", selected: ["A"], other: "" }], false);
+  await new Promise((r) => setImmediate(r));
+  ctx.ingestUserQuestions([], fakeNow + 500);
+  assert.equal(ctx.isQuestionRunHandedOff({ run_id: "run_3" }, fakeNow + 500), false);
+
+  // 6. Verify applyPayload guards fallback re-popups and waiting_event_id duplicates in renderer.js.
+  assert.match(rendererSrc, /const sameWaitingEvent = !!\(\s*waitingEvID && anim\.lastPoppedWaitingEventID === waitingEvID/);
+  assert.match(rendererSrc, /const willPopQuestion =\s*justAskedQuestion &&\s*!hasActiveUQ &&\s*!handedOffToHarness &&\s*!sameWaitingEvent/);
+});
+
+test("viewer nav.js and step.js enforce user_question expiry, handoff suppression, and popup guards", () => {
+  const navSrc = fs.readFileSync(
+    path.join(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "nav.js"),
+    "utf8"
+  );
+  const stepSrc = fs.readFileSync(
+    path.join(DESKTOP_DIR, "..", "cli", "pkg", "viewer", "assets", "step.js"),
+    "utf8"
+  );
+
+  // Verify nav.js runtime helpers in VM match desktop overlay behavior.
+  const doc = createFakeDOM();
+  const shotPop = doc.createElement("div");
+  const shotDot = doc.createElement("span");
+  const shotTitle = doc.createElement("div");
+  const shotTitleExpand = doc.createElement("button");
+  const shotHead = doc.createElement("div");
+  const shotThumbLink = doc.createElement("a");
+  const shotFoot = doc.createElement("div");
+  const shotActionsEl = doc.createElement("div");
+  const shotQuestionEl = doc.createElement("div");
+  shotPop.hidden = true;
+
+  let fakeNow = 1_700_000_500_000;
+  class FakeDate extends Date {
+    static now() {
+      return fakeNow;
+    }
+  }
+  let renderCardCalls = 0;
+  let scheduledTimers = [];
+
+  const ctx = vm.createContext({
+    document: doc,
+    Date: FakeDate,
+    Number,
+    String,
+    Array,
+    Object,
+    isFinite,
+    setTimeout: (fn, ms) => {
+      scheduledTimers.push({ fn, ms });
+      return scheduledTimers.length;
+    },
+    clearTimeout: () => {},
+    prefs: {
+      shotPopupEnabled: true,
+      questionPopupsEnabled: true,
+      questionSurfaceFlashEnabled: true,
+      startPopupsEnabled: true,
+      donePopupsEnabled: true,
+    },
+    shotPop,
+    shotDot,
+    shotTitle,
+    shotTitleExpand,
+    shotHead,
+    shotThumbLink,
+    shotFoot,
+    shotActionsEl,
+    shotQuestionEl,
+    flashHideTimer: null,
+    flashHovered: false,
+    flashRunID: "",
+    flashQuestionID: "",
+    flashQuestionRenderSig: "",
+    serverClockOffsetMs: 0,
+    QUESTION_HANDOFF_SUPPRESS_MS: 90000,
+    QUESTION_ANSWERED_TRACK_MS: 60000,
+    userQuestions: [],
+    userQuestionsByID: {},
+    seenUserQuestionIDs: {},
+    pendingUserQuestionSubmits: {},
+    userQuestionErrors: {},
+    optimisticResolvedQuestions: {},
+    userQuestionDrafts: {},
+    handedOffQuestionRuns: {},
+    answeredUserQuestionIDs: {},
+    clientExpiredUserQuestionIDs: {},
+    animByID: {},
+    agentsByID: {},
+    canShowQuestionPopup: () => true,
+    isShotPopTextExpanded: () => false,
+    popupDurationMs: () => 4800,
+    isPrivatePopupMuted: () => false,
+    isPluginQuiet: () => false,
+    cancelShotFullUpgrade: () => {},
+    clearPopToneTransition: () => {},
+    clearDotToneTransition: () => {},
+    configureExpandableText: (el, _exp, _host, cfg) => {
+      el.textContent = cfg.collapsedText;
+    },
+    setDotStyle: () => {},
+    syncExpandButtons: () => {},
+    lookupAgent: (id) => ctx.agentsByID[id] || null,
+    renderUserQuestionCard: (q) => {
+      renderCardCalls++;
+      const card = doc.createElement("div");
+      card.textContent = q.title || q.id;
+      return card;
+    },
+    hideShotPop: () => {
+      shotPop.hidden = true;
+      ctx.flashRunID = "";
+      ctx.flashQuestionID = "";
+      ctx.flashQuestionRenderSig = "";
+    },
+  });
+
+  vm.runInContext(
+    [
+      extractFn(navSrc, "isUserQuestionExpired"),
+      extractFn(navSrc, "isUserQuestionActive"),
+      extractFn(navSrc, "isShowingActiveUserQuestionPop"),
+      extractFn(navSrc, "questionRunHandoffKeys"),
+      extractFn(navSrc, "markQuestionRunHandedOff"),
+      extractFn(navSrc, "clearQuestionRunHandedOff"),
+      extractFn(navSrc, "isQuestionRunHandedOff"),
+      extractFn(navSrc, "hasActiveUserQuestionForAgent"),
+      extractFn(navSrc, "userQuestionCardRenderSig"),
+      extractFn(navSrc, "showUserQuestionFlashPop"),
+      extractFn(navSrc, "syncOpenUserQuestionShotPop"),
+      extractFn(navSrc, "ingestUserQuestions"),
+      extractFn(navSrc, "notifyNewUserQuestions"),
+      extractFn(navSrc, "scheduleShotPopHide"),
+      extractFn(navSrc, "showFlashPop"),
+      extractFn(navSrc, "showPluginFlashPop"),
+      extractFn(navSrc, "showQuotaFlashPop"),
+      extractFn(navSrc, "syncOpenFlashPop"),
+      extractFn(navSrc, "syncOpenPluginFlashPop"),
+      extractFn(navSrc, "syncShotPopDot"),
+      extractFn(navSrc, "syncOpenFlashPopDot"),
+    ].join("\n"),
+    ctx
+  );
+
+  const q1 = {
+    id: "uq_web_01",
+    run_id: "run_web_1",
+    status: "pending",
+    title: "Web question",
+    expires_unix: Math.floor((fakeNow + 75_000) / 1000),
+    questions: [{ id: "q1", question: "Continue?", options: ["Yes", "No"], allow_other: true }],
+  };
+  ctx.agentsByID.run_web_1 = { run_id: "run_web_1", label: "Web Run", running: true, status: "running" };
+  ctx.ingestUserQuestions([q1], fakeNow);
+  ctx.notifyNewUserQuestions(true, fakeNow);
+  assert.equal(shotPop.hidden, false);
+  assert.equal(shotPop.getAttribute("data-pop-tone"), "waiting");
+  assert.equal(renderCardCalls, 1);
+
+  // Other popups & sync helpers must NOT clobber or auto-hide an active user_question popup.
+  ctx.showFlashPop(ctx.agentsByID.run_web_1, "question", null);
+  ctx.showPluginFlashPop({ id: "p1", status: "ready" });
+  ctx.showQuotaFlashPop({ monthly_runs: 10, monthly_limit: 10 });
+  ctx.syncOpenFlashPop(ctx.agentsByID.run_web_1);
+  ctx.syncOpenPluginFlashPop({ id: "p1", status: "ready" }, fakeNow);
+  ctx.syncShotPopDot(ctx.agentsByID.run_web_1, fakeNow, { opening: false });
+  ctx.syncOpenFlashPopDot(fakeNow);
+  ctx.scheduleShotPopHide();
+  assert.equal(scheduledTimers.length, 0);
+  assert.equal(ctx.flashQuestionID, "uq_web_01");
+  assert.equal(renderCardCalls, 1);
+
+  // Timeout removes question -> popup hides & run is handed off.
+  fakeNow += 60_000;
+  ctx.ingestUserQuestions([], fakeNow);
+  ctx.notifyNewUserQuestions(true, fakeNow);
+  assert.equal(shotPop.hidden, true);
+  assert.equal(ctx.isQuestionRunHandedOff({ run_id: "run_web_1" }, fakeNow), true);
+
+  // Verify waiting_event_id dedupe and handoff suppression in nav.js applyPayload, and step.js resolution trigger.
+  assert.match(navSrc, /var sameWaitingEvent = !!\(waitingEvID && anim\.lastPoppedWaitingEventID === waitingEvID\)/);
+  assert.match(navSrc, /var willPopQuestion = justAskedQuestion && !hasActiveUQ && !handedOffToHarness && !sameWaitingEvent/);
+  assert.match(stepSrc, /pendingUQResolved = true/);
+  assert.match(stepSrc, /"uq:resolved:" \+ exUQ\.id/);
 });

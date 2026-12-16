@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -83,9 +84,11 @@ func updateCmd(args []string) int {
 		running := discoverRunningServices(targetBin)
 		switch {
 		case res.Updated:
+			refreshGlobalHookScriptsViaBin(targetBin)
 			svcResults = restartDiscoveredServices(running, targetBin, *restartFlag, *noRestartFlag, defaultServiceRestartOps())
 			hooksHint = installedGlobalHooksRefreshHint()
 		case *restartFlag:
+			_, _ = hooksinstall.RefreshInstalledGlobalScripts("")
 			svcResults = restartDiscoveredServices(running, targetBin, true, false, defaultServiceRestartOps())
 		case res.ManagedBy != "" && res.UpdateAvailable:
 			for _, svc := range running {
@@ -102,6 +105,7 @@ func updateCmd(args []string) int {
 				}
 			}
 		default:
+			_, _ = hooksinstall.RefreshInstalledGlobalScripts("")
 			// Binary is already up to date on disk, but a long-lived `serve`
 			// process (e.g. from before a background auto-update) may still be
 			// running an older version. Surface a clear restart hint.
@@ -172,6 +176,15 @@ func renderUpdateCLIOutput(w io.Writer, res selfupdate.CheckResult, checkOnly, e
 
 	for _, sr := range svcResults {
 		switch sr.Action {
+		case "reloaded":
+			extra := ""
+			if sr.Addr != "" {
+				extra += ", http://" + sr.Addr
+			}
+			if sr.NewVersion != "" {
+				extra += ", " + sr.NewVersion
+			}
+			fmt.Fprintf(w, "reloaded 23step %s in-place (pid %d%s)\n", sr.Kind, sr.PID, extra)
 		case "restarted":
 			extra := ""
 			if sr.Addr != "" {
@@ -463,10 +476,29 @@ func internalAutoUpdateCmd(args []string) int {
 				targetBin = exe
 			}
 		}
+		refreshGlobalHookScriptsViaBin(targetBin)
 		running := discoverRunningServices(targetBin)
 		_ = restartDiscoveredServices(running, targetBin, false, false, defaultServiceRestartOps())
 	}
 	return 0
+}
+
+// refreshGlobalHookScriptsViaBin invokes the newly installed CLI binary so
+// already-installed global hook scripts (~/.agents/hooks/step23_otel.py and
+// step23/*) are updated from the new binary's embedded copy without modifying
+// any agent JSON configs or preferences.
+func refreshGlobalHookScriptsViaBin(binPath string) {
+	binPath = strings.TrimSpace(binPath)
+	if binPath == "" {
+		_, _ = hooksinstall.RefreshInstalledGlobalScripts("")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binPath, "hooks", "refresh-scripts", "--quiet")
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	_ = cmd.Run()
 }
 
 // startPeriodicAutoUpdateLoop runs in long-lived daemons (`serve`, `reconcile --watch`,

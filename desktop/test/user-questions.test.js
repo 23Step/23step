@@ -378,3 +378,148 @@ test("renderer.js shows View (with waiting step deep link) when askIn23step is d
   ctx.serverAskIn23step = true;
   assert.equal(ctx.questionActionLabel(waitingAgent), "Answer \u2192");
 });
+
+test("Answer in Antigravity cancels question and focuses Antigravity conversation while dismiss button only cancels", async () => {
+  const rendererSrc = fs.readFileSync(path.join(DESKTOP_DIR, "renderer.js"), "utf8");
+  const doc = createFakeDOM();
+  const submitted = [];
+  const openedHarnesses = [];
+
+  const ctx = vm.createContext({
+    document: doc,
+    setTimeout: (fn) => fn(),
+    Date,
+    encodeURIComponent,
+    bridge: {
+      answerUserQuestion: async (payload) => {
+        submitted.push(payload);
+        return { ok: true };
+      },
+      openHarness: async (target) => {
+        openedHarnesses.push(target);
+        return { ok: true, method: "uri" };
+      },
+      setFocusable: () => {},
+      setInteractive: () => {},
+      openExternal: () => {},
+    },
+    localHostname: "mac-1.home",
+    agentsByID: {},
+    doneByID: {},
+    pluginsRunningByID: {},
+    pluginsDoneByID: {},
+    userQuestions: [],
+    userQuestionsByID: {},
+    pendingUserQuestionSubmits: {},
+    userQuestionErrors: {},
+    optimisticResolvedQuestions: {},
+    userQuestionDrafts: {},
+    flashQuestionID: "",
+    renderAll: () => {},
+    syncOpenUserQuestionShotPop: () => {},
+    hideShotPop: () => {},
+  });
+
+  vm.runInContext(
+    [
+      extractFn(rendererSrc, "normalizeHostName"),
+      extractFn(rendererSrc, "compactHarnessLabel"),
+      extractFn(rendererSrc, "sanitizeCopyCli"),
+      extractFn(rendererSrc, "resolveAgentHarnessAction"),
+      extractFn(rendererSrc, "flashButtonCopied"),
+      extractFn(rendererSrc, "triggerHarnessAction"),
+      extractFn(rendererSrc, "getUserQuestionDraft"),
+      extractFn(rendererSrc, "setOverlayInputFocusable"),
+      extractFn(rendererSrc, "extractQuestionConversationID"),
+      extractFn(rendererSrc, "findAgentForUserQuestion"),
+      extractFn(rendererSrc, "resolveUserQuestionHarnessAction"),
+      extractFn(rendererSrc, "submitUserQuestionAnswer"),
+      extractFn(rendererSrc, "renderUserQuestionCard"),
+    ].join("\n"),
+    ctx
+  );
+
+  const q = {
+    id: "uq_agy_01",
+    run_id: "run_agy_1",
+    session_id: "gemini-agent-7023f546-057c-49fb-9b08-97b507a5f112",
+    harness: "antigravity-app",
+    hostname: "mac-1.home",
+    title: "Design check",
+    questions: [{ id: "q1", question: "Continue?", options: ["Yes", "No"], allow_other: true }],
+  };
+
+  const card = ctx.renderUserQuestionCard(q, { context: "shot-pop" });
+  const fallbackBtn = card.querySelectorAll(".uq-harness-btn")[0];
+  assert.equal(fallbackBtn.textContent, "Answer in Antigravity");
+  fallbackBtn.dispatch("click");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(submitted.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted[0])), {
+    id: "uq_agy_01",
+    cancel: true,
+    answers: [],
+  });
+  assert.equal(openedHarnesses.length, 1);
+  assert.equal(openedHarnesses[0].id, "antigravity");
+  assert.equal(
+    openedHarnesses[0].url,
+    "antigravity://c/7023f546-057c-49fb-9b08-97b507a5f112"
+  );
+  assert.equal(
+    openedHarnesses[0].sessionId,
+    "gemini-agent-7023f546-057c-49fb-9b08-97b507a5f112"
+  );
+
+  // Clicking × dismiss cancels without forcing a window switch.
+  const q2 = { ...q, id: "uq_agy_02" };
+  const card2 = ctx.renderUserQuestionCard(q2, { context: "panel" });
+  const dismissBtn = card2.querySelectorAll(".uq-dismiss-btn")[0];
+  dismissBtn.dispatch("click");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(submitted.length, 2);
+  assert.equal(submitted[1].cancel, true);
+  assert.equal(openedHarnesses.length, 1);
+});
+
+test("computeStaleLocalServerState detects older loopback 23step serve versions", () => {
+  const { computeStaleLocalServerState } = require("../updater");
+  const stale = computeStaleLocalServerState({
+    serverVersion: "0.4.24",
+    overlayVersion: "0.4.25",
+    isLoopback: true,
+  });
+  assert.ok(stale);
+  assert.equal(stale.runningVersion, "0.4.24");
+  assert.equal(stale.expectedVersion, "0.4.25");
+  assert.match(stale.detail, /v0\.4\.24/);
+  assert.match(stale.detail, /v0\.4\.25/);
+
+  assert.equal(
+    computeStaleLocalServerState({
+      serverVersion: "0.4.25",
+      overlayVersion: "0.4.25",
+      isLoopback: true,
+    }),
+    null
+  );
+  assert.equal(
+    computeStaleLocalServerState({
+      serverVersion: "0.4.24",
+      overlayVersion: "0.4.25",
+      isLoopback: false,
+    }),
+    null
+  );
+  assert.equal(
+    computeStaleLocalServerState({
+      serverVersion: "dev",
+      overlayVersion: "0.4.25",
+      isLoopback: true,
+    }),
+    null
+  );
+});

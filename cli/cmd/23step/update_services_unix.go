@@ -7,11 +7,33 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 )
+
+const supportsServeExecReload = true
+
+func registerServeReloadSignal() (<-chan os.Signal, func()) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGUSR2)
+	return ch, func() {
+		signal.Stop(ch)
+	}
+}
+
+func signalReloadProcess(pid int) error {
+	if pid <= 1 {
+		return errors.New("invalid pid")
+	}
+	return syscall.Kill(pid, syscall.SIGUSR2)
+}
+
+func execReplaceSelf(binPath string, argv []string) error {
+	return syscall.Exec(binPath, argv, os.Environ())
+}
 
 func processAlive(pid int) bool {
 	if pid <= 1 {

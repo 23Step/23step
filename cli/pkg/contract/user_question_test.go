@@ -93,11 +93,11 @@ func TestUserQuestionPrefTimeoutAndFallbackText(t *testing.T) {
 
 	rec := UserQuestionRecord{ID: "uq_fallback_01"}
 	dismissed := FormatUserQuestionFallbackText(rec, "dismissed")
-	if !strings.Contains(dismissed, "uq_fallback_01") || !strings.Contains(dismissed, "dismissed") || !strings.Contains(dismissed, "Do NOT call ask_user_in_23step again") {
+	if !strings.Contains(dismissed, "uq_fallback_01") || !strings.Contains(dismissed, "dismissed") || !strings.Contains(dismissed, "Do NOT proceed with assumptions") || !strings.Contains(dismissed, "Do NOT call ask_user_in_23step again") {
 		t.Fatalf("unexpected dismissed fallback text: %q", dismissed)
 	}
 	timedOut := FormatUserQuestionFallbackText(rec, "timeout")
-	if !strings.Contains(timedOut, "uq_fallback_01") || !strings.Contains(timedOut, "Timed out") || !strings.Contains(timedOut, "Do NOT call ask_user_in_23step again") {
+	if !strings.Contains(timedOut, "uq_fallback_01") || !strings.Contains(timedOut, "Timed out") || !strings.Contains(timedOut, "Do NOT proceed with assumptions") || !strings.Contains(timedOut, "Do NOT call ask_user_in_23step again") {
 		t.Fatalf("unexpected timeout fallback text: %q", timedOut)
 	}
 }

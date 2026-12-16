@@ -119,6 +119,7 @@ type LiveAgent struct {
 type LiveSnapshot struct {
 	Reason           string         `json:"reason,omitempty"`
 	Mode             string         `json:"mode"`
+	ServerVersion    string         `json:"server_version,omitempty"`
 	LocalHostname    string         `json:"local_hostname,omitempty"`
 	Ts               string         `json:"ts,omitempty"`
 	GeneratedAt      string         `json:"generated_at"`
@@ -1378,6 +1379,7 @@ func (s *Server) buildLiveSnapshotWithReason(ctx context.Context, baseURL, reaso
 	return LiveSnapshot{
 		Reason:                  reason,
 		Mode:                    "local",
+		ServerVersion:           strings.TrimSpace(s.cfg.Version),
 		LocalHostname:           resolveServerLocalHostname(),
 		Ts:                      tsNow,
 		GeneratedAt:             tsNow,

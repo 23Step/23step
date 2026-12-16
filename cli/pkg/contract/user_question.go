@@ -400,7 +400,7 @@ func FormatUserQuestionFallbackText(rec UserQuestionRecord, reason string) strin
 			lead = "Timed out waiting for an answer in 23step UI (question closed)."
 		}
 	}
-	return lead + " Immediately re-ask the exact same question in the harness using your native interactive question tool (for example ask_question, AskUserQuestion, ask_user, or ask_followup_question) or directly in chat if no native question tool is available. Do NOT call ask_user_in_23step again for this question."
+	return lead + " Do NOT proceed with assumptions, pick defaults, or continue without the user's answer. Immediately re-ask the exact same question in the harness using your native interactive question tool (for example ask_question, AskUserQuestion, ask_user, or ask_followup_question) or directly in chat if no native question tool is available. Do NOT call ask_user_in_23step again for this question."
 }
 
 // FormatUserQuestionAnswerText formats an answered question record into a concise

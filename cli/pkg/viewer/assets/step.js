@@ -2887,10 +2887,81 @@
     return wrap;
   }
 
-  function submitStepUserQuestion(q, answers, cancel) {
+  function resolveStepQuestionHarnessHref(q) {
+    if (!q) return "";
+    var h = String(q.harness || (doc && doc.harness) || "").trim().toLowerCase();
+    var sid = String(q.session_id || (doc && doc.session_id) || "").trim();
+    var sidLow = sid.toLowerCase();
+    var convId = String((doc && doc.conversation_id) || "").trim();
+    if (!convId && sid) {
+      var pfxs = [
+        "cursor-agent-",
+        "codex-agent-",
+        "claude-agent-",
+        "gemini-agent-",
+        "openrouter-agent-",
+        "grok-agent-",
+        "grok-cloud-"
+      ];
+      for (var i = 0; i < pfxs.length; i++) {
+        if (sidLow.indexOf(pfxs[i]) === 0 && sid.length > pfxs[i].length) {
+          convId = sid.slice(pfxs[i].length).trim();
+          break;
+        }
+      }
+    }
+    if (!/^[A-Za-z0-9._-]{3,128}$/.test(convId)) convId = "";
+    if (!h && !sidLow) return "";
+    if (h.indexOf("antigravity-cli") !== -1 || h === "agy-cli" || h === "agy") return "";
+    if (h.indexOf("gemini-cli") !== -1 || h.indexOf("geminicli") !== -1 || h.indexOf("copilot") !== -1) return "";
+    if (h.indexOf("antigravity-ide") !== -1) {
+      return convId
+        ? ("antigravity-ide://google.google-antigravity/open-conversation?cascadeId=" + encodeURIComponent(convId) + "&path=" + encodeURIComponent("/c/" + convId))
+        : "antigravity-ide://";
+    }
+    if (h.indexOf("antigravity") !== -1 || (!h && sidLow.indexOf("gemini-agent-") === 0)) {
+      return convId ? ("antigravity://c/" + encodeURIComponent(convId)) : "antigravity://";
+    }
+    if (h.indexOf("cursor") !== -1 || sidLow.indexOf("cursor-agent-") === 0) return "cursor://";
+    if (h.indexOf("codex") !== -1 || sidLow.indexOf("codex-agent-") === 0) {
+      return convId ? ("codex://threads/" + encodeURIComponent(convId)) : "codex://";
+    }
+    if (h === "claude-desktop") return "claude://";
+    if (h.indexOf("cline") !== -1 || sidLow.indexOf("openrouter-agent-") === 0) return "vscode://saoudrizwan.claude-dev";
+    if (h.indexOf("vscode") !== -1 || h === "vs-code" || h === "code") return "vscode://";
+    return "";
+  }
+
+  function openStepQuestionHarnessHref(href) {
+    if (!href) return;
+    var host = (typeof window !== "undefined" && window.location && window.location.hostname)
+      ? String(window.location.hostname).toLowerCase()
+      : "";
+    var isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+    if (isLoopback && typeof fetch === "function") {
+      fetch("/app/live/open-harness", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ url: href })
+      }).then(function (r) {
+        if (!r || !r.ok) {
+          try { window.location.href = href; } catch (e) {}
+        }
+      }).catch(function () {
+        try { window.location.href = href; } catch (e) {}
+      });
+      return;
+    }
+    try { window.location.href = href; } catch (e) {}
+  }
+
+  function submitStepUserQuestion(q, answers, cancel, opts) {
     if (!q || !q.id) return;
     var qid = q.id;
     if (uqPending[qid]) return;
+    var shouldOpenHarness = !!(cancel && opts && opts.openHarness);
+    var harnessHref = shouldOpenHarness ? resolveStepQuestionHarnessHref(q) : "";
     uqPending[qid] = cancel ? "cancel" : "submit";
     delete uqErrors[qid];
     renderUserQuestions();
@@ -2934,6 +3005,9 @@
           }
         }
         renderUserQuestions();
+        if (shouldOpenHarness && harnessHref) {
+          openStepQuestionHarnessHref(harnessHref);
+        }
         try {
           window.dispatchEvent(new CustomEvent("step23:question-answered", { detail: { id: qid, cancel: !!cancel, record: updated } }));
         } catch (e) {}
@@ -3180,12 +3254,12 @@
     harnessBtn.className = "uq-harness-btn";
     harnessBtn.setAttribute("data-uq-fallback", qid);
     harnessBtn.disabled = isBusy;
-    harnessBtn.title = "Close here and ask directly in your coding harness";
+    harnessBtn.title = "Close here, switch to your coding harness, and re-ask directly there";
     harnessBtn.textContent = busyMode === "cancel" ? "Moving\u2026" : harnessFallbackLabel;
     harnessBtn.addEventListener("click", function (ev) {
       ev.preventDefault();
       ev.stopPropagation();
-      submitStepUserQuestion(q, [], true);
+      submitStepUserQuestion(q, [], true, { openHarness: true });
     });
     footer.appendChild(harnessBtn);
     card.appendChild(footer);

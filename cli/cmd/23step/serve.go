@@ -9,12 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/23Step/23step/cli/internal/hooksinstall"
 	"github.com/23Step/23step/cli/internal/localserver"
 	"github.com/23Step/23step/cli/pkg/selfupdate"
 )
@@ -50,6 +52,14 @@ func serveCmd(args []string) int {
 		return 2
 	}
 
+	// Capture executable path at startup before any self-update atomic rename
+	// unlinks the original inode so SIGUSR2 in-place reload execs the new binary.
+	launchBinPath := resolveInitialServeBinaryPath()
+	// Keep already-installed global hook scripts in sync with this CLI version.
+	if selfupdate.AutoUpdateEnabled() {
+		_, _ = hooksinstall.RefreshInstalledGlobalScripts("")
+	}
+
 	srv, err := localserver.New(localserver.Config{
 		DataDir:      *dataDir,
 		Token:        strings.TrimSpace(*token),
@@ -76,6 +86,8 @@ func serveCmd(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	reloadCh, stopReload := registerServeReloadSignal()
+	defer stopReload()
 	srv.StartPruner(ctx)
 	srv.StartStaleRunReaper(ctx)
 	go startPeriodicAutoUpdateLoop(ctx, 30*time.Minute)
@@ -110,12 +122,39 @@ func serveCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "23step serve: %v\n", err)
 			return 1
 		}
+	case <-reloadCh:
+		fmt.Fprintf(os.Stderr, "23step serve: reloading upgraded binary in-place...\n")
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = httpSrv.Shutdown(shutCtx)
+		cancel()
+		_ = srv.Close()
+		if launchBinPath != "" {
+			if err := execReplaceSelf(launchBinPath, os.Args); err != nil {
+				fmt.Fprintf(os.Stderr, "23step serve: in-place reload failed: %v\n", err)
+				return 1
+			}
+		}
 	case <-ctx.Done():
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutCtx)
 	}
 	return 0
+}
+
+func resolveInitialServeBinaryPath() string {
+	exe, err := os.Executable()
+	if err != nil || strings.TrimSpace(exe) == "" {
+		return ""
+	}
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	if abs, err := filepath.Abs(exe); err == nil {
+		exe = abs
+	}
+	if realDir, err := filepath.EvalSymlinks(filepath.Dir(exe)); err == nil {
+		return filepath.Join(filepath.Clean(realDir), filepath.Base(exe))
+	}
+	return filepath.Clean(exe)
 }
 
 func parseRetentionDuration(raw string) (time.Duration, error) {

@@ -1991,6 +1991,107 @@ function updateInstalledCliBinary({
   });
 }
 
+/**
+ * Compares a running loopback `23step serve` version against the Desktop Overlay
+ * version and returns a stale-server descriptor when the local server is behind
+ * the Overlay (which can cause newer features like Answer in harness to fail).
+ */
+function computeStaleLocalServerState({
+  serverVersion = "",
+  overlayVersion = "",
+  isLoopback = false,
+} = {}) {
+  if (!isLoopback) return null;
+  const clean = (raw) => {
+    const s = String(raw || "")
+      .trim()
+      .replace(/^v/i, "")
+      .split("+")[0]
+      .trim();
+    if (!s || s.toLowerCase() === "dev") return "";
+    return /^\d+\.\d+\.\d+/.test(s) ? s : "";
+  };
+  const runningVersion = clean(serverVersion);
+  const expectedVersion = clean(overlayVersion);
+  if (!runningVersion || !expectedVersion) return null;
+  if (compareSemver(runningVersion, expectedVersion) >= 0) return null;
+  return {
+    runningVersion,
+    expectedVersion,
+    detail: `Local 23step serve is v${runningVersion} (Overlay is v${expectedVersion}). Restart it so new features work.`,
+  };
+}
+
+/**
+ * Runs `<cliBin> update --restart --json` to restart stale local `23step serve`
+ * and `23step reconcile --watch` services on demand. Never rejects.
+ */
+function restartLocalServicesViaCli({
+  cliBin = "",
+  timeoutMs = 15000,
+  env = process.env,
+} = {}) {
+  return new Promise((resolve) => {
+    const bin = String(cliBin || "").trim();
+    if (!bin || !rawExistsSync(bin)) {
+      resolve({ ok: false, error: "23step CLI not found in PATH or ~/.local/bin" });
+      return;
+    }
+    const childEnv = { ...(env || process.env) };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    try {
+      execFile(
+        bin,
+        ["update", "--restart", "--json"],
+        {
+          env: childEnv,
+          timeout: Math.max(2000, Number(timeoutMs) || 15000),
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+        },
+        (err, stdout, stderr) => {
+          const rawOut = String(stdout || "").trim();
+          let parsed = null;
+          if (rawOut) {
+            try {
+              parsed = JSON.parse(rawOut);
+            } catch (_e) {}
+          }
+          if (err) {
+            resolve({
+              ok: false,
+              error: (stderr && String(stderr).trim()) || err.message || "failed to restart local server",
+              result: parsed,
+            });
+            return;
+          }
+          const services = (parsed && Array.isArray(parsed.services) && parsed.services) || [];
+          const failed = services.find((s) => s && s.kind === "serve" && s.action === "failed");
+          if (failed) {
+            resolve({
+              ok: false,
+              error: failed.detail || "failed to restart 23step serve",
+              services,
+              result: parsed,
+            });
+            return;
+          }
+          resolve({
+            ok: true,
+            services,
+            result: parsed,
+          });
+        }
+      );
+    } catch (err) {
+      resolve({
+        ok: false,
+        error: (err && err.message) || "failed to spawn 23step update --restart",
+      });
+    }
+  });
+}
+
 function buildRelaunchArgs(argv) {
   const list = Array.isArray(argv) ? argv.slice(1) : [];
   const out = list.filter((arg) => {
@@ -2030,6 +2131,8 @@ module.exports = {
   shouldOpenSettingsOnLaunch,
   shouldPromptForUpdate,
   updateInstalledCliBinary,
+  computeStaleLocalServerState,
+  restartLocalServicesViaCli,
   fullBundleAssetName,
   resolveUpdateFeedUrls,
   resolveAssetDownloadUrl,

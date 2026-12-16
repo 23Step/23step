@@ -197,6 +197,35 @@ func TestRestartDiscoveredServices(t *testing.T) {
 	if len(terminated) != 0 || len(spawned) != 0 || noRes[0].Action != "manual" {
 		t.Fatalf("--no-restart should only produce manual hint: term=%v spawn=%v res=%+v", terminated, spawned, noRes)
 	}
+
+	// Verify foreground serve with SupportsExecReload reloads in-place without terminate/spawn.
+	var reloaded []int
+	terminated = nil
+	spawned = nil
+	reloadOps := ops
+	reloadOps.reload = func(pid int) error {
+		reloaded = append(reloaded, pid)
+		return nil
+	}
+	reloadOps.probeHealth = func(ctx context.Context, addr string) (bool, string) {
+		return true, "0.4.26"
+	}
+	fgReloadRes := restartDiscoveredServices([]runningService{
+		{
+			Kind:               "serve",
+			PID:                4242,
+			Addr:               "127.0.0.1:8787",
+			Version:            "0.4.25",
+			Foreground:         true,
+			SupportsExecReload: true,
+		},
+	}, "/usr/local/bin/23step", false, false, reloadOps)
+	if len(fgReloadRes) != 1 || fgReloadRes[0].Action != "reloaded" || fgReloadRes[0].NewPID != 4242 || fgReloadRes[0].NewVersion != "0.4.26" {
+		t.Fatalf("expected in-place foreground reload, got %+v", fgReloadRes)
+	}
+	if len(reloaded) != 1 || reloaded[0] != 4242 || len(terminated) != 0 || len(spawned) != 0 {
+		t.Fatalf("unexpected ops during in-place reload: reloaded=%v term=%v spawn=%v", reloaded, terminated, spawned)
+	}
 }
 
 func TestRenderUpdateCLIOutputFormatsRestartAndStaleHints(t *testing.T) {

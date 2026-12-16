@@ -3,9 +3,24 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 )
+
+const supportsServeExecReload = false
+
+func registerServeReloadSignal() (<-chan os.Signal, func()) {
+	return nil, func() {}
+}
+
+func signalReloadProcess(pid int) error {
+	return errors.New("in-place reload not supported on windows")
+}
+
+func execReplaceSelf(binPath string, argv []string) error {
+	return errors.New("in-place reload not supported on windows")
+}
 
 func processAlive(pid int) bool {
 	if pid <= 0 {

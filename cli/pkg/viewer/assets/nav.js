@@ -580,7 +580,7 @@
     for (var ui = 0; ui < uqs.length; ui++) {
       var uq = uqs[ui];
       if (!uq) continue;
-      parts.push(["Q", uq.id || "", uq.status || "", uq.run_id || "", uq.created_unix || 0].join("|"));
+      parts.push(["Q", uq.id || "", uq.status || "", uq.run_id || "", uq.created_unix || 0, uq.expires_unix || 0].join("|"));
     }
     return parts.join("\n");
   }
@@ -1974,11 +1974,19 @@
       if (hoverAg) renderDotPopoverContent(hoverAg);
     }
     if (!shotPop || shotPop.hidden) return;
+    var curKind = shotPop.getAttribute("data-flash-kind");
+    if (curKind === "user_question") {
+      if (!canShowQuestionPopup()) {
+        hideShotPop();
+        return;
+      }
+      shotPop.classList.toggle("is-flash-red", prefs.questionSurfaceFlashEnabled === true);
+      return;
+    }
     if (!prefs.shotPopupEnabled) {
       hideShotPop();
       return;
     }
-    var curKind = shotPop.getAttribute("data-flash-kind");
     var curAgent = flashRunID ? lookupAgent(flashRunID) : null;
     if (curAgent && isPrivatePopupMuted(curAgent)) {
       hideShotPop();
@@ -2334,7 +2342,8 @@
         anchorProgress: 0,
         anchorCeiling: 0,
         anchorAtMs: 0,
-        lastShotSeq: 0
+        lastShotSeq: 0,
+        lastPoppedWaitingEventID: ""
       };
     }
     return animByID[id];
@@ -2528,7 +2537,8 @@
     if (!shotPop || !shotDot || !agent) return;
     var opening = !!(opts && opts.opening);
     if (!opening && shotPop.hidden) return;
-    if (shotPop.getAttribute("data-flash-kind") === "quota") return;
+    var curKind = shotPop.getAttribute("data-flash-kind");
+    if (curKind === "quota" || curKind === "user_question") return;
     var t = typeof now === "number" ? now : Date.now();
     var anim = ensureAnim(agent.run_id);
     var prevTone = opening ? "" : (shotPop.getAttribute("data-pop-tone") || "");
@@ -2545,7 +2555,8 @@
 
   function syncOpenFlashPopDot(now) {
     if (!shotPop || shotPop.hidden || !flashRunID) return;
-    if (shotPop.getAttribute("data-flash-kind") === "quota") return;
+    var curKind = shotPop.getAttribute("data-flash-kind");
+    if (curKind === "quota" || curKind === "user_question") return;
     var ag = lookupAgent(flashRunID);
     if (!ag) return;
     syncShotPopDot(ag, now, { opening: false });
@@ -3135,11 +3146,12 @@
 
   function scheduleShotPopHide(kind) {
     if (flashHideTimer) clearTimeout(flashHideTimer);
+    if (isShowingActiveUserQuestionPop()) return;
     if (flashHovered || isShotPopTextExpanded()) return;
     var effectiveKind = kind || shotPop.getAttribute("data-flash-kind") || "shot";
     if (effectiveKind === "user_question") return;
     flashHideTimer = setTimeout(function () {
-      if (!flashHovered && !isShotPopTextExpanded()) hideShotPop();
+      if (!flashHovered && !isShotPopTextExpanded() && !isShowingActiveUserQuestionPop()) hideShotPop();
     }, popupDurationMs(effectiveKind));
   }
 
@@ -3217,6 +3229,7 @@
     flashHovered = false;
     flashRunID = "";
     flashQuestionID = "";
+    flashQuestionRenderSig = "";
     if (shotQuestionEl) {
       shotQuestionEl.textContent = "";
       shotQuestionEl.hidden = true;
@@ -3267,6 +3280,7 @@
 
   function showFlashPop(agent, kind, shot) {
     if (!agent || !prefs.shotPopupEnabled) return;
+    if (isShowingActiveUserQuestionPop()) return;
     if (isPrivatePopupMuted(agent)) return;
     if (kind === "shot" && !canShowShotPopupForAgent(agent)) return;
     if (kind === "start" && !canShowStartPopup()) return;
@@ -3278,6 +3292,7 @@
     }
     flashRunID = agent.run_id;
     flashQuestionID = "";
+    flashQuestionRenderSig = "";
     if (shotQuestionEl) {
       shotQuestionEl.textContent = "";
       shotQuestionEl.hidden = true;
@@ -3397,13 +3412,109 @@
   var userQuestionErrors = {};
   var optimisticResolvedQuestions = {};
   var userQuestionDrafts = {};
+  var QUESTION_HANDOFF_SUPPRESS_MS = 90000;
+  var QUESTION_ANSWERED_TRACK_MS = 60000;
+  var serverClockOffsetMs = 0;
+  var handedOffQuestionRuns = {};
+  var answeredUserQuestionIDs = {};
+  var clientExpiredUserQuestionIDs = {};
   var flashQuestionID = "";
+  var flashQuestionRenderSig = "";
 
-  function isUserQuestionActive(q) {
+  function isUserQuestionExpired(q, now) {
+    if (!q) return false;
+    var expSec = Number(q.expires_unix);
+    if (!isFinite(expSec) || expSec <= 0) return false;
+    var t = typeof now === "number" ? now : Date.now();
+    var offset = (typeof serverClockOffsetMs === "number" && isFinite(serverClockOffsetMs)) ? serverClockOffsetMs : 0;
+    return (t + offset) >= (expSec * 1000);
+  }
+
+  function isUserQuestionActive(q, now) {
     if (!q || !q.id) return false;
+    var t = typeof now === "number" ? now : Date.now();
     var opt = optimisticResolvedQuestions[q.id];
-    if (opt && opt.until > Date.now()) return false;
-    return q.status === "pending";
+    if (opt && opt.until > t) return false;
+    if (q.status !== "pending") return false;
+    if (typeof isUserQuestionExpired === "function" && isUserQuestionExpired(q, t)) return false;
+    return true;
+  }
+
+  function isShowingActiveUserQuestionPop() {
+    if (!shotPop || shotPop.hidden) return false;
+    if (shotPop.getAttribute("data-flash-kind") !== "user_question") return false;
+    if (!flashQuestionID) return false;
+    var q = userQuestionsByID[flashQuestionID];
+    return !!(q && isUserQuestionActive(q));
+  }
+
+  function questionRunHandoffKeys(item) {
+    if (!item || typeof item !== "object") return [];
+    var keys = [];
+    var rid = String(item.run_id || "").trim();
+    var sid = String(item.share_id || "").trim();
+    if (rid) keys.push("run:" + rid);
+    if (sid && sid !== rid) keys.push("run:" + sid);
+    if (keys.length === 0) {
+      var sess = String(item.session_id || "").trim();
+      if (sess) keys.push("sess:" + sess);
+    }
+    return keys;
+  }
+
+  function markQuestionRunHandedOff(item, now) {
+    if (typeof handedOffQuestionRuns !== "object" || !handedOffQuestionRuns) return;
+    var t = typeof now === "number" ? now : Date.now();
+    var suppressMs = typeof QUESTION_HANDOFF_SUPPRESS_MS === "number" ? QUESTION_HANDOFF_SUPPRESS_MS : 90000;
+    var until = t + suppressMs;
+    var keys = questionRunHandoffKeys(item);
+    for (var i = 0; i < keys.length; i++) {
+      handedOffQuestionRuns[keys[i]] = until;
+    }
+  }
+
+  function clearQuestionRunHandedOff(item) {
+    if (typeof handedOffQuestionRuns !== "object" || !handedOffQuestionRuns || !item) return;
+    var rid = String(item.run_id || "").trim();
+    var sid = String(item.share_id || "").trim();
+    var sess = String(item.session_id || "").trim();
+    if (rid) delete handedOffQuestionRuns["run:" + rid];
+    if (sid) delete handedOffQuestionRuns["run:" + sid];
+    if (sess) delete handedOffQuestionRuns["sess:" + sess];
+  }
+
+  function isQuestionRunHandedOff(agent, now) {
+    if (typeof handedOffQuestionRuns !== "object" || !handedOffQuestionRuns || !agent) return false;
+    var t = typeof now === "number" ? now : Date.now();
+    var checks = [];
+    var rid = String(agent.run_id || "").trim();
+    var sid = String(agent.share_id || "").trim();
+    var sess = String(agent.session_id || "").trim();
+    if (rid) checks.push("run:" + rid);
+    if (sid && sid !== rid) checks.push("run:" + sid);
+    if (sess) checks.push("sess:" + sess);
+    for (var i = 0; i < checks.length; i++) {
+      var until = handedOffQuestionRuns[checks[i]];
+      if (until && until > t) return true;
+      if (until && until <= t) delete handedOffQuestionRuns[checks[i]];
+    }
+    return false;
+  }
+
+  function hasActiveUserQuestionForAgent(agent, now) {
+    if (!agent) return false;
+    var t = typeof now === "number" ? now : Date.now();
+    var rid = String(agent.run_id || "").trim();
+    var sid = String(agent.share_id || "").trim();
+    var sess = String(agent.session_id || "").trim();
+    for (var i = 0; i < userQuestions.length; i++) {
+      var q = userQuestions[i];
+      if (!isUserQuestionActive(q, t)) continue;
+      if (rid && (q.run_id === rid || q.share_id === rid)) return true;
+      if (sid && (q.run_id === sid || q.share_id === sid)) return true;
+      if (!q.run_id && !q.share_id && sess && q.session_id === sess) return true;
+    }
+    return false;
   }
 
   function getActiveUserQuestions() {
@@ -3606,7 +3717,21 @@
       .then(function () {
         delete pendingUserQuestionSubmits[qid];
         delete userQuestionDrafts[qid];
-        optimisticResolvedQuestions[qid] = { until: Date.now() + 12000 };
+        var resolvedAt = Date.now();
+        optimisticResolvedQuestions[qid] = { until: resolvedAt + 12000 };
+        if (cancel) {
+          if (typeof markQuestionRunHandedOff === "function") {
+            markQuestionRunHandedOff(q, resolvedAt);
+          }
+        } else {
+          if (typeof answeredUserQuestionIDs === "object" && answeredUserQuestionIDs) {
+            var trackMs = typeof QUESTION_ANSWERED_TRACK_MS === "number" ? QUESTION_ANSWERED_TRACK_MS : 60000;
+            answeredUserQuestionIDs[qid] = { until: resolvedAt + trackMs };
+          }
+          if (typeof clearQuestionRunHandedOff === "function") {
+            clearQuestionRunHandedOff(q);
+          }
+        }
         if (userQuestionsByID[qid]) {
           userQuestionsByID[qid].status = cancel ? "canceled" : "answered";
         }
@@ -3900,9 +4025,48 @@
     return card;
   }
 
+  function userQuestionCardRenderSig(q, now) {
+    if (!q || !q.id) return "";
+    var t = typeof now === "number" ? now : Date.now();
+    var busyMode = pendingUserQuestionSubmits[q.id] || "";
+    var errObj = userQuestionErrors[q.id];
+    var errMsg = (errObj && errObj.until > t) ? errObj.msg : "";
+    var items = Array.isArray(q.questions) ? q.questions : [];
+    var qParts = [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      qParts.push([
+        item && item.id,
+        item && item.header,
+        item && item.question,
+        item && item.multi_select ? "1" : "0",
+        item && item.allow_other === false ? "0" : "1",
+        item && item.placeholder,
+        Array.isArray(item && item.options) ? item.options.join("\x1f") : ""
+      ].join("\x1e"));
+    }
+    return [
+      q.id,
+      q.status || "",
+      q.title || "",
+      q.session_title || "",
+      q.harness || "",
+      q.repo || "",
+      q.open_url || "",
+      busyMode,
+      errMsg,
+      qParts.join("\x1d")
+    ].join("|");
+  }
+
   function showUserQuestionFlashPop(q) {
     if (!q || !shotPop || !shotQuestionEl) return;
     if (!canShowQuestionPopup()) return;
+    if (!isUserQuestionActive(q)) return;
+    if (!shotPop.hidden && shotPop.getAttribute("data-flash-kind") === "user_question" && flashQuestionID === q.id) {
+      syncOpenUserQuestionShotPop();
+      return;
+    }
     cancelShotFullUpgrade();
     clearPopToneTransition();
     clearDotToneTransition(shotDot);
@@ -3914,7 +4078,7 @@
     flashQuestionID = q.id;
     flashRunID = q.run_id || ("uq:" + q.id);
     shotPop.setAttribute("data-flash-kind", "user_question");
-    shotPop.setAttribute("data-pop-tone", "question");
+    shotPop.setAttribute("data-pop-tone", "waiting");
     shotPop.classList.toggle("is-flash-red", prefs.questionSurfaceFlashEnabled === true);
     var headTitle = q.title || q.session_title || "Agent is asking a question";
     shotTitle.removeAttribute("data-full-prompt");
@@ -3934,15 +4098,21 @@
     shotQuestionEl.textContent = "";
     shotQuestionEl.appendChild(renderUserQuestionCard(q, { context: "shot-pop" }));
     shotQuestionEl.hidden = false;
+    flashQuestionRenderSig = userQuestionCardRenderSig(q, Date.now());
     shotPop.hidden = false;
     syncExpandButtons(shotPop);
   }
 
   function syncOpenUserQuestionShotPop() {
     if (!shotPop || shotPop.hidden || shotPop.getAttribute("data-flash-kind") !== "user_question" || !flashQuestionID) return;
+    var now = Date.now();
     var q = userQuestionsByID[flashQuestionID];
-    if (!q || !isUserQuestionActive(q)) {
+    if (!q || !isUserQuestionActive(q, now)) {
       hideShotPop();
+      return;
+    }
+    var nextSig = userQuestionCardRenderSig(q, now);
+    if (nextSig && nextSig === flashQuestionRenderSig && shotQuestionEl && !shotQuestionEl.hidden && shotQuestionEl.childNodes.length > 0) {
       return;
     }
     // Preserve active input focus if the user is typing in the popup.
@@ -3954,6 +4124,7 @@
       shotQuestionEl.textContent = "";
       shotQuestionEl.appendChild(renderUserQuestionCard(q, { context: "shot-pop" }));
       shotQuestionEl.hidden = false;
+      flashQuestionRenderSig = nextSig;
     }
   }
 
@@ -3962,8 +4133,16 @@
       var det = ev && ev.detail;
       if (!det || !det.id) return;
       var qid = det.id;
-      optimisticResolvedQuestions[qid] = { until: Date.now() + 12000 };
+      var resolvedAt = Date.now();
+      optimisticResolvedQuestions[qid] = { until: resolvedAt + 12000 };
       delete userQuestionDrafts[qid];
+      var existingQ = userQuestionsByID[qid] || (det.record && det.record.id ? det.record : null);
+      if (det.cancel) {
+        if (existingQ) markQuestionRunHandedOff(existingQ, resolvedAt);
+      } else {
+        answeredUserQuestionIDs[qid] = { until: resolvedAt + QUESTION_ANSWERED_TRACK_MS };
+        if (existingQ) clearQuestionRunHandedOff(existingQ);
+      }
       if (userQuestionsByID[qid]) {
         userQuestionsByID[qid].status = det.cancel ? "canceled" : "answered";
       }
@@ -3986,7 +4165,9 @@
     });
   }
 
-  function ingestUserQuestions(rawList) {
+  function ingestUserQuestions(rawList, now) {
+    var t = typeof now === "number" ? now : Date.now();
+    var prevList = Array.isArray(userQuestions) ? userQuestions : [];
     var list = Array.isArray(rawList) ? rawList : [];
     var nextList = [];
     var nextByID = {};
@@ -3997,6 +4178,38 @@
       presentIDs[item.id] = true;
       nextList.push(item);
       nextByID[item.id] = item;
+    }
+    for (var pi = 0; pi < prevList.length; pi++) {
+      var prevQ = prevList[pi];
+      if (!prevQ || !prevQ.id || prevQ.status !== "pending") continue;
+      var nextQ = nextByID[prevQ.id];
+      var wasLocallyAnswered = !!(answeredUserQuestionIDs[prevQ.id] && answeredUserQuestionIDs[prevQ.id].until > t);
+      var becameInactive = !nextQ || nextQ.status !== "pending" || isUserQuestionExpired(nextQ, t);
+      if (becameInactive && !wasLocallyAnswered && (!nextQ || nextQ.status !== "answered")) {
+        markQuestionRunHandedOff(prevQ, t);
+      }
+    }
+    for (var ok in optimisticResolvedQuestions) {
+      if (Object.prototype.hasOwnProperty.call(optimisticResolvedQuestions, ok)) {
+        var opt = optimisticResolvedQuestions[ok];
+        if (!presentIDs[ok] || (opt && opt.until <= t)) delete optimisticResolvedQuestions[ok];
+      }
+    }
+    for (var ak in answeredUserQuestionIDs) {
+      if (Object.prototype.hasOwnProperty.call(answeredUserQuestionIDs, ak)) {
+        var ans = answeredUserQuestionIDs[ak];
+        if (!ans || ans.until <= t) delete answeredUserQuestionIDs[ak];
+      }
+    }
+    for (var ek in clientExpiredUserQuestionIDs) {
+      if (Object.prototype.hasOwnProperty.call(clientExpiredUserQuestionIDs, ek) && !presentIDs[ek]) {
+        delete clientExpiredUserQuestionIDs[ek];
+      }
+    }
+    for (var hk in handedOffQuestionRuns) {
+      if (Object.prototype.hasOwnProperty.call(handedOffQuestionRuns, hk) && handedOffQuestionRuns[hk] <= t) {
+        delete handedOffQuestionRuns[hk];
+      }
     }
     for (var k in userQuestionErrors) {
       if (Object.prototype.hasOwnProperty.call(userQuestionErrors, k) && !presentIDs[k]) {
@@ -4012,18 +4225,30 @@
     userQuestionsByID = nextByID;
   }
 
-  function notifyNewUserQuestions(wasInitialized) {
-    var active = getActiveUserQuestions();
-    for (var i = 0; i < active.length; i++) {
-      var q = active[i];
-      var isNew = !seenUserQuestionIDs[q.id];
+  function notifyNewUserQuestions(wasInitialized, now) {
+    var t = typeof now === "number" ? now : Date.now();
+    var qToPop = null;
+    for (var i = 0; i < userQuestions.length; i++) {
+      var q = userQuestions[i];
+      if (!isUserQuestionActive(q, t)) {
+        seenUserQuestionIDs[q.id] = true;
+        continue;
+      }
+      if (seenUserQuestionIDs[q.id]) continue;
       seenUserQuestionIDs[q.id] = true;
-      if (isNew && (wasInitialized || !flashQuestionID)) {
-        showUserQuestionFlashPop(q);
-        break;
+      if (wasInitialized || !qToPop) {
+        qToPop = q;
       }
     }
-    syncOpenUserQuestionShotPop();
+    if (qToPop) {
+      clearQuestionRunHandedOff(qToPop);
+      if (qToPop.run_id && animByID[qToPop.run_id]) {
+        animByID[qToPop.run_id].lastPoppedWaitingEventID = "";
+      }
+      showUserQuestionFlashPop(qToPop);
+    } else {
+      syncOpenUserQuestionShotPop();
+    }
   }
 
   var lastlooksBySession = {};
@@ -4224,6 +4449,7 @@
 
   function showPluginFlashPop(p) {
     if (!p || !prefs.shotPopupEnabled || isPluginQuiet(p) || isPrivatePopupMuted(p)) return;
+    if (isShowingActiveUserQuestionPop()) return;
     var isReady = p.status === "ready";
     var isErr = p.status === "failed";
     if (isReady || isErr) {
@@ -4232,6 +4458,14 @@
       return;
     }
     cancelShotFullUpgrade();
+    flashQuestionID = "";
+    flashQuestionRenderSig = "";
+    if (shotQuestionEl) {
+      shotQuestionEl.textContent = "";
+      shotQuestionEl.hidden = true;
+    }
+    if (shotFoot) shotFoot.hidden = false;
+    if (shotActionsEl) shotActionsEl.hidden = false;
     var nextPluginFlashID = "plugin:" + pluginItemKey(p);
     var sameOpenPlugin = !shotPop.hidden && flashRunID === nextPluginFlashID;
     if (flashRunID !== nextPluginFlashID) clearShotPopExpanded();
@@ -4282,6 +4516,7 @@
 
   function syncOpenPluginFlashPop(p, now) {
     if (!p || !shotPop || shotPop.hidden) return;
+    if (shotPop.getAttribute("data-flash-kind") === "user_question") return;
     var railID = "plugin:" + pluginItemKey(p);
     if (flashRunID !== railID) return;
     if (isPluginQuiet(p) || isPrivatePopupMuted(p)) {
@@ -4318,10 +4553,19 @@
 
   function showQuotaFlashPop(quota) {
     if (!quota) return;
+    if (isShowingActiveUserQuestionPop()) return;
     cancelShotFullUpgrade();
     clearPopToneTransition();
     clearDotToneTransition(shotDot);
     if (shotDot) shotDot.removeAttribute("data-dot-tone");
+    flashQuestionID = "";
+    flashQuestionRenderSig = "";
+    if (shotQuestionEl) {
+      shotQuestionEl.textContent = "";
+      shotQuestionEl.hidden = true;
+    }
+    if (shotFoot) shotFoot.hidden = false;
+    if (shotActionsEl) shotActionsEl.hidden = false;
     if (flashRunID !== "__quota__") clearShotPopExpanded();
     flashRunID = "__quota__";
     shotPop.classList.remove("is-flash-red");
@@ -4365,6 +4609,7 @@
 
   function syncOpenFlashPop(agent) {
     if (shotPop.hidden || !agent || flashRunID !== agent.run_id) return;
+    if (shotPop.getAttribute("data-flash-kind") === "user_question") return;
     if (isPrivatePopupMuted(agent)) {
       hideShotPop();
       return;
@@ -4457,7 +4702,7 @@
       }
     } else if (curFlashKind === "start" && shotThumbLink.hidden) {
       if (isAgentWaitingForUser(agent)) {
-        if (canShowQuestionPopup()) {
+        if (canShowQuestionPopup() && !hasActiveUserQuestionForAgent(agent, syncNow) && !isQuestionRunHandedOff(agent, syncNow)) {
           shotPop.setAttribute("data-flash-kind", "question");
           shotLink.textContent = questionActionLabel(agent);
           shotLink.href = resolveAgentStepHref(agent, true);
@@ -5602,8 +5847,12 @@
       localLaunchCSRF = payload.launch_csrf;
       window.__step23LaunchCSRF = localLaunchCSRF;
     }
+    var now = Date.now();
+    if (typeof payload.server_time_ms === "number" && isFinite(payload.server_time_ms) && payload.server_time_ms > 0) {
+      serverClockOffsetMs = payload.server_time_ms - now;
+    }
     var wasInitBeforeUQ = initialized;
-    ingestUserQuestions(payload.user_questions);
+    ingestUserQuestions(payload.user_questions, now);
     if (payload.quota && typeof payload.quota === "object") {
       currentQuota = payload.quota;
     }
@@ -5618,7 +5867,6 @@
     syncLocalHostnameControls();
     var reason = payload.reason || "";
     var targetRunID = payload.run_id || "";
-    var now = Date.now();
     var yMs = flashYellowMs();
     var bMs = flashBlueMs();
     var sMs = shotBlinkMs();
@@ -5728,6 +5976,10 @@
         if (!a.running || a.finalized || !isAgentWaitingForUser(a)) {
           clearWaitingAck(a.run_id);
         }
+        if (!a.running || a.finalized) {
+          anim.lastPoppedWaitingEventID = "";
+          clearQuestionRunHandedOff(a);
+        }
         if (!initialized) {
           anim.shotBlinkUntil = 0;
           anim.lastShotSeq = shotSeqVal;
@@ -5742,9 +5994,10 @@
           } else {
             if (shotSeqVal > anim.lastShotSeq) anim.lastShotSeq = shotSeqVal;
             if (flashRunID === a.run_id) {
-              if (shotPop.getAttribute("data-flash-kind") === "shot") {
+              var fk = shotPop.getAttribute("data-flash-kind");
+              if (fk === "shot") {
                 syncOpenFlashPop(a);
-              } else {
+              } else if (fk !== "user_question") {
                 hideShotPop();
               }
             }
@@ -5754,12 +6007,15 @@
           anim.shotBlinkUntil = 0;
           if (shotSeqVal > anim.lastShotSeq) anim.lastShotSeq = shotSeqVal;
           if (a.finalized) addOrUpdateDone(a, !(prev && prev.running));
-          if (flashRunID === a.run_id) hideShotPop();
+          if (flashRunID === a.run_id && shotPop.getAttribute("data-flash-kind") !== "user_question") hideShotPop();
         }
       } else if (!initialized) {
         anim.lastShotSeq = shotSeqVal;
         if (!a.running || a.finalized || !isAgentWaitingForUser(a)) {
           clearWaitingAck(a.run_id);
+        }
+        if (a.running && isAgentWaitingForUser(a) && a.waiting_event_id) {
+          anim.lastPoppedWaitingEventID = String(a.waiting_event_id);
         }
         if (a.running && !isAgentWaitingForUser(a) && a.created_unix_ms > 0 && (now - a.created_unix_ms) < 7000) {
           if (yMs > 0) anim.flashYellowUntil = now + yMs;
@@ -5771,11 +6027,15 @@
         var wasQuiet = prev ? isAgentQuiet(prev) : false;
         var fastCompleted = !prev && !doneByID[a.run_id] && !clearedDoneIDs[a.run_id] && a.finalized && a.created_unix_ms > 0 && a.created_unix_ms >= bootTimeMs - 1000;
         var justStarted = ((!prev || wasQuiet) && a.running) || (reason === "run_started" && targetRunID === a.run_id && a.running);
+        var waitingEvID = a.waiting_event_id ? String(a.waiting_event_id) : "";
+        var sameWaitingEvent = !!(waitingEvID && anim.lastPoppedWaitingEventID === waitingEvID);
+        var hasActiveUQ = hasActiveUserQuestionForAgent(a, now);
+        var handedOffToHarness = isQuestionRunHandedOff(a, now);
         var justAskedQuestion = a.running && isAgentWaitingForUser(a) && (!prev || wasQuiet || !isAgentWaitingForUser(prev));
         var justFinished = (prev && prev.running && a.finalized) || fastCompleted || (reason === "run_completed" && targetRunID === a.run_id && a.finalized && !doneByID[a.run_id] && !clearedDoneIDs[a.run_id]);
         var newShot = shotSeqVal > 0 && (shotSeqVal > anim.lastShotSeq || (reason === "screenshot" && targetRunID === a.run_id && shotSeqVal >= anim.lastShotSeq && anim.shotBlinkUntil < now));
         var willPopShot = newShot && canShowShotPopupForAgent(a);
-        var willPopQuestion = justAskedQuestion && canShowQuestionPopupForAgent(a);
+        var willPopQuestion = justAskedQuestion && !hasActiveUQ && !handedOffToHarness && !sameWaitingEvent && canShowQuestionPopupForAgent(a);
 
         var manualMoved = !!(manualMovedIDs[a.run_id] && manualMovedIDs[a.run_id] > now);
         var manualDone = String(a.status_detail || "").trim().toLowerCase() === "completed manually";
@@ -5783,7 +6043,10 @@
         if (justAskedQuestion) {
           anim.pendingStartPopUntil = 0;
           anim.flashYellowUntil = 0;
-          clearWaitingAck(a.run_id);
+          if (waitingEvID) anim.lastPoppedWaitingEventID = waitingEvID;
+          if (!handedOffToHarness && !sameWaitingEvent) {
+            clearWaitingAck(a.run_id);
+          }
           if (willPopQuestion && !manualMoved) {
             showFlashPop(a, "question", a.latest_shot || null);
           }
@@ -5826,6 +6089,8 @@
         if (justFinished) {
           anim.pendingStartPopUntil = 0;
           anim.flashYellowUntil = 0;
+          anim.lastPoppedWaitingEventID = "";
+          clearQuestionRunHandedOff(a);
           clearWaitingAck(a.run_id);
           anim.doneFlashAcked = false;
           if (!manualDone && !isAgentError(a) && bMs > 0) anim.flashBlueUntil = now + bMs;
@@ -5839,6 +6104,8 @@
         } else if (a.finalized) {
           anim.pendingStartPopUntil = 0;
           anim.flashYellowUntil = 0;
+          anim.lastPoppedWaitingEventID = "";
+          clearQuestionRunHandedOff(a);
           clearWaitingAck(a.run_id);
           addOrUpdateDone(a, true);
         }
@@ -5865,6 +6132,8 @@
           oldAgent.stage_color = "#38bdf8";
           var oldAnim = ensureAnim(oldID);
           clearWaitingAck(oldID);
+          oldAnim.lastPoppedWaitingEventID = "";
+          clearQuestionRunHandedOff(oldAgent);
           oldAnim.flashYellowUntil = 0;
           oldAnim.doneFlashAcked = false;
           if (!isAgentQuiet(oldAgent)) {
@@ -5968,7 +6237,7 @@
     initialized = true;
     persistDone();
     persistDonePlugins();
-    notifyNewUserQuestions(wasInitBeforeUQ);
+    notifyNewUserQuestions(wasInitBeforeUQ, now);
     syncStepsPageCards(incoming);
     renderAll();
   }
@@ -8243,6 +8512,38 @@
         needsRailRefresh = true;
       }
     }
+    for (var uqErrKey in userQuestionErrors) {
+      if (!Object.prototype.hasOwnProperty.call(userQuestionErrors, uqErrKey)) continue;
+      var uqErrObj = userQuestionErrors[uqErrKey];
+      if (!uqErrObj || uqErrObj.until <= now) {
+        delete userQuestionErrors[uqErrKey];
+        needsRailRefresh = true;
+      }
+    }
+    for (var uqOptKey in optimisticResolvedQuestions) {
+      if (!Object.prototype.hasOwnProperty.call(optimisticResolvedQuestions, uqOptKey)) continue;
+      var uqOptObj = optimisticResolvedQuestions[uqOptKey];
+      if (!uqOptObj || uqOptObj.until <= now) delete optimisticResolvedQuestions[uqOptKey];
+    }
+    for (var uqAnsKey in answeredUserQuestionIDs) {
+      if (!Object.prototype.hasOwnProperty.call(answeredUserQuestionIDs, uqAnsKey)) continue;
+      var uqAnsObj = answeredUserQuestionIDs[uqAnsKey];
+      if (!uqAnsObj || uqAnsObj.until <= now) delete answeredUserQuestionIDs[uqAnsKey];
+    }
+    for (var uqHoKey in handedOffQuestionRuns) {
+      if (!Object.prototype.hasOwnProperty.call(handedOffQuestionRuns, uqHoKey)) continue;
+      if (handedOffQuestionRuns[uqHoKey] <= now) delete handedOffQuestionRuns[uqHoKey];
+    }
+    for (var qi = 0; qi < userQuestions.length; qi++) {
+      var uqItem = userQuestions[qi];
+      if (!uqItem || !uqItem.id || uqItem.status !== "pending") continue;
+      if (!clientExpiredUserQuestionIDs[uqItem.id] && isUserQuestionExpired(uqItem, now)) {
+        clientExpiredUserQuestionIDs[uqItem.id] = true;
+        var uqAnswered = !!(answeredUserQuestionIDs[uqItem.id] && answeredUserQuestionIDs[uqItem.id].until > now);
+        if (!uqAnswered) markQuestionRunHandedOff(uqItem, now);
+        needsRailRefresh = true;
+      }
+    }
     for (var id in animByID) {
       if (!Object.prototype.hasOwnProperty.call(animByID, id)) continue;
       var an = animByID[id];
@@ -8266,6 +8567,7 @@
     }
     if (needsRailRefresh) {
       renderAll();
+      syncOpenUserQuestionShotPop();
       return;
     }
     if (runningOrder.length > 0) {
@@ -8305,6 +8607,9 @@
       }
     }
     syncOpenFlashPopDot(now);
+    if (flashQuestionID && shotPop && !shotPop.hidden && shotPop.getAttribute("data-flash-kind") === "user_question") {
+      syncOpenUserQuestionShotPop();
+    }
   }, 450);
 
   onStreamStateChange = function (state) {

@@ -229,9 +229,12 @@ func (s *Server) askUserIn23step(ctx context.Context, p tenant.Principal, args m
 			}
 		}
 		now := time.Now().UTC()
-		expSec := contract.DefaultUserQuestionExpirySeconds
-		if waitSec+120 > expSec {
-			expSec = waitSec + 120
+		expSec := waitSec + 15
+		if keepPending {
+			expSec = contract.DefaultUserQuestionExpirySeconds
+			if waitSec+120 > expSec {
+				expSec = waitSec + 120
+			}
 		}
 		expAt := now.Add(time.Duration(expSec) * time.Second)
 		inRec := contract.UserQuestionRecord{

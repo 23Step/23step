@@ -553,9 +553,12 @@ func (s *Server) mcpAskUserIn23step(ctx context.Context, baseURL string, args ma
 		}
 
 		now := time.Now().UTC()
-		expSec := contract.DefaultUserQuestionExpirySeconds
-		if waitSec+120 > expSec {
-			expSec = waitSec + 120
+		expSec := waitSec + 15
+		if keepPending {
+			expSec = contract.DefaultUserQuestionExpirySeconds
+			if waitSec+120 > expSec {
+				expSec = waitSec + 120
+			}
 		}
 		expAt := now.Add(time.Duration(expSec) * time.Second)
 		inRec := contract.UserQuestionRecord{

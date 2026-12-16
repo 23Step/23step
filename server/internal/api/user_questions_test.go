@@ -343,6 +343,13 @@ func TestAskUserIn23stepOptInBlockingAnswerResumeAndPrivacy(t *testing.T) {
 	if dtSC["status"] != "timed_out" || dtSC["fallback_to_harness"] != true || dtSC["fallback_reason"] != "timeout" {
 		t.Fatalf("expected timed_out + fallback_to_harness on default timeout, got %+v", dtSC)
 	}
+	if dtID, _ := dtSC["question_id"].(string); contract.ValidUserQuestionID(dtID) {
+		if dtRec, gerr := srv.accounts.GetUserQuestion(ctx, owner.OrgID, dtID); gerr == nil {
+			if ttl := dtRec.ExpiresUnix - dtRec.CreatedUnix; ttl < 5 || ttl > 40 {
+				t.Fatalf("default keep_pending=false cloud TTL = %ds, want bounded near wait_seconds+15 (5..40s)", ttl)
+			}
+		}
+	}
 	dtContent, _ := dtRes["content"].([]any)
 	dtTxt, _ := dtContent[0].(map[string]any)["text"].(string)
 	if !strings.Contains(dtTxt, "Immediately re-ask") || !strings.Contains(dtTxt, "Do NOT call ask_user_in_23step again") {
@@ -382,6 +389,11 @@ func TestAskUserIn23stepOptInBlockingAnswerResumeAndPrivacy(t *testing.T) {
 	resumeID, _ := wtSC["question_id"].(string)
 	if !contract.ValidUserQuestionID(resumeID) {
 		t.Fatalf("missing valid resume question_id: %+v", wtSC)
+	}
+	if kpRec, gerr := srv.accounts.GetUserQuestion(ctx, owner.OrgID, resumeID); gerr != nil {
+		t.Fatalf("GetUserQuestion(%s): %v", resumeID, gerr)
+	} else if ttl := kpRec.ExpiresUnix - kpRec.CreatedUnix; ttl < int64(contract.DefaultUserQuestionExpirySeconds)-5 {
+		t.Fatalf("keep_pending=true cloud TTL = %ds, want >= %ds", ttl, contract.DefaultUserQuestionExpirySeconds-5)
 	}
 
 	// Cancel the pending question and verify resuming with question_id returns canceled + fallback_to_harness=true.

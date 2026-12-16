@@ -337,6 +337,7 @@ func TestLocalServerAskUserFallbackOnDismissTimeoutAndPrefTimeout(t *testing.T) 
 	}()
 
 	var dismissQID string
+	var dismissQ contract.UserQuestionRecord
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		sr, _ := http.Get(ts.URL + "/app/live/snapshot")
@@ -344,13 +345,17 @@ func TestLocalServerAskUserFallbackOnDismissTimeoutAndPrefTimeout(t *testing.T) 
 		_ = json.NewDecoder(sr.Body).Decode(&s)
 		sr.Body.Close()
 		if len(s.UserQuestions) > 0 {
-			dismissQID = s.UserQuestions[0].ID
+			dismissQ = s.UserQuestions[0]
+			dismissQID = dismissQ.ID
 			break
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
 	if dismissQID == "" {
 		t.Fatal("pending dismiss question never appeared")
+	}
+	if ttl := dismissQ.ExpiresUnix - dismissQ.CreatedUnix; ttl < 15 || ttl > 40 {
+		t.Fatalf("default keep_pending=false question TTL = %ds, want bounded near wait_seconds+15 (15..40s)", ttl)
 	}
 
 	cancelResp, err := http.Post(ts.URL+"/api/questions/"+dismissQID+"/answer", "application/json", strings.NewReader(`{"cancel":true}`))
@@ -407,5 +412,29 @@ func TestLocalServerAskUserFallbackOnDismissTimeoutAndPrefTimeout(t *testing.T) 
 	afterSnapResp.Body.Close()
 	if len(afterSnap.UserQuestions) != 0 {
 		t.Fatalf("expected 0 pending questions after timeout close, got %+v", afterSnap.UserQuestions)
+	}
+
+	// 3. Explicit keep_pending=true preserves the full default expiry window for later resumption.
+	_, keepBody := postLocalMCP(t, ts.URL+"/mcp", "", "http://127.0.0.1:8787", "tools/call", map[string]any{
+		"name": "ask_user_in_23step",
+		"arguments": map[string]any{
+			"question":     "Keep open for resume?",
+			"options":      []string{"Yes", "No"},
+			"wait_seconds": 5,
+			"keep_pending": true,
+		},
+	}, 12)
+	kRes, _ := keepBody["result"].(map[string]any)
+	kSC, _ := kRes["structuredContent"].(map[string]any)
+	kID, _ := kSC["question_id"].(string)
+	if kSC["status"] != "pending" || !contract.ValidUserQuestionID(kID) {
+		t.Fatalf("expected pending keep_pending question, got %+v", kSC)
+	}
+	kRec, err := srv.store.GetUserQuestion(context.Background(), kID)
+	if err != nil {
+		t.Fatalf("GetUserQuestion(%s): %v", kID, err)
+	}
+	if ttl := kRec.ExpiresUnix - kRec.CreatedUnix; ttl < int64(contract.DefaultUserQuestionExpirySeconds)-5 {
+		t.Fatalf("keep_pending=true TTL = %ds, want >= %ds", ttl, contract.DefaultUserQuestionExpirySeconds-5)
 	}
 }

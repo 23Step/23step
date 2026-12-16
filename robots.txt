@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://open.23step.com/sitemap.xml

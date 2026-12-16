@@ -744,6 +744,73 @@ func writeStep23Package(hooksDir string, entryMode os.FileMode) ([]string, error
 	return []string{entryPath, pkgDir}, nil
 }
 
+func step23PackageNeedsRefresh(hooksDir string) bool {
+	entryPath := filepath.Join(hooksDir, "step23_otel.py")
+	curEntry, err := os.ReadFile(entryPath)
+	if err != nil || !bytes.Equal(curEntry, Step23OtelPy) {
+		return true
+	}
+	pkgDir := filepath.Join(hooksDir, "step23")
+	const embedPrefix = "embedded/step23"
+	needs := false
+	_ = fs.WalkDir(Step23PkgFS, embedPrefix, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || needs || d.IsDir() {
+			return nil
+		}
+		rel := strings.TrimPrefix(p, embedPrefix+"/")
+		if rel == "" || rel == p {
+			return nil
+		}
+		want, err := Step23PkgFS.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		got, err := os.ReadFile(filepath.Join(pkgDir, filepath.FromSlash(rel)))
+		if err != nil || !bytes.Equal(got, want) {
+			needs = true
+		}
+		return nil
+	})
+	return needs
+}
+
+// RefreshInstalledGlobalScripts updates already-installed global 23step hook
+// scripts (~/.agents/hooks/step23_otel.py + step23/* and ~/.cursor/hooks/step23_otel.py)
+// in place without modifying any agent JSON configuration or user preferences.
+// If global hook scripts are not installed, it is a no-op.
+func RefreshInstalledGlobalScripts(home string) ([]string, error) {
+	home = strings.TrimSpace(home)
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil || h == "" {
+			return nil, nil
+		}
+		home = h
+	}
+	var updated []string
+	agentsHooksDir := filepath.Join(home, ".agents", "hooks")
+	if fi, err := os.Stat(filepath.Join(agentsHooksDir, "step23_otel.py")); err == nil && !fi.IsDir() {
+		if step23PackageNeedsRefresh(agentsHooksDir) {
+			written, err := writeStep23Package(agentsHooksDir, 0o755)
+			if err != nil {
+				return updated, err
+			}
+			updated = append(updated, written...)
+		}
+	}
+	cursorHookPath := filepath.Join(home, ".cursor", "hooks", "step23_otel.py")
+	if fi, err := os.Stat(cursorHookPath); err == nil && !fi.IsDir() {
+		cur, err := os.ReadFile(cursorHookPath)
+		if err != nil || !bytes.Equal(cur, CursorStep23OtelPy) {
+			if err := writeFileAtomic(cursorHookPath, CursorStep23OtelPy, 0o755); err != nil {
+				return updated, fmt.Errorf("write %s: %w", cursorHookPath, err)
+			}
+			updated = append(updated, cursorHookPath)
+		}
+	}
+	return updated, nil
+}
+
 func loadJSONMap(path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

@@ -21,6 +21,8 @@ func hooksCmd(args []string) int {
 		return hooksInstallCmd(args[1:], true)
 	case "status":
 		return hooksStatusCmd(args[1:])
+	case "refresh-scripts":
+		return hooksRefreshScriptsCmd(args[1:])
 	default:
 		// Convenience: `23step hooks [--global] claude` aliases `23step hooks install ...`.
 		return hooksInstallCmd(args, false)
@@ -34,6 +36,7 @@ Usage:
   23step hooks install [--global|--repo] [--step-link|--no-step-link] [--progress-bar|--no-progress-bar] [--ask-in-23step|--no-ask-in-23step] [--commit-ready|--no-commit-ready] [--local-server|--api URL|--dev] [--dir PATH] [--json] <agent...>
   23step hooks uninstall [--global|--repo] [--dir PATH] [--json] <agent...>
   23step hooks status [--global|--repo] [--dir PATH] [--json]
+  23step hooks refresh-scripts [--quiet] [--json]
 
 Agents:
   antigravity, claude (claude-code), codex, copilot (github-copilot, copilot-cli), cursor, gemini (gemini-cli), cline (openrouter), openrouter-sdk (sdk), grokbot (turn adapter; Grok Bot has no native hooks), all
@@ -220,6 +223,51 @@ func hooksStatusCmd(args []string) int {
 			mark = "installed"
 		}
 		fmt.Printf("  %-12s %-14s %s\n", a.Agent, mark, a.ConfigPath)
+	}
+	return 0
+}
+
+func hooksRefreshScriptsCmd(args []string) int {
+	var (
+		quiet  bool
+		asJSON bool
+	)
+	for _, arg := range args {
+		switch arg {
+		case "-h", "--help":
+			hooksUsage()
+			return 0
+		case "-q", "--quiet":
+			quiet = true
+		case "--json":
+			asJSON = true
+		default:
+			fmt.Fprintf(os.Stderr, "23step hooks refresh-scripts: unknown argument %q\n", arg)
+			return 2
+		}
+	}
+	updated, err := hooksinstall.RefreshInstalledGlobalScripts("")
+	if err != nil {
+		if !quiet {
+			fmt.Fprintf(os.Stderr, "23step hooks refresh-scripts: %v\n", err)
+		}
+		return 1
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(map[string]any{"updated_files": updated})
+		return 0
+	}
+	if !quiet {
+		if len(updated) == 0 {
+			fmt.Println("Global 23step hook scripts are already up to date (or not installed).")
+		} else {
+			fmt.Println("Refreshed global 23step hook scripts:")
+			for _, f := range updated {
+				fmt.Printf("  updated %s\n", f)
+			}
+		}
 	}
 	return 0
 }

@@ -906,6 +906,9 @@
   const statusBanner = document.querySelector("[data-status-banner]");
   const statusText = document.querySelector("[data-status-text]");
   const bannerCfgBtn = document.querySelector("[data-banner-cfg]");
+  const staleServerBanner = document.querySelector("[data-stale-server-banner]");
+  const staleServerText = document.querySelector("[data-stale-server-text]");
+  const restartServerBtn = document.querySelector("[data-restart-server-btn]");
   const questionsSection = document.querySelector("[data-questions-section]");
   const questionsList = document.querySelector("[data-questions-list]");
   const questionsCount = document.querySelector("[data-questions-count]");
@@ -1709,6 +1712,48 @@
   }
   openSettingsBtn.addEventListener("click", () => bridge.openSettingsWindow());
   bannerCfgBtn.addEventListener("click", () => bridge.openSettingsWindow());
+  let restartingLocalServer = false;
+  function applyStaleServerBanner(stale) {
+    if (!staleServerBanner || !staleServerText || !restartServerBtn) return;
+    if (stale && stale.runningVersion && stale.expectedVersion) {
+      staleServerText.textContent =
+        stale.detail ||
+        `Local 23step serve is v${stale.runningVersion} (Overlay is v${stale.expectedVersion}). Restart it so new features work.`;
+      restartServerBtn.disabled = restartingLocalServer;
+      restartServerBtn.textContent = restartingLocalServer ? "Restarting\u2026" : "Restart server";
+      staleServerBanner.hidden = false;
+    } else {
+      restartingLocalServer = false;
+      staleServerBanner.hidden = true;
+    }
+  }
+  if (restartServerBtn) {
+    restartServerBtn.addEventListener("click", () => {
+      if (restartingLocalServer || !bridge || typeof bridge.restartLocalServer !== "function") return;
+      restartingLocalServer = true;
+      restartServerBtn.disabled = true;
+      restartServerBtn.textContent = "Restarting\u2026";
+      bridge
+        .restartLocalServer()
+        .then((res) => {
+          restartingLocalServer = false;
+          if (res && res.ok) {
+            applyStaleServerBanner(res.staleServer || null);
+          } else {
+            restartServerBtn.disabled = false;
+            restartServerBtn.textContent = "Restart server";
+            if (staleServerText && res && res.error) {
+              staleServerText.textContent = `Could not restart 23step serve: ${res.error}`;
+            }
+          }
+        })
+        .catch(() => {
+          restartingLocalServer = false;
+          restartServerBtn.disabled = false;
+          restartServerBtn.textContent = "Restart server";
+        });
+    });
+  }
   railWarn.addEventListener("click", () => bridge.openSettingsWindow());
   if (railQuota) {
     railQuota.addEventListener("click", () => setExpanded(true));
@@ -3048,11 +3093,203 @@
     bridge.setFocusable(!!enable);
   }
 
-  function submitUserQuestionAnswer(q, answers, cancel) {
+  function extractQuestionConversationID(sessionId) {
+    const sid = String(sessionId || "").trim();
+    if (!sid) return "";
+    const low = sid.toLowerCase();
+    for (const pfx of [
+      "cursor-agent-",
+      "codex-agent-",
+      "claude-agent-",
+      "gemini-agent-",
+      "openrouter-agent-",
+      "grok-agent-",
+      "grok-cloud-",
+    ]) {
+      if (low.startsWith(pfx) && sid.length > pfx.length) {
+        const rest = sid.slice(pfx.length).trim();
+        return /^[A-Za-z0-9._-]{3,128}$/.test(rest) ? rest : "";
+      }
+    }
+    return "";
+  }
+
+  function findAgentForUserQuestion(q) {
+    if (!q) return null;
+    const runID = String(q.run_id || q.share_id || "").trim();
+    const maps = [];
+    if (typeof agentsByID === "object" && agentsByID) maps.push(agentsByID);
+    if (typeof doneByID === "object" && doneByID) maps.push(doneByID);
+    if (typeof pluginsRunningByID === "object" && pluginsRunningByID) maps.push(pluginsRunningByID);
+    if (typeof pluginsDoneByID === "object" && pluginsDoneByID) maps.push(pluginsDoneByID);
+    if (runID) {
+      for (let i = 0; i < maps.length; i++) {
+        if (maps[i][runID]) return maps[i][runID];
+      }
+    }
+    const sid = String(q.session_id || "").trim();
+    if (sid) {
+      let best = null;
+      let bestTs = -1;
+      for (let i = 0; i < maps.length; i++) {
+        const vals = Object.values(maps[i]);
+        for (let j = 0; j < vals.length; j++) {
+          const a = vals[j];
+          if (!a || a.session_id !== sid) continue;
+          const ts = Number(a.created_unix_ms || a.live_start_ms || 0);
+          if (!best || (a.running && !best.running) || ts >= bestTs) {
+            best = a;
+            bestTs = ts;
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function resolveUserQuestionHarnessAction(q) {
+    if (!q) return null;
+    if (typeof resolveAgentHarnessAction === "function") {
+      const linked = findAgentForUserQuestion(q);
+      if (linked) {
+        const action = resolveAgentHarnessAction(linked);
+        if (action && action.mode === "open" && (action.url || action.webUrl)) {
+          return action;
+        }
+      }
+    }
+    const qHost = typeof normalizeHostName === "function" ? normalizeHostName(q.hostname) : "";
+    const myHost =
+      typeof normalizeHostName === "function" && typeof localHostname === "string"
+        ? normalizeHostName(localHostname)
+        : "";
+    if (qHost && myHost && qHost !== myHost) return null;
+
+    const h = String(q.harness || "").trim().toLowerCase();
+    const sid = String(q.session_id || "").trim();
+    const sidLow = sid.toLowerCase();
+    const convId = extractQuestionConversationID(sid);
+    if (!h && !sidLow) return null;
+    if (h.includes("antigravity-cli") || h === "agy-cli" || h === "agy") return null;
+    if (h.includes("gemini-cli") || h.includes("geminicli") || h.includes("copilot")) return null;
+
+    if (h.includes("antigravity-ide")) {
+      return {
+        id: "antigravity",
+        label: "Antigravity IDE",
+        mode: "open",
+        url: convId
+          ? "antigravity-ide://google.google-antigravity/open-conversation?cascadeId=" +
+            encodeURIComponent(convId) +
+            "&path=" +
+            encodeURIComponent("/c/" + convId)
+          : "antigravity-ide://",
+        webUrl: "",
+        cli: "",
+        workspace: "",
+        conversationId: convId,
+        sessionId: sid,
+        scope: "local",
+      };
+    }
+    if (h.includes("antigravity") || (!h && sidLow.startsWith("gemini-agent-"))) {
+      return {
+        id: "antigravity",
+        label: "Antigravity",
+        mode: "open",
+        url: convId ? "antigravity://c/" + encodeURIComponent(convId) : "antigravity://",
+        webUrl: "",
+        cli: "",
+        workspace: "",
+        conversationId: convId,
+        sessionId: sid,
+        scope: "local",
+      };
+    }
+    if (h.includes("cursor") || sidLow.startsWith("cursor-agent-")) {
+      return {
+        id: "cursor",
+        label: "Cursor",
+        mode: "open",
+        url: "cursor://",
+        webUrl: "",
+        cli: "",
+        workspace: "",
+        conversationId: convId,
+        sessionId: sid,
+        scope: "local",
+      };
+    }
+    if (h.includes("codex") || sidLow.startsWith("codex-agent-")) {
+      return {
+        id: "codex",
+        label: "Codex",
+        mode: "open",
+        url: convId ? "codex://threads/" + encodeURIComponent(convId) : "codex://",
+        webUrl: "",
+        cli: "",
+        workspace: "",
+        conversationId: convId,
+        sessionId: sid,
+        scope: "local",
+      };
+    }
+    if (h === "claude-desktop") {
+      return {
+        id: "claude",
+        label: "Claude",
+        mode: "open",
+        url: "claude://",
+        webUrl: "",
+        cli: "",
+        workspace: "",
+        conversationId: convId,
+        sessionId: sid,
+        scope: "local",
+      };
+    }
+    if (h.includes("cline") || sidLow.startsWith("openrouter-agent-")) {
+      return {
+        id: "cline",
+        label: "Cline",
+        mode: "open",
+        url: "vscode://saoudrizwan.claude-dev",
+        webUrl: "",
+        cli: "",
+        workspace: "",
+        conversationId: convId,
+        sessionId: sid,
+        scope: "local",
+      };
+    }
+    if (h.includes("vscode") || h === "vs-code" || h === "code") {
+      return {
+        id: "vscode",
+        label: "VS Code",
+        mode: "open",
+        url: "vscode://",
+        webUrl: "",
+        cli: "",
+        workspace: "",
+        conversationId: convId,
+        sessionId: sid,
+        scope: "local",
+      };
+    }
+    return null;
+  }
+
+  function submitUserQuestionAnswer(q, answers, cancel, opts) {
     if (!q || !q.id) return;
     const qid = q.id;
     if (pendingUserQuestionSubmits[qid]) return;
     if (!bridge || typeof bridge.answerUserQuestion !== "function") return;
+    const shouldOpenHarness = !!(cancel && opts && opts.openHarness);
+    const harnessAction =
+      shouldOpenHarness && typeof resolveUserQuestionHarnessAction === "function"
+        ? resolveUserQuestionHarnessAction(q)
+        : null;
     setOverlayInputFocusable(false);
     pendingUserQuestionSubmits[qid] = cancel ? "cancel" : "submit";
     delete userQuestionErrors[qid];
@@ -3083,6 +3320,14 @@
         }
         if (flashQuestionID === qid) hideShotPop();
         renderAll(true);
+        if (
+          shouldOpenHarness &&
+          harnessAction &&
+          harnessAction.mode === "open" &&
+          typeof triggerHarnessAction === "function"
+        ) {
+          triggerHarnessAction(harnessAction, null);
+        }
       })
       .catch((err) => {
         delete pendingUserQuestionSubmits[qid];
@@ -3386,12 +3631,12 @@
     harnessBtn.className = "uq-harness-btn";
     harnessBtn.setAttribute("data-uq-fallback", qid);
     harnessBtn.disabled = isBusy;
-    harnessBtn.title = "Close here and ask directly in your coding harness";
+    harnessBtn.title = "Close here, switch to your coding harness, and re-ask directly there";
     harnessBtn.textContent = busyMode === "cancel" ? "Moving\u2026" : harnessFallbackLabel;
     harnessBtn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      submitUserQuestionAnswer(q, [], true);
+      submitUserQuestionAnswer(q, [], true, { openHarness: true });
     });
     footer.appendChild(harnessBtn);
     if (q.open_url) {
@@ -9506,6 +9751,9 @@
     if (shouldRender) {
       renderAll();
     }
+    if ("staleServer" in info) {
+      applyStaleServerBanner(info.staleServer);
+    }
     if (info.state === "live") {
       livePip.removeAttribute("data-state");
       statusBanner.hidden = true;
@@ -9542,6 +9790,9 @@
     }
     if (snap && snap.preferences) {
       applyPreferencesToDom(snap.preferences);
+    }
+    if (snap && "staleServer" in snap) {
+      applyStaleServerBanner(snap.staleServer);
     }
     renderAll();
   });

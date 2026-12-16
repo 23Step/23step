@@ -120,3 +120,64 @@ func TestInstallHooksAndMCPAskIn23stepOptIn(t *testing.T) {
 		t.Fatalf("expected askIn23step=false after opt-out, got: %s", rawPrefs)
 	}
 }
+
+func TestRefreshInstalledGlobalScriptsUpdatesStaleFilesOnly(t *testing.T) {
+	home := t.TempDir()
+
+	// 1. No-op when global hooks were never installed.
+	updated, err := RefreshInstalledGlobalScripts(home)
+	if err != nil {
+		t.Fatalf("RefreshInstalledGlobalScripts empty home: %v", err)
+	}
+	if len(updated) != 0 {
+		t.Fatalf("expected no updates when hooks not installed, got %v", updated)
+	}
+
+	// 2. Seed stale global hook scripts + untouched agent config.
+	agentsHooksDir := filepath.Join(home, ".agents", "hooks")
+	if err := os.MkdirAll(filepath.Join(agentsHooksDir, "step23", "core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentsHooksDir, "step23_otel.py"), []byte("# stale entry\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentsHooksDir, "step23", "core", "prefs.py"), []byte("# stale prefs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(home, ".gemini", "config", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const sentinelCfg = `{"custom":"preserve-me"}`
+	if err := os.WriteFile(cfgPath, []byte(sentinelCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	updated, err = RefreshInstalledGlobalScripts(home)
+	if err != nil {
+		t.Fatalf("RefreshInstalledGlobalScripts stale: %v", err)
+	}
+	if len(updated) == 0 {
+		t.Fatalf("expected stale global hook scripts to be refreshed")
+	}
+	refreshedPrefs, err := os.ReadFile(filepath.Join(agentsHooksDir, "step23", "core", "prefs.py"))
+	if err != nil {
+		t.Fatalf("read refreshed prefs.py: %v", err)
+	}
+	if !strings.Contains(string(refreshedPrefs), "fallback_to_harness") {
+		t.Fatalf("expected refreshed prefs.py to contain fallback_to_harness instructions")
+	}
+	gotCfg, _ := os.ReadFile(cfgPath)
+	if string(gotCfg) != sentinelCfg {
+		t.Fatalf("RefreshInstalledGlobalScripts must not alter agent configs: got %q", gotCfg)
+	}
+
+	// 3. Second call is an idempotent no-op.
+	updated2, err := RefreshInstalledGlobalScripts(home)
+	if err != nil {
+		t.Fatalf("RefreshInstalledGlobalScripts second pass: %v", err)
+	}
+	if len(updated2) != 0 {
+		t.Fatalf("expected second refresh to be no-op, got %v", updated2)
+	}
+}

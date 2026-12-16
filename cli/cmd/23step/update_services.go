@@ -20,30 +20,32 @@ import (
 const serveStateFileName = "serve.json"
 
 type serveRuntimeState struct {
-	PID         int      `json:"pid"`
-	Addr        string   `json:"addr"`
-	Args        []string `json:"args,omitempty"`
-	Binary      string   `json:"binary,omitempty"`
-	Version     string   `json:"version,omitempty"`
-	Commit      string   `json:"commit,omitempty"`
-	DataDir     string   `json:"data_dir,omitempty"`
-	HasTokenArg bool     `json:"has_token_arg,omitempty"`
-	StartedAt   string   `json:"started_at"`
+	PID                int      `json:"pid"`
+	Addr               string   `json:"addr"`
+	Args               []string `json:"args,omitempty"`
+	Binary             string   `json:"binary,omitempty"`
+	Version            string   `json:"version,omitempty"`
+	Commit             string   `json:"commit,omitempty"`
+	DataDir            string   `json:"data_dir,omitempty"`
+	HasTokenArg        bool     `json:"has_token_arg,omitempty"`
+	SupportsExecReload bool     `json:"supports_exec_reload,omitempty"`
+	StartedAt          string   `json:"started_at"`
 }
 
 type runningService struct {
-	Kind        string   `json:"kind"` // "serve", "reconcile", "start"
-	PID         int      `json:"pid"`
-	PPID        int      `json:"ppid,omitempty"`
-	Binary      string   `json:"binary,omitempty"`
-	Addr        string   `json:"addr,omitempty"`
-	StateDir    string   `json:"state_dir,omitempty"`
-	DataDir     string   `json:"data_dir,omitempty"`
-	Args        []string `json:"args,omitempty"`
-	Version     string   `json:"version,omitempty"`
-	Foreground  bool     `json:"foreground,omitempty"`
-	HasTokenArg bool     `json:"-"`
-	Source      string   `json:"source,omitempty"`
+	Kind               string   `json:"kind"` // "serve", "reconcile", "start"
+	PID                int      `json:"pid"`
+	PPID               int      `json:"ppid,omitempty"`
+	Binary             string   `json:"binary,omitempty"`
+	Addr               string   `json:"addr,omitempty"`
+	StateDir           string   `json:"state_dir,omitempty"`
+	DataDir            string   `json:"data_dir,omitempty"`
+	Args               []string `json:"args,omitempty"`
+	Version            string   `json:"version,omitempty"`
+	Foreground         bool     `json:"foreground,omitempty"`
+	HasTokenArg        bool     `json:"-"`
+	SupportsExecReload bool     `json:"supports_exec_reload,omitempty"`
+	Source             string   `json:"source,omitempty"`
 }
 
 type serviceActionResult struct {
@@ -89,15 +91,16 @@ func writeServeState(dataDir, addr string, rawArgs []string) string {
 	cleanArgs, hasToken := sanitizeServeArgs(rawArgs)
 	exePath, _ := os.Executable()
 	st := serveRuntimeState{
-		PID:         os.Getpid(),
-		Addr:        addr,
-		Args:        cleanArgs,
-		Binary:      exePath,
-		Version:     selfupdate.Version,
-		Commit:      selfupdate.Commit,
-		DataDir:     dataDir,
-		HasTokenArg: hasToken,
-		StartedAt:   time.Now().UTC().Format(time.RFC3339),
+		PID:                os.Getpid(),
+		Addr:               addr,
+		Args:               cleanArgs,
+		Binary:             exePath,
+		Version:            selfupdate.Version,
+		Commit:             selfupdate.Commit,
+		DataDir:            dataDir,
+		HasTokenArg:        hasToken,
+		SupportsExecReload: supportsServeExecReload,
+		StartedAt:          time.Now().UTC().Format(time.RFC3339),
 	}
 	raw, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -343,15 +346,16 @@ func discoverRunningServices(targetBin string) []runningService {
 
 	if st, ok := readServeStateFile(defaultServeStatePath()); ok && processAlive(st.PID) {
 		addOrMerge(runningService{
-			Kind:        "serve",
-			PID:         st.PID,
-			Binary:      st.Binary,
-			Addr:        st.Addr,
-			DataDir:     st.DataDir,
-			Args:        st.Args,
-			Version:     st.Version,
-			HasTokenArg: st.HasTokenArg,
-			Source:      "serve.json",
+			Kind:               "serve",
+			PID:                st.PID,
+			Binary:             st.Binary,
+			Addr:               st.Addr,
+			DataDir:            st.DataDir,
+			Args:               st.Args,
+			Version:            st.Version,
+			HasTokenArg:        st.HasTokenArg,
+			SupportsExecReload: st.SupportsExecReload,
+			Source:             "serve.json",
 		})
 	}
 
@@ -436,6 +440,7 @@ func manualRestartHint(svc runningService) string {
 
 type serviceRestartOps struct {
 	terminate   func(pid int) error
+	reload      func(pid int) error
 	waitExit    func(pid int, timeout time.Duration) bool
 	probeHealth func(ctx context.Context, addr string) (bool, string)
 	spawn       func(binPath string, subcmd string, args []string, logPath string) (int, error)
@@ -444,6 +449,7 @@ type serviceRestartOps struct {
 func defaultServiceRestartOps() serviceRestartOps {
 	return serviceRestartOps{
 		terminate:   terminateProcess,
+		reload:      signalReloadProcess,
 		waitExit:    waitForProcessExit,
 		probeHealth: probeLocalServerHealth,
 		spawn:       spawnDetachedService,
@@ -522,6 +528,31 @@ func restartDiscoveredServices(services []runningService, binPath string, forceR
 				res.Detail = "started with an inline --token flag; restart manually so your token is preserved"
 				results = append(results, res)
 				continue
+			}
+			if svc.Kind == "serve" && svc.Foreground && svc.SupportsExecReload && ops.reload != nil {
+				if err := ops.reload(svc.PID); err == nil {
+					res.Action = "reloaded"
+					res.NewPID = svc.PID
+					res.Detail = "reloaded in-place in foreground terminal"
+					if svc.Addr != "" && ops.probeHealth != nil {
+						time.Sleep(150 * time.Millisecond)
+						deadline := time.Now().Add(3 * time.Second)
+						for time.Now().Before(deadline) {
+							pctx, pcancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+							ok, ver := ops.probeHealth(pctx, svc.Addr)
+							pcancel()
+							if ok {
+								res.NewVersion = ver
+								if svc.Version == "" || !strings.EqualFold(normalizeVersionTag(ver), normalizeVersionTag(svc.Version)) {
+									break
+								}
+							}
+							time.Sleep(100 * time.Millisecond)
+						}
+					}
+					results = append(results, res)
+					continue
+				}
 			}
 			if svc.Kind == "serve" && svc.Foreground && !forceRestart {
 				res.Action = "manual"

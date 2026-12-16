@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld("step23Desktop", {
   skipUpdateVersion: (version) => ipcRenderer.invoke("skip-update-version", version),
   clearSkippedUpdate: () => ipcRenderer.invoke("clear-skipped-update"),
   copyUpgradeCommand: () => ipcRenderer.invoke("copy-upgrade-command"),
+  restartLocalServer: () => ipcRenderer.invoke("restart-local-server"),
   openSettingsWindow: (tab) =>
     ipcRenderer.invoke("open-settings-window", typeof tab === "string" ? tab : ""),
   openLoginItemsSettings: () => ipcRenderer.invoke("open-login-items-settings"),

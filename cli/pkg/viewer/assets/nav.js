@@ -3461,10 +3461,125 @@
     return "";
   }
 
-  function submitUserQuestionAnswer(q, answers, cancel) {
+  function extractQuestionConversationID(sessionId) {
+    var sid = String(sessionId || "").trim();
+    if (!sid) return "";
+    var low = sid.toLowerCase();
+    var prefixes = [
+      "cursor-agent-",
+      "codex-agent-",
+      "claude-agent-",
+      "gemini-agent-",
+      "openrouter-agent-",
+      "grok-agent-",
+      "grok-cloud-"
+    ];
+    for (var i = 0; i < prefixes.length; i++) {
+      var pfx = prefixes[i];
+      if (low.indexOf(pfx) === 0 && sid.length > pfx.length) {
+        var rest = sid.slice(pfx.length).trim();
+        return /^[A-Za-z0-9._-]{3,128}$/.test(rest) ? rest : "";
+      }
+    }
+    return "";
+  }
+
+  function findAgentForUserQuestion(q) {
+    if (!q) return null;
+    var runID = String(q.run_id || q.share_id || "").trim();
+    var maps = [agentsByID, doneByID, pluginsRunningByID, pluginsDoneByID];
+    var i, k;
+    if (runID) {
+      for (i = 0; i < maps.length; i++) {
+        if (maps[i] && maps[i][runID]) return maps[i][runID];
+      }
+    }
+    var sid = String(q.session_id || "").trim();
+    if (sid) {
+      var best = null;
+      var bestTs = -1;
+      for (i = 0; i < maps.length; i++) {
+        var mp = maps[i];
+        if (!mp) continue;
+        for (k in mp) {
+          if (!Object.prototype.hasOwnProperty.call(mp, k)) continue;
+          var a = mp[k];
+          if (!a || a.session_id !== sid) continue;
+          var ts = Number(a.created_unix_ms || a.live_start_ms || 0);
+          if (!best || (a.running && !best.running) || ts >= bestTs) {
+            best = a;
+            bestTs = ts;
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function resolveUserQuestionHarnessAction(q) {
+    if (!q) return null;
+    var linked = findAgentForUserQuestion(q);
+    if (linked) {
+      var linkedAct = resolveWebHarnessAction(linked);
+      if (linkedAct && linkedAct.mode === "open" && linkedAct.href) {
+        return linkedAct;
+      }
+    }
+    var qHost = normalizeHostName(q.hostname);
+    var myHost = normalizeHostName(effectiveLocalHostname());
+    if (qHost && myHost && qHost !== myHost) return null;
+
+    var h = String(q.harness || "").trim().toLowerCase();
+    var sid = String(q.session_id || "").trim();
+    var sidLow = sid.toLowerCase();
+    var convId = extractQuestionConversationID(sid);
+    if (!h && !sidLow) return null;
+    if (h.indexOf("antigravity-cli") !== -1 || h === "agy-cli" || h === "agy") return null;
+    if (h.indexOf("gemini-cli") !== -1 || h.indexOf("geminicli") !== -1 || h.indexOf("copilot") !== -1) return null;
+
+    var href = "";
+    if (h.indexOf("antigravity-ide") !== -1) {
+      href = convId
+        ? ("antigravity-ide://google.google-antigravity/open-conversation?cascadeId=" + encodeURIComponent(convId) + "&path=" + encodeURIComponent("/c/" + convId))
+        : "antigravity-ide://";
+    } else if (h.indexOf("antigravity") !== -1 || (!h && sidLow.indexOf("gemini-agent-") === 0)) {
+      href = convId ? ("antigravity://c/" + encodeURIComponent(convId)) : "antigravity://";
+    } else if (h.indexOf("cursor") !== -1 || sidLow.indexOf("cursor-agent-") === 0) {
+      href = "cursor://";
+    } else if (h.indexOf("codex") !== -1 || sidLow.indexOf("codex-agent-") === 0) {
+      href = convId ? ("codex://threads/" + encodeURIComponent(convId)) : "codex://";
+    } else if (h === "claude-desktop") {
+      href = "claude://";
+    } else if (h.indexOf("cline") !== -1 || sidLow.indexOf("openrouter-agent-") === 0) {
+      href = "vscode://saoudrizwan.claude-dev";
+    } else if (h.indexOf("vscode") !== -1 || h === "vs-code" || h === "code") {
+      href = "vscode://";
+    }
+    var safe = safeHarnessHref(href);
+    if (!safe) return null;
+    return { mode: "open", href: safe, newTab: false };
+  }
+
+  function openResolvedUserQuestionHarness(action) {
+    if (!action || action.mode !== "open" || !action.href) return;
+    var safe = safeHarnessHref(action.href);
+    if (!safe) return;
+    if (action.newTab || safe.indexOf("https://") === 0) {
+      try { window.open(safe, "_blank", "noopener,noreferrer"); } catch (e) {}
+      return;
+    }
+    if (!tryOpenLocalServerHarness(safe)) {
+      try { window.location.href = safe; } catch (e) {}
+    }
+  }
+
+  function submitUserQuestionAnswer(q, answers, cancel, opts) {
     if (!q || !q.id) return;
     var qid = q.id;
     if (pendingUserQuestionSubmits[qid]) return;
+    var shouldOpenHarness = !!(cancel && opts && opts.openHarness);
+    var openAction = shouldOpenHarness ? resolveUserQuestionHarnessAction(q) : null;
     pendingUserQuestionSubmits[qid] = cancel ? "cancel" : "submit";
     delete userQuestionErrors[qid];
     renderAll(true);
@@ -3497,6 +3612,9 @@
         }
         if (flashQuestionID === qid) hideShotPop();
         renderAll(true);
+        if (shouldOpenHarness && openAction) {
+          openResolvedUserQuestionHarness(openAction);
+        }
         if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
           try { window.dispatchEvent(new CustomEvent("step23:question-answered", { detail: { id: qid, cancel: !!cancel } })); } catch (e) {}
         }
@@ -3752,12 +3870,12 @@
     harnessBtn.className = "uq-harness-btn";
     harnessBtn.setAttribute("data-uq-fallback", qid);
     harnessBtn.disabled = isBusy;
-    harnessBtn.title = "Close here and ask directly in your coding harness";
+    harnessBtn.title = "Close here, switch to your coding harness, and re-ask directly there";
     harnessBtn.textContent = busyMode === "cancel" ? "Moving\u2026" : harnessFallbackLabel;
     harnessBtn.addEventListener("click", function (ev) {
       ev.preventDefault();
       ev.stopPropagation();
-      submitUserQuestionAnswer(q, [], true);
+      submitUserQuestionAnswer(q, [], true, { openHarness: true });
     });
     footer.appendChild(harnessBtn);
     if (q.open_url) {

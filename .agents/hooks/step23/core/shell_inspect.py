@@ -206,9 +206,9 @@ def read_referenced_scripts(cmd_text: str, cwd: str = "") -> list:
             continue
         seen.add(norm)
         try:
-            if os.path.isfile(norm) and 0 < os.path.getsize(norm) <= 131072:
+            if os.path.isfile(norm) and 0 < os.path.getsize(norm) <= 524288:
                 with open(norm, "r", encoding="utf-8", errors="replace") as f:
-                    found.append(f.read(131072))
+                    found.append(f.read(524288))
         except Exception:
             continue
         if len(found) >= 4:

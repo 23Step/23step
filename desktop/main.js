@@ -28,6 +28,8 @@ const {
   detectPackagedBundle,
   normalizeReleaseKey,
   updateInstalledCliBinary,
+  computeStaleLocalServerState,
+  restartLocalServicesViaCli,
   resolveLocalHostname,
 } = require("./updater");
 const {
@@ -1109,6 +1111,7 @@ function buildSettingsSnapshot() {
     activeDisplayId: displayState.activeDisplayId,
     isSelectedDisplayDisconnected: displayState.isSelectedDisconnected,
     hasToken: !!currentConfig.token,
+    staleServer: staleLocalServer,
     authKind: currentConfig.authKind || "none",
     authEmail: currentConfig.authEmail || "",
     tokenPreview: currentConfig.token
@@ -1167,6 +1170,7 @@ function broadcastConnectionState() {
     apiUrl,
     appUrl: currentConfig ? currentConfig.appUrl : "",
     isLoopbackApi: isLoopbackApiUrl(apiUrl),
+    staleServer: staleLocalServer,
   };
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("connection-state", info);
@@ -1575,7 +1579,17 @@ function transformPayload(payload) {
   if (isLocalPayload) {
     cachedFallbackQuota = null;
     delete out.quota;
+    if (currentConfig && isLoopbackApiUrl(currentConfig.apiUrl)) {
+      if (typeof payload.server_version === "string" && payload.server_version.trim()) {
+        updateLocalServerVersion(payload.server_version.trim());
+      } else if (!localServerVersion || Date.now() - localServerHealthProbedAt > 30000) {
+        probeLocalServerHealthVersion().catch(() => {});
+      }
+    } else {
+      updateLocalServerVersion("");
+    }
   } else {
+    updateLocalServerVersion("");
     const rawQuota =
       (payload.quota && typeof payload.quota === "object" && payload.quota) ||
       cachedFallbackQuota;
@@ -1751,6 +1765,99 @@ let localCommitReadyMutatedUntil = 0;
 let lastServerAutoLaunchCommit = null;
 let localAutoLaunchCommitMutatedUntil = 0;
 let lastLocalLaunchCSRF = "";
+let localServerVersion = "";
+let localServerHealthProbedAt = 0;
+let localServerHealthInFlight = null;
+let staleLocalServer = null;
+
+function getCurrentOverlaySemver() {
+  const updSnap = overlayUpdater ? overlayUpdater.getSnapshot() : null;
+  if (updSnap && typeof updSnap.currentVersion === "string" && updSnap.currentVersion.trim()) {
+    return updSnap.currentVersion.trim();
+  }
+  try {
+    return typeof app.getVersion === "function" ? String(app.getVersion() || "").trim() : "";
+  } catch (_e) {
+    return "";
+  }
+}
+
+function updateLocalServerVersion(ver) {
+  const clean = typeof ver === "string" ? ver.trim() : "";
+  localServerVersion = clean;
+  const isLoopback = !!(currentConfig && isLoopbackApiUrl(currentConfig.apiUrl));
+  const nextStale = computeStaleLocalServerState({
+    serverVersion: clean,
+    overlayVersion: getCurrentOverlaySemver(),
+    isLoopback,
+  });
+  const prevKey = staleLocalServer
+    ? `${staleLocalServer.runningVersion}|${staleLocalServer.expectedVersion}`
+    : "";
+  const nextKey = nextStale
+    ? `${nextStale.runningVersion}|${nextStale.expectedVersion}`
+    : "";
+  staleLocalServer = nextStale;
+  if (prevKey !== nextKey) {
+    broadcastConnectionState();
+  }
+}
+
+async function probeLocalServerHealthVersion() {
+  if (!currentConfig || !currentConfig.apiUrl || !isLoopbackApiUrl(currentConfig.apiUrl)) {
+    updateLocalServerVersion("");
+    return "";
+  }
+  if (localServerHealthInFlight) return localServerHealthInFlight;
+  localServerHealthProbedAt = Date.now();
+  localServerHealthInFlight = (async () => {
+    try {
+      const target = new URL("/health", currentConfig.apiUrl.replace(/\/+$/, "") + "/");
+      const mod = target.protocol === "https:" ? https : http;
+      const body = await new Promise((resolve) => {
+        const req = mod.request(
+          target,
+          { method: "GET", headers: { Accept: "application/json" }, timeout: 2500 },
+          (res) => {
+            if (res.statusCode !== 200) {
+              res.resume();
+              resolve(null);
+              return;
+            }
+            let txt = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk) => {
+              if (txt.length < 4096) txt += chunk;
+            });
+            res.on("end", () => {
+              try {
+                resolve(JSON.parse(txt));
+              } catch (_e) {
+                resolve(null);
+              }
+            });
+          }
+        );
+        req.on("timeout", () => {
+          req.destroy();
+          resolve(null);
+        });
+        req.on("error", () => resolve(null));
+        req.end();
+      });
+      if (body && body.ok && body.mode === "local" && typeof body.version === "string") {
+        updateLocalServerVersion(body.version);
+        return body.version;
+      }
+      return "";
+    } catch (_e) {
+      return "";
+    } finally {
+      localServerHealthInFlight = null;
+    }
+  })();
+  return localServerHealthInFlight;
+}
 
 async function syncLivePreferenceToServer(bodyObj) {
   if (!currentConfig || !currentConfig.apiUrl) return;
@@ -3459,6 +3566,23 @@ app.whenReady().then(async () => {
     return true;
   });
 
+  ipcMain.handle("restart-local-server", async () => {
+    const cliBin = resolveStep23CliBin();
+    if (!cliBin) {
+      return { ok: false, error: "23step CLI not found — restart `23step serve` manually" };
+    }
+    const res = await restartLocalServicesViaCli({ cliBin, timeoutMs: 15000 });
+    localServerHealthProbedAt = 0;
+    await probeLocalServerHealthVersion().catch(() => {});
+    pollSnapshotOnce().catch(() => {});
+    return {
+      ok: !!res.ok,
+      error: res.error || "",
+      services: res.services || [],
+      staleServer: staleLocalServer,
+    };
+  });
+
   ipcMain.handle("save-connection", (_ev, incoming) => {
     const newStaticToken =
       incoming && typeof incoming.token === "string" ? incoming.token.trim() : "";
@@ -3498,6 +3622,8 @@ app.whenReady().then(async () => {
     lastServerShowProgressBar = null;
     cachedFallbackQuota = null;
     fallbackQuotaFetchedAt = 0;
+    localServerHealthProbedAt = 0;
+    updateLocalServerVersion("");
     backoffMs = 1500;
     startLiveStream();
     triggerBackgroundReconcileOnce();

@@ -13,7 +13,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/jezek/xgb v1.3.1
 	go.opentelemetry.io/proto/otlp v1.11.1
-	go.temporal.io/sdk v1.52.0
+	go.temporal.io/sdk v1.53.0
 	golang.org/x/image v0.49.0
 	golang.org/x/oauth2 v0.38.0
 	google.golang.org/api v0.317.0
@@ -77,7 +77,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	go.temporal.io/api v1.64.3 // indirect
+	go.temporal.io/api v1.64.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/net v0.63.0 // indirect

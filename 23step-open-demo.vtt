@@ -1,0 +1,29 @@
+WEBVTT
+
+1
+00:00:00.450 --> 00:00:17.559
+AI coding agents work fast — but it's easy to lose track of what they're doing, what broke, or how close they are to finishing. Meet 23step Open: a free, open-source app that runs right on your computer and shows you every step your agents take, live. Let's take a quick tour.
+
+2
+00:00:18.659 --> 00:00:42.139
+First is the floating Live Widget. It sits quietly at the edge of your screen over any editor, tracking every coding agent at once. Instead of a guessing spinner, each run shows accurate progress with real plan milestones, live time remaining, and pauses cleanly whenever an agent is waiting for your answer. When an agent captures a browser screen, a live preview pops right up so you can jump straight in with one click.
+
+3
+00:00:43.239 --> 00:01:09.244
+Open the local app in your browser to browse everything by Sessions and Runs. Sessions group related prompts and follow-up turns together, while Runs show each individual task with its status, duration, screenshots, and error count. Need to find a bug from yesterday? Type any word, file, or error into Search — 23step instantly highlights exact matches across every session, command, and note.
+
+4
+00:01:10.344 --> 00:01:40.299
+Click any run to open the Screenshot Viewer. Every browser click and screen update sits on an interactive timeline you can play, pause, or scrub frame by frame. Spot a visual bug? Draw directly on the screenshot or drop a comment pin right where it broke. If the agent is still running, it sees your note right away. And even if the agent isn't running, you can still hand that comment context to any coding agent over MCP — 23step automatically sends your note, the exact coordinates, and a cropped view right where you're pointing, so the agent knows exactly what to fix and you can verify the result.
+
+5
+00:01:41.449 --> 00:02:04.909
+Switch to Context view to inspect every tool call and tool result in one clean feed — file edits, readable diffs, and command outputs without messy terminal clutter. And when something goes wrong, click the Errors filter. Every passing step fades away, jumping you straight to the exact failing command, tool error, and red marker on the timeline so you see why it broke in seconds.
+
+6
+00:02:06.059 --> 00:02:26.929
+Finally, explore the Connection Graph to see the big picture at a glance. The Runs Graph maps how your prompts branch into subagents and background commands, while the Network and Shell Connection Graph plots every command, file edit, tool, and web endpoint your agent touched — even highlighting errors so you can click any node and jump right to that exact moment.
+
+7
+00:02:28.079 --> 00:02:43.389
+Live progress, instant search, sessions, runs, screenshots with MCP pins, tool results, errors, and connection graphs — all free and open source on your own machine. Try 23step Open in ten seconds at open.23step.com.

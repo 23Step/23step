@@ -1,4 +1,27 @@
 (function () {
+  function trackEvent(name, props) {
+    if (!name) return;
+    const clean = { transport_type: 'beacon' };
+    if (props && typeof props === 'object') {
+      for (const [key, val] of Object.entries(props)) {
+        if (val === undefined || val === null) continue;
+        if (typeof val === 'string') clean[key] = val.slice(0, 100);
+        else if (typeof val === 'number' && Number.isFinite(val)) clean[key] = val;
+        else if (typeof val === 'boolean') clean[key] = val;
+      }
+    }
+    try {
+      if (window.__step23OpenGa4Enabled && typeof window.gtag === 'function') {
+        window.gtag('event', String(name).slice(0, 40), clean);
+      }
+    } catch (_) {}
+    try {
+      window.dispatchEvent(new CustomEvent('step23open:track', { detail: { name: String(name), params: clean } }));
+    } catch (_) {}
+  }
+
+  window.__step23OpenTrack = trackEvent;
+
   function initTabGroup(groupEl) {
     const buttons = Array.from(groupEl.querySelectorAll('[role="tab"]'));
     const panels = Array.from(groupEl.querySelectorAll('[role="tabpanel"]'));
@@ -15,7 +38,11 @@
     }
 
     buttons.forEach((btn) => {
-      btn.addEventListener('click', () => select(btn.getAttribute('aria-controls')));
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('aria-controls');
+        select(id);
+        if (id) trackEvent('install_tab_select', { tab: id });
+      });
     });
 
     if (copyBtn) {
@@ -23,6 +50,7 @@
         const activePanel = panels.find((p) => !p.hidden);
         if (!activePanel) return;
         const text = (activePanel.textContent || '').trim();
+        trackEvent('install_tab_copy', { tab: activePanel.id || '' });
         try {
           await navigator.clipboard.writeText(text);
           const prev = copyBtn.textContent;
@@ -60,6 +88,7 @@
       if (urlEl) urlEl.textContent = next.dataset.promptUrl || '';
       if (suffixEl) suffixEl.textContent = next.dataset.promptSuffix || '';
       resetCopyState();
+      trackEvent('hero_agent_tab', { agent: next.dataset.heroAgent || '' });
       if (focus) next.focus();
     }
 
@@ -87,6 +116,8 @@
         const source = promptBox.querySelector('[data-hero-copy-text]');
         const text = (source && source.textContent ? source.textContent : '').trim();
         if (!text) return;
+        const activeTab = tabs.find((t) => t.getAttribute('aria-selected') === 'true');
+        trackEvent('hero_prompt_copy', { agent: (activeTab && activeTab.dataset.heroAgent) || '' });
         try {
           await navigator.clipboard.writeText(text);
           if (copyLabel) copyLabel.textContent = 'Copied';
@@ -141,7 +172,11 @@
     }
 
     buttons.forEach((btn) => {
-      btn.addEventListener('click', () => applyFilter(btn.dataset.searchFilter || 'all'));
+      btn.addEventListener('click', () => {
+        const harness = btn.dataset.searchFilter || 'all';
+        applyFilter(harness);
+        trackEvent('search_filter_select', { harness });
+      });
     });
   }
 
@@ -289,9 +324,27 @@
       });
     }
 
+    let trackedPlay = false;
+    const reachedMilestones = new Set();
+
     video.addEventListener('playing', () => {
       shell.dataset.started = 'true';
+      if (!trackedPlay) {
+        trackedPlay = true;
+        trackEvent('hero_video_play', { muted: Boolean(video.muted || video.volume === 0) });
+      }
       syncUI();
+    });
+    video.addEventListener('timeupdate', () => {
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      if (!dur) return;
+      const pct = (video.currentTime / dur) * 100;
+      for (const m of [25, 50, 75, 95]) {
+        if (pct >= m && !reachedMilestones.has(m)) {
+          reachedMilestones.add(m);
+          trackEvent('hero_video_progress', { percent: m === 95 ? 100 : m });
+        }
+      }
     });
     video.addEventListener('loadedmetadata', () => {
       if (pendingSeekSec !== null) {
@@ -435,7 +488,10 @@
     presetButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
         const preset = btn.getAttribute('data-hero-preset');
-        if (preset) setPreset(preset);
+        if (preset) {
+          setPreset(preset);
+          trackEvent('hero_preset_select', { preset });
+        }
       });
     });
 
@@ -443,6 +499,7 @@
       btn.addEventListener('click', () => {
         const mode = btn.getAttribute('data-hero-view') === 'video' ? 'video' : 'sandbox';
         setView(mode);
+        trackEvent('hero_view_switch', { view: mode });
       });
     });
   }
@@ -463,6 +520,7 @@
       panels.forEach((panel) => {
         panel.hidden = panel.getAttribute('data-scenario-panel') !== id;
       });
+      if (id) trackEvent('scenario_tab_select', { scenario: id });
       if (focus) nextTab.focus();
     }
 
@@ -486,7 +544,30 @@
     });
   }
 
+  function initLinkTracking() {
+    document.addEventListener('click', (ev) => {
+      const target = ev.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const link = target.closest('a[href]');
+      if (!link) return;
+      let parsed;
+      try {
+        parsed = new URL(link.href, location.origin);
+      } catch (_) {
+        return;
+      }
+      const host = parsed.hostname.toLowerCase();
+      const label = (link.textContent || '').trim().slice(0, 80);
+      if (host === '23step.com' || host === 'www.23step.com') {
+        trackEvent('cloud_cta_click', { href: parsed.pathname || '/', label });
+      } else if (host === 'github.com') {
+        trackEvent('github_cta_click', { href: parsed.pathname || '/', label });
+      }
+    }, true);
+  }
+
   initMobileNav();
+  initLinkTracking();
   document.querySelectorAll('[data-tab-group]').forEach(initTabGroup);
   document.querySelectorAll('[data-hero-prompt]').forEach(initHeroPrompt);
   document.querySelectorAll('[data-search-demo]').forEach(initSearchDemo);

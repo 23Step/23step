@@ -45,6 +45,22 @@ test("open-site configures separate Smartlook EU tracking and links to privacy p
   assert.match(html, /href="https:\/\/23step\.com\/privacy#session-recording"/);
 });
 
+test("open-site configures separate GA4 stream G-D457M963EZ with production host gating", () => {
+  assert.match(
+    html,
+    /<script\b[^>]*async[^>]*src="https:\/\/www\.googletagmanager\.com\/gtag\/js\?id=G-D457M963EZ"[^>]*><\/script>/,
+  );
+  assert.match(html, /data-step23-open-ga4="G-D457M963EZ"/);
+  assert.match(html, /if\s*\(h !== 'open\.23step\.com'\)/);
+  assert.match(html, /window\['ga-disable-G-D457M963EZ'\] = true/);
+  assert.match(html, /gtag\('config',\s*'G-D457M963EZ'/);
+  assert.match(html, /cookie_domain:\s*'auto'/);
+  assert.match(html, /cookie_flags:\s*'SameSite=Lax;Secure'/);
+  assert.match(html, /transport_type:\s*'beacon'/);
+  // Must stay separate from the 23step.com GA4 web stream.
+  assert.doesNotMatch(html, /G-Q87GJ5Y1BY/);
+});
+
 test("open-site documents local MCP context sharing with valid interactive tabs", () => {
   assert.match(html, /id="mcp"/);
   assert.match(html, /http:\/\/127\.0\.0\.1:8787\/mcp/);
@@ -559,6 +575,19 @@ test("open-site Watchtower hero preset sandbox and feature tabs work interactive
     }
 
     const result = await evalJS(`(() => {
+      const toGtagCalls = (dl) =>
+        (dl || [])
+          .filter((e) => e && typeof e.length === 'number')
+          .map((e) => Array.from(e));
+      const initialGa4Disabled = window['ga-disable-G-D457M963EZ'] === true;
+      const initialGa4Enabled = window.__step23OpenGa4Enabled;
+      const initialGtagCalls = toGtagCalls(window.dataLayer);
+      const collectRequests = (performance.getEntriesByType('resource') || [])
+        .map((r) => r.name || '')
+        .filter((u) => u.includes('google-analytics.com'));
+      const tracked = [];
+      window.addEventListener('step23open:track', (ev) => tracked.push(ev.detail));
+
       const rows = ['shell', 'mcp-dlp', 'mcp-pin', 'domain'];
       const presets = ['off', 'relaxed', 'balanced', 'strict'];
       const verdicts = {};
@@ -588,8 +617,37 @@ test("open-site Watchtower hero preset sandbox and feature tabs work interactive
           visible: !document.getElementById(tid)?.hidden
         };
       }
-      return { verdicts, videoVisible, sandboxVisible, tabStates };
+
+      // Simulate production host flag to confirm gtag('event', ...) dispatch works cleanly.
+      window.__step23OpenGa4Enabled = true;
+      document.querySelector('[data-hero-preset="strict"]')?.click();
+      const afterGtagCalls = toGtagCalls(window.dataLayer);
+
+      return {
+        verdicts,
+        videoVisible,
+        sandboxVisible,
+        tabStates,
+        initialGa4Disabled,
+        initialGa4Enabled,
+        initialGtagCalls,
+        collectRequests,
+        tracked,
+        afterGtagCalls,
+      };
     })()`);
+
+    assert.equal(result.initialGa4Disabled, true, "GA4 must be disabled on 127.0.0.1");
+    assert.equal(result.initialGa4Enabled, false, "__step23OpenGa4Enabled must be false on 127.0.0.1");
+    assert.deepEqual(result.initialGtagCalls, [], "GA4 must not issue gtag() calls on 127.0.0.1");
+    assert.deepEqual(result.collectRequests, [], "GA4 must not send collect requests on 127.0.0.1");
+    assert.ok(result.tracked.some((e) => e.name === "hero_preset_select" && e.params?.preset === "strict"));
+    assert.ok(result.tracked.some((e) => e.name === "hero_view_switch" && e.params?.view === "video"));
+    assert.ok(result.tracked.some((e) => e.name === "install_tab_select" && e.params?.tab === "wt-policy"));
+    const gaPresetEvent = result.afterGtagCalls.find((e) => e[0] === "event" && e[1] === "hero_preset_select");
+    assert.ok(gaPresetEvent, `expected hero_preset_select pushed to dataLayer, got ${JSON.stringify(result.afterGtagCalls)}`);
+    assert.equal(gaPresetEvent[2]?.preset, "strict");
+    assert.equal(gaPresetEvent[2]?.transport_type, "beacon");
 
     assert.deepEqual(result.verdicts.off.rows, { shell: "PASSIVE", "mcp-dlp": "PASSIVE", "mcp-pin": "PASSIVE", domain: "PASSIVE" });
     assert.deepEqual(result.verdicts.relaxed.rows, { shell: "ASK", "mcp-dlp": "ASK", "mcp-pin": "ASK", domain: "ASK" });
